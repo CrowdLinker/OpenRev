@@ -24,9 +24,28 @@ the shares, so the estimates lean a little toward the keywords it does show.
 
 ## Set up
 
-Search Console is read with a Google Cloud **service account**: a robot Google account that you create and add as a
-user on your property. If you already made one to [import Google Analytics](../guides/import-history.md#google-analytics-4),
-reuse it.
+OpenRev reads Search Console in one of two ways:
+
+- **Connect with Google**: you sign in with your own Google account. It's offered when the instance's operator has set
+  up a Google OAuth client ([how](../self-hosting/google-oauth.md)).
+- **A service account key**: works on every instance, and is under **Use a service account key instead** when Connect
+  with Google is offered.
+
+### Connect with Google
+
+1. In OpenRev, open **Settings → General → Google Search Console** and select **Connect with Google**.
+2. On Google's page, choose a Google account that can open your property in Search Console, and allow OpenRev to view
+   your Search Console data. OpenRev asks for read-only access to Search Console, nothing else.
+3. Back in OpenRev, choose the property and select **Connect**. The property that matches your website's domain is
+   suggested (a domain property first).
+
+If Google access is later revoked or expires, the settings page says so: select **Connect with Google again**. The
+synced data stays.
+
+### With a service account
+
+A service account is a robot Google account that you create and add as a user on your property. If you already made
+one to [import Google Analytics](../guides/import-history.md#with-a-service-account), reuse it.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), pick a project, then go to **APIs & Services →
    Library**, search for **Google Search Console API** and select **Enable**.
@@ -35,9 +54,10 @@ reuse it.
 3. In [Search Console](https://search.google.com/search-console), open your property, then **Settings → Users and
    permissions → Add user**. Paste the service account's email (it ends in `.iam.gserviceaccount.com`) and choose
    **Restricted** permission.
-4. In OpenRev, open **Settings → General → Google Search Console**, choose the JSON key file and select **Connect**.
-   OpenRev picks the property that matches your website's domain (a domain property first). If none matches, it lists
-   the properties the key can read so you can choose.
+4. In OpenRev, open **Settings → General → Google Search Console** (under **Use a service account key instead** if
+   Connect with Google is offered), choose the JSON key file and select **Connect**. OpenRev picks the property that
+   matches your website's domain (a domain property first). If none matches, it lists the properties the key can read
+   so you can choose.
 
 ## Syncing
 
@@ -51,7 +71,9 @@ reuse it.
   differ only by protocol or query string are added together, and landing pages are stored as paths, like entry pages.
 - Changing the website's timezone deletes the synced days and syncs them again, so each day starts at midnight in the
   new timezone.
-- The key is stored encrypted with `OPENREV_SECRET`. **Disconnect** deletes it and the synced data.
+- The key, or the Google connection's refresh token, is stored encrypted with `OPENREV_SECRET`. **Disconnect** deletes
+  it and the synced data, and asks Google to revoke a Google connection (if Google can't be reached, it's deleted
+  anyway: [check the account's connections](https://myaccount.google.com/connections) to be sure).
 
 ## Limits
 

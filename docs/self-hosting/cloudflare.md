@@ -84,6 +84,8 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `RESEND_API_KEY` | secret | Enables emails (invites, email alerts, digests) via [Resend](https://resend.com). |
 | `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
+| `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
+| `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
 
 See [configuration.md](configuration.md) for details.
 

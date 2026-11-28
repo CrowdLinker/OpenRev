@@ -181,6 +181,8 @@ async function main() {
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
+      googleClientId: env.GOOGLE_CLIENT_ID || undefined,
+      googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
     },
     geo: (ip) => lookupGeo(ip),
     waitUntil: (p) => {

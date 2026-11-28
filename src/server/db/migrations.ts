@@ -454,6 +454,35 @@ UPDATE site_members SET revenue_notice = 1
     // Words or phrases that rule out a post that matched a keyword (a JSON list, like `keywords`).
     sql: `ALTER TABLE social_config ADD COLUMN exclude TEXT;`,
   },
+  {
+    id: 9,
+    name: "connect with google",
+    // "Connect with Google": a website's OAuth connection per purpose ('ga4' or 'search-console'), whose `config` is
+    // the refresh token and its scopes, encrypted like provider keys. A Search Console connection made with it has
+    // `search_console.config` = 'google-oauth' instead of an encrypted key, and a GA4 import's config says `oauth`.
+    // google_oauth_states holds each sign-in that's under way, for 10 minutes and one use: `id` is the SHA-256 of the
+    // state sent to Google, `verifier` the encrypted PKCE code verifier.
+    sql: `
+CREATE TABLE IF NOT EXISTS google_connections (
+  site_id TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  config TEXT NOT NULL,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, purpose)
+);
+CREATE TABLE IF NOT EXISTS google_oauth_states (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  verifier TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS google_oauth_states_user ON google_oauth_states (user_id);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

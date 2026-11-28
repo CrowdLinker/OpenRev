@@ -14,6 +14,12 @@ export interface AppConfig {
   publicUrl?: string;
   /** Disable public sign-ups after the first (admin) account is created. Invites still work. */
   disableSignup?: boolean;
+  /**
+   * OAuth client for "Connect with Google" (Google Analytics import, Search Console), from Google Cloud → APIs &
+   * Services → Credentials. Without both, those features use service account keys only.
+   */
+  googleClientId?: string;
+  googleClientSecret?: string;
   /** Resend API key used for emails (invites, alerts, digests). */
   resendApiKey?: string;
   emailFrom?: string;
