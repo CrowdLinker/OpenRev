@@ -80,6 +80,19 @@ it yourself; failed email alerts show their error in the alert history. On Node,
 sends emails, and why the SMTP settings can't be used, such as an invalid `SMTP_PORT` or a missing
 `OPENREV_EMAIL_FROM`.
 
+## Vercel
+
+Set variables in the project's **Settings → Environment Variables**, then redeploy. The Node.js variables above apply, except `PORT`, `HOST`, `DATA_DIR`, `TRUST_PROXY`, `GEOIP_*` and `PUBLIC_DIR`, which Vercel makes unnecessary. Also:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | set by Neon | A `postgres://` URL is required. `POSTGRES_URL` is used when `DATABASE_URL` isn't one. |
+| `DATABASE_POOL_SIZE` | `5` | PostgreSQL connections per function instance. |
+| `CRON_SECRET` | — | Vercel Cron sends it, and `/api/cron` then refuses calls without it. Without it, `/api/cron` starts at most one run a minute per instance. |
+| `CRON_SCHEDULE` | `17 4 * * *` | When Vercel Cron calls `/api/cron`, read at build time. The Hobby plan allows one run a day; on Pro, `*/10 * * * *` runs the scheduled jobs every 10 minutes. |
+
+Geolocation comes from Vercel's request headers. See [vercel.md](vercel.md).
+
 ## Per-website settings (dashboard → Settings)
 
 | Setting | Description |

@@ -19,6 +19,7 @@
     "build": "npm run build:client && npm run build:server",
     "build:client": "vite build && node scripts/build-tracker.mjs",
     "build:server": "node scripts/build-server.mjs",
+    "build:vercel": "npm run build:client && node scripts/build-vercel.mjs",
     "start": "node --env-file-if-exists=.env dist/server/node.js",
     "deploy": "npm run build:client && wrangler deploy",
     "setup": "node scripts/setup.mjs",
