@@ -174,8 +174,16 @@ async function emailRecipients(rt: Runtime, site: Site, config: AlertConfig): Pr
  * Sends an alert and logs it. Slack, Discord, Telegram and webhooks get `msg`. So do email recipients, except members
  * who can't see revenue when the alert has some: they get `restricted` instead, or nothing when it's null (payment
  * alerts). Leave `restricted` out for alerts without revenue. Returns false when there was no one to send to.
+ * `historyId` is a log row reserved before the send (goal alerts); it's filled in instead of adding one.
  */
-async function trigger(rt: Runtime, alert: AlertRow, site: Site, msg: Message, restricted?: (() => Promise<Message>) | null): Promise<boolean> {
+async function trigger(
+  rt: Runtime,
+  alert: AlertRow,
+  site: Site,
+  msg: Message,
+  restricted?: (() => Promise<Message>) | null,
+  historyId?: string,
+): Promise<boolean> {
   const config = JSON.parse(alert.config || "{}") as AlertConfig;
   let status = "sent";
   let error: string | null = null;
@@ -187,7 +195,10 @@ async function trigger(rt: Runtime, alert: AlertRow, site: Site, msg: Message, r
       const sends: Promise<unknown>[] = [];
       if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site));
       if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site));
-      if (!sends.length) return false;
+      if (!sends.length) {
+        if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
+        return false;
+      }
       await Promise.all(sends);
     } else {
       await deliver(rt, alert.channel, config, msg, site);
@@ -196,26 +207,33 @@ async function trigger(rt: Runtime, alert: AlertRow, site: Site, msg: Message, r
     status = "failed";
     error = err instanceof Error ? err.message : String(err);
   }
+  const message = (error ? `${msg.title} — ${error}` : msg.title).slice(0, 500);
   await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = ? WHERE id = ?", params: [Date.now(), alert.id] },
-    {
-      sql: "INSERT INTO alert_history (id, alert_id, site_id, ts, status, message) VALUES (?, ?, ?, ?, ?, ?)",
-      params: [uuid(), alert.id, site.id, Date.now(), status, (error ? `${msg.title} — ${error}` : msg.title).slice(0, 500)],
-    },
+    historyId
+      ? { sql: "UPDATE alert_history SET status = ?, message = ? WHERE id = ?", params: [status, message, historyId] }
+      : {
+          sql: "INSERT INTO alert_history (id, alert_id, site_id, ts, status, message) VALUES (?, ?, ?, ?, ?, ?)",
+          params: [uuid(), alert.id, site.id, Date.now(), status, message],
+        },
   ]);
   if (error) throw new Error(error);
   return true;
 }
 
 const alertCache = new Map<string, { rows: AlertRow[]; at: number }>();
+// Bumped by invalidateAlerts, so a read that started before a change doesn't put the old rows back in the cache.
+const alertGeneration = new Map<string, number>();
 async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
   const hit = alertCache.get(siteId);
   if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+  const generation = alertGeneration.get(siteId) ?? 0;
   const rows = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? AND enabled = 1", [siteId]);
-  alertCache.set(siteId, { rows, at: Date.now() });
+  if ((alertGeneration.get(siteId) ?? 0) === generation) alertCache.set(siteId, { rows, at: Date.now() });
   return rows;
 }
 export function invalidateAlerts(siteId: string) {
+  alertGeneration.set(siteId, (alertGeneration.get(siteId) ?? 0) + 1);
   alertCache.delete(siteId);
 }
 
@@ -316,13 +334,38 @@ export async function recentDeliveries(rt: Runtime, alert: Pick<AlertRow, "id" |
   return Number(row?.n ?? 0);
 }
 
+/**
+ * Takes one of the alert's sends for this hour by adding its log row before anything is sent, or returns null when
+ * they're used up. `last` marks the final one. The count and the insert are one statement, run after locking the
+ * alert's row, so goal events arriving together can't all see a free slot (Postgres runs them one after another on
+ * that lock; SQLite and D1 write one statement at a time anyway).
+ */
+async function reserveGoalSend(rt: Runtime, alert: AlertRow, now: number): Promise<{ id: string; last: boolean } | null> {
+  const id = uuid();
+  await rt.db.batch([
+    { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
+    {
+      sql: `INSERT INTO alert_history (id, alert_id, site_id, ts, status, message)
+            SELECT ?, ?, ?, CAST(? AS BIGINT), 'sent', CASE WHEN c.n = ? THEN 'last' ELSE '' END
+            FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
+            WHERE c.n < ?`,
+      params: [id, alert.id, alert.site_id, now, GOAL_ALERTS_PER_HOUR - 1, alert.site_id, now - 3_600_000, alert.id, GOAL_ALERTS_PER_HOUR],
+    },
+  ]);
+  const row = await rt.db.first<{ message: string | null }>("SELECT message FROM alert_history WHERE id = ?", [id]);
+  return row ? { id, last: row.message === "last" } : null;
+}
+
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
   const matching = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
   if (!matching.length) return;
-  const hourAgo = Date.now() - 3_600_000;
-  const sent = new Map<string, number>();
-  for (const a of matching) sent.set(a.id, await recentDeliveries(rt, a, hourAgo));
-  const alerts = matching.filter((a) => sent.get(a.id)! < GOAL_ALERTS_PER_HOUR);
+  const now = Date.now();
+  const reserved = new Map<string, { id: string; last: boolean }>();
+  for (const a of matching) {
+    const slot = await reserveGoalSend(rt, a, now);
+    if (slot) reserved.set(a.id, slot);
+  }
+  const alerts = matching.filter((a) => reserved.has(a.id));
   if (!alerts.length) return;
   const s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
   const v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
@@ -339,7 +382,10 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   };
   const last = `⏸ ${GOAL_ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
   await Promise.allSettled(
-    alerts.map((a) => trigger(rt, a, site, sent.get(a.id)! === GOAL_ALERTS_PER_HOUR - 1 ? { ...msg, lines: [...msg.lines, last] } : msg)),
+    alerts.map((a) => {
+      const slot = reserved.get(a.id)!;
+      return trigger(rt, a, site, slot.last ? { ...msg, lines: [...msg.lines, last] } : msg, undefined, slot.id);
+    }),
   );
 }
 

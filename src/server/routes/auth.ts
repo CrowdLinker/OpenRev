@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, VERSION, type AppEnv } from "../context";
-import type { Database } from "../db/types";
+import type { Database, Statement } from "../db/types";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
 import { oauthClient } from "../lib/google";
 import { RateLimiter } from "../lib/rate-limit";
@@ -32,20 +32,33 @@ const release = (key: string) => attempts.release(key);
 /**
  * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
  * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
+ * Returns the alert updates, to run in the same batch as the account's, and the websites whose alerts change.
  */
-async function moveEmailAlerts(db: Database, userId: string, from: string, to: string) {
+async function emailAlertMoves(db: Database, userId: string, from: string, to: string): Promise<{ statements: Statement[]; sites: string[] }> {
   const rows = await db.all<{ id: string; site_id: string; config: string }>(
     `SELECT a.id, a.site_id, a.config FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'`,
     [userId],
   );
+  const statements: Statement[] = [];
+  const sites = new Set<string>();
   for (const row of rows) {
-    const cfg = JSON.parse(row.config || "{}") as { email?: string };
+    let cfg: { email?: string };
+    try {
+      cfg = JSON.parse(row.config || "{}");
+    } catch {
+      continue;
+    }
     const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
     if (!list.some((e) => e.toLowerCase() === from)) continue;
     const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
-    await db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id]);
-    invalidateAlerts(row.site_id);
+    // Only if the alert is as it was read and the account really has the new address (its update applied).
+    statements.push({
+      sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
+      params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, to],
+    });
+    sites.add(row.site_id);
   }
+  return { statements, sites: [...sites] };
 }
 
 function tooMany(): never {
@@ -167,12 +180,21 @@ export function authRoutes() {
       const taken = await db.first<{ id: string }>("SELECT id FROM users WHERE email = ? AND id <> ?", [body.email.toLowerCase(), user.id]);
       if (taken) fail(409, "This email is already used by another account");
     }
-    await db.run("UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email) WHERE id = ?", [
-      body.name?.trim() ?? null,
-      body.email?.toLowerCase() ?? null,
-      user.id,
+    const email = body.email?.toLowerCase();
+    if (email === undefined || email === user.email) {
+      await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [body.name?.trim() ?? null, user.id]);
+      return c.json({ ok: true });
+    }
+    // The address and the alerts that follow it change together, and only from the address this request started
+    // with: two changes at once can't leave alerts on an address the account no longer has.
+    const moves = await emailAlertMoves(db, user.id, user.email, email);
+    await db.batch([
+      { sql: "UPDATE users SET name = COALESCE(?, name), email = ? WHERE id = ? AND email = ?", params: [body.name?.trim() ?? null, email, user.id, user.email] },
+      ...moves.statements,
     ]);
-    if (body.email !== undefined && body.email.toLowerCase() !== user.email) await moveEmailAlerts(db, user.id, user.email, body.email.toLowerCase());
+    for (const siteId of moves.sites) invalidateAlerts(siteId);
+    const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
+    if (now?.email !== email) fail(409, "Your account changed while saving. Reload and try again.");
     return c.json({ ok: true });
   });
 

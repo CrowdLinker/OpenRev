@@ -211,6 +211,19 @@ export function cleanStrings(value) {
   return value;
 }
 
+// The API's own response for each cleaned one, for --json: JSON escapes control characters itself, so values print
+// unchanged there.
+const rawResponses = new WeakMap();
+
+/**
+ * Prints `value` as JSON with the API's values as sent. Characters JSON leaves as they are but a terminal would act on
+ * (DEL, C1 controls, bidi overrides, line and paragraph separators) are written as \u escapes, which read back the same.
+ */
+function printJson(out, value) {
+  const text = JSON.stringify(value, (_key, v) => (v && typeof v === "object" && rawResponses.has(v) ? rawResponses.get(v) : v), 2);
+  out.print(text.replace(/[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
+}
+
 function makeApi(io, url, key) {
   const base = url.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
   return async function call(path, { query = {}, body } = {}) {
@@ -227,7 +240,9 @@ function makeApi(io, url, key) {
     } catch (err) {
       throw new CliError(`Can't reach ${base} (${err.cause?.code ?? err.message})`);
     }
-    const json = cleanStrings(await res.json().catch(() => null));
+    const raw = await res.json().catch(() => null);
+    const json = cleanStrings(raw);
+    if (json && typeof json === "object") rawResponses.set(json, raw);
     if (!res.ok || json?.status === "error") {
       const message = json?.error?.message ?? `${res.status} ${res.statusText}`;
       if (res.status === 401) throw new CliError(`${message}. Run "openrev login" with a key from Settings → API & MCP.`, 401);
@@ -313,7 +328,7 @@ async function cmdStats(ctx) {
   const site = await resolveSite(ctx);
   const q = { websiteId: site.id, ...rangeQuery(ctx.values) };
   const [overview, series] = await Promise.all([ctx.api("/analytics/overview", { query: q }), ctx.api("/analytics/timeseries", { query: q })]);
-  if (ctx.values.json) return ctx.out.print(JSON.stringify({ overview, timeseries: series }, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, { overview, timeseries: series });
   const d = overview.data;
   const p = overview.previous ?? {};
   const cur = d.currency ?? site.currency;
@@ -356,7 +371,7 @@ async function cmdTop(ctx) {
   const by = { revenue: "revenue", conversion: "conversion_rate", visitors: "visitors", completions: "completions" }[ctx.values.by ?? "visitors"];
   if (!by) throw new CliError("--by is visitors, revenue or conversion");
   const res = await ctx.api(`/analytics/${report}`, { query: { websiteId: site.id, ...rangeQuery(ctx.values), limit: ctx.limit, sort: by } });
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const rows = res.data ?? [];
   const cur = res.currency ?? site.currency;
   header(ctx, site, res.range, `Top ${report}`);
@@ -393,7 +408,7 @@ async function cmdLive(ctx) {
   const site = await resolveSite(ctx);
   const show = async () => {
     const res = await ctx.api("/analytics/realtime", { query: { websiteId: site.id } });
-    if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+    if (ctx.values.json) return printJson(ctx.out, res);
     const d = res.data;
     const { c, print } = ctx.out;
     if (ctx.values.watch && ctx.io.stdout.isTTY) ctx.io.stdout.write("\x1b[2J\x1b[H");
@@ -431,7 +446,7 @@ async function cmdLive(ctx) {
 async function cmdMrr(ctx) {
   const site = await resolveSite(ctx);
   const res = await revenueReport(site, ctx.api("/analytics/mrr", { query: { websiteId: site.id, ...rangeQuery(ctx.values) } }));
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const s = res.data.summary;
   const cur = res.currency ?? site.currency;
   const { c, print } = ctx.out;
@@ -456,7 +471,7 @@ async function cmdMrr(ctx) {
 async function cmdPayments(ctx) {
   const site = await resolveSite(ctx);
   const res = await revenueReport(site, ctx.api("/payments", { query: { websiteId: site.id, ...rangeQuery(ctx.values), limit: ctx.limit } }));
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const cur = res.currency ?? site.currency;
   header(ctx, site, res.range, "Payments");
   const rows = res.data ?? [];
@@ -476,7 +491,7 @@ async function cmdKeywords(ctx) {
   const site = await resolveSite(ctx);
   const by = ctx.values.by === "revenue" ? "revenue" : ctx.values.by === "impressions" ? "impressions" : "clicks";
   const res = await ctx.api("/analytics/search-keywords", { query: { websiteId: site.id, ...rangeQuery(ctx.values), sort: by, limit: ctx.limit } });
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const cur = res.currency ?? site.currency;
   header(ctx, site, res.range, "Google search keywords");
   const rows = res.data ?? [];
@@ -494,7 +509,7 @@ async function cmdKeywords(ctx) {
 async function cmdSocial(ctx) {
   const site = await resolveSite(ctx);
   const res = await ctx.api("/analytics/social", { query: { websiteId: site.id, ...rangeQuery(ctx.values), limit: ctx.limit } });
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const d = res.data;
   const cur = res.currency ?? site.currency;
   const { c, print } = ctx.out;
@@ -522,7 +537,7 @@ async function cmdSocial(ctx) {
 async function cmdCrawlers(ctx) {
   const site = await resolveSite(ctx);
   const res = await ctx.api("/analytics/crawlers", { query: { websiteId: site.id, ...rangeQuery(ctx.values) } });
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   const d = res.data;
   const { c, print } = ctx.out;
   header(ctx, site, res.range, "Crawlers");
@@ -597,7 +612,7 @@ async function cmdCrawlsSend(ctx) {
 
 async function cmdSites(ctx) {
   const res = await ctx.api("/websites");
-  if (ctx.values.json) return ctx.out.print(JSON.stringify(res, null, 2));
+  if (ctx.values.json) return printJson(ctx.out, res);
   table(ctx.out, res.data ?? [], [
     { label: "Domain", value: (s) => s.domain },
     { label: "Name", value: (s) => s.name ?? "", flex: true },

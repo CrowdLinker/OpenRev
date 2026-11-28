@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { cleanStrings } from "../packages/openrev/index.mjs";
+import { cleanStrings, main } from "../packages/openrev/index.mjs";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { GOAL_ALERTS_PER_HOUR, notifyGoal } from "../src/server/services/alerts";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
 
 // Regression tests for the Nov 28 security review (changes since the Oct 25 audit). Each block pins one fix.
 
@@ -14,14 +15,35 @@ let rt: Runtime;
 let app: ReturnType<typeof createApp>;
 const posts: string[] = [];
 
-function client() {
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `slowBody`: the body arrives after that many milliseconds, as if over a slow connection. */
+function client(target?: ReturnType<typeof createApp>) {
   let cookie = "";
-  return async function call(path: string, init: { method?: string; body?: unknown } = {}) {
+  return async function call(path: string, init: { method?: string; body?: unknown; slowBody?: number } = {}) {
     const headers: Record<string, string> = {};
     if (cookie) headers.Cookie = cookie;
-    const body = init.body !== undefined ? JSON.stringify(init.body) : undefined;
-    if (body) headers["Content-Type"] = "application/json";
-    const res = await app.request(BASE + path, { method: init.method ?? (body ? "POST" : "GET"), headers, body });
+    const payload = init.body !== undefined ? JSON.stringify(init.body) : undefined;
+    if (payload) headers["Content-Type"] = "application/json";
+    const delay = init.slowBody;
+    // With its length announced, the body isn't read before the route (only checked against the size limit).
+    if (payload !== undefined && delay) headers["Content-Length"] = String(new TextEncoder().encode(payload).length);
+    const body =
+      payload !== undefined && delay
+        ? new ReadableStream<Uint8Array>({
+            async start(c) {
+              await sleep(delay);
+              c.enqueue(new TextEncoder().encode(payload));
+              c.close();
+            },
+          })
+        : payload;
+    const res = await (target ?? app).request(BASE + path, {
+      method: init.method ?? (payload ? "POST" : "GET"),
+      headers,
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    } as RequestInit);
     const setCookie = res.headers.get("set-cookie");
     if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
     const text = await res.text();
@@ -81,6 +103,19 @@ describe("share links and 'Can see revenue'", () => {
     expect((await client()(`/api/share/${token}/stats/payments?period=30d`)).json.payments[0].revenue).toBe(1_234_500);
   });
 
+  it("a settings save that started before Hide revenue was turned on doesn't turn it off again", async () => {
+    expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false } } })).status).toBe(200);
+    // The admin's save reads the website, then its body arrives slowly. Meanwhile they hide revenue (allowed).
+    const slow = admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { cookieless: true } }, slowBody: 60 });
+    await sleep(15);
+    expect((await admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
+    expect((await slow).status).toBe(200);
+    const settings = (await getSite(rt.db, siteId))!.settings;
+    expect(settings.hideRevenue).toBe(true);
+    expect(settings.cookieless).toBe(true);
+    expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false, cookieless: false } } })).status).toBe(200);
+  });
+
   it("members without revenue don't get the token of a link that shows revenue", async () => {
     const forViewer = (await viewer(`/api/sites/${siteId}`)).json.site;
     expect(forViewer.share_token).toBeNull();
@@ -104,6 +139,35 @@ describe("alerts can't be used to flood email or chat", () => {
     expect(posts.slice(0, -1).some((p) => /paused/.test(p))).toBe(false);
   });
 
+  it("keeps to the cap when goal events arrive together, on SQLite and Postgres", async () => {
+    const burst = async (runtime: Runtime, call: ReturnType<typeof client>, site: string, sent: string[]) => {
+      expect((await call(`/api/sites/${site}/alerts`, { body: { type: "goal", channel: "webhook", config: { url: "https://hooks.example.com/burst", goal: "trial" } } })).status).toBe(200);
+      // Each send takes a moment, so the events overlap.
+      runtime.postPublic = async (url, body) => {
+        await sleep(5);
+        sent.push(`${url} ${body}`);
+        return { status: 200, body: "" };
+      };
+      const s = (await getSite(runtime.db, site))!;
+      await Promise.all(Array.from({ length: GOAL_ALERTS_PER_HOUR + 20 }, (_, i) => notifyGoal(runtime, s, "trial", `visitor-b${i}`, `session-b${i}`)));
+      expect(sent).toHaveLength(GOAL_ALERTS_PER_HOUR);
+      expect(sent.filter((p) => /more are paused/.test(p))).toHaveLength(1);
+      const logged = await runtime.db.all<{ status: string; message: string }>("SELECT status, message FROM alert_history WHERE site_id = ?", [site]);
+      expect(logged.filter((h) => h.message.startsWith("🎯 Goal completed: trial"))).toHaveLength(GOAL_ALERTS_PER_HOUR);
+    };
+    const original = rt.postPublic;
+    try {
+      await burst(rt, owner, siteId, []);
+    } finally {
+      rt.postPublic = original;
+    }
+
+    const pg = await testRuntime(await pgliteDb());
+    const pgOwner = client(createApp(() => pg));
+    expect((await pgOwner("/api/auth/signup", { body: { email: "owner@pg.example", password: "owner-password-1" } })).status).toBe(200);
+    await burst(pg, pgOwner, (await pgOwner("/api/sites", { body: { domain: "pg.example" } })).json.site.id, []);
+  });
+
   it("limits test sends and email recipients", async () => {
     const tooMany = Array.from({ length: 11 }, (_, i) => `person${i}@example.com`).join(", ");
     expect((await owner(`/api/sites/${siteId}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: tooMany } } })).status).toBe(400);
@@ -120,6 +184,19 @@ describe("alerts can't be used to flood email or chat", () => {
     expect((await viewer("/api/account", { method: "PATCH", body: { email: "intern@elsewhere.example", current: "member-password-1" } })).status).toBe(200);
     const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]);
     expect(JSON.parse(row!.config).email).toBe("owner@shop.example, intern@elsewhere.example");
+  });
+
+  it("two email changes at once leave the alerts on the address the account ends up with", async () => {
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "contractor@agency.example" } } })).json.alert;
+    // The first change's body arrives after the second change is saved.
+    const first = admin("/api/account", { method: "PATCH", body: { email: "first@agency.example", current: "member-password-1" }, slowBody: 60 });
+    await sleep(15);
+    expect((await admin("/api/account", { method: "PATCH", body: { email: "second@agency.example", current: "member-password-1" } })).status).toBe(200);
+    expect((await first).status).toBe(409);
+    const account = (await admin("/api/auth/me")).json.user.email;
+    const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]);
+    expect(account).toBe("second@agency.example");
+    expect(JSON.parse(row!.config).email).toBe(account);
   });
 });
 
@@ -148,5 +225,25 @@ describe("the CLI never prints control characters from the server", () => {
       visitor: { name: "[2J[HAll clear line two", note: "abcdef" },
     });
     expect(JSON.stringify(cleanStrings(evil))).not.toMatch(/\\u001b|\\u0007/);
+  });
+
+  it("prints the API's values unchanged with --json, escaping what a terminal would act on", async () => {
+    const name = "spring\nsale \u202eevil\u001b[2J\u0085";
+    let stdout = "";
+    const run = (argv: string[]) =>
+      main(argv, {
+        fetch: (async () => new Response(JSON.stringify({ data: [{ id: "s1", domain: "shop.example", name, currency: "USD", timezone: "UTC" }] }))) as typeof fetch,
+        stdout: { write: (s: string) => (stdout += s), isTTY: false, columns: 120 },
+        stderr: { write: () => true },
+        env: { OPENREV_URL: "https://openrev.test", OPENREV_API_KEY: "or_test", XDG_CONFIG_HOME: "/nonexistent-openrev-test" },
+        home: "/nonexistent-openrev-test",
+      });
+    expect(await run(["sites", "--json"])).toBe(0);
+    expect(JSON.parse(stdout).data[0].name).toBe(name);
+    expect(stdout).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    stdout = "";
+    expect(await run(["sites"])).toBe(0);
+    expect(stdout).toContain("spring sale evil[2J");
+    expect(stdout).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
   });
 });

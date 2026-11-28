@@ -165,9 +165,11 @@ export function siteRoutes() {
       updates.currency = body.currency.toUpperCase();
       currencyChanged = updates.currency !== site.currency;
     }
-    if (body.settings) {
-      const s = body.settings;
-      const next: SiteSettings = { ...site.settings };
+    // Settings are rebuilt from the stored value, so a change saved meanwhile (by another request, or while this
+    // request's body was arriving) isn't overwritten with an old copy, and Hide revenue is checked against what's stored.
+    const settingsFrom = (current: SiteSettings): string => {
+      const s = body.settings!;
+      const next: SiteSettings = { ...current };
       if (s.allowedHostnames !== undefined) next.allowedHostnames = stringList(s.allowedHostnames).map(normalizeDomain).filter(isValidDomain);
       if (s.appIds !== undefined) {
         const ids = stringList(s.appIds);
@@ -188,7 +190,7 @@ export function siteRoutes() {
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
-        if (!s.hideRevenue && site.settings.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
+        if (!s.hideRevenue && current.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
         next.hideRevenue = !!s.hideRevenue;
       }
       if (s.kpiGoal !== undefined) next.kpiGoal = s.kpiGoal ? sanitizeGoalName(s.kpiGoal) : null;
@@ -196,14 +198,32 @@ export function siteRoutes() {
         if (!["last_non_direct", "last_touch", "first_touch"].includes(s.attribution as string)) fail(400, "Invalid attribution model");
         next.attribution = s.attribution as AttributionModel;
       }
-      updates.settings = JSON.stringify(next);
+      return JSON.stringify(next);
+    };
+    const parse = (raw: string): SiteSettings => {
+      try {
+        return JSON.parse(raw || "{}");
+      } catch {
+        return {};
+      }
+    };
+    let applied = false;
+    for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
+      // Without settings in the body, the update needs no condition.
+      const stored = body.settings ? await rt.db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]) : null;
+      if (body.settings && !stored) fail(404, "Website not found");
+      const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parse(stored.settings)) } : updates;
+      const cols = Object.keys(values);
+      const res = await rt.db.run(`UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`, [
+        ...cols.map((k) => values[k]),
+        site.id,
+        ...(stored ? [stored.settings] : []),
+      ]);
+      applied = res.changes > 0;
+      if (!applied && !stored) fail(404, "Website not found");
     }
-    const keys = Object.keys(updates);
-    if (keys.length) {
-      const statements: Statement[] = [{ sql: `UPDATE sites SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, params: [...keys.map((k) => updates[k]), site.id] }];
-      if (updates.timezone && updates.timezone !== site.timezone) statements.push(...resyncStatements(site.id));
-      await rt.db.batch(statements);
-    }
+    if (body.settings && !applied) fail(409, "The settings changed while saving. Reload and try again.");
+    if (applied && updates.timezone && updates.timezone !== site.timezone) await rt.db.batch(resyncStatements(site.id));
     invalidateSite(site.id);
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
