@@ -132,13 +132,16 @@ integration also stores it in your Vercel project as `DATABASE_URL_UNPOOLED`, or
 printf 'Direct connection string: ' && read -rs DATABASE_URL_UNPOOLED && echo   # not echoed, not in your history
 case "$DATABASE_URL_UNPOOLED" in
   *'**'* | *'<'* | *'>'* | *'…'*) echo "That's a hidden or placeholder value: copy the full string. Nothing was backed up." ;;
-  postgres://?*@?*/[!?]* | postgresql://?*@?*/[!?]*) pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql ;;
+  postgres://?*@[!:/]*/[!?]* | postgresql://?*@[!:/]*/[!?]*)
+    pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql.tmp && mv openrev-backup.sql.tmp openrev-backup.sql ;;
   *) echo "That isn't a full postgres:// URL with a user, host and database. Nothing was backed up." ;;
 esac
 ```
 
-The check stops before `pg_dump` when the string has no host or database name: given a bare `postgresql://`,
-`pg_dump` would fall back to local defaults and could back up another database.
+The check stops before `pg_dump` when the string has no host or database name: given a bare `postgresql://` (or a
+port without a host), `pg_dump` would fall back to local defaults and could back up another database. The dump goes to
+`openrev-backup.sql.tmp` first and replaces `openrev-backup.sql` only when it succeeds, so a failed run keeps your
+previous backup. If your password really contains `**`, write each `*` as `%2A`, or the check reads it as hidden.
 
 `vercel env pull` doesn't help here: it can't read variables marked Sensitive, and production database URLs often are.
 
