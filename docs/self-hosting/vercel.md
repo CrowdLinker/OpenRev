@@ -92,17 +92,17 @@ git clone <your copy's URL> openrev && cd openrev
 git remote add upstream https://github.com/CrowdLinker/OpenRev.git
 git fetch upstream
 git merge upstream/main --allow-unrelated-histories -X theirs   # first update only
-git push                                                        # Vercel redeploys
 ```
 
 If you changed files in your copy, leave out `-X theirs` and resolve the conflicts yourself.
 
-The merge keeps files that OpenRev has deleted since your copy was made. Before pushing, list the files your copy has
-and OpenRev doesn't, then remove the ones you didn't add yourself:
+The merge keeps files that OpenRev has deleted since your copy was made. List the files your copy has and OpenRev
+doesn't, remove the ones you didn't add yourself, and only then push:
 
 ```bash
 git diff --name-only --diff-filter=A upstream/main HEAD   # files only your copy has
 git rm <each file OpenRev deleted> && git commit -m "Remove files OpenRev deleted"
+git push                                                  # Vercel redeploys
 ```
 
 After the first update the histories are joined, and later updates are `git fetch upstream && git merge upstream/main
@@ -128,8 +128,15 @@ integration also stores it in your Vercel project as `DATABASE_URL_UNPOOLED`, or
 
 ```bash
 printf 'Direct connection string: ' && read -rs DATABASE_URL_UNPOOLED && echo   # not echoed, not in your history
-case "$DATABASE_URL_UNPOOLED" in postgres://* | postgresql://*) pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql ;; *) echo "That isn't a postgres:// URL; nothing was backed up." ;; esac
+case "$DATABASE_URL_UNPOOLED" in
+  *'**'* | *'<'* | *'>'* | *'…'*) echo "That's a hidden or placeholder value: copy the full string. Nothing was backed up." ;;
+  postgres://?*@?*/[!?]* | postgresql://?*@?*/[!?]*) pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql ;;
+  *) echo "That isn't a full postgres:// URL with a user, host and database. Nothing was backed up." ;;
+esac
 ```
+
+The check stops before `pg_dump` when the string has no host or database name: given a bare `postgresql://`,
+`pg_dump` would fall back to local defaults and could back up another database.
 
 `vercel env pull` doesn't help here: it can't read variables marked Sensitive, and production database URLs often are.
 
