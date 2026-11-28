@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, VERSION, type AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
+import { RateLimiter } from "../lib/rate-limit";
 import { isEmail } from "../lib/validate";
 import {
   authenticate,
@@ -17,43 +18,14 @@ import {
 } from "../services/auth";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
-import { claimInvite, joinStatement } from "../services/sites";
+import { claimInvite, findInvite, INVALID_INVITE, inviteForAnotherEmail, inviteIsFor, joinStatement } from "../services/sites";
 import { fail, readJson, requireUser } from "./helpers";
 
-// Best-effort, per-isolate throttling of login and signup attempts.
-const WINDOW = 15 * 60 * 1000;
-const MAX_KEYS = 50_000;
-const attempts = new Map<string, { n: number; at: number }>();
-
-function limited(key: string, max: number): boolean {
-  const a = attempts.get(key);
-  return !!a && Date.now() - a.at < WINDOW && a.n >= max;
-}
-
-function record(key: string) {
-  const now = Date.now();
-  const a = attempts.get(key);
-  if (a && now - a.at < WINDOW) {
-    a.n++;
-    return;
-  }
-  attempts.delete(key);
-  attempts.set(key, { n: 1, at: now });
-  if (attempts.size > MAX_KEYS) {
-    for (const [k, v] of attempts) if (now - v.at >= WINDOW) attempts.delete(k);
-    // Still full: drop the oldest windows (Map iterates in insertion order).
-    for (const k of attempts.keys()) {
-      if (attempts.size <= MAX_KEYS) break;
-      attempts.delete(k);
-    }
-  }
-}
-
-/** Gives back an attempt reserved with `record` (used when the attempt succeeds). */
-function release(key: string) {
-  const a = attempts.get(key);
-  if (a && --a.n <= 0) attempts.delete(key);
-}
+// Best-effort, per-isolate throttling of login and signup attempts, in 15-minute windows.
+const attempts = new RateLimiter(15 * 60 * 1000);
+const limited = (key: string, max: number) => attempts.limited(key, max);
+const record = (key: string) => attempts.record(key);
+const release = (key: string) => attempts.release(key);
 
 function tooMany(): never {
   fail(429, "Too many attempts. Try again in a few minutes.");
@@ -110,13 +82,21 @@ export function authRoutes() {
     if (!first && !body.invite && !(await signupEnabled(rt.db, rt.config.disableSignup))) {
       fail(403, "Sign-ups are disabled on this OpenRev instance. Ask an admin for an invitation.");
     }
+    // An invitation only works for the address it was sent to. It's checked before the account check and the claim,
+    // so signing up with another address says why and leaves the invitation for the person it was sent to.
+    const inviteHash = body.invite ? await sha256Hex(String(body.invite)) : null;
+    if (inviteHash) {
+      const pending = await findInvite(rt.db, inviteHash);
+      if (!pending) fail(400, INVALID_INVITE);
+      if (!inviteIsFor(pending, body.email)) fail(403, inviteForAnotherEmail(pending.email));
+    }
     const existing = await rt.db.first("SELECT id FROM users WHERE email = ?", [body.email.toLowerCase()]);
-    if (existing) fail(409, "An account with this email already exists");
-    const invite = body.invite ? await claimInvite(rt.db, await sha256Hex(body.invite)) : null;
-    if (body.invite && !invite) fail(400, "This invitation is invalid or has expired");
+    if (existing) fail(409, inviteHash ? "An account with this email already exists. Sign in with it, then open the invitation link again." : "An account with this email already exists");
+    const claim = inviteHash ? await claimInvite(rt.db, inviteHash, body.email) : null;
+    if (claim && !claim.ok) fail(claim.reason === "wrong_email" ? 403 : 400, claim.reason === "wrong_email" ? inviteForAnotherEmail(claim.invitedEmail) : INVALID_INVITE);
     const user = await createUser(rt.db, { email: body.email, password: body.password, name: body.name, isAdmin: first });
-    if (invite) {
-      const join = joinStatement(invite, user.id);
+    if (claim?.ok) {
+      const join = joinStatement(claim.invite, user.id);
       await rt.db.run(join.sql, join.params);
     }
     await startSession(c, user.id);

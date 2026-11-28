@@ -132,16 +132,38 @@ export async function getMembership(db: Database, siteId: string, userId: string
   return row ? { role: row.role, canSeeRevenue: seesRevenue(row.role, row.can_see_revenue) } : null;
 }
 
+export const INVALID_INVITE = "This invitation is invalid or has expired";
+
+/** Whether an invitation was sent to `email` (addresses compare case-insensitively). */
+export function inviteIsFor(invite: { email: string }, email: string): boolean {
+  return invite.email.trim().toLowerCase() === email.trim().toLowerCase();
+}
+
+/** Why someone can't use an invitation sent to another address, and what to do instead. */
+export function inviteForAnotherEmail(invitedEmail: string, signedInAs?: string): string {
+  return signedInAs
+    ? `This invitation was sent to ${invitedEmail}, but you're signed in as ${signedInAs}. Sign out, then sign in or sign up with ${invitedEmail} to accept it.`
+    : `This invitation was sent to ${invitedEmail}. Sign up with that address to accept it.`;
+}
+
+export type InviteClaim =
+  | { ok: true; invite: { site_id: string; role: Role; can_see_revenue: number } }
+  | { ok: false; reason: "invalid" }
+  | { ok: false; reason: "wrong_email"; invitedEmail: string };
+
 /**
- * Consumes an invitation if it is still valid: unexpired, and its creator still exists and can invite
- * (admin or owner of the site, or an instance admin). Removing or demoting the creator voids their links.
- * Returns the invite, or null. The delete is the claim, so a token can't be redeemed twice concurrently.
+ * Consumes an invitation for `email` if it is still valid: unexpired, its creator still exists and can invite (admin
+ * or owner of the site, or an instance admin), and it was sent to `email`. Removing or demoting the creator voids their
+ * links. The address is checked before anything is deleted, so someone else's attempt leaves the invitation usable by
+ * the person it was sent to. The delete is the claim, so a token can't be redeemed twice concurrently.
  */
-export async function claimInvite(db: Database, tokenHash: string): Promise<{ site_id: string; role: Role; can_see_revenue: number } | null> {
+export async function claimInvite(db: Database, tokenHash: string, email: string): Promise<InviteClaim> {
   const invite = await findInvite(db, tokenHash);
-  if (!invite) return null;
+  if (!invite) return { ok: false, reason: "invalid" };
+  if (!inviteIsFor(invite, email)) return { ok: false, reason: "wrong_email", invitedEmail: invite.email };
   const { changes } = await db.run("DELETE FROM invites WHERE id = ?", [tokenHash]);
-  return changes > 0 ? { site_id: invite.site_id, role: invite.role, can_see_revenue: invite.can_see_revenue } : null;
+  if (changes === 0) return { ok: false, reason: "invalid" };
+  return { ok: true, invite: { site_id: invite.site_id, role: invite.role, can_see_revenue: invite.can_see_revenue } };
 }
 
 /** Adds the member an invitation was for, with the role and "Can see revenue" chosen when inviting. */
@@ -154,13 +176,14 @@ export function joinStatement(invite: { site_id: string; role: Role; can_see_rev
 
 /**
  * Looks up an unexpired invite whose creator can still grant it (an instance admin, or an admin/owner of the
- * site). Invites from someone who has since lost that authority are deleted and treated as invalid. "Can see
- * revenue" only comes with the invite while its creator can still see revenue.
+ * site). Invites from someone who has since lost that authority are deleted and treated as invalid, and so are invites
+ * without an email: every invitation is for one address (migration 8 removed the older ones). "Can see revenue" only
+ * comes with the invite while its creator can still see revenue.
  */
 export async function findInvite(
   db: Database,
   tokenHash: string,
-): Promise<{ site_id: string; role: Role; email: string | null; can_see_revenue: number } | null> {
+): Promise<{ site_id: string; role: Role; email: string; can_see_revenue: number } | null> {
   const invite = await db.first<{ site_id: string; role: Role; email: string | null; can_see_revenue: number; created_by: string | null }>(
     "SELECT site_id, role, email, can_see_revenue, created_by FROM invites WHERE id = ? AND expires_at > ?",
     [tokenHash, Date.now()],
@@ -168,7 +191,7 @@ export async function findInvite(
   if (!invite) return null;
   const creator = invite.created_by ? await db.first<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [invite.created_by]) : null;
   const membership = invite.created_by ? await getMembership(db, invite.site_id, invite.created_by) : null;
-  if (!creator || (!creator.is_admin && !roleAtLeast(membership?.role, "admin"))) {
+  if (!invite.email?.trim() || !creator || (!creator.is_admin && !roleAtLeast(membership?.role, "admin"))) {
     await db.run("DELETE FROM invites WHERE id = ?", [tokenHash]);
     return null;
   }

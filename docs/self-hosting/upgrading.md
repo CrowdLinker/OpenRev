@@ -12,6 +12,12 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.2.0: invitations are for one email address
+
+Invitations now need an email, and only that address can use the link. Pending invitations created without an email
+are deleted when you update, since they can't be tied to anyone: invite those people again by email from
+**Settings → Team**.
+
 ### Upgrading to 0.2.0: who sees revenue
 
 Team members now need **Can see revenue** to see revenue

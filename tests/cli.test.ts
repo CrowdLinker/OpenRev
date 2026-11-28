@@ -198,7 +198,7 @@ describe("openrev CLI", () => {
     };
     const owner = as();
     await owner("/api/auth/login", { email: "owner@example.com", password: "supersecret" });
-    const invite = new URL((await owner(`/api/sites/${siteId}/invites`, { role: "viewer" })).url).pathname.split("/").pop();
+    const invite = new URL((await owner(`/api/sites/${siteId}/invites`, { email: "viewer@example.com", role: "viewer" })).url).pathname.split("/").pop();
     const viewer = as();
     await viewer("/api/auth/signup", { email: "viewer@example.com", password: "supersecret", invite });
     const token = (await viewer("/api/account/tokens", { name: "cli" })).key;
