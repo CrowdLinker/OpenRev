@@ -1,11 +1,13 @@
 import { FileArchive, Trash2, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearch } from "wouter";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { parseCsv } from "../lib/csv";
 import { num } from "../lib/format";
 import { readZip } from "../lib/zip";
-import { Badge, Button, ErrorBox, Field, Section } from "./ui";
+import { ConnectGoogleButton, disconnectGoogle, ServiceAccountOption, useGoogleOAuth, useGoogleProperties, useGoogleReturn, type GoogleConnections } from "./Google";
+import { Badge, Button, ErrorBox, Field, Section, Spinner } from "./ui";
 
 interface ImportInfo {
   id: string;
@@ -69,7 +71,9 @@ function chunks(rows: Record<string, string>[], maxRows = 2000, maxBytes = 700_0
 export function ImportHistory() {
   const { site, reloadMeta } = useSite();
   const list = useApi<{ imports: ImportInfo[]; first_native_date: string | null }>(site ? `/api/sites/${site.id}/imports` : null);
-  const [tab, setTab] = useState<"plausible" | "ga4">("plausible");
+  // Back from Google's sign-in: open the Google Analytics tab.
+  const search = useSearch();
+  const [tab, setTab] = useState<"plausible" | "ga4">(() => (new URLSearchParams(search).get("google") === "ga4" ? "ga4" : "plausible"));
   const [progress, setProgress] = useState<{ label: string; value: number } | null>(null);
   const [error, setError] = useState<unknown>(null);
   if (!site) return null;
@@ -110,7 +114,7 @@ export function ImportHistory() {
       {tab === "plausible" ? (
         <PlausibleImport base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
       ) : (
-        <Ga4Import base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
+        <Ga4Import siteId={site.id} base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
       )}
 
       {progress && (
@@ -302,18 +306,31 @@ async function runGa4(base: string, id: string, setProgress: FormProps["setProgr
   }
 }
 
-function Ga4Import({ base, native, busy, setProgress, setError, onDone }: FormProps) {
+function Ga4Import({ siteId, base, native, busy, setProgress, setError, onDone }: FormProps & { siteId: string }) {
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const oauth = useGoogleOAuth();
+  const google = useApi<GoogleConnections>(oauth ? `/api/sites/${siteId}/google` : null);
+  const returned = useGoogleReturn("ga4");
+  const connection = (oauth && google.data?.connections.ga4) || null;
+  const properties = useGoogleProperties(siteId, "ga4", !!connection);
   const [propertyId, setPropertyId] = useState("");
   const [key, setKey] = useState("");
   const [from, setFrom] = useState(`${new Date().getUTCFullYear() - 2}-01-01`);
   const [to, setTo] = useState(native ? dayBefore(native) : yesterday);
+  useEffect(() => {
+    if (returned?.error) setError(returned.error);
+  }, [returned, setError]);
+  // With Google connected, the property comes from the list: the one matching the website unless another is picked.
+  const chosen = connection ? propertyId || properties.data?.match || "" : propertyId;
 
-  const start = async () => {
+  const start = async (viaGoogle: boolean) => {
     setError(null);
     setProgress({ label: "Checking access…", value: 0 });
     try {
-      const { import: imp } = await api<{ import: { id: string } }>(base, { body: { source: "ga4", property_id: propertyId, key, date_from: from, date_to: to } });
+      const body = viaGoogle
+        ? { source: "ga4", oauth: true, property_id: chosen, date_from: from, date_to: to }
+        : { source: "ga4", property_id: propertyId, key, date_from: from, date_to: to };
+      const { import: imp } = await api<{ import: { id: string } }>(base, { body });
       setKey("");
       await runGa4(base, imp.id, setProgress, setError);
     } catch (err) {
@@ -323,12 +340,78 @@ function Ga4Import({ base, native, busy, setProgress, setError, onDone }: FormPr
     }
   };
 
-  return (
+  const dates = (
+    <>
+      <Field label="From">
+        <input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+      </Field>
+      <Field label="To" help={native ? `OpenRev has its own data from ${native}` : undefined}>
+        <input type="date" className="input" value={to} min={from} max={native ? dayBefore(native) : yesterday} onChange={(e) => setTo(e.target.value)} />
+      </Field>
+    </>
+  );
+
+  if (oauth && google.loading && !google.data) return <Spinner />;
+
+  if (connection) {
+    return (
+      <div className="space-y-4 text-sm">
+        <p className="text-zinc-600 dark:text-zinc-400">
+          Google is connected{connection.connected_by ? ` (by ${connection.connected_by})` : ""}. Choose the property and the days to import. OpenRev keeps the
+          connection for later imports until you disconnect it.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Property">
+              {properties.loading && !properties.data ? (
+                <Spinner />
+              ) : properties.error ? (
+                <ErrorBox error={properties.error} />
+              ) : !properties.data?.properties.length ? (
+                <p className="text-zinc-600 dark:text-zinc-400">This Google account can't see any GA4 property. Connect with an account that has at least the Viewer role on it.</p>
+              ) : (
+                <select className="input" value={chosen} onChange={(e) => setPropertyId(e.target.value)}>
+                  {!chosen && <option value="">Choose…</option>}
+                  {properties.data.properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`${p.name} (${p.account ? `${p.account}, ` : ""}${p.id})`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </div>
+          {dates}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" loading={busy} disabled={!chosen || !from || !to} onClick={() => start(true)}>
+            <Upload className="h-4 w-4" /> Check access and import
+          </Button>
+          <ConnectGoogleButton siteId={siteId} purpose="ga4" variant="secondary" disabled={busy} onError={setError}>
+            Connect again
+          </ConnectGoogleButton>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={async () => {
+              if (!confirm("Disconnect Google? OpenRev's access to the Google account is revoked. Imported days stay.")) return;
+              await disconnectGoogle(siteId, "ga4").catch(setError);
+              google.reload();
+            }}
+          >
+            Disconnect Google
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const serviceAccountForm = (
     <div className="space-y-4 text-sm">
       <p className="text-zinc-600 dark:text-zinc-400">
         OpenRev reads your GA4 reports with a Google Cloud <b>service account</b>: create one, enable the Google Analytics Data API, download a JSON key, and add the
         service account's email as a <b>Viewer</b> in GA4 (Admin → Property access management).{" "}
-        <a className="text-brand-600 hover:underline" href={`${DOCS}#google-analytics-4`} target="_blank" rel="noreferrer">
+        <a className="text-brand-600 hover:underline" href={`${DOCS}#with-a-service-account`} target="_blank" rel="noreferrer">
           Step-by-step guide
         </a>
         . The key is only kept while the import runs.
@@ -348,16 +431,25 @@ function Ga4Import({ base, native, busy, setProgress, setError, onDone }: FormPr
             }}
           />
         </Field>
-        <Field label="From">
-          <input type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
-        </Field>
-        <Field label="To" help={native ? `OpenRev has its own data from ${native}` : undefined}>
-          <input type="date" className="input" value={to} min={from} max={native ? dayBefore(native) : yesterday} onChange={(e) => setTo(e.target.value)} />
-        </Field>
+        {dates}
       </div>
-      <Button variant="primary" loading={busy} disabled={!propertyId || !key || !from || !to} onClick={start}>
+      <Button variant="primary" loading={busy} disabled={!propertyId || !key || !from || !to} onClick={() => start(false)}>
         <Upload className="h-4 w-4" /> Check access and import
       </Button>
+    </div>
+  );
+
+  if (!oauth) return serviceAccountForm;
+  return (
+    <div className="space-y-4 text-sm">
+      <p className="text-zinc-600 dark:text-zinc-400">
+        Sign in with a Google account that can view your GA4 property. OpenRev only asks to read Google Analytics data; you choose the property and the days next.{" "}
+        <a className="text-brand-600 hover:underline" href={`${DOCS}#google-analytics-4`} target="_blank" rel="noreferrer">
+          How it works
+        </a>
+      </p>
+      <ConnectGoogleButton siteId={siteId} purpose="ga4" onError={setError} />
+      <ServiceAccountOption>{serviceAccountForm}</ServiceAccountOption>
     </div>
   );
 }

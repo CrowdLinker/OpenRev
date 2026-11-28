@@ -64,11 +64,30 @@ What comes across:
 > **Beta.** Tested against the responses the Data API documents, not yet against a live GA4 property. If an import
 > fails or its totals look wrong, please [open an issue](https://github.com/CrowdLinker/OpenRev/issues).
 
-OpenRev reads your GA4 reports through the Google Analytics Data API, signed in as a **service account**: a robot
-Google account that you create and give read access to your property. You don't need an OAuth app, and OpenRev never
-sees your Google password.
+OpenRev reads your GA4 reports through the Google Analytics Data API, in one of two ways:
 
-### 1. Create the service account and its key
+- **Connect with Google**: you sign in with your own Google account and pick the property. It's offered when the
+  instance's operator has set up a Google OAuth client ([how](../self-hosting/google-oauth.md)).
+- **A service account**: a robot Google account that you create and give read access to your property. It works on
+  every instance, and is under **Use a service account key instead** when Connect with Google is offered.
+
+Either way, OpenRev never sees your Google password, and only asks to read Google Analytics data.
+
+### Connect with Google
+
+1. In OpenRev, open **Settings → Data → Import history → Google Analytics** and select **Connect with Google**.
+2. On Google's page, choose an account with at least the **Viewer** role on the GA4 property, and allow OpenRev to see
+   your Google Analytics data.
+3. Back in OpenRev, choose the property (the one whose name includes your website's domain is suggested) and the dates,
+   then select **Check access and import**.
+
+OpenRev keeps the Google connection, encrypted, so you can import other dates later. **Disconnect Google** revokes it
+at Google and deletes it; imported days stay. If Google access is lost while an import runs (revoked, or expired), the
+import waits instead of failing: select **Connect again**, then **Continue the import**.
+
+### With a service account
+
+#### 1. Create the service account and its key
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/) and pick a project, or create one (any name).
 2. Enable the API: **APIs & Services → Library**, search for **Google Analytics Data API** and select **Enable**.
@@ -78,7 +97,7 @@ sees your Google password.
    browser downloads the key file.
 5. Copy the service account's email address, which ends in `.iam.gserviceaccount.com`.
 
-### 2. Give it access to your property
+#### 2. Give it access to your property
 
 1. In [Google Analytics](https://analytics.google.com/), open **Admin** and, under your property, **Property access
    management**.
@@ -87,9 +106,10 @@ sees your Google password.
 3. Note the **property ID**: **Admin → Property settings → Property details**, a number like `123456789`. It isn't
    the `G-…` measurement ID.
 
-### 3. Import
+#### 3. Import
 
-1. In OpenRev, open **Settings → Data → Import history → Google Analytics**.
+1. In OpenRev, open **Settings → Data → Import history → Google Analytics** (under **Use a service account key
+   instead** if Connect with Google is offered).
 2. Enter the property ID, choose the JSON key file, and pick the dates. The end date defaults to the day before
    OpenRev's first visit.
 3. Select **Check access and import**. OpenRev first checks the key and the property, then imports one report at a
@@ -98,11 +118,13 @@ sees your Google password.
 The key is stored encrypted while the import runs and deleted when it finishes. You can then delete the key in Google
 Cloud, or remove the service account from your property.
 
+### Progress
+
 If you close the page before it finishes, the import shows as **Incomplete**: select **Continue the import** to pick up
 where it stopped. When Google's hourly quota runs out on a large property, OpenRev waits and retries a few times; if it
 still can't continue, come back later and select **Continue the import**.
 
-What comes across:
+### What comes across
 
 | Google Analytics 4 | OpenRev |
 | --- | --- |
@@ -118,6 +140,8 @@ What comes across:
 | Message | What to do |
 | --- | --- |
 | "The service account can't read property …" | Add the service account's email as a Viewer on that property (step 2), and check the property ID. |
+| "The Google account you connected can't read property …" | Ask for the Viewer role on that property, or select **Connect again** with another account. |
+| "Google access was revoked or has expired" | Select **Connect again**, then **Continue the import**. |
 | "The API isn't enabled for the service account's Google Cloud project" | Enable the Google Analytics Data API in the project the key comes from, wait a minute, and try again. |
 | "That's a measurement ID" | Use the numeric property ID, not the `G-…` ID. |
 | "Google rejected the key" | The key was deleted or disabled. Create a new JSON key. |

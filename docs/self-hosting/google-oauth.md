@@ -1,0 +1,136 @@
+# Connect with Google: set up an OAuth client
+
+With an OAuth client, your OpenRev instance shows a **Connect with Google** button for
+[importing Google Analytics 4 history](../guides/import-history.md#google-analytics-4) and for
+[Google Search Console](../features/search-console.md). A website's admin signs in with Google, allows read-only
+access, and picks the property. Nobody has to create a service account or handle a JSON key.
+
+Without an OAuth client, both features still work with a service account key. With one, the key stays available under
+**Use a service account key instead**.
+
+> **Beta.** Tested against the flow and responses Google documents, not yet with a live OAuth client. If a step below
+> doesn't match what you see, please [open an issue](https://github.com/CrowdLinker/OpenRev/issues).
+
+## What OpenRev asks Google for
+
+| Feature | Scope | Google calls it |
+| --- | --- | --- |
+| Import Google Analytics 4 history | `https://www.googleapis.com/auth/analytics.readonly` | See and download your Google Analytics data |
+| Search Console | `https://www.googleapis.com/auth/webmasters.readonly` | View Search Console data for your verified sites |
+
+Each sign-in asks for one of these scopes, never both, and never write access. OpenRev keeps the refresh token Google
+returns, encrypted with `OPENREV_SECRET` like payment-provider keys. Tokens never reach the browser. **Disconnect**
+revokes the token at Google and deletes it.
+
+## 1. Create a Google Cloud project and enable the APIs
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a project, for example `openrev`. Use
+   one project for the instance: every website on it signs in through the same OAuth client.
+2. Go to **APIs & Services → Library** and enable the APIs for the features you want:
+   - **Google Analytics Data API** (reads the reports) and **Google Analytics Admin API** (lists the properties to pick
+     from), for GA4 imports;
+   - **Google Search Console API**, for Search Console.
+
+## 2. Configure the OAuth consent screen
+
+Go to **APIs & Services → OAuth consent screen** (in newer consoles, **Google Auth Platform → Branding**, **Audience**
+and **Data Access**).
+
+1. **App name**: what users see on Google's page, for example `OpenRev (Acme)`. Add a support email, and your
+   OpenRev domain under **Authorized domains**.
+2. **Audience (user type)**:
+   - **Internal**, if everyone who connects Google uses an account in your Google Workspace organization. Internal apps
+     need no verification, and Google doesn't ask for test users.
+   - **External**, for any Google account. See [Testing or production](#3-testing-or-production) below.
+3. **Data access (scopes)**: add the scopes above for the features you enabled. Google lists both as **sensitive**.
+
+## 3. Testing or production
+
+An **External** app starts in **Testing**:
+
+- Only the **test users** you add (**Audience → Test users**, up to 100 Google accounts) can sign in. Add the Google
+  account of each person who will connect Google.
+- Google shows a "Google hasn't verified this app" warning, which test users can click through.
+- **Refresh tokens expire after 7 days.** A GA4 import usually finishes well before, but Search Console's background
+  sync stops after a week, and the dashboard asks to connect again. Testing is fine for trying it out, not for keeping
+  Search Console connected.
+
+To lift those limits, select **Publish app** to move it to **In production**. These scopes are sensitive, so an
+External app in production should be **verified** by Google: until it is, people see the "Google hasn't verified this
+app" warning, and only a limited number of accounts (100) can connect. Verification asks for a homepage and a privacy
+policy on your authorized domain, why each scope is needed, and a video of the sign-in; it takes from a few days to a
+few weeks. An **Internal** app needs no verification: it works for your Workspace accounts right away, and its tokens
+don't expire after 7 days.
+
+In short: use **Internal** if you can. Otherwise use **External** in Testing to try it, then publish and verify it.
+
+## 4. Create the OAuth client
+
+1. Go to **APIs & Services → Credentials → Create credentials → OAuth client ID** (or **Google Auth Platform →
+   Clients → Create client**).
+2. **Application type**: **Web application**. Name it, for example `OpenRev`.
+3. **Authorized redirect URIs**: add exactly
+
+   ```
+   https://analytics.example.com/api/google/callback
+   ```
+
+   with your instance's public address instead of `https://analytics.example.com`: the value of `PUBLIC_URL`, without a
+   trailing slash. Without `PUBLIC_URL`, OpenRev uses the address the dashboard is opened at, so set `PUBLIC_URL` to be
+   sure the two match. Google compares the whole URI, including `https` and the port. Leave **Authorized JavaScript
+   origins** empty.
+4. Select **Create**, then copy the **Client ID** and the **Client secret**.
+
+## 5. Give them to OpenRev
+
+**Node.js / Docker**: add to `.env` (or the container's environment) and restart:
+
+```bash
+GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-...
+PUBLIC_URL=https://analytics.example.com
+```
+
+**Cloudflare Workers**: the client ID is a var, the secret a secret:
+
+```bash
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+```
+
+```jsonc
+// wrangler.jsonc
+"vars": {
+  "PUBLIC_URL": "https://analytics.example.com",
+  "GOOGLE_CLIENT_ID": "1234567890-abc.apps.googleusercontent.com"
+}
+```
+
+then `npm run deploy`. Both values are needed: with only one, OpenRev behaves as if neither were set.
+
+## Using it
+
+Website admins and owners find **Connect with Google** in **Settings → General → Google Search Console** and in
+**Settings → Data → Import history → Google Analytics**. After signing in on Google's page, they come back to the same
+page and choose the property; OpenRev suggests the one that matches the website's domain.
+
+Each website keeps its own connection per feature. One Google account can connect several websites.
+
+- **Disconnect** (Search Console's **Disconnect**, or **Disconnect Google** under the GA4 import) revokes the token at
+  Google, then deletes it. Google may then end OpenRev's access to that Google account as a whole, so other websites
+  on the instance connected with the same account can ask to connect again.
+- Anyone can also remove OpenRev's access from their Google account, at
+  [myaccount.google.com/connections](https://myaccount.google.com/connections). The connections that used it then say
+  **Google access was revoked or has expired. Connect with Google again.**
+- A GA4 import that loses access waits instead of failing: connect again, then select **Continue the import**.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| Google's page says **Error 400: redirect_uri_mismatch** | The redirect URI on the OAuth client must be exactly `PUBLIC_URL` + `/api/google/callback`. Check `https` and the domain, and set `PUBLIC_URL`. |
+| **Access blocked: … has not completed the Google verification process** | The app is External and in Testing: add the account as a test user, or publish the app. |
+| "Google rejected this instance's OAuth client" | `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is wrong, or the client was deleted. |
+| "Google didn't give OpenRev read access" | The box for the scope was left unticked on Google's page. Connect again and tick it. |
+| "Google access was revoked or has expired" | Connect again. In Testing mode, this happens every 7 days. |
+| "The API isn't enabled in the Google Cloud project of this OpenRev instance's OAuth client" | Enable the API named in step 1 in the OAuth client's project. |
+| "That Google sign-in expired or was already used" | A sign-in is valid for 10 minutes and works once. Start again from the settings page. |
