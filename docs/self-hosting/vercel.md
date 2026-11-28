@@ -81,21 +81,49 @@ Vercel replaces `X-Forwarded-For` and its `x-vercel-ip-*` location headers with 
 
 ## Updating
 
-Your project builds from your copy of the repository. Pull upstream changes into it and push, and Vercel redeploys:
+Migrations are applied automatically on the first request after an update.
+
+**Deployed with the button.** Vercel builds from the copy of the repository it created for you, so you update that copy
+and push. The copy starts from a single commit of its own, without OpenRev's history, so the first update needs
+`--allow-unrelated-histories`, and `-X theirs` takes OpenRev's version of every file that both sides have:
 
 ```bash
-git pull https://github.com/CrowdLinker/OpenRev.git main && git push
+git clone <your copy's URL> openrev && cd openrev
+git remote add upstream https://github.com/CrowdLinker/OpenRev.git
+git fetch upstream
+git merge upstream/main --allow-unrelated-histories -X theirs   # first update only
+git push                                                        # Vercel redeploys
 ```
 
-Migrations are applied automatically on the first request.
+If you changed files in your copy, leave out `-X theirs` and resolve the conflicts yourself. After the first update the
+histories are joined, so later updates are `git fetch upstream && git merge upstream/main && git push`.
+
+Tip: to update from GitHub's **Sync fork** button instead, fork the repository on GitHub and import your fork in Vercel
+(**Add New → Project**) rather than using the Deploy button. Then add the database and `OPENREV_SECRET` as in
+[Option 2](#option-2--vercel-cli).
+
+**Deployed with the CLI.** The project isn't connected to a Git repository, so pushing doesn't deploy it. Pull the
+changes into your clone and deploy again:
+
+```bash
+git pull https://github.com/CrowdLinker/OpenRev.git main
+npx vercel deploy --prod
+```
 
 ## Backups
 
-Neon keeps a restore window for point-in-time recovery. For your own copy, use the direct (unpooled) connection string that the Neon integration sets as `DATABASE_URL_UNPOOLED`:
+Neon keeps a restore window for point-in-time recovery. For your own copy, use the direct (unpooled) connection
+string, which the Neon integration sets as `DATABASE_URL_UNPOOLED` in your Vercel project. Download the production
+environment variables into a file, load them into your shell, back up, then delete the file, since it holds secrets:
 
 ```bash
+npx vercel env pull .env.backup --environment=production   # in a folder linked with `npx vercel link`
+set -a && . ./.env.backup && set +a
 pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql
+rm .env.backup
 ```
+
+You can also copy the direct connection string from the Neon console (**Connect**, with connection pooling turned off).
 
 ## How the build works
 
