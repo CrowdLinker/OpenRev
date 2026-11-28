@@ -281,12 +281,13 @@ export function siteRoutes() {
     const rt = c.get("rt");
     const user = requireUser(c);
     const limitKey = "invite:" + user.id;
-    if (inviteLimiter.limited(limitKey, INVITES_PER_HOUR)) fail(429, "You've created a lot of invitations in the last hour. Try again later.");
     const body = await readJson<{ email?: string; role?: Role; can_see_revenue?: boolean }>(c);
     if (body.can_see_revenue === true && !canSeeRevenue) fail(403, REVENUE_GRANT);
     const role: Role = body.role && ROLES.includes(body.role) && body.role !== "owner" ? body.role : "viewer";
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     if (!isEmail(email)) fail(400, "Enter the email address of the person you're inviting");
+    // Checked and counted together (no await in between), so concurrent requests can't all pass a stale count.
+    if (inviteLimiter.limited(limitKey, INVITES_PER_HOUR)) fail(429, "You've created a lot of invitations in the last hour. Try again later.");
     inviteLimiter.record(limitKey);
     // Everyone gets a link, even if an account with this email exists: account emails aren't verified,
     // so membership is only granted to whoever opens the link sent to that mailbox. The link only works for this

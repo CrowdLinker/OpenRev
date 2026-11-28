@@ -8,7 +8,7 @@
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are additive and safe to run concurrently.
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently, and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
 

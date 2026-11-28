@@ -84,7 +84,7 @@ const encoder = new TextEncoder();
 // ---------------------------------------------------------------------------
 
 /** A plain ASCII address (dot-atom local part, hostname): nothing that could break out of `MAIL FROM:<…>`. */
-const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
+const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
 
 export function isSmtpAddress(address: string): boolean {
   return address.length <= 254 && ADDRESS.test(address);
@@ -179,7 +179,8 @@ function headerText(name: string, value: string): string {
 function formatMailbox(mailbox: { name: string | null; address: string }): string {
   const { name, address } = mailbox;
   if (!name) return address;
-  if (needsEncoding(name)) return `${encodeWords(name)} <${address}>`;
+  // Encoded words are folded onto lines of their own, so a long name can't push the From line past the limit.
+  if (needsEncoding(name) || "From: ".length + name.length + address.length + 3 > 78) return `${encodeWords(name)} <${address}>`;
   if (/[()<>[\]:;@\\,."]/.test(name)) return `"${name.replace(/(["\\])/g, "\\$1")}" <${address}>`;
   return `${name} <${address}>`;
 }
@@ -257,7 +258,8 @@ interface Reply {
   lines: string[];
 }
 
-const describe = (reply: Reply) => `${reply.code} ${reply.lines.join(" ").trim()}`.slice(0, 500);
+// Whole: sendSmtp hides the password, then shortens the message, so a cut can't leave part of the password behind.
+const describe = (reply: Reply) => `${reply.code} ${reply.lines.join(" ").trim()}`;
 
 class Connection {
   private reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -297,7 +299,7 @@ class Connection {
       size += line.length;
       if (size > MAX_REPLY_BYTES) throw new SmtpError("The SMTP server sent a reply that is too long");
       const m = /^(\d{3})(?:([ -])(.*))?$/.exec(line);
-      if (!m) throw new SmtpError(`Unexpected reply from the SMTP server: ${line.slice(0, 200)}`);
+      if (!m) throw new SmtpError(`Unexpected reply from the SMTP server: ${line}`);
       lines.push(m[3] ?? "");
       if (m[2] !== "-") return { code: Number(m[1]), lines };
     }
@@ -382,6 +384,7 @@ export async function sendSmtp(connect: SmtpConnect, config: SmtpConfig, message
   // Defence in depth: whatever a server echoes back, the password never ends up in an error message.
   const secrets = password ? [b64(`\0${user}\0${password}`), b64(password), password] : [];
   const redact = (text: string) => secrets.reduce((t, s) => t.split(s).join("[hidden]"), text);
+  const clip = (text: string) => (text.length > 600 ? `${text.slice(0, 600)}…` : text);
 
   let conn: Connection | null = null;
   let socket: SmtpSocket | null = null;
@@ -391,7 +394,15 @@ export async function sendSmtp(connect: SmtpConnect, config: SmtpConfig, message
     const greeting = await conn.reply();
     if (greeting.code !== 220) throw new SmtpError(`The SMTP server refused the connection: ${describe(greeting)}`, greeting.code);
 
-    let ext = extensions(await conn.expect(`EHLO ${clientName}`, [250], "EHLO"));
+    const hello = await conn.command(`EHLO ${clientName}`);
+    let ext: Map<string, string>;
+    if (hello.code === 250) ext = extensions(hello);
+    else if ((hello.code === 500 || hello.code === 502) && !user) {
+      // A basic relay that doesn't know EHLO (RFC 5321 4.1.1.1): HELO is enough for a send without a login. Without
+      // EHLO there's no STARTTLS or AUTH, so this is never used to send a password.
+      await conn.expect(`HELO ${clientName}`, [250], "HELO");
+      ext = new Map();
+    } else throw new SmtpError(`The SMTP server refused EHLO: ${describe(hello)}`, hello.code);
     if (!config.secure) {
       if (ext.has("STARTTLS")) {
         await conn.expect("STARTTLS", [220], "STARTTLS");
@@ -413,7 +424,12 @@ export async function sendSmtp(connect: SmtpConnect, config: SmtpConfig, message
         await conn!.expect(b64(password), [235], "the login (AUTH LOGIN)");
       };
       if (mechanisms.has("PLAIN")) {
-        const reply = await conn.command(`AUTH PLAIN ${b64(`\0${user}\0${password}`)}`);
+        // The initial response goes on the AUTH line only when that fits SMTP's 512-octet limit (RFC 4954);
+        // otherwise it's sent after the server's 334.
+        const response = b64(`\0${user}\0${password}`);
+        const inline = `AUTH PLAIN ${response}`.length + 2 <= 512;
+        let reply = await conn.command(inline ? `AUTH PLAIN ${response}` : "AUTH PLAIN");
+        if (!inline && reply.code === 334) reply = await conn.command(response);
         // 504: the server doesn't actually take PLAIN. Bad credentials (535) aren't retried with LOGIN.
         if (reply.code === 504 && mechanisms.has("LOGIN")) await login();
         else if (reply.code !== 235) throw new SmtpError(`The SMTP server refused the login (AUTH PLAIN): ${describe(reply)}`, reply.code);
@@ -437,11 +453,18 @@ export async function sendSmtp(connect: SmtpConnect, config: SmtpConfig, message
     clearTimeout(quitTimer);
   } catch (err) {
     const e = err as Error;
-    if (e instanceof SmtpError) throw new SmtpError(redact(e.message), e.code);
-    throw new SmtpError(redact(`SMTP connection to ${config.host}:${config.port} failed: ${e?.message ?? String(err)}`));
+    if (e instanceof SmtpError) throw new SmtpError(clip(redact(e.message)), e.code);
+    throw new SmtpError(clip(redact(`SMTP connection to ${config.host}:${config.port} failed: ${e?.message ?? String(err)}`)));
   } finally {
     clearTimeout(timer);
     const current = conn?.socket ?? socket;
-    if (current) await Promise.resolve(current.close()).catch(() => {});
+    // Not awaited: on Workers, close() waits for a connection that may never open, which would outlast the deadline.
+    if (current) {
+      try {
+        void Promise.resolve(current.close()).catch(() => {});
+      } catch {
+        // Closing is best effort.
+      }
+    }
   }
 }

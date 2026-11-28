@@ -53,6 +53,8 @@ interface FakeOptions {
   silent?: boolean;
   /** Replaces the STARTTLS reply (and then doesn't start TLS). */
   startTlsReply?: string;
+  /** Answer EHLO with 502, like an old relay that only knows HELO. */
+  noEhlo?: boolean;
 }
 
 interface Session {
@@ -67,6 +69,33 @@ interface Session {
   authenticated: boolean;
 }
 
+/** A socket that answers each command from a script, every reply in one chunk (so TCP can't split them). */
+function scripted(replies: Record<string, string>): SmtpConnect {
+  return () => {
+    const enc = new TextEncoder();
+    let out!: ReadableStreamDefaultController<Uint8Array>;
+    return {
+      readable: new ReadableStream<Uint8Array>({
+        start(c) {
+          out = c;
+          c.enqueue(enc.encode("220 fake.test ESMTP\r\n"));
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const line = new TextDecoder().decode(chunk);
+          const reply = Object.entries(replies).find(([command]) => line.startsWith(command))?.[1];
+          if (reply) out.enqueue(enc.encode(reply));
+        },
+      }),
+      close() {},
+      async startTls(): Promise<SmtpSocket> {
+        throw new Error("TLS must not start");
+      },
+    };
+  };
+}
+
 async function fakeSmtp(options: FakeOptions = {}) {
   const sessions: Session[] = [];
   const context = certificate ? createSecureContext(certificate) : null;
@@ -77,7 +106,7 @@ async function fakeSmtp(options: FakeOptions = {}) {
     let socket: Socket = plain;
     let secure = startsSecure;
     let buffer = "";
-    let mode: "command" | "data" | "login-user" | "login-password" = "command";
+    let mode: "command" | "data" | "login-user" | "login-password" | "plain-response" = "command";
     let loginUser = "";
     const send = (...lines: string[]) => socket.write(lines.map((l) => l + "\r\n").join(""));
     const onData = (chunk: Buffer) => {
@@ -117,17 +146,25 @@ async function fakeSmtp(options: FakeOptions = {}) {
         mode = "command";
         return checkLogin(loginUser, Buffer.from(line, "base64").toString());
       }
+      if (mode === "plain-response") {
+        mode = "command";
+        const [, user, password] = Buffer.from(line, "base64").toString().split("\0");
+        return checkLogin(user, password);
+      }
       session.commands.push(line);
       const [verb, ...rest] = line.split(" ");
       const arg = rest.join(" ");
       switch (verb.toUpperCase()) {
         case "EHLO":
+          if (options.noEhlo) return send("502 5.5.2 Command not recognized");
           return send(
             "250-fake.test greets you",
             ...(options.starttls && !secure ? ["250-STARTTLS"] : []),
             ...(options.auth ? [`250-AUTH ${(options.auth.advertise ?? options.auth.mechanisms).join(" ")}`] : []),
             "250 8BITMIME",
           );
+        case "HELO":
+          return send("250 fake.test");
         case "STARTTLS": {
           if (options.startTlsReply) return socket.write(options.startTlsReply);
           send("220 2.0.0 Ready to start TLS");
@@ -145,6 +182,10 @@ async function fakeSmtp(options: FakeOptions = {}) {
           if (mechanism === "LOGIN") {
             mode = "login-user";
             return send("334 VXNlcm5hbWU6");
+          }
+          if (initial === undefined) {
+            mode = "plain-response";
+            return send("334 ");
           }
           const [, user, password] = Buffer.from(initial ?? "", "base64").toString().split("\0");
           return checkLogin(user, password);
@@ -275,6 +316,17 @@ describe("SMTP message", () => {
     expect(parseMailbox("x <a@b.test>\nBcc: y")).toBeNull();
     expect(buildMessage({ ...message, from: '"Rev, Open" <a@b.test>' })).toContain('From: "Rev, Open" <a@b.test>');
     expect(decodeWords(/^From: (.*) <a@b\.test>$/m.exec(buildMessage({ ...message, from: "Équipe <a@b.test>" }))![1])).toBe("Équipe");
+    // Dot-atom local parts: no empty atom before, between or after dots.
+    expect(parseMailbox("a.b@example.com")).toEqual({ name: null, address: "a.b@example.com" });
+    for (const bad of ["a..b@example.com", ".a@example.com", "a.@example.com"]) expect(parseMailbox(bad)).toBeNull();
+  });
+
+  it("folds a long sender name", () => {
+    const name = "N".repeat(990);
+    const data = buildMessage({ ...message, from: `${name} <a@b.test>` });
+    for (const line of data.split("\r\n")) expect(line.length).toBeLessThanOrEqual(998);
+    const from = /^From: (.*(?:\r\n .*)*)$/m.exec(data)![1].replace(/\r\n /g, " ");
+    expect(decodeWords(from.replace(/ <a@b\.test>$/, ""))).toBe(name);
   });
 });
 
@@ -323,8 +375,20 @@ describe("SMTP client", () => {
   });
 
   it("refuses replies injected before the TLS handshake", async () => {
-    const { port } = await fakeSmtp({ starttls: true, startTlsReply: "220 2.0.0 Ready to start TLS\r\n250 injected\r\n" });
-    await expect(sendSmtp(connectNodeSocket, { host: "127.0.0.1", port, secure: false }, message)).rejects.toThrow(/unexpected data before the TLS handshake/);
+    // Both lines arrive in one read, so the test checks the client's buffer, not how TCP happened to split the bytes.
+    const connect = scripted({ EHLO: "250-fake.test\r\n250 STARTTLS\r\n", STARTTLS: "220 2.0.0 Ready to start TLS\r\n250 injected\r\n" });
+    await expect(sendSmtp(connect, { host: "smtp.example.com", port: 587, secure: false }, message)).rejects.toThrow(/unexpected data before the TLS handshake/);
+  });
+
+  it("says HELO to a relay that doesn't know EHLO, but never to log in", async () => {
+    const { port, sessions } = await fakeSmtp({ noEhlo: true });
+    await sendSmtp(connectNodeSocket, { host: "127.0.0.1", port, secure: false }, message);
+    expect(sessions[0].commands.slice(0, 3)).toEqual(["EHLO openrev.test", "HELO openrev.test", "MAIL FROM:<noreply@openrev.test>"]);
+    expect(sessions[0].to).toHaveLength(2);
+    const withLogin = await fakeSmtp({ noEhlo: true });
+    const err = await sendSmtp(connectNodeSocket, { host: "127.0.0.1", port: withLogin.port, secure: false, user: "mailer", password: "s3cret-pass" }, message).catch((e) => e);
+    expect(err.message).toMatch(/refused EHLO: 502/);
+    expect(withLogin.sessions[0].commands).toEqual(["EHLO openrev.test"]);
   });
 
   describe.skipIf(!certificate)("with TLS", () => {
@@ -380,6 +444,25 @@ describe("SMTP client", () => {
       expect(err.code).toBe(535);
       expect(err.message).toContain("refused the login (AUTH PLAIN): 535 5.7.8 Wrong password [hidden] for mailer");
       expect(err.message).not.toContain("s3cret-pass");
+    });
+
+    it("sends a long AUTH PLAIN response after the server's 334", async () => {
+      const long = { user: "mailer", password: "p".repeat(400) };
+      const { port, sessions } = await fakeSmtp({ starttls: true, auth: { mechanisms: ["PLAIN"], ...long } });
+      await sendSmtp(trusting(), { host: "127.0.0.1", port, secure: false, ...long }, message);
+      const authLines = sessions[0].commands.filter((c) => c.startsWith("AUTH"));
+      expect(authLines).toEqual(["AUTH PLAIN"]);
+      expect(sessions[0].authenticated).toBe(true);
+    });
+
+    it("hides the password before shortening a long error", async () => {
+      // The password sits where the old 500-character cut fell, so cutting first would have left part of it.
+      const failure = `535 5.7.8 ${"x".repeat(484)} s3cret-pass was wrong ${"y".repeat(200)}`;
+      const { port } = await fakeSmtp({ starttls: true, auth: { mechanisms: ["PLAIN"], ...auth, failure } });
+      const err = await sendSmtp(trusting(), { host: "127.0.0.1", port, secure: false, ...auth }, message).catch((e) => e);
+      expect(err.message).toContain("[hidden] was wrong");
+      expect(err.message).not.toContain("s3cre");
+      expect(err.message.length).toBeLessThanOrEqual(601);
     });
 
     it("connects with implicit TLS (port 465 style)", async () => {

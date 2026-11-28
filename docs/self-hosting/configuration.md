@@ -59,7 +59,7 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587                     # or 465, which uses TLS from the start
 SMTP_USER=openrev@example.com
 SMTP_PASSWORD=app-password
-OPENREV_EMAIL_FROM=OpenRev <openrev@example.com>
+OPENREV_EMAIL_FROM='OpenRev <openrev@example.com>'
 ```
 
 How OpenRev uses the SMTP server:

@@ -42,7 +42,8 @@ function opened(socket: Socket, event: string, signal?: AbortSignal): Promise<vo
 const noop = () => {};
 
 export function nodeSocketFactory(options: NodeSocketOptions = {}): SmtpConnect {
-  const tlsOptions = (host: string) => ({ host, servername: isIP(host) ? undefined : host, ca: options.ca });
+  // rejectUnauthorized is explicit, so NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment can't turn verification off.
+  const tlsOptions = (host: string) => ({ host, servername: isIP(host) ? undefined : host, ca: options.ca, rejectUnauthorized: true });
 
   /** `under`: the plain sockets a TLS socket was started on, closed with it. */
   function wrap(socket: Socket, host: string, under: Socket[] = []): SmtpSocket {
@@ -51,7 +52,10 @@ export function nodeSocketFactory(options: NodeSocketOptions = {}): SmtpConnect 
       start(controller) {
         let done = false;
         const onData = (chunk: Buffer) => {
-          if (!done) controller.enqueue(new Uint8Array(chunk));
+          if (done) return;
+          controller.enqueue(new Uint8Array(chunk));
+          // Stop reading until the client takes what's queued (pull() resumes), so a server can't fill memory.
+          if ((controller.desiredSize ?? 1) <= 0) socket.pause();
         };
         const onEnd = () => {
           if (done) return;
@@ -77,6 +81,9 @@ export function nodeSocketFactory(options: NodeSocketOptions = {}): SmtpConnect 
           socket.on("error", noop);
         };
       },
+      pull() {
+        socket.resume();
+      },
     });
     const writable = new WritableStream<Uint8Array>({
       write: (chunk) => new Promise<void>((resolve, reject) => socket.write(chunk, (err) => (err ? reject(err) : resolve()))),
@@ -89,6 +96,8 @@ export function nodeSocketFactory(options: NodeSocketOptions = {}): SmtpConnect 
         // between its "220 Ready to start TLS" and our TLS handshake).
         detach();
         const secure = tlsConnect({ socket, ...tlsOptions(host) });
+        // The TLS socket reads the connection now; it may have been paused by the plain stream's backpressure.
+        socket.resume();
         await opened(secure, "secureConnect");
         return wrap(secure, host, [socket, ...under]);
       },

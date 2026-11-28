@@ -27,15 +27,31 @@ function client(app: ReturnType<typeof createApp>) {
   let cookie = "";
   const n = ++clients;
   const ip = `10.1.${n >> 8}.${n & 255}`;
-  return async (path: string, init: { method?: string; body?: unknown } = {}) => {
+  /** `slowBody`: the body arrives after that many milliseconds, as if over a slow connection. */
+  return async (path: string, init: { method?: string; body?: unknown; slowBody?: number } = {}) => {
     const headers: Record<string, string> = { "X-Forwarded-For": ip };
     if (cookie) headers.Cookie = cookie;
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    const payload = init.body !== undefined ? JSON.stringify(init.body) : undefined;
+    const delay = init.slowBody;
+    // With its length announced, the body isn't read before the route (only checked against the size limit).
+    if (payload !== undefined && delay) headers["Content-Length"] = String(new TextEncoder().encode(payload).length);
+    const body =
+      payload !== undefined && delay
+        ? new ReadableStream<Uint8Array>({
+            async start(c) {
+              await new Promise((resolve) => setTimeout(resolve, delay));
+              c.enqueue(new TextEncoder().encode(payload));
+              c.close();
+            },
+          })
+        : payload;
     const res = await app.request(BASE + path, {
       method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
       headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-    });
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    } as RequestInit);
     const setCookie = res.headers.get("set-cookie");
     if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
     const text = await res.text();
@@ -200,6 +216,17 @@ describe.each(DATABASES)("invitations (%s)", (_name, makeDb) => {
       expect((await invite("kim@example.com")).url).toContain("/invite/");
       vi.setSystemTime(Date.now() + 60 * 60 * 1000 + 1);
       expect((await judy(`/api/sites/${siteId}/invites`, { body: { email: "one-too-many@example.com" } })).status).toBe(200);
+    });
+
+    it("counts invitations sent at the same time, while their bodies are still arriving", async () => {
+      const lee = await signedIn("lee@example.com");
+      const leeId = (await lee("/api/auth/me")).json.user.id;
+      await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)", [siteId, leeId, Date.now()]);
+      const statuses = await Promise.all(
+        Array.from({ length: 25 }, (_, i) => lee(`/api/sites/${siteId}/invites`, { body: { email: `burst${i}@example.com` }, slowBody: 20 }).then((r) => r.status)),
+      );
+      expect(statuses.filter((s) => s === 200)).toHaveLength(20);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(5);
     });
   });
 });

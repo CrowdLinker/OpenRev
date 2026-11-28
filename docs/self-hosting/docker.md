@@ -53,7 +53,7 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_USER=openrev@example.com
 SMTP_PASSWORD=app-password
-OPENREV_EMAIL_FROM=OpenRev <openrev@example.com>
+OPENREV_EMAIL_FROM='OpenRev <openrev@example.com>'
 ```
 
 See [Email](configuration.md#email) for how TLS and logins work. The container's startup log says which service
