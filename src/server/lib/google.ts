@@ -1,7 +1,14 @@
 /**
- * Google APIs with a service account: the user creates one in Google Cloud, gives it read access (a Viewer on a GA4
- * property, a user in Search Console) and pastes its JSON key into OpenRev. OpenRev signs a JWT with the key and trades
- * it for an access token, so no OAuth app or Google review is needed. Works on Workers and Node (Web Crypto only).
+ * Google APIs, signed in one of two ways:
+ *
+ * - **A service account.** The user creates one in Google Cloud, gives it read access (a Viewer on a GA4 property, a
+ *   user in Search Console) and pastes its JSON key into OpenRev. OpenRev signs a JWT with the key and trades it for an
+ *   access token, so no OAuth app or Google review is needed.
+ * - **OAuth ("Connect with Google").** When the instance has an OAuth client (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET),
+ *   a site admin signs in with Google and OpenRev keeps a refresh token for one read-only scope
+ *   (services/google-oauth.ts runs the sign-in).
+ *
+ * Works on Workers and Node (Web Crypto only).
  */
 
 export interface ServiceAccountKey {
@@ -11,14 +18,44 @@ export interface ServiceAccountKey {
   project_id?: string;
 }
 
+/** The instance's OAuth client, from Google Cloud → APIs & Services → Credentials. */
+export interface OAuthClient {
+  clientId: string;
+  clientSecret: string;
+}
+
+/** What OpenRev signs in to Google with. */
+export type GoogleCredentials = { type: "service_account"; key: ServiceAccountKey } | { type: "oauth"; client: OAuthClient; refreshToken: string };
+
+/**
+ * Why a Google call failed, when it's something the user can fix: `invalid_grant` (OAuth access revoked or expired, or a
+ * deleted service account key), `invalid_client` (the instance's OAuth client is wrong), `insufficient_scope` (the
+ * token doesn't carry the scope), `permission_denied` (the account can't read that property), `api_disabled`.
+ */
+export type GoogleErrorCode = "invalid_grant" | "invalid_client" | "insufficient_scope" | "permission_denied" | "api_disabled";
+
 export class GoogleError extends Error {
   constructor(
     message: string,
     readonly status = 0,
+    readonly code?: GoogleErrorCode,
   ) {
     super(message);
   }
 }
+
+/** The one read-only scope each Google feature needs. */
+export const GOOGLE_SCOPES = {
+  ga4: "https://www.googleapis.com/auth/analytics.readonly",
+  "search-console": "https://www.googleapis.com/auth/webmasters.readonly",
+} as const;
+
+export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+/** Shown when a refresh token stops working: the user revoked it, it expired, or the OAuth client changed. */
+export const RECONNECT_MESSAGE = "Google access was revoked or has expired. Connect with Google again.";
 
 /** Parses a pasted JSON key file, or throws a message the user can act on. */
 export function parseServiceAccountKey(input: unknown): ServiceAccountKey {
@@ -32,7 +69,7 @@ export function parseServiceAccountKey(input: unknown): ServiceAccountKey {
     throw new GoogleError("That JSON isn't a service account key: it needs \"type\": \"service_account\", a client_email and a private_key.");
   }
   if (!key.private_key.includes("BEGIN PRIVATE KEY")) throw new GoogleError("The key's private_key isn't a PEM private key.");
-  const tokenUri = typeof key.token_uri === "string" && /^https:\/\/oauth2\.googleapis\.com\/token$/.test(key.token_uri) ? key.token_uri : "https://oauth2.googleapis.com/token";
+  const tokenUri = typeof key.token_uri === "string" && /^https:\/\/oauth2\.googleapis\.com\/token$/.test(key.token_uri) ? key.token_uri : GOOGLE_TOKEN_URL;
   return {
     client_email: key.client_email,
     private_key: key.private_key,
@@ -48,6 +85,7 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) => {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
 const b64urlJson = (v: unknown) => b64url(new TextEncoder().encode(JSON.stringify(v)));
+const sha256 = async (s: string) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 
 async function importKey(pem: string): Promise<CryptoKey> {
   const body = pem.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, "");
@@ -73,37 +111,200 @@ export async function signAssertion(key: ServiceAccountKey, scope: string, now =
 }
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+/** Access tokens by credentials and scope, kept until a minute before they expire. Never refresh tokens. */
 const tokens = new Map<string, { token: string; expires: number }>();
 
-/** An access token for the service account, cached until a minute before it expires. */
-export async function accessToken(key: ServiceAccountKey, scope: string, fetchFn: FetchFn = fetch, now = Date.now()): Promise<string> {
-  // The private key is part of the cache key: a token is reused only for the key that signed for it, never for another
-  // key that merely names the same service account.
-  const keyHash = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key.private_key)));
-  const cacheKey = `${key.client_email}\u0000${keyHash}\u0000${scope}`;
-  const cached = tokens.get(cacheKey);
-  if (cached && cached.expires > now + 60_000) return cached.token;
-  const res = await fetchFn(key.token_uri, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: await signAssertion(key, scope, now) }).toString(),
-  });
-  const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
-  if (!res.ok || !body.access_token) {
-    throw new GoogleError(
-      body.error === "invalid_grant"
-        ? "Google rejected the key: it may have been deleted or disabled. Create a new JSON key for the service account."
-        : `Google sign-in failed: ${body.error_description || body.error || res.status}`,
-      res.status,
-    );
-  }
-  tokens.set(cacheKey, { token: body.access_token, expires: now + (body.expires_in ?? 3600) * 1000 });
+function remember(cacheKey: string, token: string, expiresIn: number | undefined, now: number) {
+  tokens.set(cacheKey, { token, expires: now + (expiresIn ?? 3600) * 1000 });
   if (tokens.size > 100) tokens.delete(tokens.keys().next().value!);
-  return body.access_token;
 }
 
-/** Calls a Google JSON API and turns its errors into messages that say what to fix. */
-export async function googleJson<T>(url: string, token: string, body: unknown, fetchFn: FetchFn = fetch): Promise<T> {
+/** Cache keys of an OAuth refresh token's access tokens start with this. The refresh token itself is only hashed. */
+const oauthCachePrefix = async (refreshToken: string) => `oauth\u0000${await sha256(refreshToken)}\u0000`;
+
+interface TokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  refresh_token?: string;
+  scope?: string;
+  error?: string;
+  error_description?: string;
+}
+
+async function postToken(url: string, params: Record<string, string>, fetchFn: FetchFn): Promise<{ status: number; ok: boolean; body: TokenResponse }> {
+  const res = await fetchFn(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params).toString(),
+  });
+  return { status: res.status, ok: res.ok, body: (await res.json().catch(() => ({}))) as TokenResponse };
+}
+
+/** An access token for the service account, cached until a minute before it expires. */
+async function serviceAccountToken(key: ServiceAccountKey, scope: string, fetchFn: FetchFn, now: number): Promise<string> {
+  // The private key is part of the cache key: a token is reused only for the key that signed for it, never for another
+  // key that merely names the same service account.
+  const cacheKey = `${key.client_email}\u0000${await sha256(key.private_key)}\u0000${scope}`;
+  const cached = tokens.get(cacheKey);
+  if (cached && cached.expires > now + 60_000) return cached.token;
+  const res = await postToken(key.token_uri, { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: await signAssertion(key, scope, now) }, fetchFn);
+  if (!res.ok || !res.body.access_token) {
+    throw new GoogleError(
+      res.body.error === "invalid_grant"
+        ? "Google rejected the key: it may have been deleted or disabled. Create a new JSON key for the service account."
+        : `Google sign-in failed: ${res.body.error_description || res.body.error || res.status}`,
+      res.status,
+      res.body.error === "invalid_grant" ? "invalid_grant" : undefined,
+    );
+  }
+  remember(cacheKey, res.body.access_token, res.body.expires_in, now);
+  return res.body.access_token;
+}
+
+const scopesOf = (scope: string | undefined) => (scope ?? "").split(/\s+/).filter(Boolean);
+
+/** The error for a failed refresh or code exchange. Google's own description never holds a token. */
+function oauthError(res: { status: number; body: TokenResponse }, refreshing: boolean): GoogleError {
+  const { error, error_description } = res.body;
+  if (error === "invalid_grant") {
+    return new GoogleError(refreshing ? RECONNECT_MESSAGE : "Google refused the sign-in: it took too long or was already used. Try again.", res.status, "invalid_grant");
+  }
+  if (error === "invalid_client" || error === "unauthorized_client") {
+    return new GoogleError(
+      "Google rejected this OpenRev instance's OAuth client. Its operator should check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
+      res.status,
+      "invalid_client",
+    );
+  }
+  return new GoogleError(`Google sign-in failed: ${error_description || error || res.status}`, res.status);
+}
+
+/** An access token from an OAuth refresh token, cached like the service account's. */
+async function oauthToken(creds: Extract<GoogleCredentials, { type: "oauth" }>, scope: string, fetchFn: FetchFn, now: number): Promise<string> {
+  const cacheKey = (await oauthCachePrefix(creds.refreshToken)) + scope;
+  const cached = tokens.get(cacheKey);
+  if (cached && cached.expires > now + 60_000) return cached.token;
+  const res = await postToken(
+    GOOGLE_TOKEN_URL,
+    { grant_type: "refresh_token", refresh_token: creds.refreshToken, client_id: creds.client.clientId, client_secret: creds.client.clientSecret },
+    fetchFn,
+  );
+  if (!res.ok || !res.body.access_token) throw oauthError(res, true);
+  // Google lists the scopes the token carries. Without the one asked for, every call would fail with a 403.
+  if (res.body.scope && !scopesOf(res.body.scope).includes(scope)) {
+    throw new GoogleError("The Google account didn't give OpenRev read access to this data. Connect with Google again and allow it.", 403, "insufficient_scope");
+  }
+  remember(cacheKey, res.body.access_token, res.body.expires_in, now);
+  return res.body.access_token;
+}
+
+/** An access token for `scope`, from a service account key or an OAuth refresh token. */
+export async function accessToken(creds: GoogleCredentials | ServiceAccountKey, scope: string, fetchFn: FetchFn = fetch, now = Date.now()): Promise<string> {
+  if ("client_email" in creds) return serviceAccountToken(creds, scope, fetchFn, now);
+  return creds.type === "oauth" ? oauthToken(creds, scope, fetchFn, now) : serviceAccountToken(creds.key, scope, fetchFn, now);
+}
+
+// ---------------------------------------------------------------------------
+// OAuth: the authorization code flow with PKCE
+// ---------------------------------------------------------------------------
+
+/** The instance's OAuth client, or null when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET aren't both set. */
+export function oauthClient(config: { googleClientId?: string; googleClientSecret?: string }): OAuthClient | null {
+  const clientId = config.googleClientId?.trim();
+  const clientSecret = config.googleClientSecret?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
+/** The S256 PKCE challenge of a code verifier. */
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return sha256(verifier);
+}
+
+/** A new PKCE code verifier (43 characters, from 32 random bytes) and its S256 challenge. */
+export async function pkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  return { verifier, challenge: await pkceChallenge(verifier) };
+}
+
+/**
+ * Google's consent page for one scope. `access_type=offline` and `prompt=consent` make Google return a refresh token
+ * every time, and `include_granted_scopes=false` keeps the token to that scope even if the account granted others.
+ */
+export function authorizeUrl(client: OAuthClient, opts: { redirectUri: string; scope: string; state: string; codeChallenge: string }): string {
+  const params = new URLSearchParams({
+    client_id: client.clientId,
+    redirect_uri: opts.redirectUri,
+    response_type: "code",
+    scope: opts.scope,
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "false",
+    state: opts.state,
+    code_challenge: opts.codeChallenge,
+    code_challenge_method: "S256",
+  });
+  return `${GOOGLE_AUTH_URL}?${params}`;
+}
+
+/**
+ * Trades an authorization code for tokens. Returns the refresh token and the scopes Google granted (the user can untick
+ * a scope on the consent page). The access token is cached, so the calls right after don't refresh.
+ */
+export async function exchangeCode(
+  client: OAuthClient,
+  opts: { code: string; redirectUri: string; codeVerifier: string },
+  fetchFn: FetchFn = fetch,
+  now = Date.now(),
+): Promise<{ refreshToken: string; scopes: string[] }> {
+  const res = await postToken(
+    GOOGLE_TOKEN_URL,
+    {
+      grant_type: "authorization_code",
+      code: opts.code,
+      redirect_uri: opts.redirectUri,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      code_verifier: opts.codeVerifier,
+    },
+    fetchFn,
+  );
+  if (!res.ok || !res.body.access_token) throw oauthError(res, false);
+  if (!res.body.refresh_token) throw new GoogleError("Google didn't return a refresh token. Try connecting again.", res.status);
+  const scopes = scopesOf(res.body.scope);
+  const prefix = await oauthCachePrefix(res.body.refresh_token);
+  for (const scope of scopes) remember(prefix + scope, res.body.access_token, res.body.expires_in, now);
+  return { refreshToken: res.body.refresh_token, scopes };
+}
+
+/**
+ * Revokes a refresh token at Google, best effort: returns false when Google can't be reached or refuses (the token may
+ * already be revoked). Its cached access tokens are dropped either way.
+ */
+export async function revokeToken(refreshToken: string, fetchFn: FetchFn = fetch): Promise<boolean> {
+  const prefix = await oauthCachePrefix(refreshToken);
+  for (const k of [...tokens.keys()]) if (k.startsWith(prefix)) tokens.delete(k);
+  try {
+    const res = await fetchFn(GOOGLE_REVOKE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: refreshToken }).toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// API calls
+// ---------------------------------------------------------------------------
+
+/**
+ * Calls a Google JSON API and turns its errors into messages that say what to fix. `oauth` says how OpenRev signed in,
+ * which decides whose Google Cloud project an API must be enabled in.
+ */
+export async function googleJson<T>(url: string, token: string, body: unknown, fetchFn: FetchFn = fetch, opts: { oauth?: boolean } = {}): Promise<T> {
   const res = await fetchFn(url, {
     method: body === undefined ? "GET" : "POST",
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -115,10 +316,23 @@ export async function googleJson<T>(url: string, token: string, body: unknown, f
     const reason = err.details?.find((d) => d.reason)?.reason;
     const activation = err.details?.find((d) => d.metadata?.activationUrl)?.metadata?.activationUrl;
     let message = err.message || `Google returned HTTP ${res.status}`;
+    let code: GoogleErrorCode | undefined;
     if (reason === "SERVICE_DISABLED" || /has not been used in project|is disabled/i.test(message)) {
-      message = `The API isn't enabled for the service account's Google Cloud project. Enable it${activation ? ` at ${activation}` : " in Google Cloud → APIs & Services"}, wait a minute, then try again.`;
+      const where = activation ? ` at ${activation}` : " in Google Cloud → APIs & Services";
+      message = opts.oauth
+        ? `The API isn't enabled in the Google Cloud project of this OpenRev instance's OAuth client. Its operator can enable it${where}; then wait a minute and try again.`
+        : `The API isn't enabled for the service account's Google Cloud project. Enable it${where}, wait a minute, then try again.`;
+      code = "api_disabled";
+    } else if (reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || /insufficient authentication scopes/i.test(message)) {
+      message = "OpenRev wasn't given read access to this Google data. Connect with Google again and allow it.";
+      code = "insufficient_scope";
+    } else if (res.status === 401 && opts.oauth) {
+      message = RECONNECT_MESSAGE;
+      code = "invalid_grant";
+    } else if (res.status === 403) {
+      code = "permission_denied";
     }
-    throw new GoogleError(message, res.status);
+    throw new GoogleError(message, res.status, code);
   }
   return data;
 }

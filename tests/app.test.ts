@@ -262,7 +262,7 @@ describe.each(DATABASES)("HTTP API (%s)", (_name, makeDb) => {
     expect(alert.status).toBe(200);
     const badAlert = await call(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "slack", config: { url: "not a url" } } });
     expect(badAlert.status).toBe(400);
-    const invite = await call(`/api/sites/${siteId}/invites`, { body: { role: "viewer" } });
+    const invite = await call(`/api/sites/${siteId}/invites`, { body: { email: "viewer@example.com", role: "viewer" } });
     expect(invite.json.url).toContain("/invite/");
     const token = new URL(invite.json.url).pathname.split("/").pop()!;
     const saved = cookie;
@@ -280,7 +280,7 @@ describe.each(DATABASES)("HTTP API (%s)", (_name, makeDb) => {
     const owner = cookie;
     const members = await call(`/api/sites/${siteId}/members`);
     const ownerId = members.json.members.find((m: { email: string }) => m.email === "owner@example.com").id;
-    const adminInvite = await call(`/api/sites/${siteId}/invites`, { body: { role: "admin" } });
+    const adminInvite = await call(`/api/sites/${siteId}/invites`, { body: { email: "admin@example.com", role: "admin" } });
     cookie = "";
     await call("/api/auth/signup", { body: { email: "admin@example.com", password: "supersecret", invite: new URL(adminInvite.json.url).pathname.split("/").pop() } });
     const admin = cookie;
