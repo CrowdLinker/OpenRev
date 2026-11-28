@@ -188,22 +188,58 @@ describe("alerts can't be used to flood email or chat", () => {
 
   it("moves an alert that an admin edited while the email was changing", async () => {
     const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "intern@elsewhere.example" } } })).json.alert;
-    // Between the change reading the alerts and saving, an admin edits this one and keeps the old address.
+    const edit = (email: string) => rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email }), alert.id]);
+    const config = async () => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config).email;
+    const account = async () => (await viewer("/api/auth/me")).json.user.email;
     const batch = rt.db.batch.bind(rt.db);
-    rt.db.batch = async (statements) => {
-      if (statements[0]?.sql.startsWith("UPDATE users SET name")) {
+    // Between the change reading the alerts and saving, an admin edits this one (`edits` times) and keeps the old address.
+    const changeWithEdits = async (to: string, edits: number) => {
+      let n = 0;
+      rt.db.batch = async (statements) => {
+        if (n < edits && statements.some((st) => st.sql.startsWith("UPDATE users SET name"))) await edit(`intern@elsewhere.example, edit${++n}@shop.example`);
+        return batch(statements);
+      };
+      try {
+        return (await viewer("/api/account", { method: "PATCH", body: { email: to, current: "member-password-1" } })).status;
+      } finally {
         rt.db.batch = batch;
-        await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: "intern@elsewhere.example, owner@shop.example" }), alert.id]);
       }
-      return batch(statements);
     };
+
+    // One edit: nothing is saved that time, and the change is read again and saved with the edited alert.
+    expect(await changeWithEdits("intern@moved.example", 1)).toBe(200);
+    expect(await account()).toBe("intern@moved.example");
+    expect(await config()).toBe("intern@moved.example, edit1@shop.example");
+
+    // Edits every time: the change gives up with 409 and nothing changes, so the alert still matches the account.
+    await edit("intern@moved.example");
+    expect(await changeWithEdits("intern@again.example", 99)).toBe(409);
+    expect(await account()).toBe("intern@moved.example");
+    expect(await config()).toBe("intern@elsewhere.example, edit3@shop.example");
+  });
+
+  it("sends email alerts to the recipients stored now, not a cached copy", async () => {
+    const created = await owner(`/api/sites/${siteId}/alerts`, { body: { type: "goal", channel: "email", config: { email: "first@shop.example", goal: "upgrade" } } });
+    expect(created.status).toBe(200);
+    const site = (await getSite(rt.db, siteId))!;
+    const sent: string[] = [];
+    const before = rt.config.resendApiKey;
+    const fetchBefore = globalThis.fetch;
+    rt.config.resendApiKey = "re_test";
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent.push(...(JSON.parse(String(init?.body)).to as string[]));
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
     try {
-      expect((await viewer("/api/account", { method: "PATCH", body: { email: "intern@moved.example", current: "member-password-1" } })).status).toBe(200);
+      await notifyGoal(rt, site, "upgrade", "visitor-c1", "session-c1"); // fills the alert cache
+      // Changed in the database without invalidating this process's cache, as another isolate's save would.
+      await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: "second@shop.example", goal: "upgrade" }), created.json.alert.id]);
+      await notifyGoal(rt, site, "upgrade", "visitor-c2", "session-c2");
     } finally {
-      rt.db.batch = batch;
+      rt.config.resendApiKey = before;
+      globalThis.fetch = fetchBefore;
     }
-    const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]);
-    expect(JSON.parse(row!.config).email).toBe("intern@moved.example, owner@shop.example");
+    expect(sent).toEqual(["first@shop.example", "second@shop.example"]);
   });
 
   it("two email changes at once leave the alerts on the address the account ends up with", async () => {

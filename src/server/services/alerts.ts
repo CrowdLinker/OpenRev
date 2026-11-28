@@ -184,7 +184,10 @@ async function trigger(
   restricted?: (() => Promise<Message>) | null,
   historyId?: string,
 ): Promise<boolean> {
-  const config = JSON.parse(alert.config || "{}") as AlertConfig;
+  // Email recipients are read now, not from the cache: a member's alerts follow a new address as soon as it's saved,
+  // and an address left behind would get the version with revenue.
+  const stored = alert.channel === "email" ? await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]) : null;
+  const config = JSON.parse((stored?.config ?? alert.config) || "{}") as AlertConfig;
   let status = "sent";
   let error: string | null = null;
   try {

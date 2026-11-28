@@ -32,16 +32,17 @@ const release = (key: string) => attempts.release(key);
 /**
  * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
  * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
- * Returns the alert updates, to run in the same batch as the account's, and the websites whose alerts change.
+ * Returns the email alerts on the member's websites as read (`seen`), the updates that move the address, and the
+ * websites whose alerts change.
  */
-async function emailAlertMoves(db: Database, userId: string, from: string, to: string): Promise<{ statements: Statement[]; sites: string[] }> {
-  const rows = await db.all<{ id: string; site_id: string; config: string }>(
+async function emailAlertMoves(db: Database, userId: string, from: string, to: string) {
+  const seen = await db.all<{ id: string; site_id: string; config: string }>(
     `SELECT a.id, a.site_id, a.config FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'`,
     [userId],
   );
   const statements: Statement[] = [];
   const sites = new Set<string>();
-  for (const row of rows) {
+  for (const row of seen) {
     let cfg: { email?: string };
     try {
       cfg = JSON.parse(row.config || "{}");
@@ -51,14 +52,14 @@ async function emailAlertMoves(db: Database, userId: string, from: string, to: s
     const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
     if (!list.some((e) => e.toLowerCase() === from)) continue;
     const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
-    // Only if the alert is as it was read and the account really has the new address (its update applied).
+    // Only once the account has the new address, in the same transaction.
     statements.push({
       sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
       params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, to],
     });
     sites.add(row.site_id);
   }
-  return { statements, sites: [...sites] };
+  return { seen, statements, sites: [...sites] };
 }
 
 function tooMany(): never {
@@ -185,22 +186,37 @@ export function authRoutes() {
       await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [body.name?.trim() ?? null, user.id]);
       return c.json({ ok: true });
     }
-    // The address and the alerts that follow it change together, and only from the address this request started
-    // with: two changes at once can't leave alerts on an address the account no longer has.
-    const moves = await emailAlertMoves(db, user.id, user.email, email);
-    await db.batch([
-      { sql: "UPDATE users SET name = COALESCE(?, name), email = ? WHERE id = ? AND email = ?", params: [body.name?.trim() ?? null, email, user.id, user.email] },
-      ...moves.statements,
-    ]);
-    for (const siteId of moves.sites) invalidateAlerts(siteId);
-    const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
-    if (now?.email !== email) fail(409, "Your account changed while saving. Reload and try again.");
-    // An alert edited between the read and the batch was skipped by its guard: move what still lists the old address.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const left = await emailAlertMoves(db, user.id, user.email, email);
-      if (!left.statements.length) break;
-      await db.batch(left.statements);
-      for (const siteId of left.sites) invalidateAlerts(siteId);
+    // One transaction changes the address and the alerts that follow it, and only if the account still has the address
+    // this request started with and its email alerts are as they were read (their rows are locked first). Otherwise
+    // nothing changes and the move is read again.
+    for (let attempt = 0; ; attempt++) {
+      const moves = await emailAlertMoves(db, user.id, user.email, email);
+      const ids = moves.seen.map((r) => r.id);
+      const asRead = moves.seen.length ? ` AND (SELECT COUNT(*) FROM alerts WHERE ${moves.seen.map(() => "(id = ? AND config = ?)").join(" OR ")}) = ?` : "";
+      await db.batch([
+        ...(ids.length ? [{ sql: `UPDATE alerts SET config = config WHERE id IN (${ids.map(() => "?").join(", ")})`, params: ids }] : []),
+        {
+          sql: `UPDATE users SET name = COALESCE(?, name), email = ? WHERE id = ? AND email = ?
+                AND (SELECT COUNT(*) FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email') = ?${asRead}`,
+          params: [
+            body.name?.trim() ?? null,
+            email,
+            user.id,
+            user.email,
+            user.id,
+            moves.seen.length,
+            ...moves.seen.flatMap((r) => [r.id, r.config]),
+            ...(moves.seen.length ? [moves.seen.length] : []),
+          ],
+        },
+        ...moves.statements,
+      ]);
+      const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
+      if (now?.email === email) {
+        for (const siteId of moves.sites) invalidateAlerts(siteId);
+        break;
+      }
+      if (now?.email !== user.email || attempt === 2) fail(409, "Your account changed while saving. Reload and try again.");
     }
     return c.json({ ok: true });
   });
