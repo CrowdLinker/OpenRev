@@ -194,6 +194,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   if (!existing?.last_session_id && !(await isKnownVisitor(db, site.id, visitorId))) {
     visitorId = (await resolveVisitor(db, site, input)) ?? visitorId;
   }
+  // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
+  // (below). Sessions are credited from it, not from when the webhook was replayed.
+  const keptTs = existing && !(input.cumulative && Number(existing.amount) !== signed) ? Number(existing.ts) : ts;
   let sessions: AttributionSessions = {
     first: existing?.first_session_id ?? null,
     last: existing?.last_session_id ?? null,
@@ -209,7 +212,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         sessions = { first: original.first_session_id, last: original.last_session_id, touch: original.touch_session_id };
       }
     }
-    if (!sessions.last) sessions = await attributionSessions(db, site.id, visitorId, ts, input.sessionId);
+    if (!sessions.last) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
   }
 
   const rates = currency === site.currency ? {} : await getRates(db);
@@ -219,6 +222,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   const email = input.email ? input.email.trim().toLowerCase().slice(0, 254) : null;
   // Only subscription charges recur; a refund or one-off sale keeps no interval.
   const interval = input.type !== "refund" && input.interval && isBillingUnit(input.interval.unit) ? input.interval : null;
+  // A newly found visitor for a stored payment is set by its own UPDATE (below), which then also sets the sessions.
+  const newVisitor = !!existing && visitorId !== existing.visitor_id;
 
   const statements: Statement[] = [
     {
@@ -251,9 +256,10 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         site.currency,
         ts,
         visitorId,
-        sessions.first,
-        sessions.last,
-        sessions.touch,
+        // Sessions found for a new visitor only go in with it: if its UPDATE lost a race, they aren't merged here.
+        newVisitor ? null : sessions.first,
+        newVisitor ? null : sessions.last,
+        newVisitor ? null : sessions.touch,
         input.customerId?.slice(0, 200) ?? null,
         email,
         input.name?.slice(0, 200) ?? null,
@@ -267,11 +273,13 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     },
   ];
 
-  if (existing && visitorId !== existing.visitor_id) {
-    // The upsert keeps a stored visitor id, so set the newly found one first (still unattributed, so nothing is lost).
+  if (existing && newVisitor) {
+    // The upsert keeps a stored visitor id, so set the newly found one first (still unattributed, so nothing is lost),
+    // unless the stored one changed since it was read (the daily re-link may have attributed it meanwhile).
     statements.unshift({
-      sql: "UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND last_session_id IS NULL",
-      params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id],
+      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+             WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ?`,
+      params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id, existing.visitor_id ?? ""],
     });
   }
   if (input.customerId) {
@@ -362,8 +370,10 @@ export async function attachVisitorToPayments(
     const bindCustomer = p.customer_id && (link.trusted || (link.ref && p.ref === link.ref));
     await db.batch([
       {
-        // Unchanged since it was read, so concurrent claims can't overwrite each other.
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND COALESCE(visitor_id, '') = ?`,
+        // Checked again at write time: the stored visitor is unchanged since it was read (so concurrent claims can't
+        // overwrite each other), and is still none or one the website hasn't seen.
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
         params: [link.visitorId, s.first, s.last, s.touch, p.id, p.visitor_id ?? ""],
       },
       ...(bindCustomer ? [bindCustomerStatement(site.id, p.provider, p.customer_id as string, link.visitorId)] : []),
@@ -402,7 +412,9 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
     const s = await attributionSessions(db, p.site_id, p.visitor_id, Number(p.ts), p.session_id);
     await db.batch([
       {
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND COALESCE(visitor_id, '') = ?`,
+        // Checked again at write time: the stored visitor is unchanged, and still none or one the website hasn't seen.
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
         params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
       },
       ...(p.customer_id ? [bindCustomerStatement(p.site_id, p.provider, p.customer_id, p.visitor_id)] : []),

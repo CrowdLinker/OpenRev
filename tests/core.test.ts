@@ -255,6 +255,31 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
       expect(await relinkCheckoutHints(rt)).toBe(0);
     });
 
+    it("credits a redelivered payment from its stored time, not the time of the redelivery", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-10-20T10:00:00Z"));
+        await visit("visitor-mmmm-3333", "session-mmmm-old");
+        await payment("pi_m", "cs_test_mmm", { timestamp: Date.parse("2026-10-20T10:10:00Z") });
+        // Three days later the same visitor comes back, a success-page hint shows up, and the webhook is redelivered
+        // without a timestamp.
+        vi.setSystemTime(new Date("2026-10-23T10:00:00Z"));
+        await visit("visitor-mmmm-3333", "session-mmmm-new");
+        await rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [
+          site.id,
+          "cs_test_mmm",
+          "visitor-mmmm-3333",
+          null,
+          Date.now(),
+        ]);
+        await payment("pi_m", "cs_test_mmm");
+        // The session from before the payment gets the credit, not the one that started three days after it.
+        expect(await row("pi_m")).toMatchObject({ visitor_id: "visitor-mmmm-3333", touch_session_id: "session-mmmm-old" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("keeps old hints that payments still wait for, and re-links the oldest first", async () => {
       const day = 86_400_000;
       const oldHint = (ref: string, visitorId: string, sessionId: string, age: number) =>
