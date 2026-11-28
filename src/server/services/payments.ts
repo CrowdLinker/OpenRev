@@ -393,6 +393,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
        FROM payments JOIN checkout_refs c ON c.site_id = payments.site_id AND c.ref = payments.ref
       WHERE payments.last_session_id IS NULL AND NOT ${knownVisitorSql("payments")}
         AND EXISTS (SELECT 1 FROM visitors cv WHERE cv.site_id = c.site_id AND cv.id = c.visitor_id)
+      ORDER BY c.created_at
       LIMIT ?`,
     [limit],
   );
@@ -409,6 +410,20 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
     linked++;
   }
   return linked;
+}
+
+/**
+ * Deletes success-page hints older than `before`, except the ones a payment still waits for: those
+ * `relinkCheckoutHints` hasn't reached yet (it takes a limited number a day, oldest first). They go once it has.
+ */
+export async function deleteOldCheckoutHints(db: Database, before: number): Promise<void> {
+  await db.run(
+    `DELETE FROM checkout_refs WHERE created_at < ?
+        AND NOT (EXISTS (SELECT 1 FROM visitors cv WHERE cv.site_id = checkout_refs.site_id AND cv.id = checkout_refs.visitor_id)
+             AND EXISTS (SELECT 1 FROM payments p WHERE p.site_id = checkout_refs.site_id AND p.ref = checkout_refs.ref
+                            AND p.last_session_id IS NULL AND NOT ${knownVisitorSql("p")}))`,
+    [before],
+  );
 }
 
 export async function deletePayment(db: Database, siteId: string, idOrTransaction: string): Promise<boolean> {

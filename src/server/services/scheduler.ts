@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts } from "./alerts";
-import { relinkCheckoutHints } from "./payments";
+import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { getRates } from "../lib/currency";
@@ -52,10 +52,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   for (const sync of syncs) await sync();
 
   await run("cleanup", 24 * 3_600_000, async () => {
-    // Before old success-page hints are deleted below.
+    // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
     await relinkCheckoutHints(rt);
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
-    await rt.db.run("DELETE FROM checkout_refs WHERE created_at < ?", [now - 60 * 86_400_000]);
+    await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);

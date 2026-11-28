@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../src/server/context";
 import { resolveRange } from "../src/server/lib/time";
 import { ingestEvent, type RequestMeta } from "../src/server/services/ingest";
-import { recordPayment, relinkCheckoutHints } from "../src/server/services/payments";
+import { deleteOldCheckoutHints, recordPayment, relinkCheckoutHints } from "../src/server/services/payments";
 import { invalidateSite, type Site } from "../src/server/services/sites";
 import * as stats from "../src/server/services/stats";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -253,6 +253,33 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
       expect(await row("pi_9")).toMatchObject({ visitor_id: "visitor-jjjj-0000", touch_session_id: "session-jjjj-0000" });
       expect((await rt.db.first<{ visitor_id: string }>("SELECT visitor_id FROM customers WHERE customer_id = 'cus_other'"))?.visitor_id).toBe("visitor-jjjj-0000");
       expect(await relinkCheckoutHints(rt)).toBe(0);
+    });
+
+    it("keeps old hints that payments still wait for, and re-links the oldest first", async () => {
+      const day = 86_400_000;
+      const oldHint = (ref: string, visitorId: string, sessionId: string, age: number) =>
+        rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [site.id, ref, visitorId, sessionId, Date.now() - age]);
+      const hints = async () => (await rt.db.all<{ ref: string }>("SELECT ref FROM checkout_refs WHERE site_id = ? ORDER BY ref", [site.id])).map((r) => r.ref);
+      await visit("visitor-kkkk-1111", "session-kkkk-1111");
+      await visit("visitor-llll-2222", "session-llll-2222");
+      // Two payments stored with the app's id, as older versions did; their hints are past the 60 days.
+      await payment("pi_l", "cs_test_lll");
+      await payment("pi_k", "cs_test_kkk");
+      await oldHint("cs_test_kkk", "visitor-kkkk-1111", "session-kkkk-1111", 62 * day);
+      await oldHint("cs_test_lll", "visitor-llll-2222", "session-llll-2222", 61 * day);
+      await oldHint("cs_test_none", "visitor-llll-2222", "session-llll-2222", 61 * day); // no payment
+      const cutoff = Date.now() - 60 * day;
+
+      // One a day here: the oldest goes first, and the other's hint is kept for the next run.
+      expect(await relinkCheckoutHints(rt, 1)).toBe(1);
+      expect((await row("pi_k"))?.visitor_id).toBe("visitor-kkkk-1111");
+      await deleteOldCheckoutHints(rt.db, cutoff);
+      expect(await hints()).toEqual(["cs_test_lll"]);
+
+      expect(await relinkCheckoutHints(rt, 1)).toBe(1);
+      expect((await row("pi_l"))?.visitor_id).toBe("visitor-llll-2222");
+      await deleteOldCheckoutHints(rt.db, cutoff);
+      expect(await hints()).toEqual([]);
     });
   });
 
