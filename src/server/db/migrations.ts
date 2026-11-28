@@ -448,6 +448,12 @@ UPDATE site_members SET revenue_notice = 1
   WHERE role IN ('owner', 'admin') AND site_id IN (SELECT site_id FROM site_members WHERE role <> 'owner');
 `,
   },
+  {
+    id: 8,
+    name: "social exclusions",
+    // Words or phrases that rule out a post that matched a keyword (a JSON list, like `keywords`).
+    sql: `ALTER TABLE social_config ADD COLUMN exclude TEXT;`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

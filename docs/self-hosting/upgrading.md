@@ -30,6 +30,13 @@ somewhere that shouldn't see revenue. From now on only members who can see reven
 where it now removes revenue on the server. Owners and members with **Can see revenue** see revenue in the dashboard
 even when it's on.
 
+### Social keywords match whole words
+
+Keywords now match [whole words and phrases](../features/social.md#keywords-and-exclusions), so `Spectr` no longer
+finds "Spectrum". Posts found before the update that only matched inside a longer word stay until you save the social
+settings once (**Settings → General → Social: 𝕏 and Hacker News → Save**, unchanged is fine). That removes them,
+except posts that link to your website or that visits were credited to, and doesn't start the searches over.
+
 ## Backups
 
 | Database | Backup |
