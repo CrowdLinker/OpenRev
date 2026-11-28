@@ -347,42 +347,52 @@ export async function recentDeliveries(rt: Runtime, alert: Pick<AlertRow, "id" |
 }
 
 /**
- * Takes one of the alert's sends for this hour by adding its log row before anything is sent, or returns null when
- * they're used up. `last` marks the final one. The count and the insert are one statement, run after locking the
- * alert's row, so goal events arriving together can't all see a free slot (Postgres runs them one after another on
- * that lock; SQLite and D1 write one statement at a time anyway).
+ * Takes one of the alert's sends for this hour by adding its log row, as pending, before anything is sent, or returns
+ * null when they're used up. `last` marks the final one. The count and the insert are one statement, run after locking
+ * the alert's row, so goal events arriving together can't all see a free slot (Postgres runs them one after another on
+ * that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's outcome.
  */
-async function reserveGoalSend(rt: Runtime, alert: AlertRow, now: number): Promise<{ id: string; last: boolean } | null> {
+async function reserveGoalSend(rt: Runtime, alert: AlertRow, now: number, title: string): Promise<{ id: string; last: boolean } | null> {
   const id = uuid();
   await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
     {
       sql: `INSERT INTO alert_history (id, alert_id, site_id, ts, status, message)
-            SELECT ?, ?, ?, CAST(? AS BIGINT), 'sent', CASE WHEN c.n = ? THEN 'last' ELSE '' END
+            SELECT ?, ?, ?, CAST(? AS BIGINT), CASE WHEN c.n = ? THEN 'pending_last' ELSE 'pending' END, ?
             FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
             WHERE c.n < ?`,
-      params: [id, alert.id, alert.site_id, now, GOAL_ALERTS_PER_HOUR - 1, alert.site_id, now - 3_600_000, alert.id, GOAL_ALERTS_PER_HOUR],
+      params: [id, alert.id, alert.site_id, now, GOAL_ALERTS_PER_HOUR - 1, title, alert.site_id, now - 3_600_000, alert.id, GOAL_ALERTS_PER_HOUR],
     },
   ]);
-  const row = await rt.db.first<{ message: string | null }>("SELECT message FROM alert_history WHERE id = ?", [id]);
-  return row ? { id, last: row.message === "last" } : null;
+  const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
+  return row ? { id, last: row.status === "pending_last" } : null;
 }
 
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
   const matching = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
   if (!matching.length) return;
   const now = Date.now();
+  const title = `🎯 Goal completed: ${goal}`;
   const reserved = new Map<string, { id: string; last: boolean }>();
-  for (const a of matching) {
-    const slot = await reserveGoalSend(rt, a, now);
-    if (slot) reserved.set(a.id, slot);
+  let s: Record<string, string | null> | null;
+  let v: { name: string | null; email: string | null } | null;
+  try {
+    for (const a of matching) {
+      const slot = await reserveGoalSend(rt, a, now, title);
+      if (slot) reserved.set(a.id, slot);
+    }
+    if (!reserved.size) return;
+    s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
+    v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
+  } catch (err) {
+    // Nothing was sent: the sends taken for this event go back.
+    const ids = [...reserved.values()].map((r) => r.id);
+    if (ids.length) await rt.db.run(`DELETE FROM alert_history WHERE id IN (${ids.map(() => "?").join(", ")})`, ids).catch(() => {});
+    throw err;
   }
   const alerts = matching.filter((a) => reserved.has(a.id));
-  if (!alerts.length) return;
-  const s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
-  const v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
   const msg: Message = {
-    title: `🎯 Goal completed: ${goal}`,
+    title,
     lines: [
       `📣 Source: ${s?.source ?? "Direct"} (${s?.channel ?? "Direct"})`,
       `${flag(s?.country)} ${[s?.city, countryName(s?.country)].filter(Boolean).join(", ")}`,

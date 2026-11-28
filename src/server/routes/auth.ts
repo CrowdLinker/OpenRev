@@ -62,6 +62,12 @@ async function emailAlertMoves(db: Database, userId: string, from: string, to: s
   return { seen, statements, sites: [...sites] };
 }
 
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 function tooMany(): never {
   fail(429, "Too many attempts. Try again in a few minutes.");
 }
@@ -187,29 +193,25 @@ export function authRoutes() {
       return c.json({ ok: true });
     }
     // One transaction changes the address and the alerts that follow it, and only if the account still has the address
-    // this request started with and its email alerts are as they were read (their rows are locked first). Otherwise
-    // nothing changes and the move is read again.
+    // this request started with and the email alerts on its websites are the ones read, unchanged (their rows are
+    // locked first). Otherwise nothing changes and the move is read again. The alerts are compared in parts, as D1
+    // binds at most 100 values per statement: the address is set, then put back if any part differs.
+    const memberAlerts = "FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'";
     for (let attempt = 0; ; attempt++) {
       const moves = await emailAlertMoves(db, user.id, user.email, email);
-      const ids = moves.seen.map((r) => r.id);
-      const asRead = moves.seen.length ? ` AND (SELECT COUNT(*) FROM alerts WHERE ${moves.seen.map(() => "(id = ? AND config = ?)").join(" OR ")}) = ?` : "";
       await db.batch([
-        ...(ids.length ? [{ sql: `UPDATE alerts SET config = config WHERE id IN (${ids.map(() => "?").join(", ")})`, params: ids }] : []),
+        ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
         {
-          sql: `UPDATE users SET name = COALESCE(?, name), email = ? WHERE id = ? AND email = ?
-                AND (SELECT COUNT(*) FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email') = ?${asRead}`,
-          params: [
-            body.name?.trim() ?? null,
-            email,
-            user.id,
-            user.email,
-            user.id,
-            moves.seen.length,
-            ...moves.seen.flatMap((r) => [r.id, r.config]),
-            ...(moves.seen.length ? [moves.seen.length] : []),
-          ],
+          sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${memberAlerts}) = ?`,
+          params: [email, user.id, user.email, user.id, moves.seen.length],
         },
+        ...chunks(moves.seen, 40).map((part) => ({
+          sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
+                AND (SELECT COUNT(*) ${memberAlerts} AND (${part.map(() => "(a.id = ? AND a.config = ?)").join(" OR ")})) <> ?`,
+          params: [user.email, user.id, email, user.id, ...part.flatMap((r) => [r.id, r.config]), part.length],
+        })),
         ...moves.statements,
+        { sql: "UPDATE users SET name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [body.name?.trim() ?? null, user.id, email] },
       ]);
       const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
       if (now?.email === email) {

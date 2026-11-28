@@ -86,6 +86,14 @@ beforeAll(async () => {
   viewer = await join("viewer", "intern@shop.example");
 });
 
+/** Invites `email` to a website as a viewer without revenue and signs them up; returns their client and user id. */
+async function member(site: string, email: string) {
+  const link = (await owner(`/api/sites/${site}/invites`, { body: { email, role: "viewer", can_see_revenue: false } })).json.url as string;
+  const c = client();
+  expect((await c("/api/auth/signup", { body: { email, password: "member-password-1", invite: link.split("/invite/")[1] } })).status).toBe(200);
+  return { call: c, id: (await c("/api/auth/me")).json.user.id as string };
+}
+
 describe("share links and 'Can see revenue'", () => {
   it("an admin without revenue can't create a share link that shows revenue, or unhide it", async () => {
     expect((await admin(`/api/sites/${siteId}/stats/payments`)).status).toBe(403);
@@ -170,6 +178,38 @@ describe("alerts can't be used to flood email or chat", () => {
     await burst(pg, pgOwner, (await pgOwner("/api/sites", { body: { domain: "pg.example" } })).json.site.id, []);
   });
 
+  it("gives a goal alert's send back if nothing was sent, and shows it as pending while it's sent", async () => {
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "goal", channel: "webhook", config: { url: "https://hooks.example.com/pending", goal: "demo" } } })).json.alert;
+    const site = (await getSite(rt.db, siteId))!;
+    const history = () => rt.db.all<{ status: string; message: string }>("SELECT status, message FROM alert_history WHERE alert_id = ?", [alert.id]);
+    // The send is taken, then reading the visit fails: nothing is sent and the send isn't used up.
+    const first = rt.db.first.bind(rt.db);
+    rt.db.first = (async (sql: string, params?: SqlValue[]) => {
+      if (/FROM sessions/.test(sql)) throw new Error("database unavailable");
+      return first(sql, params);
+    }) as typeof rt.db.first;
+    try {
+      await expect(notifyGoal(rt, site, "demo", "visitor-p1", "session-p1")).rejects.toThrow("database unavailable");
+    } finally {
+      rt.db.first = first;
+    }
+    expect(await history()).toEqual([]);
+
+    const original = rt.postPublic!;
+    let during: string[] = [];
+    rt.postPublic = async (url, body, headers) => {
+      during = (await history()).map((h) => h.status);
+      return original(url, body, headers);
+    };
+    try {
+      await notifyGoal(rt, site, "demo", "visitor-p2", "session-p2");
+    } finally {
+      rt.postPublic = original;
+    }
+    expect(during).toEqual(["pending"]);
+    expect((await history()).map((h) => [h.status, h.message])).toEqual([["sent", "🎯 Goal completed: demo"]]);
+  });
+
   it("limits test sends and email recipients", async () => {
     const tooMany = Array.from({ length: 11 }, (_, i) => `person${i}@example.com`).join(", ");
     expect((await owner(`/api/sites/${siteId}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: tooMany } } })).status).toBe(400);
@@ -189,17 +229,18 @@ describe("alerts can't be used to flood email or chat", () => {
   });
 
   it("moves an alert that an admin edited while the email was changing", async () => {
-    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "intern@elsewhere.example" } } })).json.alert;
+    const account = async () => (await viewer("/api/auth/me")).json.user.email;
+    expect((await viewer("/api/account", { method: "PATCH", body: { email: "intern@start.example", current: "member-password-1" } })).status).toBe(200);
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "intern@start.example" } } })).json.alert;
     const edit = (email: string) => rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email }), alert.id]);
     const config = async () => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config).email;
-    const account = async () => (await viewer("/api/auth/me")).json.user.email;
     const batch = rt.db.batch.bind(rt.db);
     // Between the change reading the alerts and saving, an admin edits this one (`edits` times), keeping `kept`.
     let n = 0;
     const changeWithEdits = async (to: string, edits: number, kept: string) => {
       let done = 0;
       rt.db.batch = async (statements) => {
-        if (done < edits && statements.some((st) => st.sql.startsWith("UPDATE users SET name"))) {
+        if (done < edits && statements.some((st) => st.sql.startsWith("UPDATE users SET"))) {
           done++;
           await edit(`${kept}, edit${++n}@shop.example`);
         }
@@ -213,7 +254,7 @@ describe("alerts can't be used to flood email or chat", () => {
     };
 
     // One edit: nothing is saved that time, and the change is read again and saved with the edited alert.
-    expect(await changeWithEdits("intern@moved.example", 1, "intern@elsewhere.example")).toBe(200);
+    expect(await changeWithEdits("intern@moved.example", 1, "intern@start.example")).toBe(200);
     expect(await account()).toBe("intern@moved.example");
     expect(await config()).toBe("intern@moved.example, edit1@shop.example");
 
@@ -299,6 +340,91 @@ describe("alerts can't be used to flood email or chat", () => {
     expect(account).toBe("second@agency.example");
     expect(JSON.parse(row!.config).email).toBe(account);
   });
+
+  it("moves the alerts of the websites the member is on when the change is saved, even if that changed meanwhile", async () => {
+    const a = (await owner("/api/sites", { body: { domain: "swap-a.example" } })).json.site.id;
+    const b = (await owner("/api/sites", { body: { domain: "swap-b.example" } })).json.site.id;
+    const m = await member(a, "swap@agency.example");
+    const alertA = (await owner(`/api/sites/${a}/alerts`, { body: { type: "payment", channel: "email", config: { email: "swap@agency.example" } } })).json.alert;
+    const alertB = (await owner(`/api/sites/${b}/alerts`, { body: { type: "payment", channel: "email", config: { email: "swap@agency.example" } } })).json.alert;
+    // After the change reads the alerts, the member leaves A and joins B, which has as many email alerts.
+    const batch = rt.db.batch.bind(rt.db);
+    let swapped = false;
+    rt.db.batch = async (statements) => {
+      if (!swapped && statements.some((st) => st.sql.startsWith("UPDATE users SET"))) {
+        swapped = true;
+        await rt.db.run("DELETE FROM site_members WHERE site_id = ? AND user_id = ?", [a, m.id]);
+        await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)", [b, m.id, Date.now()]);
+      }
+      return batch(statements);
+    };
+    try {
+      expect((await m.call("/api/account", { method: "PATCH", body: { email: "swap@moved.example", current: "member-password-1" } })).status).toBe(200);
+    } finally {
+      rt.db.batch = batch;
+    }
+    expect(swapped).toBe(true);
+    const recipients = async (id: string) => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [id]))!.config).email;
+    expect(await recipients(alertB.id)).toBe("swap@moved.example");
+    expect(await recipients(alertA.id)).toBe("swap@agency.example");
+  });
+
+  it("changes the address of a member with many email alerts in statements of at most 100 values (D1's limit)", async () => {
+    const site = (await owner("/api/sites", { body: { domain: "many.example" } })).json.site.id;
+    const m = await member(site, "many@agency.example");
+    // 120 email alerts on the website, a third of them for this member.
+    for (let i = 0; i < 120; i++) {
+      await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'payment', 'email', ?, 1, ?)", [
+        `many-${i}`,
+        site,
+        JSON.stringify({ email: i % 3 ? `someone${i}@shop.example` : "many@agency.example" }),
+        Date.now(),
+      ]);
+    }
+    const batch = rt.db.batch.bind(rt.db);
+    let most = 0;
+    rt.db.batch = async (statements) => {
+      for (const st of statements) most = Math.max(most, st.params?.length ?? 0);
+      return batch(statements);
+    };
+    try {
+      expect((await m.call("/api/account", { method: "PATCH", body: { email: "many@moved.example", current: "member-password-1" } })).status).toBe(200);
+    } finally {
+      rt.db.batch = batch;
+    }
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(100);
+    const rows = await rt.db.all<{ config: string }>("SELECT config FROM alerts WHERE site_id = ? AND config LIKE ?", [site, "%many@%"]);
+    expect(rows.map((r) => JSON.parse(r.config).email)).toEqual(Array(40).fill("many@moved.example"));
+  });
+});
+
+describe("a website's timezone and its Search Console history change together", () => {
+  it("keeps the old timezone if restarting the history fails, and restarts it with the new one", async () => {
+    const site = (await owner("/api/sites", { body: { domain: "tz.example" } })).json.site.id;
+    const timezone = async () => (await rt.db.first<{ timezone: string }>("SELECT timezone FROM sites WHERE id = ?", [site]))!.timezone;
+    const before = await timezone();
+    expect(before).not.toBe("Asia/Tokyo");
+    await rt.db.run("INSERT INTO search_console (site_id, property, config, oldest, newest, created_at) VALUES (?, 'sc-domain:tz.example', '{}', '2026-01-01', '2026-11-01', ?)", [site, Date.now()]);
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'openrev', '/', 3, 10, 1.5)", [site, Date.UTC(2026, 10, 1)]);
+    const stats = async () => (await rt.db.all("SELECT query FROM search_stats WHERE site_id = ?", [site])).length;
+
+    // Resetting the history fails after the timezone was written: neither is saved.
+    const batch = rt.db.batch.bind(rt.db);
+    rt.db.batch = (statements) => batch(statements.map((st) => (st.sql.startsWith("UPDATE search_console") ? { ...st, sql: st.sql.replace("search_console", "no_such_table") } : st)));
+    try {
+      expect((await owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: "Asia/Tokyo" } })).status).toBe(500);
+    } finally {
+      rt.db.batch = batch;
+    }
+    expect(await timezone()).toBe(before);
+    expect(await stats()).toBe(1);
+
+    expect((await owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: "Asia/Tokyo" } })).status).toBe(200);
+    expect(await timezone()).toBe("Asia/Tokyo");
+    expect(await stats()).toBe(0);
+    expect((await rt.db.first<{ oldest: string | null }>("SELECT oldest FROM search_console WHERE site_id = ?", [site]))!.oldest).toBeNull();
+  });
 });
 
 describe("stats filters are bounded", () => {
@@ -310,7 +436,9 @@ describe("stats filters are bounded", () => {
     const res = await owner(`/api/sites/${siteId}/stats/overview?filters=${filters(11)}`);
     expect(res.status).toBe(400);
     expect(res.json.error).toMatch(/Up to 10 filters/);
-    const token = (await owner(`/api/sites/${siteId}`)).json.site.share_token;
+    const token = (await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token;
+    expect(token).toBeTruthy();
+    expect((await client()(`/api/share/${token}/stats/overview?filters=${filters(10)}`)).status).toBe(200);
     expect((await client()(`/api/share/${token}/stats/overview?filters=${filters(27)}`)).status).toBe(400);
   });
 });

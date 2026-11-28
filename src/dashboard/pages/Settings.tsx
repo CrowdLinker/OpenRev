@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CheckCircle2, Download, ExternalLink, KeyRound, Plus, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { ImportHistory } from "../components/ImportHistory";
@@ -1149,7 +1149,13 @@ function AlertSettings({ site }: { site: Site }) {
           <div className="space-y-1 text-sm">
             {data.history.map((h) => (
               <div key={String(h.id)} className="flex items-center gap-2">
-                {h.status === "sent" ? <CheckCircle2 className="h-4 w-4 text-money-500" /> : <XCircle className="h-4 w-4 text-red-500" />}
+                {h.status === "sent" ? (
+                  <CheckCircle2 className="h-4 w-4 text-money-500" />
+                ) : String(h.status).startsWith("pending") ? (
+                  <Clock className="h-4 w-4 text-zinc-400" />
+                ) : (
+                  <XCircle className="h-4 w-4 text-red-500" />
+                )}
                 <span className="flex-1 truncate">{h.message}</span>
                 <span className="text-xs text-zinc-400">{timeAgo(Number(h.ts))}</span>
               </div>
