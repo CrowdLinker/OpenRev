@@ -250,6 +250,12 @@ function GeneralSettings({ site }: { site: Site }) {
             Create public link
           </Button>
         )}
+        {!site.share_token && (
+          <p className="mt-2 text-xs text-zinc-500">
+            The <b>live badge</b> (visitors online and today, for your site's header or footer) links to this dashboard, so its snippet appears here once the
+            link exists.
+          </p>
+        )}
       </Section>
       <SearchConsoleSettings />
       <SocialSettings />
