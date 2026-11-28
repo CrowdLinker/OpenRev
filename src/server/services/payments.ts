@@ -275,10 +275,11 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
 
   if (existing && newVisitor) {
     // The upsert keeps a stored visitor id, so set the newly found one first (still unattributed, so nothing is lost),
-    // unless the stored one changed since it was read (the daily re-link may have attributed it meanwhile).
+    // unless the stored one changed since it was read (the daily re-link may have attributed it meanwhile) or the
+    // website has seen it since (as the claims and the re-link check too).
     statements.unshift({
       sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
-             WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ?`,
+             WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
       params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id, existing.visitor_id ?? ""],
     });
   }
