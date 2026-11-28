@@ -154,6 +154,7 @@ async function runReport(cfg: Ga4Config, report: Report, from: string, to: strin
         cfg.credentials.type === "oauth"
           ? `The Google account you connected can't read property ${cfg.propertyId}. Ask for the Viewer role on it (Google Analytics → Admin → Property access management), or connect another account.`
           : `The service account can't read property ${cfg.propertyId}. In Google Analytics, open Admin → Property access management and add ${cfg.credentials.key.client_email} as a Viewer.`,
+        "permission_denied",
       );
     }
     throw err;

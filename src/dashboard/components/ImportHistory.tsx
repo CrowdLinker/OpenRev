@@ -114,7 +114,7 @@ export function ImportHistory() {
       {tab === "plausible" ? (
         <PlausibleImport base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
       ) : (
-        <Ga4Import siteId={site.id} base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
+        <Ga4Import key={site.id} siteId={site.id} base={base} native={native} busy={!!progress} setProgress={setProgress} setError={setError} onDone={done} />
       )}
 
       {progress && (
@@ -314,6 +314,8 @@ function Ga4Import({ siteId, base, native, busy, setProgress, setError, onDone }
   const connection = (oauth && google.data?.connections.ga4) || null;
   const properties = useGoogleProperties(siteId, "ga4", !!connection);
   const [propertyId, setPropertyId] = useState("");
+  // The property picked from the Google connection's list (empty: the suggested one). The service account form has its own.
+  const [picked, setPicked] = useState("");
   const [key, setKey] = useState("");
   const [from, setFrom] = useState(`${new Date().getUTCFullYear() - 2}-01-01`);
   const [to, setTo] = useState(native ? dayBefore(native) : yesterday);
@@ -321,7 +323,7 @@ function Ga4Import({ siteId, base, native, busy, setProgress, setError, onDone }
     if (returned?.error) setError(returned.error);
   }, [returned, setError]);
   // With Google connected, the property comes from the list: the one matching the website unless another is picked.
-  const chosen = connection ? propertyId || properties.data?.match || "" : propertyId;
+  const chosen = picked || properties.data?.match || "";
 
   const start = async (viaGoogle: boolean) => {
     setError(null);
@@ -350,61 +352,6 @@ function Ga4Import({ siteId, base, native, busy, setProgress, setError, onDone }
       </Field>
     </>
   );
-
-  if (oauth && google.loading && !google.data) return <Spinner />;
-
-  if (connection) {
-    return (
-      <div className="space-y-4 text-sm">
-        <p className="text-zinc-600 dark:text-zinc-400">
-          Google is connected{connection.connected_by ? ` (by ${connection.connected_by})` : ""}. Choose the property and the days to import. OpenRev keeps the
-          connection for later imports until you disconnect it.
-        </p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <Field label="Property">
-              {properties.loading && !properties.data ? (
-                <Spinner />
-              ) : properties.error ? (
-                <ErrorBox error={properties.error} />
-              ) : !properties.data?.properties.length ? (
-                <p className="text-zinc-600 dark:text-zinc-400">This Google account can't see any GA4 property. Connect with an account that has at least the Viewer role on it.</p>
-              ) : (
-                <select className="input" value={chosen} onChange={(e) => setPropertyId(e.target.value)}>
-                  {!chosen && <option value="">Choose…</option>}
-                  {properties.data.properties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {`${p.name} (${p.account ? `${p.account}, ` : ""}${p.id})`}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          </div>
-          {dates}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" loading={busy} disabled={!chosen || !from || !to} onClick={() => start(true)}>
-            <Upload className="h-4 w-4" /> Check access and import
-          </Button>
-          <ConnectGoogleButton siteId={siteId} purpose="ga4" variant="secondary" disabled={busy} onError={setError}>
-            Connect again
-          </ConnectGoogleButton>
-          <Button
-            variant="ghost"
-            disabled={busy}
-            onClick={async () => {
-              if (!confirm("Disconnect Google? OpenRev's access to the Google account is revoked. Imported days stay.")) return;
-              await disconnectGoogle(siteId, "ga4").catch(setError);
-              google.reload();
-            }}
-          >
-            Disconnect Google
-          </Button>
-        </div>
-      </div>
-    );
-  }
 
   const serviceAccountForm = (
     <div className="space-y-4 text-sm">
@@ -438,6 +385,62 @@ function Ga4Import({ siteId, base, native, busy, setProgress, setError, onDone }
       </Button>
     </div>
   );
+
+  if (oauth && google.loading && !google.data) return <Spinner />;
+
+  if (connection) {
+    return (
+      <div className="space-y-4 text-sm">
+        <p className="text-zinc-600 dark:text-zinc-400">
+          Google is connected{connection.connected_by ? ` (by ${connection.connected_by})` : ""}. Choose the property and the days to import. OpenRev keeps the
+          connection for later imports until you disconnect it.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Property">
+              {properties.loading && !properties.data ? (
+                <Spinner />
+              ) : properties.error ? (
+                <ErrorBox error={properties.error} />
+              ) : !properties.data?.properties.length ? (
+                <p className="text-zinc-600 dark:text-zinc-400">This Google account can't see any GA4 property. Connect with an account that has at least the Viewer role on it.</p>
+              ) : (
+                <select className="input" value={chosen} onChange={(e) => setPicked(e.target.value)}>
+                  {!chosen && <option value="">Choose…</option>}
+                  {properties.data.properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`${p.name} (${p.account ? `${p.account}, ` : ""}${p.id})`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </div>
+          {dates}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" loading={busy} disabled={!chosen || !from || !to} onClick={() => start(true)}>
+            <Upload className="h-4 w-4" /> Check access and import
+          </Button>
+          <ConnectGoogleButton siteId={siteId} purpose="ga4" variant="secondary" disabled={busy} onError={setError}>
+            Connect again
+          </ConnectGoogleButton>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={async () => {
+              if (!confirm("Disconnect Google? OpenRev's access to the Google account is revoked. Imported days stay.")) return;
+              await disconnectGoogle(siteId, "ga4").catch(setError);
+              google.reload();
+            }}
+          >
+            Disconnect Google
+          </Button>
+        </div>
+        <ServiceAccountOption>{serviceAccountForm}</ServiceAccountOption>
+      </div>
+    );
+  }
 
   if (!oauth) return serviceAccountForm;
   return (

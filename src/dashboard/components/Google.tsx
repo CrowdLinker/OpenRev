@@ -112,6 +112,7 @@ export function useGoogleProperties(siteId: string, purpose: GooglePurpose, enab
 }
 
 /** Revokes the website's Google connection for `purpose` and deletes it. */
-export async function disconnectGoogle(siteId: string, purpose: GooglePurpose) {
-  await api(`/api/sites/${siteId}/google/${purpose}`, { method: "DELETE" });
+/** Deletes the website's connection; `revoke: false` doesn't revoke it at Google (which can affect other websites). */
+export async function disconnectGoogle(siteId: string, purpose: GooglePurpose, { revoke = true }: { revoke?: boolean } = {}) {
+  await api(`/api/sites/${siteId}/google/${purpose}${revoke ? "" : "?revoke=false"}`, { method: "DELETE" });
 }

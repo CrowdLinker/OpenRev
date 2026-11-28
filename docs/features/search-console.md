@@ -72,7 +72,8 @@ one to [import Google Analytics](../guides/import-history.md#with-a-service-acco
 - Changing the website's timezone deletes the synced days and syncs them again, so each day starts at midnight in the
   new timezone.
 - The key, or the Google connection's refresh token, is stored encrypted with `OPENREV_SECRET`. **Disconnect** deletes
-  it and the synced data, and revokes a Google connection at Google.
+  it and the synced data, and asks Google to revoke a Google connection (if Google can't be reached, it's deleted
+  anyway: [check the account's connections](https://myaccount.google.com/connections) to be sure).
 
 ## Limits
 

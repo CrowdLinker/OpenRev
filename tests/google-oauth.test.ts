@@ -37,7 +37,15 @@ function fakeGoogle(opts: { domain: string }) {
   const accessTokens = new Map<string, { scope: string; refreshToken: string }>();
   const requests: Request_[] = [];
   let n = 0;
-  const state = { revokeFails: false };
+  const state: {
+    revokeFails: boolean;
+    /** The token endpoint can't be reached. */
+    tokenDown?: boolean;
+    /** The account lost its role on the GA4 property. */
+    denyProperty?: boolean;
+    /** Runs while Google exchanges a code, before it answers. */
+    onExchange?: () => unknown;
+  } = { revokeFails: false };
 
   const approve = (authorize: URL, scope = authorize.searchParams.get("scope")!) => {
     const code = `code-${++n}`;
@@ -54,6 +62,7 @@ function fakeGoogle(opts: { domain: string }) {
 
   const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
+    if (url === TOKEN_URL && state.tokenDown) throw new TypeError("fetch failed");
     if (url === TOKEN_URL || url === REVOKE_URL) {
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
       requests.push({ url, form });
@@ -71,6 +80,7 @@ function fakeGoogle(opts: { domain: string }) {
         c.used = true;
         if (form.redirect_uri !== c.redirectUri) return Response.json({ error: "redirect_uri_mismatch" }, { status: 400 });
         if ((await pkceChallenge(form.code_verifier ?? "")) !== c.challenge) return Response.json({ error: "invalid_grant", error_description: "Invalid code verifier." }, { status: 400 });
+        await state.onExchange?.();
         const refreshToken = `rt-secret-${++n}`;
         const access = `at-${++n}`;
         refreshTokens.set(refreshToken, { scope: c.scope, revoked: false });
@@ -105,6 +115,7 @@ function fakeGoogle(opts: { domain: string }) {
       return Response.json({ siteEntry: ["https://other.com/", `sc-domain:${opts.domain}`].map((siteUrl) => ({ siteUrl, permissionLevel: "siteFullUser" })) });
     }
     if (url === "https://analyticsdata.googleapis.com/v1beta/properties/222222:runReport") {
+      if (state.denyProperty) return apiError(403, "User does not have sufficient permissions for this property.");
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       // The visitors report (only the date dimension) has a day; the other reports are empty.
       const rows = body.dimensions.length === 1 ? [{ dimensionValues: [{ value: "20240601" }], metricValues: [20, 25, 60, 15, 30].map((v) => ({ value: String(v) })) }] : [];
@@ -419,6 +430,60 @@ describe.each([
     expect(without).toMatchObject({ status: 400, json: { error: "Connect with Google first." } });
   });
 
+  it("keeps an OAuth import when the account loses its role on the property, until it has it back", async () => {
+    const siteId = await newSite("role.example.com");
+    const google = fakeGoogle({ domain: "role.example.com" });
+    vi.stubGlobal("fetch", google.fetchFn);
+    await connect(google, siteId, "ga4");
+    const id = (await call(`/api/sites/${siteId}/imports`, { body: { source: "ga4", oauth: true, property_id: "222222", date_from: "2024-06-01", date_to: "2024-06-30" } })).json
+      .import.id;
+    expect((await call(`/api/sites/${siteId}/imports/${id}/step`, { body: {} })).status).toBe(200);
+
+    google.state.denyProperty = true;
+    const denied = await call(`/api/sites/${siteId}/imports/${id}/step`, { body: {} });
+    expect(denied.status).toBe(409);
+    expect(denied.json.error).toMatch(/^The Google account you connected can't read property 222222\. .* Then select Continue the import\.$/);
+    expect((await call(`/api/sites/${siteId}/imports`)).json.imports[0]).toMatchObject({ status: "running", imported_rows: 1 });
+
+    google.state.denyProperty = false;
+    let res;
+    let steps = 0;
+    do {
+      res = await call(`/api/sites/${siteId}/imports/${id}/step`, { body: {} });
+      expect(res.status).toBe(200);
+    } while (!res.json.done && ++steps < 20);
+    expect(res.json.import).toMatchObject({ status: "done", imported_rows: 1 });
+  });
+
+  it("redirects when Google can't be reached, and saves nothing once the user isn't allowed or the website is gone", async () => {
+    const siteId = await newSite("race.example.com");
+    const google = fakeGoogle({ domain: "race.example.com" });
+    vi.stubGlobal("fetch", google.fetchFn);
+    try {
+      // Google unreachable during the exchange: back to the dashboard with an error, and the state is used up.
+      let url = await authorize(siteId, "ga4");
+      const code = google.approve(url);
+      google.state.tokenDown = true;
+      expect(await callback({ state: url.searchParams.get("state")!, code })).toBe(`/sites/${siteId}/settings/data?google=ga4&google_error=exchange`);
+      google.state.tokenDown = false;
+      expect(await callback({ state: url.searchParams.get("state")!, code })).toBe("/?google_error=state");
+
+      // An admin who is made a viewer while Google answers: nothing is saved.
+      url = await authorize(siteId, "ga4", admin2);
+      google.state.onExchange = () => rt.db.run("UPDATE site_members SET role = 'viewer' WHERE site_id = ? AND user_id = ?", [siteId, admin2Id]);
+      expect(await callback({ state: url.searchParams.get("state")!, code: google.approve(url) }, admin2)).toBe("/?google_error=forbidden");
+      expect(await storedConnection(siteId, "ga4")).toBeNull();
+
+      // The website deleted while Google answers: no connection is left for it.
+      url = await authorize(siteId, "ga4");
+      google.state.onExchange = () => rt.db.run("DELETE FROM sites WHERE id = ?", [siteId]);
+      expect(await callback({ state: url.searchParams.get("state")!, code: google.approve(url) })).toBe("/?google_error=forbidden");
+      expect(await rt.db.first("SELECT COUNT(*) AS n FROM google_connections WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
+    } finally {
+      google.state.onExchange = undefined;
+    }
+  });
+
   it("connects Search Console with the Google connection and syncs with it, also on schedule", async () => {
     const siteId = await newSite("gsc.example.com");
     const google = fakeGoogle({ domain: "gsc.example.com" });
@@ -487,6 +552,13 @@ describe.each([
     expect(google.revocations()).toContain(gsc);
     expect(await storedConnection(siteId, "search-console")).toBeNull();
     expect(await getSearchConsole(rt.db, siteId)).toBeNull();
+
+    // Cancelling the property choice right after signing in deletes the connection without revoking it.
+    await connect(google, siteId, "search-console");
+    const pending = (await storedConnection(siteId, "search-console"))!.plain.refresh_token;
+    expect((await call(`/api/sites/${siteId}/google/search-console?revoke=false`, { method: "DELETE" })).status).toBe(200);
+    expect(google.revocations()).not.toContain(pending);
+    expect(await storedConnection(siteId, "search-console")).toBeNull();
 
     // Deleting the website deletes its connections and sign-ins under way.
     await connect(google, siteId, "ga4");

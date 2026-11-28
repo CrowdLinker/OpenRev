@@ -134,6 +134,9 @@ export function importRoutes() {
       // Quota and server errors are worth retrying; anything else stops the import with its message.
       if (err instanceof GoogleError && (err.status === 429 || err.status >= 500)) fail(429, `Google Analytics is busy (${err.message}). Try again in a minute.`);
       if (stored.oauth && err instanceof GoogleError && (err.code === "invalid_grant" || err.code === "invalid_client")) reconnect(err.message);
+      // The connected account lost its role on the property: once it has it back (or another account is connected),
+      // the import continues. A service account's import stops, as before.
+      if (stored.oauth && err instanceof ImportError && err.code === "permission_denied") reconnect(err.message);
       const message = err instanceof Error ? err.message : String(err);
       await finishImport(rt.db, imp, message);
       fail(400, message);

@@ -129,20 +129,39 @@ export async function completeGoogleAuthorization(
   try {
     tokens = await exchangeCode(client, { code: params.code, redirectUri: row.redirect_uri, codeVerifier: verifier }, fetchFn, now);
   } catch (err) {
-    if (!(err instanceof GoogleError)) throw err;
-    console.error(`[openrev] Google sign-in for website ${row.site_id} failed: ${err.message}`);
-    return { ...back, error: err.code === "invalid_client" ? "client" : "exchange" };
+    // Also when Google can't be reached: the state is used up, so the user signs in again.
+    console.error(`[openrev] Google sign-in for website ${row.site_id} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return { ...back, error: err instanceof GoogleError && err.code === "invalid_client" ? "client" : "exchange" };
   }
   // The user can untick the scope on Google's consent page. Such a token can't read anything, so it isn't kept. It
   // isn't revoked either: revoking ends the whole grant, which other connections of the same account may rely on.
   if (!tokens.scopes.includes(GOOGLE_SCOPES[row.purpose])) return { ...back, error: "scope" };
 
   const config: StoredConnection = { refresh_token: tokens.refreshToken, scopes: tokens.scopes };
-  await rt.db.run(
-    `INSERT INTO google_connections (site_id, purpose, config, created_by, created_at) VALUES (?, ?, ?, ?, ?)
+  // Saved only if the website still exists and the user is still its admin (as in isSiteAdmin): the exchange took time,
+  // so both are checked again in the statement that saves it.
+  const saved = await rt.db.run(
+    `INSERT INTO google_connections (site_id, purpose, config, created_by, created_at)
+     SELECT ?, ?, ?, ?, CAST(? AS BIGINT)
+      WHERE EXISTS (SELECT 1 FROM sites WHERE id = ?)
+        AND (EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ? AND role IN ('owner', 'admin'))
+          OR (NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin = 1)))
      ON CONFLICT (site_id, purpose) DO UPDATE SET config = excluded.config, created_by = excluded.created_by, created_at = excluded.created_at`,
-    [row.site_id, row.purpose, await encryptString(await getSecret(rt), JSON.stringify(config)), params.user.id, now],
+    [
+      row.site_id,
+      row.purpose,
+      await encryptString(await getSecret(rt), JSON.stringify(config)),
+      params.user.id,
+      now,
+      row.site_id,
+      row.site_id,
+      params.user.id,
+      row.site_id,
+      params.user.id,
+      params.user.id,
+    ],
   );
+  if (!saved.changes) return { siteId: null, purpose: null, error: "forbidden" };
   return { ...back, error: null };
 }
 
@@ -219,12 +238,19 @@ export async function publicGoogleConnections(db: Database, siteId: string) {
 /**
  * Revokes a website's connection at Google, best effort, then deletes it. Returns false when there was none.
  * Google may end the account's whole grant to the OAuth client, so other connections made with the same Google account
- * on this instance can stop working too: they then say to connect again.
+ * on this instance can stop working too: they then say to connect again. With `revoke: false` (cancelling the property
+ * choice right after signing in) it's only deleted, so those other connections aren't affected.
  */
-export async function disconnectGoogle(rt: Runtime, siteId: string, purpose: GooglePurpose, fetchFn: typeof fetch = fetch): Promise<boolean> {
+export async function disconnectGoogle(
+  rt: Runtime,
+  siteId: string,
+  purpose: GooglePurpose,
+  fetchFn: typeof fetch = fetch,
+  options: { revoke?: boolean } = {},
+): Promise<boolean> {
   const row = await getConnection(rt.db, siteId, purpose);
   if (!row) return false;
-  const stored = await readConnection(rt, row);
+  const stored = options.revoke === false ? null : await readConnection(rt, row);
   if (stored && !(await revokeToken(stored.refresh_token, fetchFn))) console.warn(`[openrev] Google didn't confirm revoking the ${purpose} connection of website ${siteId}`);
   // Only the connection that was revoked: one saved meanwhile (a new sign-in) stays.
   await rt.db.run("DELETE FROM google_connections WHERE site_id = ? AND purpose = ? AND config = ?", [siteId, purpose, row.config]);

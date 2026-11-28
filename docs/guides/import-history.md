@@ -81,9 +81,10 @@ Either way, OpenRev never sees your Google password, and only asks to read Googl
 3. Back in OpenRev, choose the property (the one whose name includes your website's domain is suggested) and the dates,
    then select **Check access and import**.
 
-OpenRev keeps the Google connection, encrypted, so you can import other dates later. **Disconnect Google** revokes it
-at Google and deletes it; imported days stay. If Google access is lost while an import runs (revoked, or expired), the
-import waits instead of failing: select **Connect again**, then **Continue the import**.
+OpenRev keeps the Google connection, encrypted, so you can import other dates later. **Disconnect Google** asks Google
+to revoke it and deletes it; imported days stay. If Google access is lost while an import runs (revoked, expired, or the
+account lost its Viewer role on the property), the import waits instead of failing: select **Connect again** (or get the
+role back), then **Continue the import**.
 
 ### With a service account
 

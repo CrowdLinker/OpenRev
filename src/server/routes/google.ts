@@ -83,10 +83,10 @@ export function googleRoutes() {
     }
   });
 
-  /** Revokes the connection at Google (best effort) and deletes it. */
+  /** Revokes the connection at Google (best effort) and deletes it; `?revoke=false` only deletes it. */
   app.delete("/sites/:siteId/google/:purpose", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId")!, "admin");
-    await disconnectGoogle(c.get("rt"), site.id, purposeOf(c));
+    await disconnectGoogle(c.get("rt"), site.id, purposeOf(c), undefined, { revoke: c.req.query("revoke") !== "false" });
     return c.json({ ok: true });
   });
 

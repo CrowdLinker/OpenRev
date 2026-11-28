@@ -145,7 +145,8 @@ export function SearchConsoleSettings() {
             busy={busy === "connect"}
             onConnect={(p) => connect(p)}
             onCancel={async () => {
-              await disconnectGoogle(site.id, "search-console").catch(setError);
+              // Not revoked at Google: that can end the account's other connections, and this one was never used.
+              await disconnectGoogle(site.id, "search-console", { revoke: false }).catch(setError);
               google.reload();
             }}
             setError={setError}

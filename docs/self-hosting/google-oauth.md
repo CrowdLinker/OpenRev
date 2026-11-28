@@ -20,7 +20,8 @@ Without an OAuth client, both features still work with a service account key. Wi
 
 Each sign-in asks for one of these scopes, never both, and never write access. OpenRev keeps the refresh token Google
 returns, encrypted with `OPENREV_SECRET` like payment-provider keys. Tokens never reach the browser. **Disconnect**
-revokes the token at Google and deletes it.
+asks Google to revoke the token, then deletes it, also when Google can't be reached (the account's
+[connections page](https://myaccount.google.com/connections) shows whether access is gone).
 
 ## 1. Create a Google Cloud project and enable the APIs
 
@@ -115,13 +116,15 @@ page and choose the property; OpenRev suggests the one that matches the website'
 
 Each website keeps its own connection per feature. One Google account can connect several websites.
 
-- **Disconnect** (Search Console's **Disconnect**, or **Disconnect Google** under the GA4 import) revokes the token at
-  Google, then deletes it. Google may then end OpenRev's access to that Google account as a whole, so other websites
-  on the instance connected with the same account can ask to connect again.
+- **Disconnect** (Search Console's **Disconnect**, or **Disconnect Google** under the GA4 import) asks Google to revoke
+  the token, then deletes it, also when Google can't be reached. Google may then end OpenRev's access to that Google
+  account as a whole, so other websites on the instance connected with the same account can ask to connect again.
+  **Cancel** on the property choice right after signing in only deletes the new connection, without revoking it.
 - Anyone can also remove OpenRev's access from their Google account, at
   [myaccount.google.com/connections](https://myaccount.google.com/connections). The connections that used it then say
   **Google access was revoked or has expired. Connect with Google again.**
-- A GA4 import that loses access waits instead of failing: connect again, then select **Continue the import**.
+- A GA4 import that loses access waits instead of failing, also when the account loses its role on the property:
+  connect again (or get the role back), then select **Continue the import**.
 
 ## Troubleshooting
 
