@@ -8,9 +8,15 @@
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are additive and safe to run concurrently.
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently, and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
+
+### After 0.2.0: invitations are for one email address
+
+Invitations now need an email, and only that address can use the link. Pending invitations created without an email
+are deleted when you update, since they can't be tied to anyone: invite those people again by email from
+**Settings → Team**.
 
 ### Upgrading to 0.2.0: who sees revenue
 
@@ -29,6 +35,13 @@ somewhere that shouldn't see revenue. From now on only members who can see reven
 **Hide revenue** is now **Hide revenue on share links**. It keeps its value, but only applies to public share links,
 where it now removes revenue on the server. Owners and members with **Can see revenue** see revenue in the dashboard
 even when it's on.
+
+### Social keywords match whole words
+
+Keywords now match [whole words and phrases](../features/social.md#keywords-and-exclusions), so `Spectr` no longer
+finds "Spectrum". Posts found before the update that only matched inside a longer word stay until you save the social
+settings once (**Settings → General → Social: 𝕏 and Hacker News → Save**, unchanged is fine). That removes them,
+except posts that link to your website or that visits were credited to, and doesn't start the searches over.
 
 ## Backups
 

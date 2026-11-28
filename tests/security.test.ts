@@ -62,7 +62,7 @@ describe("security fixes", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("only grants membership through the invite link, never from an account's email", async () => {
-    const invite = await owner(`/api/sites/${siteId}/invites`, { body: { role: "viewer" } });
+    const invite = await owner(`/api/sites/${siteId}/invites`, { body: { email: "mallory@example.com", role: "viewer" } });
     const mallory = client();
     await mallory("/api/auth/signup", { body: { email: "mallory@example.com", password: "supersecret", invite: tokenOf(invite.json.url) } });
     // Changing the sign-in email needs the password...
@@ -76,11 +76,11 @@ describe("security fixes", () => {
   });
 
   it("revokes invites when their creator loses the right to invite", async () => {
-    const adminInvite = await owner(`/api/sites/${siteId}/invites`, { body: { role: "admin" } });
+    const adminInvite = await owner(`/api/sites/${siteId}/invites`, { body: { email: "adam@example.com", role: "admin" } });
     const adam = client();
     await adam("/api/auth/signup", { body: { email: "adam@example.com", password: "supersecret", invite: tokenOf(adminInvite.json.url) } });
     const adamId = (await adam("/api/auth/me")).json.user.id;
-    const spare = tokenOf((await adam(`/api/sites/${siteId}/invites`, { body: { role: "admin" } })).json.url);
+    const spare = tokenOf((await adam(`/api/sites/${siteId}/invites`, { body: { email: "spare@example.com", role: "admin" } })).json.url);
     expect((await adam(`/api/invites/${spare}`)).status).toBe(200);
 
     expect((await owner(`/api/sites/${siteId}/members/${adamId}`, { method: "DELETE" })).status).toBe(200);

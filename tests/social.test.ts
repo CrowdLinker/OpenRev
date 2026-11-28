@@ -4,7 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { classify } from "../src/server/lib/referrers";
 import { getSite, type Site } from "../src/server/services/sites";
-import { getSocialConfig, parseHandles, parseKeywords, sitePaths, syncAllSocial, syncSocial, xQuery } from "../src/server/services/social";
+import { getSocialConfig, parseHandles, parseKeywords, searchHackerNews, searchX, sitePaths, syncAllSocial, syncSocial, termMatcher, xQuery } from "../src/server/services/social";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -22,10 +22,70 @@ describe("social helpers", () => {
   it("builds the search query and finds the website's pages in links", () => {
     const site = { domain: "example.com", settings: { allowedHostnames: ["app.example.io"] } } as unknown as Site;
     expect(xQuery(site, ["OpenRev", "@openrev"])).toBe('(url:"example.com" OR url:"app.example.io" OR "OpenRev" OR @openrev) -is:retweet');
+    // A leading @ or # is optional when matching, so handles and hashtags are searched as bare words too.
+    expect(xQuery(site, ["@openrev", "#buildinpublic"])).toBe(
+      '(url:"example.com" OR url:"app.example.io" OR @openrev OR "openrev" OR #buildinpublic OR "buildinpublic") -is:retweet',
+    );
     expect(sitePaths(["https://www.example.com/pricing/?ref=x", "https://blog.example.com/", "https://other.com/x", "example.com", null], ["example.com"])).toEqual([
       "/pricing",
       "/",
     ]);
+  });
+
+  it("matches keywords as whole words or phrases, ignoring case", () => {
+    const spectr = termMatcher(["Spectr", "spectr.pm"]);
+    expect(spectr("We use Spectr for specs")).toBe(true);
+    expect(spectr("spectr's new release")).toBe(true);
+    expect(spectr("see app.spectr.pm/login")).toBe(true);
+    expect(spectr("Spectrum and IP, probably")).toBe(false);
+    expect(spectr("acquiring spectrum rights")).toBe(false);
+    expect(termMatcher(["@openrev"])("Has anyone tried OpenRev?")).toBe(true);
+    expect(termMatcher(["#buildinpublic"])("day 3 #buildinpublic")).toBe(true);
+    expect(termMatcher(["open rev"])("the Open  Rev team")).toBe(true);
+    expect(termMatcher(["a+b (beta)"])("try a+b (beta) now")).toBe(true);
+    expect(termMatcher([])("anything")).toBe(false);
+    expect(() => parseKeywords(Array.from({ length: 11 }, (_, i) => `word${i}`), 10, "excluded words")).toThrow(/Up to 10 excluded words/);
+  });
+
+  it("keeps Hacker News and 𝕏 results that link to the website or name a keyword, minus exclusions", async () => {
+    const site = { domain: "spectr.pm", settings: {} } as unknown as Site;
+    const at = Math.floor((NOW - DAY) / 1000);
+    const hn = async (input: string) => {
+      const url = new URL(input);
+      if (url.searchParams.get("query") !== "Spectr") return new Response(JSON.stringify({ hits: [] }));
+      return new Response(
+        JSON.stringify({
+          hits: [
+            { objectID: "1", created_at_i: at, comment_text: "Spectrum and IP, probably.", story_title: "Amazon buys Globalstar" },
+            { objectID: "2", created_at_i: at, comment_text: "We moved our specs to Spectr", story_title: "Ask HN" },
+            { objectID: "3", created_at_i: at, comment_text: "Spectr looks great, unlike the old spectral tool", story_title: "Ask HN" },
+            { objectID: "4", created_at_i: at, comment_text: 'Spectr is spectral: <a href="https://spectr.pm/pricing">pricing</a>', story_title: "Ask HN" },
+            { objectID: "5", created_at_i: at, title: "Spectr <i>launches</i> on Product Hunt", url: "https://producthunt.com/spectr" },
+          ],
+        }),
+      );
+    };
+    const found = await searchHackerNews(site, ["Spectr"], NOW - 30 * DAY, hn, ["spectral"]);
+    // 1 says "Spectrum"; 3 has an excluded word; 4 has one too, but links to the website.
+    expect(found.map((p) => p.id).sort()).toEqual(["2", "4", "5"]);
+
+    const x = async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "11", author_id: "u", text: "Spectrum auction news" },
+            { id: "12", author_id: "u", text: "Trying Spectr today" },
+            { id: "13", author_id: "u", text: "Read this https://t.co/a", entities: { urls: [{ url: "https://t.co/a", expanded_url: "https://github.com/acme/spectr" }] } },
+            { id: "14", author_id: "u", text: "Spectr, but spectral" },
+          ],
+          includes: { users: [{ id: "u", username: "u" }] },
+          meta: { newest_id: "14" },
+        }),
+      );
+    const res = await searchX(site, "token", ["Spectr"], { now: NOW, maxReads: 100, fetchFn: x, exclude: ["spectral"] });
+    // The keyword can be in a link's address; every post read counts, kept or not.
+    expect(res.posts.map((p) => p.id)).toEqual(["12", "13"]);
+    expect(res.reads).toBe(4);
   });
 
   it("recognizes link-in-bio pages", () => {
@@ -288,5 +348,55 @@ describe.each([
       rt.db.batch = batch;
       vi.unstubAllGlobals();
     }
+  });
+  it("drops posts that no longer match when the keywords or exclusions change", async () => {
+    await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { x_token: "AAAA-test-token%3Dabc1234567890", keywords: "OpenRev", handles: "openrev" } });
+    const site = (await getSite(rt.db, siteId))!;
+    await syncSocial(rt, site, (await getSocialConfig(rt.db, siteId))!, { now: NOW, fetchFn: fakeApis().fetchFn });
+    // HN 500 and 501 and 𝕏 1001 link to the website; HN 502 and 𝕏 1002 only name "OpenRev".
+    const ids = async () => (await rt.db.all<{ id: string }>("SELECT id FROM social_posts WHERE site_id = ? AND kind = 'post' ORDER BY id", [siteId])).map((r) => r.id);
+    const before = await ids();
+    expect(before).toEqual(expect.arrayContaining(["1001", "1002", "500", "501", "502"]));
+    // A visit credited to a post keeps it, even when it no longer matches.
+    await rt.db.run("INSERT INTO social_links (site_id, platform, post_id, path, kind, created_at) VALUES (?, 'hn', '502', '/', 'post', ?)", [siteId, NOW]);
+
+    const saved = await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { exclude: "tried\nlast month" } });
+    expect(saved.status).toBe(200);
+    expect(saved.json.config.exclude).toEqual(["tried", "last month"]);
+    // 1002 ("Has anyone tried OpenRev?") has an excluded word and no link; 502 is kept by its credited visit.
+    expect(await ids()).toEqual(before.filter((id) => id !== "1002"));
+    const row = (await getSocialConfig(rt.db, siteId))!;
+    expect(row.x_since_id).toBeNull();
+    expect(row.hn_checked_at).toBeNull();
+
+    // Saving the same terms again changes nothing.
+    await rt.db.run("DELETE FROM social_links WHERE site_id = ? AND post_id = '502'", [siteId]);
+    await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { exclude: ["tried", "last month"] } });
+    expect(await ids()).toEqual(before.filter((id) => id !== "1002"));
+
+    // Without the keyword, posts that only named it go; posts that link to the website stay.
+    await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { keywords: "", exclude: "" } });
+    expect(await ids()).toEqual(["1001", "500", "501"]);
+    await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { keywords: "OpenRev" } });
+  });
+
+  it("removes the posts that only matched inside a longer word the first time settings saved before the update are saved", async () => {
+    const ids = async () => (await rt.db.all<{ id: string }>("SELECT id FROM social_posts WHERE site_id = ? AND kind = 'post' ORDER BY id", [siteId])).map((r) => r.id);
+    // What an earlier version left: no exclusions column yet, and a post found because "OpenRev" is inside "OpenRevolution".
+    await rt.db.run(
+      `INSERT INTO social_posts (site_id, platform, id, kind, url, text, created_at, links, updated_at) VALUES (?, 'hn', '503', 'post', 'https://news.ycombinator.com/item?id=503', ?, ?, NULL, ?)`,
+      [siteId, "The OpenRevolution in sensor design", NOW, NOW],
+    );
+    await rt.db.run("UPDATE social_config SET exclude = NULL, x_since_id = 'since-1', hn_checked_at = ? WHERE site_id = ?", [NOW, siteId]);
+    const before = await ids();
+    expect(before).toContain("503");
+
+    // Saving the same keywords removes it, keeps the rest, and doesn't start the searches over.
+    expect((await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { keywords: "OpenRev" } })).status).toBe(200);
+    expect(await ids()).toEqual(before.filter((id) => id !== "503"));
+    const row = (await getSocialConfig(rt.db, siteId))!;
+    expect(row.exclude).toBe("[]");
+    expect(row.x_since_id).toBe("since-1");
+    expect(Number(row.hn_checked_at)).toBe(NOW);
   });
 });

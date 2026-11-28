@@ -6,6 +6,7 @@ import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
+import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
@@ -21,7 +22,9 @@ import {
   findInvite,
   getMemberRole,
   getSite,
+  INVALID_INVITE,
   invalidateSite,
+  inviteForAnotherEmail,
   isValidDomain,
   joinStatement,
   normalizeAppId,
@@ -41,6 +44,13 @@ import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
 
 const ROLES: Role[] = ["owner", "admin", "viewer"];
+
+// Each invitation can send an email through the operator's Resend account or SMTP server. 20 an hour per member is
+// plenty to invite a whole team in one sitting, and caps what a compromised or malicious admin account can send
+// through the instance (at most 480 emails a day) before it eats the provider's quota or the sender's reputation.
+// Counted per process (per isolate on Workers), like the login limits.
+const INVITES_PER_HOUR = 20;
+const inviteLimiter = new RateLimiter(60 * 60 * 1000);
 
 export function siteRoutes() {
   const app = new Hono<AppEnv>();
@@ -270,12 +280,18 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
+    const limitKey = "invite:" + user.id;
     const body = await readJson<{ email?: string; role?: Role; can_see_revenue?: boolean }>(c);
     if (body.can_see_revenue === true && !canSeeRevenue) fail(403, REVENUE_GRANT);
     const role: Role = body.role && ROLES.includes(body.role) && body.role !== "owner" ? body.role : "viewer";
-    const email = body.email && isEmail(body.email) ? body.email.toLowerCase() : null;
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!isEmail(email)) fail(400, "Enter the email address of the person you're inviting");
+    // Checked and counted together (no await in between), so concurrent requests can't all pass a stale count.
+    if (inviteLimiter.limited(limitKey, INVITES_PER_HOUR)) fail(429, "You've created a lot of invitations in the last hour. Try again later.");
+    inviteLimiter.record(limitKey);
     // Everyone gets a link, even if an account with this email exists: account emails aren't verified,
-    // so membership is only granted to whoever opens the link sent to that mailbox.
+    // so membership is only granted to whoever opens the link sent to that mailbox. The link only works for this
+    // address (signing up with it, or accepting while signed in with it), so a forwarded link is no use to others.
     const token = randomToken(24);
     await rt.db.run("INSERT INTO invites (id, site_id, email, role, can_see_revenue, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
       await sha256Hex(token),
@@ -289,20 +305,29 @@ export function siteRoutes() {
       Date.now() + 14 * 86_400_000,
     ]);
     const url = `${publicUrl(c)}/invite/${token}`;
+    // The link is always returned so admins can copy it, e.g. when strict mail policies block the email.
     let emailed = false;
-    if (email && emailEnabled(rt)) {
+    let emailError: string | undefined;
+    if (emailEnabled(rt)) {
+      const inviter = user.name || user.email;
       try {
         await sendEmail(rt, {
           to: email,
-          subject: `You've been invited to ${site.name} on OpenRev`,
-          html: `<p>${escapeHtml(user.name || user.email)} invited you to view analytics for <b>${escapeHtml(site.domain)}</b> on OpenRev.</p><p><a href="${url}">Accept invitation →</a></p>`,
+          subject: `You've been invited to ${site.name.replace(/\s+/g, " ")} on OpenRev`,
+          html:
+            `<p>${escapeHtml(inviter)} invited you to view analytics for <b>${escapeHtml(site.domain)}</b> on OpenRev.</p>` +
+            `<p><a href="${escapeHtml(url)}">Accept invitation →</a></p>` +
+            `<p style="color:#888;font-size:12px">This invitation is for ${escapeHtml(email)} and expires in 14 days.</p>`,
+          text: `${inviter} invited you to view analytics for ${site.domain} on OpenRev.\n\nAccept the invitation: ${url}\n\nThis invitation is for ${email} and expires in 14 days.`,
         });
         emailed = true;
-      } catch {
-        emailed = false;
+      } catch (err) {
+        // Shown to the admin next to the link, so a misconfigured mail server doesn't fail silently.
+        emailError = (err as Error).message;
+        console.error("[openrev] invitation email failed:", emailError);
       }
     }
-    return c.json({ url, emailed });
+    return c.json({ url, email, emailed, ...(emailError ? { emailError } : {}) });
   });
 
   app.delete("/sites/:siteId/invites/:inviteId", async (c) => {
@@ -360,11 +385,12 @@ export function siteRoutes() {
     return c.json({ ok: true });
   });
 
-  // Invitations (accepting)
+  // Invitations (accepting). The link holder sees the address it was sent to: the page shows it, read-only, as the
+  // only address that can sign up or accept with it.
   app.get("/invites/:token", async (c) => {
     const db = c.get("rt").db;
     const invite = await findInvite(db, await sha256Hex(c.req.param("token")));
-    if (!invite) fail(404, "This invitation is invalid or has expired");
+    if (!invite) fail(404, INVALID_INVITE);
     const site = await getSite(db, invite.site_id);
     return c.json({ site: site ? { name: site.name, domain: site.domain } : null, role: invite.role, email: invite.email });
   });
@@ -372,11 +398,11 @@ export function siteRoutes() {
   app.post("/invites/:token/accept", async (c) => {
     const user = requireUser(c);
     const db = c.get("rt").db;
-    const invite = await claimInvite(db, await sha256Hex(c.req.param("token")));
-    if (!invite) fail(404, "This invitation is invalid or has expired");
-    const join = joinStatement(invite, user.id);
+    const claim = await claimInvite(db, await sha256Hex(c.req.param("token")), user.email);
+    if (!claim.ok) fail(claim.reason === "wrong_email" ? 403 : 404, claim.reason === "wrong_email" ? inviteForAnotherEmail(claim.invitedEmail, user.email) : INVALID_INVITE);
+    const join = joinStatement(claim.invite, user.id);
     await db.run(join.sql, join.params);
-    return c.json({ siteId: invite.site_id });
+    return c.json({ siteId: claim.invite.site_id });
   });
 
   // ---- API keys ------------------------------------------------------------------
@@ -725,7 +751,7 @@ export function siteRoutes() {
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
   const analytics = ["events", "sessions", "visitors", "payments", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config"];
+  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
