@@ -34,6 +34,7 @@ const X_PAGES_PER_RUN = 2;
 const X_API = "https://api.x.com/2";
 const HN_API = "https://hn.algolia.com/api/v1";
 export const MAX_KEYWORDS = 10;
+export const MAX_EXCLUSIONS = 10;
 export const MAX_HANDLES = 10;
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -42,6 +43,8 @@ export interface SocialConfigRow {
   site_id: string;
   config: string | null;
   keywords: string | null;
+  /** Words or phrases that rule out a post that doesn't link to the website. */
+  exclude: string | null;
   handles: string | null;
   x_since_id: string | null;
   x_checked_at: number | null;
@@ -93,17 +96,43 @@ const list = (v: string | null): string[] => {
 const monthKey = (now: number) => new Date(now).toISOString().slice(0, 7);
 
 /** Brand names, hashtags or @handles to look for, from a list or a comma or newline separated string. */
-export function parseKeywords(input: unknown): string[] {
+export function parseKeywords(input: unknown, max = MAX_KEYWORDS, what = "keywords"): string[] {
   const raw = Array.isArray(input) ? input : typeof input === "string" ? input.split(/[\n,]/) : [];
   const out: string[] = [];
   for (const v of raw) {
     if (typeof v !== "string") continue;
-    const k = v.trim().replace(/["\\]/g, "");
+    const k = v.trim().replace(/["\\]/g, "").replace(/\s+/g, " ");
     if (k.length < 2 || k.length > 50) continue;
     if (!out.some((o) => o.toLowerCase() === k.toLowerCase())) out.push(k);
   }
-  if (out.length > MAX_KEYWORDS) throw new SocialError(`Up to ${MAX_KEYWORDS} keywords`);
+  if (out.length > max) throw new SocialError(`Up to ${max} ${what}`);
   return out;
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * True when the text has one of the terms as a whole word or phrase, ignoring case: "Spectr" matches "Spectr's" and
+ * "spectr.pm" but not "spectrum". A leading @ or # is optional, so "@openrev" also matches "OpenRev".
+ */
+export function termMatcher(terms: string[]): (text: string) => boolean {
+  const parts = terms
+    .map((t) => t.replace(/^[@#]/, "").trim())
+    .filter(Boolean)
+    .map((t) => escapeRegExp(t).replace(/\s+/g, "\\s+"));
+  if (!parts.length) return () => false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${parts.join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+  return (text) => re.test(text);
+}
+
+/**
+ * Which posts to keep: every post that links to the website, and posts that name the website or a keyword unless
+ * they also have an excluded word. Search APIs match loosely (Hacker News by word prefix), so results are checked here.
+ */
+export function postFilter(site: Site, keywords: string[], exclude: string[]): (text: string, linked: boolean) => boolean {
+  const mentions = termMatcher([...siteHosts(site), ...keywords]);
+  const excluded = termMatcher(exclude);
+  return (text, linked) => linked || (mentions(text) && !excluded(text));
 }
 
 /** 𝕏 usernames, with or without @, or profile URLs. */
@@ -134,6 +163,7 @@ export function publicSocialConfig(row: SocialConfigRow | null, now = Date.now()
     set_up: !!row,
     x_connected: !!row?.config,
     keywords: list(row?.keywords ?? null),
+    exclude: list(row?.exclude ?? null),
     handles: list(row?.handles ?? null),
     x_checked_at: row?.x_checked_at ? Number(row.x_checked_at) : null,
     hn_checked_at: row?.hn_checked_at ? Number(row.hn_checked_at) : null,
@@ -147,12 +177,13 @@ export function publicSocialConfig(row: SocialConfigRow | null, now = Date.now()
 
 /**
  * Saves the settings. `xToken`: a new bearer token, `null` to remove it, or leave it out to keep the current one.
- * Changing the keywords restarts the 𝕏 search from 7 days back; changing the handles looks their profiles up again.
+ * Changing the keywords or exclusions restarts the 𝕏 search from 7 days back and Hacker News from 30, and removes the
+ * posts found before that no longer match. Changing the handles looks their profiles up again.
  */
 export async function saveSocialConfig(
   rt: Runtime,
   site: Site,
-  input: { xToken?: unknown; keywords?: unknown; handles?: unknown; xMonthlyCap?: unknown; hn?: unknown },
+  input: { xToken?: unknown; keywords?: unknown; exclude?: unknown; handles?: unknown; xMonthlyCap?: unknown; hn?: unknown },
   now = Date.now(),
 ): Promise<SocialConfigRow> {
   const current = await getSocialConfig(rt.db, site.id);
@@ -165,6 +196,7 @@ export async function saveSocialConfig(
     config = await encryptString(await getSecret(rt), JSON.stringify({ xToken: token }));
   }
   const keywords = input.keywords !== undefined ? parseKeywords(input.keywords) : list(current?.keywords ?? null);
+  const exclude = input.exclude !== undefined ? parseKeywords(input.exclude, MAX_EXCLUSIONS, "excluded words") : list(current?.exclude ?? null);
   const handles = input.handles !== undefined ? parseHandles(input.handles) : list(current?.handles ?? null);
   let cap = current ? Number(current.x_monthly_cap) : 2000;
   if (input.xMonthlyCap !== undefined) {
@@ -173,20 +205,22 @@ export async function saveSocialConfig(
   }
 
   const hn = input.hn !== undefined ? !!input.hn : current ? !!Number(current.hn) : true;
-  const sameKeywords = JSON.stringify(keywords) === (current?.keywords ?? "[]");
+  // Exclusions only drop posts, but dropping fewer means searching again for the ones skipped before.
+  const sameKeywords = JSON.stringify(keywords) === (current?.keywords ?? "[]") && JSON.stringify(exclude) === (current?.exclude ?? "[]");
   const sameHandles = JSON.stringify(handles) === (current?.handles ?? "[]");
   const sameToken = config === (current?.config ?? null);
   const statements: Statement[] = [
     {
-      sql: `INSERT INTO social_config (site_id, config, keywords, handles, x_since_id, x_checked_at, x_users_checked_at, x_monthly_cap, hn, hn_checked_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (site_id) DO UPDATE SET config = excluded.config, keywords = excluded.keywords, handles = excluded.handles,
+      sql: `INSERT INTO social_config (site_id, config, keywords, exclude, handles, x_since_id, x_checked_at, x_users_checked_at, x_monthly_cap, hn, hn_checked_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (site_id) DO UPDATE SET config = excluded.config, keywords = excluded.keywords, exclude = excluded.exclude, handles = excluded.handles,
               x_since_id = excluded.x_since_id, x_checked_at = excluded.x_checked_at, x_users_checked_at = excluded.x_users_checked_at,
               x_monthly_cap = excluded.x_monthly_cap, hn = excluded.hn, hn_checked_at = excluded.hn_checked_at, last_error = NULL`,
       params: [
         site.id,
         config,
         JSON.stringify(keywords),
+        JSON.stringify(exclude),
         JSON.stringify(handles),
         sameKeywords && sameToken ? (current?.x_since_id ?? null) : null,
         sameKeywords && sameToken ? (current?.x_checked_at ?? null) : null,
@@ -205,8 +239,34 @@ export async function saveSocialConfig(
     { sql: `DELETE FROM social_links WHERE site_id = ? AND platform = 'x' AND kind = 'bio'${keep.length ? ` AND post_id NOT IN (${ph})` : ""}`, params: [site.id, ...keep] },
     { sql: `DELETE FROM social_posts WHERE site_id = ? AND platform = 'x' AND kind = 'bio'${keep.length ? ` AND id NOT IN (${ph})` : ""}`, params: [site.id, ...keep] },
   );
+  if (current && !sameKeywords) statements.push(...(await prunedPostStatements(rt.db, site, keywords, exclude)));
   await rt.db.batch(statements);
   return (await getSocialConfig(rt.db, site.id))!;
+}
+
+/**
+ * Deletes found posts that no longer match the keywords and exclusions. Posts that link to the website, and posts that
+ * visits were credited to, always stay. Only the stored text is checked (an HN story's title, not its body), and the
+ * searches start over (𝕏 7 days back, Hacker News 30), so recent posts that still match come back.
+ */
+async function prunedPostStatements(db: Database, site: Site, keywords: string[], exclude: string[]): Promise<Statement[]> {
+  const keep = postFilter(site, keywords, exclude);
+  const rows = await db.all<{ platform: string; id: string; text: string | null; links: string | null }>(
+    `SELECT platform, id, text, links FROM social_posts p WHERE site_id = ? AND kind = 'post'
+       AND NOT EXISTS (SELECT 1 FROM social_links l WHERE l.site_id = p.site_id AND l.platform = p.platform AND l.post_id = p.id)`,
+    [site.id],
+  );
+  const drop = rows.filter((r) => !keep(r.text ?? "", list(r.links).length > 0));
+  const statements: Statement[] = [];
+  for (const platform of SOCIAL_PLATFORMS) {
+    for (const part of chunks(drop.filter((r) => r.platform === platform).map((r) => r.id), 90)) {
+      statements.push({
+        sql: `DELETE FROM social_posts WHERE site_id = ? AND platform = ? AND id IN (${part.map(() => "?").join(", ")})`,
+        params: [site.id, platform, ...part],
+      });
+    }
+  }
+  return statements;
 }
 
 export function disconnectSocialStatements(siteId: string): Statement[] {
@@ -371,7 +431,7 @@ export async function searchX(
   site: Site,
   token: string,
   keywords: string[],
-  opts: { sinceId?: string | null; now?: number; maxReads: number; fetchFn?: FetchFn },
+  opts: { sinceId?: string | null; now?: number; maxReads: number; fetchFn?: FetchFn; exclude?: string[] },
 ): Promise<{ posts: SocialPost[]; newestId: string | null; reads: number }> {
   const fetchFn = opts.fetchFn ?? fetch;
   const now = opts.now ?? Date.now();
@@ -388,11 +448,13 @@ export async function searchX(
   if (opts.sinceId) base.since_id = opts.sinceId;
   else base.start_time = new Date(now - POST_WINDOW_MS + 60_000).toISOString();
 
+  const keep = postFilter(site, keywords, opts.exclude ?? []);
   const posts: SocialPost[] = [];
+  let reads = 0;
   let newestId: string | null = null;
   let next: string | undefined;
-  for (let page = 0; page < X_PAGES_PER_RUN && posts.length < opts.maxReads; page++) {
-    const params: Record<string, string> = { ...base, max_results: String(Math.max(10, Math.min(100, opts.maxReads - posts.length))) };
+  for (let page = 0; page < X_PAGES_PER_RUN && reads < opts.maxReads; page++) {
+    const params: Record<string, string> = { ...base, max_results: String(Math.max(10, Math.min(100, opts.maxReads - reads))) };
     if (next) params.next_token = next;
     const res = await xGet<{ data?: XPost[]; includes?: { users?: XUser[] }; meta?: { newest_id?: string; next_token?: string } }>(
       "/tweets/search/recent",
@@ -401,12 +463,19 @@ export async function searchX(
       fetchFn,
     );
     const users = new Map((res.includes?.users ?? []).map((u) => [u.id, u]));
-    for (const p of res.data ?? []) posts.push(xPost(p, users, hosts));
+    for (const p of res.data ?? []) {
+      reads++;
+      const post = xPost(p, users, hosts);
+      // 𝕏 matches a keyword in the links too, so they count as the post's text here.
+      const urls = (p.entities?.urls ?? []).map((u) => u.unwound_url || u.expanded_url || "");
+      if (keep([p.text ?? "", ...urls].join(" "), post.paths.length > 0)) posts.push(post);
+    }
     if (page === 0) newestId = res.meta?.newest_id ?? null;
     next = res.meta?.next_token;
     if (!next) break;
   }
-  return { posts, newestId, reads: posts.length };
+  // Every post read is billed, including those left out.
+  return { posts, newestId, reads };
 }
 
 /** The listed profiles, as "bio" posts with the website links in their bio and website field. */
@@ -486,7 +555,7 @@ function hnPost(h: HnHit, hosts: string[]): SocialPost {
 }
 
 /** Stories linking to the website, comments mentioning it, and stories or comments with a keyword, since `since`. */
-export async function searchHackerNews(site: Site, keywords: string[], since: number, fetchFn: FetchFn = fetch): Promise<SocialPost[]> {
+export async function searchHackerNews(site: Site, keywords: string[], since: number, fetchFn: FetchFn = fetch, exclude: string[] = []): Promise<SocialPost[]> {
   const hosts = siteHosts(site);
   const after = `created_at_i>${Math.floor(since / 1000)}`;
   const queries: Record<string, string>[] = [];
@@ -495,8 +564,9 @@ export async function searchHackerNews(site: Site, keywords: string[], since: nu
     queries.push({ query: host, tags: "comment" });
   }
   for (const k of keywords) queries.push({ query: k.replace(/^[@#]/, ""), tags: "(story,comment)" });
-  // HN search matches words loosely, so keep only what links to the website or names it.
-  const needles = [...hosts, ...keywords.map((k) => k.replace(/^[@#]/, ""))].map((n) => n.toLowerCase());
+  // HN search matches words loosely (by prefix: "spectr" finds "spectrum"), so keep only what links to the website or
+  // names it or a keyword as a whole word.
+  const keep = postFilter(site, keywords, exclude);
   const posts = new Map<string, SocialPost>();
   for (const q of queries) {
     const res = await fetchFn(`${HN_API}/search_by_date?${new URLSearchParams({ ...q, numericFilters: after, hitsPerPage: "100" })}`);
@@ -504,8 +574,8 @@ export async function searchHackerNews(site: Site, keywords: string[], since: nu
     const body = (await res.json()) as { hits?: HnHit[] };
     for (const h of body.hits ?? []) {
       const post = hnPost(h, hosts);
-      const haystack = decodeHtml([h.title, h.url, h.story_text, h.comment_text].filter(Boolean).join(" ")).toLowerCase();
-      if (post.paths.length || needles.some((n) => haystack.includes(n))) posts.set(h.objectID, post);
+      const haystack = decodeHtml([h.title, h.url, h.story_text, h.comment_text].filter(Boolean).join(" ").replace(/<[^>]+>/g, " "));
+      if (keep(haystack, post.paths.length > 0)) posts.set(h.objectID, post);
     }
   }
   return [...posts.values()];
@@ -559,6 +629,7 @@ export async function syncSocial(
   const fetchFn = opts.fetchFn ?? fetch;
   const budget = opts.budget ?? { left: Infinity, wrote: false };
   const keywords = list(row.keywords);
+  const exclude = list(row.exclude);
   const handles = list(row.handles);
   const result = { x: null as number | null, hn: null as number | null, error: null as string | null, stopped: false };
   const errors: string[] = [];
@@ -566,7 +637,7 @@ export async function syncSocial(
   if (Number(row.hn) && (opts.force || !row.hn_checked_at || now - Number(row.hn_checked_at) >= HN_EVERY_MS)) {
     try {
       // The first look goes back 30 days; later ones re-read the last 3 days to update points and comments.
-      const posts = await searchHackerNews(site, keywords, row.hn_checked_at ? now - 3 * DAY : now - 30 * DAY, fetchFn);
+      const posts = await searchHackerNews(site, keywords, row.hn_checked_at ? now - 3 * DAY : now - 30 * DAY, fetchFn, exclude);
       const statements = [...postStatements(site.id, posts, now), { sql: "UPDATE social_config SET hn_checked_at = ? WHERE site_id = ?", params: [now, site.id] }];
       // No room left in this run: the check stays due, and runs again next time.
       if (budget.wrote && statements.length > budget.left) result.stopped = true;
@@ -600,7 +671,7 @@ export async function syncSocial(
         spend(budget, profiles.length);
         usersCheckedAt = now;
       }
-      const res = await searchX(site, xToken, keywords, { sinceId, now, maxReads: Math.min(left, 100 * X_PAGES_PER_RUN), fetchFn });
+      const res = await searchX(site, xToken, keywords, { sinceId, now, maxReads: Math.min(left, 100 * X_PAGES_PER_RUN), fetchFn, exclude });
       const posts = postStatements(site.id, res.posts, now);
       await rt.db.batch(posts);
       spend(budget, posts.length);
