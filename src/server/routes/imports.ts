@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
 import { decryptString, encryptString } from "../lib/crypto";
-import { GoogleError } from "../lib/google";
-import { checkGa4Access, ga4Step, type Ga4Config } from "../services/ga4";
+import { GoogleError, type GoogleCredentials } from "../lib/google";
+import { checkGa4Access, ga4Step, storedGa4Config, type StoredGa4Config } from "../services/ga4";
+import { googleOAuthCredentials } from "../services/google-oauth";
 import {
   addImportChunk,
   createImport,
@@ -48,14 +49,17 @@ export function importRoutes() {
     const { site } = await siteForUser(c, c.req.param("siteId")!, "admin");
     const user = requireUser(c);
     const rt = c.get("rt");
-    const body = await readJson<{ source?: string; date_from?: string; date_to?: string; property_id?: unknown; key?: unknown }>(c);
+    const body = await readJson<{ source?: string; date_from?: string; date_to?: string; property_id?: unknown; key?: unknown; oauth?: unknown }>(c);
     const source = body.source as ImportSource;
     if (!(IMPORT_SOURCES as readonly string[]).includes(source)) fail(400, "Unknown import source");
     try {
       let config: string | null = null;
       if (source === "ga4") {
-        const cfg = await checkGa4Access({ propertyId: body.property_id, key: body.key }, String(body.date_from), String(body.date_to));
-        config = await encryptString(await getSecret(rt), JSON.stringify(cfg));
+        // `oauth: true` reads with the website's Google connection; otherwise `key` is a service account key.
+        const credentials = body.oauth === true ? await googleOAuthCredentials(rt, site.id, "ga4") : undefined;
+        if (credentials === null) fail(400, "Connect with Google first.");
+        const cfg = await checkGa4Access({ propertyId: body.property_id, key: body.key, credentials }, String(body.date_from), String(body.date_to));
+        config = await encryptString(await getSecret(rt), JSON.stringify(storedGa4Config(cfg)));
       }
       const imp = await createImport(rt.db, site, { source, dateFrom: String(body.date_from), dateTo: String(body.date_to), config, userId: user.id });
       return c.json({ import: publicImport(imp) });
@@ -96,20 +100,43 @@ export function importRoutes() {
     const { site, imp } = await loadImport(c, "running");
     if (imp.source !== "ga4") fail(400, "Only Google Analytics imports run in steps");
     const rt = c.get("rt");
-    let cfg: Ga4Config;
+    let stored: StoredGa4Config;
     try {
-      cfg = JSON.parse(await decryptString(await getSecret(rt), imp.config ?? ""));
+      stored = JSON.parse(await decryptString(await getSecret(rt), imp.config ?? ""));
     } catch {
       await finishImport(rt.db, imp, "The saved key can't be read (OPENREV_SECRET changed). Start the import again.");
       fail(409, "The saved key can't be read (OPENREV_SECRET changed). Start the import again.");
     }
+    // With the website's Google connection, an import whose access was lost waits, keeping its rows: reconnecting
+    // lets it continue where it stopped.
+    function reconnect(message: string): never {
+      fail(409, `${message} Then select Continue the import.`);
+    }
+    let credentials: GoogleCredentials;
+    if (stored.oauth) {
+      let oauth: GoogleCredentials | null;
+      try {
+        oauth = await googleOAuthCredentials(rt, site.id, "ga4");
+      } catch (err) {
+        if (err instanceof GoogleError) reconnect(err.message);
+        throw err;
+      }
+      if (!oauth) reconnect("Google was disconnected. Connect with Google again.");
+      credentials = oauth;
+    } else {
+      credentials = { type: "service_account", key: stored.key! };
+    }
     try {
-      const step = await ga4Step(rt.db, site, imp, cfg);
+      const step = await ga4Step(rt.db, site, imp, { propertyId: stored.propertyId, credentials });
       const updated = (await getImport(rt.db, site.id, imp.id))!;
       return c.json({ done: !step, report: step?.report ?? null, progress: step ? step.reportIndex / step.reports : 1, import: publicImport(updated) });
     } catch (err) {
       // Quota and server errors are worth retrying; anything else stops the import with its message.
       if (err instanceof GoogleError && (err.status === 429 || err.status >= 500)) fail(429, `Google Analytics is busy (${err.message}). Try again in a minute.`);
+      if (stored.oauth && err instanceof GoogleError && (err.code === "invalid_grant" || err.code === "invalid_client")) reconnect(err.message);
+      // The connected account lost its role on the property: once it has it back (or another account is connected),
+      // the import continues. A service account's import stops, as before.
+      if (stored.oauth && err instanceof ImportError && err.code === "permission_denied") reconnect(err.message);
       const message = err instanceof Error ? err.message : String(err);
       await finishImport(rt.db, imp, message);
       fail(400, message);

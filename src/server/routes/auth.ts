@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, VERSION, type AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
+import { oauthClient } from "../lib/google";
 import { RateLimiter } from "../lib/rate-limit";
 import { isEmail } from "../lib/validate";
 import {
@@ -67,6 +68,8 @@ export function authRoutes() {
       hasUsers: users > 0,
       signupEnabled: await signupEnabled(rt.db, rt.config.disableSignup),
       emailEnabled: emailEnabled(rt),
+      /** The instance has an OAuth client, so the dashboard offers "Connect with Google". */
+      googleOAuth: !!oauthClient(rt.config),
     });
   });
 

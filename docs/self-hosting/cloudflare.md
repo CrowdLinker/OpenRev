@@ -86,6 +86,8 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `SMTP_PASSWORD` | secret | The SMTP password. |
 | `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
+| `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
+| `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
 
 See [configuration.md](configuration.md) for details.
 

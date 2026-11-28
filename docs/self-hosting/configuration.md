@@ -4,7 +4,7 @@
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails and webhook URLs shown in the dashboard. |
+| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). |
 | `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials (AES-GCM). Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered in **Settings → Revenue**. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
@@ -20,6 +20,8 @@
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
+| `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
+| `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
 | `TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Analytics use the first `X-Forwarded-For` address (the visitor, also when a website proxies the tracker). Login rate limits use the connection's address, or the last `X-Forwarded-For` entry (the one your reverse proxy appends) when the connection comes from a trusted proxy: with `true`, any private or loopback address. Set a comma-separated list of proxy addresses (IPs or IPv4 CIDRs, e.g. `127.0.0.1,10.0.0.0/24`) to trust only those; use it when untrusted clients can reach OpenRev from the same private network. Set `false` if OpenRev is exposed without a reverse proxy: analytics and rate limits then use the connection's address. |
 | `GEOIP_DB` | — | Path to a MaxMind GeoLite2 / DB-IP `.mmdb` file. |
 | `GEOIP_AUTO_DOWNLOAD` | `true` | Download the free DB-IP Lite city database into `DATA_DIR` and refresh it monthly. |
@@ -39,6 +41,8 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `SMTP_PASSWORD` | secret |
 | `OPENREV_EMAIL_FROM` | var |
 | `RETENTION_DAYS` | var |
+| `GOOGLE_CLIENT_ID` | var |
+| `GOOGLE_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,

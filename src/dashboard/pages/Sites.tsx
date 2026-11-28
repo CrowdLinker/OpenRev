@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { Link } from "wouter";
 import { Sparkline } from "../components/Chart";
+import { useGoogleReturn } from "../components/Google";
 import { Card, Empty, ErrorBox, Favicon, Loading } from "../components/ui";
 import { useApi } from "../lib/api";
 import { money, num } from "../lib/format";
@@ -8,6 +9,8 @@ import type { SiteSummary } from "../lib/types";
 
 export function SitesPage() {
   const { data, error, loading } = useApi<{ sites: SiteSummary[] }>("/api/sites", { poll: 30000 });
+  // A Google sign-in that couldn't tell which website it was for comes back here.
+  const google = useGoogleReturn(null);
   if (loading && !data) return <Loading />;
   return (
     <div>
@@ -21,6 +24,11 @@ export function SitesPage() {
         </Link>
       </div>
       <ErrorBox error={error} />
+      {google?.error && (
+        <div className="mb-4">
+          <ErrorBox error={google.error} />
+        </div>
+      )}
       {data && data.sites.length === 0 && (
         <Card>
           <Empty title="No websites yet" icon={<Plus className="h-8 w-8" />}>

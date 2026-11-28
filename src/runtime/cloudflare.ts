@@ -26,6 +26,8 @@ export interface Env {
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   DEMO_MODE?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 interface ExecutionContextLike {
@@ -49,6 +51,8 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       trustProxy: true,
+      googleClientId: env.GOOGLE_CLIENT_ID || undefined,
+      googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
     },
     geo: (_ip, request, proxied) => {
       const cf = (request as CfRequest).cf;

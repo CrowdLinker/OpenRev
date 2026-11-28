@@ -63,6 +63,7 @@ Set variables in **Settings → Environment Variables**, then redeploy:
 | `RESEND_API_KEY` | Enables emails (invites, email alerts, digests) via [Resend](https://resend.com). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Send emails through your own SMTP server instead. See [Email](configuration.md#email). |
 | `OPENREV_EMAIL_FROM` | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Enable **Connect with Google** for the GA4 import and Search Console: see [google-oauth.md](google-oauth.md). Set `PUBLIC_URL` too, so the redirect URI matches the one registered with Google (preview deployments have other addresses). |
 | `RETENTION_DAYS` | Delete raw events/sessions older than N days. |
 
 See [configuration.md](configuration.md) for details.
