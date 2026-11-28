@@ -19,26 +19,42 @@ const posts: string[] = [];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** `slowBody`: the body arrives after that many milliseconds, as if over a slow connection. */
+/**
+ * A request body held back, as if over a slow connection: `reading` resolves once the route starts reading it (after
+ * the request's earlier reads), and it arrives on `release()`.
+ */
+function holdBody() {
+  let started = () => {};
+  let go = () => {};
+  const reading = new Promise<void>((resolve) => (started = resolve));
+  const released = new Promise<void>((resolve) => (go = resolve));
+  return { reading, released, started: () => started(), release: () => go() };
+}
+
 function client(target?: ReturnType<typeof createApp>) {
   let cookie = "";
-  return async function call(path: string, init: { method?: string; body?: unknown; slowBody?: number } = {}) {
+  return async function call(path: string, init: { method?: string; body?: unknown; held?: ReturnType<typeof holdBody> } = {}) {
     const headers: Record<string, string> = {};
     if (cookie) headers.Cookie = cookie;
     const payload = init.body !== undefined ? JSON.stringify(init.body) : undefined;
     if (payload) headers["Content-Type"] = "application/json";
-    const delay = init.slowBody;
+    const held = init.held;
     // With its length announced, the body isn't read before the route (only checked against the size limit).
-    if (payload !== undefined && delay) headers["Content-Length"] = String(new TextEncoder().encode(payload).length);
+    if (payload !== undefined && held) headers["Content-Length"] = String(new TextEncoder().encode(payload).length);
     const body =
-      payload !== undefined && delay
-        ? new ReadableStream<Uint8Array>({
-            async start(c) {
-              await sleep(delay);
-              c.enqueue(new TextEncoder().encode(payload));
-              c.close();
+      payload !== undefined && held
+        ? new ReadableStream<Uint8Array>(
+            {
+              async pull(c) {
+                held.started();
+                await held.released;
+                c.enqueue(new TextEncoder().encode(payload));
+                c.close();
+              },
             },
-          })
+            // Nothing is pulled until the route reads.
+            { highWaterMark: 0 },
+          )
         : payload;
     const res = await (target ?? app).request(BASE + path, {
       method: init.method ?? (payload ? "POST" : "GET"),
@@ -116,9 +132,11 @@ describe("share links and 'Can see revenue'", () => {
   it("a settings save that started before Hide revenue was turned on doesn't turn it off again", async () => {
     expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false } } })).status).toBe(200);
     // The admin's save reads the website, then its body arrives slowly. Meanwhile they hide revenue (allowed).
-    const slow = admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { cookieless: true } }, slowBody: 60 });
-    await sleep(15);
+    const held = holdBody();
+    const slow = admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { cookieless: true } }, held });
+    await held.reading;
     expect((await admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
+    held.release();
     expect((await slow).status).toBe(200);
     const settings = (await getSite(rt.db, siteId))!.settings;
     expect(settings.hideRevenue).toBe(true);
@@ -142,9 +160,11 @@ describe("share link creation races", () => {
     expect((await owner(`/api/sites/${siteId}/share`, { body: { enabled: false } })).status).toBe(200);
     expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
     // The admin (without revenue) asks for a link; their body arrives slowly. Meanwhile the owner shows revenue.
-    const slow = admin(`/api/sites/${siteId}/share`, { body: { enabled: true }, slowBody: 60 });
-    await sleep(15);
+    const held = holdBody();
+    const slow = admin(`/api/sites/${siteId}/share`, { body: { enabled: true }, held });
+    await held.reading;
     expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false } } })).status).toBe(200);
+    held.release();
     const res = await slow;
     expect(res.status).toBe(403);
     expect(res.json.share_token).toBeUndefined();
@@ -260,9 +280,11 @@ describe("alerts can't be used to flood email or chat", () => {
     const alert = (await owner(`/api/sites/${site}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: "toggle@agency.example" } } })).json.alert;
     // The owner turns the alert off; the request reads the alert, then its body arrives slowly. Meanwhile the member
     // changes their email, which moves the alert to the new address.
-    const slow = owner(`/api/sites/${site}/alerts/${alert.id}`, { method: "PATCH", body: { enabled: false }, slowBody: 60 });
-    await sleep(15);
+    const held = holdBody();
+    const slow = owner(`/api/sites/${site}/alerts/${alert.id}`, { method: "PATCH", body: { enabled: false }, held });
+    await held.reading;
     expect((await m.call("/api/account", { method: "PATCH", body: { email: "toggle@moved.example", current: "member-password-1" } })).status).toBe(200);
+    held.release();
     expect((await slow).status).toBe(200);
     const row = (await rt.db.first<{ config: string; enabled: number }>("SELECT config, enabled FROM alerts WHERE id = ?", [alert.id]))!;
     expect(JSON.parse(row.config).email).toBe("toggle@moved.example");
@@ -381,9 +403,11 @@ describe("alerts can't be used to flood email or chat", () => {
   it("two email changes at once leave the alerts on the address the account ends up with", async () => {
     const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "contractor@agency.example" } } })).json.alert;
     // The first change's body arrives after the second change is saved.
-    const first = admin("/api/account", { method: "PATCH", body: { email: "first@agency.example", current: "member-password-1" }, slowBody: 60 });
-    await sleep(15);
+    const held = holdBody();
+    const first = admin("/api/account", { method: "PATCH", body: { email: "first@agency.example", current: "member-password-1" }, held });
+    await held.reading;
     expect((await admin("/api/account", { method: "PATCH", body: { email: "second@agency.example", current: "member-password-1" } })).status).toBe(200);
+    held.release();
     expect((await first).status).toBe(409);
     const account = (await admin("/api/auth/me")).json.user.email;
     const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]);
@@ -523,11 +547,13 @@ describe("a website's timezone and its Search Console history change together", 
     const original = await timezone();
     // The save reads the website, then its body (the original timezone) arrives slowly. Meanwhile the timezone is
     // changed, and a day is synced in it.
-    const slow = owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: original }, slowBody: 60 });
-    await sleep(15);
+    const held = holdBody();
+    const slow = owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: original }, held });
+    await held.reading;
     expect((await owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: "Asia/Tokyo" } })).status).toBe(200);
     expect(await stats()).toBe(0);
     await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'tokyo', '/', 1, 2, 3)", [site, Date.UTC(2026, 10, 2)]);
+    held.release();
     expect((await slow).status).toBe(200);
     expect(await timezone()).toBe(original);
     expect(await stats()).toBe(0);
