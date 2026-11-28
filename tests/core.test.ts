@@ -280,6 +280,32 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
       }
     });
 
+    it("keeps a visitor the website records while a redelivery is being handled", async () => {
+      const otherApp = "1f2e3d4c-5b6a-4789-8abc-def012345678";
+      await visit("visitor-nnnn-4444", "session-nnnn-4444");
+      await payment("pi_n", "cs_test_nnn", { visitorId: otherApp });
+      await rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [
+        site.id,
+        "cs_test_nnn",
+        "visitor-nnnn-4444",
+        null,
+        Date.now(),
+      ]);
+      // The redelivery reads the stored id as unknown; before it writes, the tracker records a visit with that id.
+      const batch = rt.db.batch.bind(rt.db);
+      rt.db.batch = async (statements) => {
+        rt.db.batch = batch;
+        await visit(otherApp, "session-other-app");
+        return batch(statements);
+      };
+      try {
+        await payment("pi_n", "cs_test_nnn", { visitorId: otherApp });
+      } finally {
+        rt.db.batch = batch;
+      }
+      expect(await row("pi_n")).toMatchObject({ visitor_id: otherApp, touch_session_id: null });
+    });
+
     it("keeps old hints that payments still wait for, and re-links the oldest first", async () => {
       const day = 86_400_000;
       const oldHint = (ref: string, visitorId: string, sessionId: string, age: number) =>
