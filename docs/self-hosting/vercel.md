@@ -95,8 +95,18 @@ git merge upstream/main --allow-unrelated-histories -X theirs   # first update o
 git push                                                        # Vercel redeploys
 ```
 
-If you changed files in your copy, leave out `-X theirs` and resolve the conflicts yourself. After the first update the
-histories are joined, so later updates are `git fetch upstream && git merge upstream/main && git push`.
+If you changed files in your copy, leave out `-X theirs` and resolve the conflicts yourself.
+
+The merge keeps files that OpenRev has deleted since your copy was made. Before pushing, list the files your copy has
+and OpenRev doesn't, then remove the ones you didn't add yourself:
+
+```bash
+git diff --name-only --diff-filter=A upstream/main HEAD   # files only your copy has
+git rm <each file OpenRev deleted> && git commit -m "Remove files OpenRev deleted"
+```
+
+After the first update the histories are joined, and later updates are `git fetch upstream && git merge upstream/main
+&& git push`; files deleted upstream are then deleted in your copy too.
 
 Tip: to update from GitHub's **Sync fork** button instead, fork the repository on GitHub and import your fork in Vercel
 (**Add New → Project**) rather than using the Deploy button. Then add the database and `OPENREV_SECRET` as in
@@ -113,17 +123,15 @@ npx vercel deploy --prod
 ## Backups
 
 Neon keeps a restore window for point-in-time recovery. For your own copy, use the direct (unpooled) connection
-string, which the Neon integration sets as `DATABASE_URL_UNPOOLED` in your Vercel project. Download the production
-environment variables into a file, load them into your shell, back up, then delete the file, since it holds secrets:
+string of the production database: in the Neon console, open **Connect** and turn off connection pooling (the Neon
+integration also stores it in your Vercel project as `DATABASE_URL_UNPOOLED`, or under your prefix). Then:
 
 ```bash
-npx vercel env pull .env.backup --environment=production   # in a folder linked with `npx vercel link`
-set -a && . ./.env.backup && set +a
-pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql
-rm .env.backup
+printf 'Direct connection string: ' && read -rs DATABASE_URL_UNPOOLED && echo   # not echoed, not in your history
+case "$DATABASE_URL_UNPOOLED" in postgres://* | postgresql://*) pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql ;; *) echo "That isn't a postgres:// URL; nothing was backed up." ;; esac
 ```
 
-You can also copy the direct connection string from the Neon console (**Connect**, with connection pooling turned off).
+`vercel env pull` doesn't help here: it can't read variables marked Sensitive, and production database URLs often are.
 
 ## How the build works
 
