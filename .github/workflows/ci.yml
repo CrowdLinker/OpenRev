@@ -43,6 +43,14 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:3000/api/health && break; sleep 1; done
           curl -sf http://localhost:3000/js/script.js > /dev/null
           curl -sf http://localhost:3000/ | grep -q '<div id="root">'
+      - name: Smoke test the Vercel build output
+        env:
+          DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
+        run: |
+          node scripts/build-vercel.mjs
+          node --input-type=module -e "import { createServer } from 'node:http'; const { default: handler } = await import('./.vercel/output/functions/api.func/index.mjs'); createServer(handler).listen(3001);" &
+          for i in $(seq 1 30); do curl -sf http://localhost:3001/api/health && break; sleep 1; done
+          curl -sf http://localhost:3001/api/health | grep -q '"platform":"vercel"'
 
   docker:
     name: Docker build

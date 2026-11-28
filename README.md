@@ -86,6 +86,9 @@ Prefer npm? [`npm create openrev@latest`](https://www.npmjs.com/package/create-o
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CrowdLinker/OpenRev)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/CrowdLinker/OpenRev)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FCrowdLinker%2FOpenRev&project-name=openrev&repository-name=openrev&env=OPENREV_SECRET&envDescription=A%20long%20random%20string%20that%20encrypts%20payment-provider%20keys.%20Generate%20one%20with%20%60openssl%20rand%20-hex%2032%60%20and%20keep%20a%20copy.&envLink=https%3A%2F%2Fgithub.com%2FCrowdLinker%2FOpenRev%2Fblob%2Fmain%2Fdocs%2Fself-hosting%2Fvercel.md%23configuration&stores=%5B%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22storage%22%2C%22productSlug%22%3A%22neon%22%2C%22integrationSlug%22%3A%22neon%22%7D%5D)
+
+The Vercel button also adds a Neon Postgres database ([vercel.md](docs/self-hosting/vercel.md)).
 
 ### Docker
 
@@ -283,6 +286,7 @@ See the [API reference](docs/api/README.md), the [MCP tools](docs/api/README.md#
 | | Database | Best for | Guide |
 |---|---|---|---|
 | **Cloudflare Workers** | D1 | Free hosting with nothing to maintain | [cloudflare.md](docs/self-hosting/cloudflare.md) |
+| **Vercel** | PostgreSQL (Neon) | Serverless, if your sites are already on Vercel | [vercel.md](docs/self-hosting/vercel.md) |
 | **Docker** | SQLite or PostgreSQL | A VPS or your own servers | [docker.md](docs/self-hosting/docker.md) |
 | **Node.js** | SQLite or PostgreSQL | Any Node.js 22 host | [node.md](docs/self-hosting/node.md) |
 | **Render, Railway, Fly.io** | SQLite on a volume, or PostgreSQL | Managed containers | [platforms.md](docs/self-hosting/platforms.md) |
@@ -324,7 +328,7 @@ flowchart LR
     S --> AL["Alerts and digests"]
 ```
 
-One TypeScript codebase built on [Hono](https://hono.dev) runs unchanged on Cloudflare Workers ([`src/runtime/cloudflare.ts`](src/runtime/cloudflare.ts)) and Node.js ([`src/runtime/node.ts`](src/runtime/node.ts)), with one portable SQL schema for D1, SQLite (`node:sqlite`, no native dependencies) and PostgreSQL.
+One TypeScript codebase built on [Hono](https://hono.dev) runs unchanged on Cloudflare Workers ([`src/runtime/cloudflare.ts`](src/runtime/cloudflare.ts)), Node.js ([`src/runtime/node.ts`](src/runtime/node.ts)) and Vercel ([`src/runtime/vercel.ts`](src/runtime/vercel.ts)), with one portable SQL schema for D1, SQLite (`node:sqlite`, no native dependencies) and PostgreSQL.
 
 ```
 src/
@@ -335,7 +339,7 @@ src/
     services/     ingestion, stats engine, payments and attribution, alerts, scheduler
     providers/    payment provider adapters (Stripe, Paddle, Polar, ...)
     routes/       dashboard API, public REST API v1, MCP server, webhooks
-  runtime/        Cloudflare Worker and Node.js entry points
+  runtime/        Cloudflare Worker, Node.js and Vercel entry points
   dashboard/      React + Tailwind dashboard
 ```
 

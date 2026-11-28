@@ -16,11 +16,13 @@ export function toPostgresPlaceholders(sql: string): string {
   return out;
 }
 
-export async function postgresDatabase(url: string, opts: { schema?: string } = {}): Promise<Database> {
+/** `max`: connections in the pool. `idleTimeout`: seconds before an unused connection closes (default: never). */
+export async function postgresDatabase(url: string, opts: { schema?: string; max?: number; idleTimeout?: number } = {}): Promise<Database> {
   const { default: postgres } = await import("postgres");
   const toNumber = (x: string) => (x === null ? null : Number(x));
   const sql = postgres(url, {
-    max: Number(process.env.DATABASE_POOL_SIZE || 10),
+    max: opts.max ?? Number(process.env.DATABASE_POOL_SIZE || 10),
+    ...(opts.idleTimeout ? { idle_timeout: opts.idleTimeout } : {}),
     onnotice: () => {},
     ...(opts.schema ? { connection: { search_path: opts.schema } } : {}),
     // No `ssl` option: postgres.js reads `?sslmode=` from the URL itself (require, verify-ca, verify-full...).

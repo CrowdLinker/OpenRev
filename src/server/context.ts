@@ -38,7 +38,7 @@ export interface AppConfig {
 }
 
 export interface Runtime {
-  platform: "cloudflare" | "node";
+  platform: "cloudflare" | "node" | "vercel";
   db: Database;
   config: AppConfig;
   /** Resolves geolocation for an IP (Cloudflare `request.cf`, MaxMind/DB-IP database on Node...). */

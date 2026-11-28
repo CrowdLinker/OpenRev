@@ -2,7 +2,7 @@
 
 ## Get started
 - [Quick start](../README.md#-quick-start) — one command to deploy
-- Self-hosting: [Cloudflare](self-hosting/cloudflare.md) · [Docker](self-hosting/docker.md) · [Node.js](self-hosting/node.md) · [Other platforms](self-hosting/platforms.md)
+- Self-hosting: [Cloudflare](self-hosting/cloudflare.md) · [Vercel](self-hosting/vercel.md) · [Docker](self-hosting/docker.md) · [Node.js](self-hosting/node.md) · [Other platforms](self-hosting/platforms.md)
 - [Configuration reference](self-hosting/configuration.md) · [Upgrading & backups](self-hosting/upgrading.md)
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
 
