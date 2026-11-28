@@ -567,5 +567,6 @@ How it finds the location:
   ```
 
   On Vercel, forward `x-vercel-ip-country`, `x-vercel-ip-country-region`, `x-vercel-ip-city`, `x-vercel-ip-latitude` and `x-vercel-ip-longitude` from your Route Handler instead, as the [Next.js example](#nextjs) does — OpenRev understands those too. Without any of these headers, proxied visits are recorded without a location (rather than with your proxy's).
+- **OpenRev hosted on Vercel:** uses Vercel's location headers for direct visits. Vercel replaces `X-Forwarded-For` and its `x-vercel-ip-*` headers with values for the address that connects to it, so behind a proxy OpenRev sees the proxy's address. Send the location with the `X-OpenRev-*` headers above; IP exclusions and cookieless visitor counting still see the proxy's address ([vercel.md](../self-hosting/vercel.md#proxied-tracking)).
 
 If a proxy doesn't forward the IP at all, fix its config with one of the examples above.
