@@ -10,6 +10,7 @@ export interface SocialConfig {
   set_up: boolean;
   x_connected: boolean;
   keywords: string[];
+  exclude: string[];
   handles: string[];
   x_checked_at: number | null;
   hn_checked_at: number | null;
@@ -42,6 +43,7 @@ export function SocialSettings() {
   const cfg = status.data?.config;
   const [token, setToken] = useState("");
   const [keywords, setKeywords] = useState("");
+  const [exclude, setExclude] = useState("");
   const [handles, setHandles] = useState("");
   const [cap, setCap] = useState("2000");
   const [hn, setHn] = useState(true);
@@ -51,7 +53,8 @@ export function SocialSettings() {
 
   useEffect(() => {
     if (!cfg) return;
-    setKeywords(cfg.keywords.join(", "));
+    setKeywords(cfg.keywords.join("\n"));
+    setExclude((cfg.exclude ?? []).join("\n"));
     setHandles(cfg.handles.map((h) => `@${h}`).join(", "));
     setCap(String(cfg.x_monthly_cap));
     setHn(cfg.set_up ? cfg.hn : true);
@@ -82,7 +85,7 @@ export function SocialSettings() {
     setError(null);
     setNote(null);
     try {
-      await api(base, { method: "PATCH", body: { keywords, handles, x_monthly_cap: Number(cap), hn, ...(token ? { x_token: token } : {}) } });
+      await api(base, { method: "PATCH", body: { keywords, exclude, handles, x_monthly_cap: Number(cap), hn, ...(token ? { x_token: token } : {}) } });
       setToken("");
       status.reload();
       setBusy(null);
@@ -106,6 +109,14 @@ export function SocialSettings() {
       }
     >
       <div className="space-y-4 text-sm">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Keywords" help="One per line: brand or product names, @handles or #hashtags. They match whole words, so Spectr doesn't match Spectrum. Links to your domain are found without them.">
+            <textarea className="input min-h-[96px]" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder={"YourBrand\n@yourbrand"} />
+          </Field>
+          <Field label="Exclude" help="One per line. Posts with these words are skipped, unless they link to your website.">
+            <textarea className="input min-h-[96px]" value={exclude} onChange={(e) => setExclude(e.target.value)} placeholder={"An unrelated word\nAnother phrase"} />
+          </Field>
+        </div>
         <Toggle checked={hn} onChange={setHn} label="Watch Hacker News" help="Stories and comments that link to your website or use your keywords. Free, no account needed." />
 
         <div className="space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
@@ -128,9 +139,6 @@ export function SocialSettings() {
             </Field>
             <Field label="Link-in-bio handles" help="𝕏 accounts whose profile links to your website, yours or a partner's. Visits from 𝕏 to that page count for the profile.">
               <input className="input" value={handles} onChange={(e) => setHandles(e.target.value)} placeholder="@yourbrand, @founder" />
-            </Field>
-            <Field label="Keywords" help="Brand or product names, @handles or #hashtags, comma separated. Links to your domain are found without them.">
-              <input className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="YourBrand, @yourbrand" />
             </Field>
           </div>
         </div>

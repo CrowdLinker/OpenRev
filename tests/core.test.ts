@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../src/server/context";
 import { resolveRange } from "../src/server/lib/time";
 import { ingestEvent, type RequestMeta } from "../src/server/services/ingest";
-import { recordPayment } from "../src/server/services/payments";
+import { deleteOldCheckoutHints, recordPayment, relinkCheckoutHints } from "../src/server/services/payments";
 import { invalidateSite, type Site } from "../src/server/services/sites";
 import * as stats from "../src/server/services/stats";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -181,6 +181,131 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
     const row = await rt.db.first<{ visitor_id: string; touch_session_id: string }>("SELECT visitor_id, touch_session_id FROM payments WHERE transaction_id = 'pi_2'");
     expect(row?.visitor_id).toBe("visitor-dddd-4444");
     expect(row?.touch_session_id).toBe("session-dddd-4444");
+  });
+
+  describe("a checkout that sends an id the website has never seen", () => {
+    // Apps often pass their own user id as Stripe's client_reference_id, which OpenRev reads as a visitor id.
+    const APP_USER = "0c2f6a1e-8b7d-4c3a-9e21-5d4f3b2a1c0e";
+    const visit = (visitorId: string, sessionId: string, referrer = "https://news.ycombinator.com/") =>
+      ingestEvent(rt, { type: "pageview", websiteId: site.id, href: "https://example.com/pricing", referrer, visitorId, sessionId }, meta());
+    const hint = (ref: string, visitorId: string, sessionId: string) =>
+      ingestEvent(rt, { type: "payment", ref, websiteId: site.id, href: `https://example.com/success?session_id=${ref}`, visitorId, sessionId }, meta());
+    const payment = (transactionId: string, ref: string, extra: Record<string, unknown> = {}) =>
+      recordPayment(rt, site, { provider: "stripe", transactionId, type: "new", amount: 1500, currency: "USD", ref, visitorId: APP_USER, customerId: "cus_app", ...extra });
+    const row = (transactionId: string) =>
+      rt.db.first<{ visitor_id: string; touch_session_id: string | null }>("SELECT visitor_id, touch_session_id FROM payments WHERE transaction_id = ?", [transactionId]);
+
+    it("uses the success-page hint seen before the webhook", async () => {
+      await visit("visitor-eeee-5555", "session-eeee-5555");
+      await hint("cs_test_456", "visitor-eeee-5555", "session-eeee-5555");
+      await payment("pi_5", "cs_test_456");
+      expect(await row("pi_5")).toMatchObject({ visitor_id: "visitor-eeee-5555", touch_session_id: "session-eeee-5555" });
+      // The customer is linked to the visitor, so a renewal without any hint is attributed too.
+      await recordPayment(rt, site, { provider: "stripe", transactionId: "in_5", type: "renewal", amount: 1500, currency: "USD", visitorId: APP_USER, customerId: "cus_app" });
+      expect((await row("in_5"))?.visitor_id).toBe("visitor-eeee-5555");
+    });
+
+    it("lets the success page replace the unknown id when the webhook came first", async () => {
+      await visit("visitor-ffff-6666", "session-ffff-6666");
+      await payment("pi_6", "cs_test_789");
+      expect((await row("pi_6"))?.visitor_id).toBe(APP_USER);
+      await hint("cs_test_789", "visitor-ffff-6666", "session-ffff-6666");
+      expect(await row("pi_6")).toMatchObject({ visitor_id: "visitor-ffff-6666", touch_session_id: "session-ffff-6666" });
+      const customer = await rt.db.first<{ visitor_id: string }>("SELECT visitor_id FROM customers WHERE customer_id = 'cus_app'");
+      expect(customer?.visitor_id).toBe("visitor-ffff-6666");
+    });
+
+    it("still trusts an id the website has seen, over a hint for someone else", async () => {
+      await visit("visitor-gggg-7777", "session-gggg-7777");
+      await visit("visitor-hhhh-8888", "session-hhhh-8888", "https://www.google.com/");
+      await hint("cs_test_000", "visitor-hhhh-8888", "session-hhhh-8888");
+      await payment("pi_7", "cs_test_000", { visitorId: "visitor-gggg-7777" });
+      expect((await row("pi_7"))?.visitor_id).toBe("visitor-gggg-7777");
+      // A hint never replaces a visitor the website has seen.
+      await hint("cs_test_000", "visitor-hhhh-8888", "session-hhhh-8888");
+      expect((await row("pi_7"))?.visitor_id).toBe("visitor-gggg-7777");
+    });
+
+    it("attributes a redelivered webhook, and re-links payments stored before the fix", async () => {
+      await visit("visitor-iiii-9999", "session-iiii-9999");
+      await payment("pi_8", "cs_test_888");
+      // A hint stored while the payment already had the app's id (what older versions left behind).
+      await rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [
+        site.id,
+        "cs_test_888",
+        "visitor-iiii-9999",
+        "session-iiii-9999",
+        Date.now(),
+      ]);
+      await payment("pi_8", "cs_test_888");
+      expect(await row("pi_8")).toMatchObject({ visitor_id: "visitor-iiii-9999", touch_session_id: "session-iiii-9999" });
+
+      await visit("visitor-jjjj-0000", "session-jjjj-0000");
+      await payment("pi_9", "cs_test_999", { customerId: "cus_other" });
+      await rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [
+        site.id,
+        "cs_test_999",
+        "visitor-jjjj-0000",
+        "session-jjjj-0000",
+        Date.now(),
+      ]);
+      expect(await relinkCheckoutHints(rt)).toBe(1);
+      expect(await row("pi_9")).toMatchObject({ visitor_id: "visitor-jjjj-0000", touch_session_id: "session-jjjj-0000" });
+      expect((await rt.db.first<{ visitor_id: string }>("SELECT visitor_id FROM customers WHERE customer_id = 'cus_other'"))?.visitor_id).toBe("visitor-jjjj-0000");
+      expect(await relinkCheckoutHints(rt)).toBe(0);
+    });
+
+    it("credits a redelivered payment from its stored time, not the time of the redelivery", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-10-20T10:00:00Z"));
+        await visit("visitor-mmmm-3333", "session-mmmm-old");
+        await payment("pi_m", "cs_test_mmm", { timestamp: Date.parse("2026-10-20T10:10:00Z") });
+        // Three days later the same visitor comes back, a success-page hint shows up, and the webhook is redelivered
+        // without a timestamp.
+        vi.setSystemTime(new Date("2026-10-23T10:00:00Z"));
+        await visit("visitor-mmmm-3333", "session-mmmm-new");
+        await rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [
+          site.id,
+          "cs_test_mmm",
+          "visitor-mmmm-3333",
+          null,
+          Date.now(),
+        ]);
+        await payment("pi_m", "cs_test_mmm");
+        // The session from before the payment gets the credit, not the one that started three days after it.
+        expect(await row("pi_m")).toMatchObject({ visitor_id: "visitor-mmmm-3333", touch_session_id: "session-mmmm-old" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps old hints that payments still wait for, and re-links the oldest first", async () => {
+      const day = 86_400_000;
+      const oldHint = (ref: string, visitorId: string, sessionId: string, age: number) =>
+        rt.db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)", [site.id, ref, visitorId, sessionId, Date.now() - age]);
+      const hints = async () => (await rt.db.all<{ ref: string }>("SELECT ref FROM checkout_refs WHERE site_id = ? ORDER BY ref", [site.id])).map((r) => r.ref);
+      await visit("visitor-kkkk-1111", "session-kkkk-1111");
+      await visit("visitor-llll-2222", "session-llll-2222");
+      // Two payments stored with the app's id, as older versions did; their hints are past the 60 days.
+      await payment("pi_l", "cs_test_lll");
+      await payment("pi_k", "cs_test_kkk");
+      await oldHint("cs_test_kkk", "visitor-kkkk-1111", "session-kkkk-1111", 62 * day);
+      await oldHint("cs_test_lll", "visitor-llll-2222", "session-llll-2222", 61 * day);
+      await oldHint("cs_test_none", "visitor-llll-2222", "session-llll-2222", 61 * day); // no payment
+      const cutoff = Date.now() - 60 * day;
+
+      // One a day here: the oldest goes first, and the other's hint is kept for the next run.
+      expect(await relinkCheckoutHints(rt, 1)).toBe(1);
+      expect((await row("pi_k"))?.visitor_id).toBe("visitor-kkkk-1111");
+      await deleteOldCheckoutHints(rt.db, cutoff);
+      expect(await hints()).toEqual(["cs_test_lll"]);
+
+      expect(await relinkCheckoutHints(rt, 1)).toBe(1);
+      expect((await row("pi_l"))?.visitor_id).toBe("visitor-llll-2222");
+      await deleteOldCheckoutHints(rt.db, cutoff);
+      expect(await hints()).toEqual([]);
+    });
   });
 
   it("supports cookieless visitors and exclusions", async () => {

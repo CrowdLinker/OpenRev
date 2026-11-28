@@ -1,0 +1,144 @@
+/**
+ * Vercel entry point: one Node.js Vercel Function answers /api/* and /mcp, and Vercel serves the dashboard and the
+ * tracking script as static files. `npm run build:vercel` bundles this file into .vercel/output with them
+ * (scripts/build-vercel.mjs).
+ *
+ *   DATABASE_URL=postgres://...   set by the Neon integration (POSTGRES_URL works too)
+ *   CRON_SECRET=...               optional: Vercel Cron sends it, and /api/cron then requires it
+ *
+ * See docs/self-hosting/vercel.md.
+ */
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { getRequestListener } from "@hono/node-server";
+import { createApp } from "../server/app";
+import type { Runtime } from "../server/context";
+import { ensureMigrated } from "../server/db/migrations";
+import { postgresDatabase } from "../server/db/postgres";
+import type { Database } from "../server/db/types";
+import { safeEqual } from "../server/lib/crypto";
+import { runScheduled } from "../server/services/scheduler";
+import { postPublic } from "./public-post";
+
+type Env = Record<string, string | undefined>;
+
+/** Each function instance starts the scheduler from requests at most once a minute. */
+const SCHEDULE_EVERY_MS = 60_000;
+
+type RequestContext = { waitUntil?: (p: Promise<unknown>) => void };
+
+/**
+ * Keeps work running after the response is sent: the request context Vercel's Node.js runtime provides, which
+ * `waitUntil` from @vercel/functions reads the same way. Outside Vercel the promise simply runs.
+ */
+function vercelWaitUntil(p: Promise<unknown>) {
+  const store = (globalThis as Record<symbol, { get?: () => RequestContext | undefined } | undefined>)[Symbol.for("@vercel/request-context")];
+  store?.get?.()?.waitUntil?.(p);
+}
+
+/** The PostgreSQL URL: DATABASE_URL from the Neon integration, or POSTGRES_URL from other Postgres integrations. */
+export function databaseUrl(env: Env): string | null {
+  for (const url of [env.DATABASE_URL, env.POSTGRES_URL]) {
+    if (url && /^postgres(ql)?:\/\//.test(url)) return url;
+  }
+  return null;
+}
+
+export interface VercelHandlerOptions {
+  env?: Env;
+  /** Opens the database (tests pass their own). */
+  openDatabase?: (url: string) => Promise<Database>;
+  waitUntil?: (p: Promise<unknown>) => void;
+  now?: () => number;
+}
+
+export function createVercelHandler(opts: VercelHandlerOptions = {}) {
+  const env = opts.env ?? process.env;
+  const keepAlive = opts.waitUntil ?? vercelWaitUntil;
+  const now = opts.now ?? Date.now;
+  // A small pool per instance; idle connections close so Neon's compute can scale to zero.
+  const open = opts.openDatabase ?? ((url: string) => postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30 }));
+
+  let runtime: Promise<Runtime> | null = null;
+  const getRuntime = (url: string) =>
+    (runtime ??= open(url).then(
+      (db): Runtime => ({
+        platform: "vercel",
+        db,
+        config: {
+          secret: env.OPENREV_SECRET || undefined,
+          publicUrl: env.PUBLIC_URL || undefined,
+          disableSignup: env.DISABLE_SIGNUP === "true",
+          resendApiKey: env.RESEND_API_KEY || undefined,
+          emailFrom: env.OPENREV_EMAIL_FROM || undefined,
+          retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+          demoMode: env.DEMO_MODE === "true",
+          // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
+          trustProxy: true,
+        },
+        waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
+        postPublic: (url, body, headers) => postPublic(url, body, headers),
+      }),
+      (err) => {
+        runtime = null;
+        throw err;
+      },
+    ));
+
+  // Scheduled jobs (alerts, digests, syncs, cleanup): Vercel Cron calls /api/cron, once a day on the Hobby plan, and
+  // requests start a run too. Every job records its last run, so extra runs don't repeat work.
+  let lastRun = 0;
+  const startRun = (rt: Runtime, t: number) => ensureMigrated(rt.db).then(() => runScheduled(rt, t));
+  const maybeRun = (rt: Runtime) => {
+    const t = now();
+    if (t - lastRun < SCHEDULE_EVERY_MS) return null;
+    lastRun = t;
+    return startRun(rt, t);
+  };
+
+  async function cron(request: Request, rt: Runtime): Promise<Response> {
+    // Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` when the project has a CRON_SECRET.
+    const secret = env.CRON_SECRET;
+    if (secret && !safeEqual(request.headers.get("authorization") ?? "", `Bearer ${secret}`)) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    // Without a secret anyone can call it, so it's limited like the runs requests start.
+    const run = secret ? startRun(rt, (lastRun = now())) : maybeRun(rt);
+    return Response.json({ ok: true, ran: run ? await run : [] });
+  }
+
+  const app = createApp(() => getRuntime(databaseUrl(env)!));
+
+  async function fetch(request: Request): Promise<Response> {
+    const url = databaseUrl(env);
+    if (!url) {
+      return Response.json(
+        {
+          error:
+            "OpenRev needs a PostgreSQL database: add Neon to this Vercel project (Storage tab) so DATABASE_URL is set, then redeploy. " +
+            "If the database's variables have a prefix, copy its connection string into DATABASE_URL.",
+        },
+        { status: 503 },
+      );
+    }
+    const rt = await getRuntime(url);
+    if (new URL(request.url).pathname === "/api/cron") return cron(request, rt);
+    const res = await app.fetch(request);
+    const run = maybeRun(rt);
+    if (run) rt.waitUntil(run);
+    return res;
+  }
+
+  return { fetch };
+}
+
+let listener: ((req: IncomingMessage, res: ServerResponse) => Promise<void>) | null = null;
+
+/** The function's handler, called by Vercel's Node.js runtime for every request routed to it. */
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  // Vercel terminates TLS before the function: give the request the address the visitor used, https included.
+  if (req.headers["x-forwarded-proto"] === "https" && req.headers.host && req.url?.startsWith("/")) {
+    req.url = `https://${req.headers.host}${req.url}`;
+  }
+  listener ??= getRequestListener(createVercelHandler().fetch);
+  return listener(req, res);
+}

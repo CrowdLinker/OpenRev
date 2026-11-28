@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
 
 // What each sync saw of the shared budget when it started. Each one then spends 500 statements.
 const calls = vi.hoisted(() => [] as { job: string; left: number | undefined }[]);
@@ -37,5 +38,18 @@ describe("scheduler", () => {
       { job: "social", left: 600 },
       { job: "search-console", left: 100 },
     ]);
+  });
+
+  it.each([
+    ["SQLite", () => testDb()],
+    ["PostgreSQL", () => pgliteDb()],
+  ])("runs each job once when two instances start the scheduler at the same moment (%s)", async (_name, makeDb) => {
+    const db = await makeDb();
+    const [a, b] = [await testRuntime(db), await testRuntime(db)];
+    const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
+    const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
+    expect(ran.sort()).toEqual(["alerts:493333", "cleanup", "fx-rates", "search-console", "social"]);
+    expect(await runScheduled(b, t + 60_000)).toEqual([]);
+    expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["search-console", "social"]);
   });
 });
