@@ -131,9 +131,12 @@ integration also stores it in your Vercel project as `DATABASE_URL_UNPOOLED`, or
 ```bash
 printf 'Direct connection string: ' && read -rs DATABASE_URL_UNPOOLED && echo   # not echoed, not in your history
 url_format='^postgres(ql)?://[^:@/?#,]+(:[^@/?#]*)?@[A-Za-z0-9.-]+(:[0-9]+)?/[^/?#]+([?][^#]*)?$'
+overrides='[?&](host|hostaddr|port|dbname|user|service)='
 u=$DATABASE_URL_UNPOOLED
 if [[ $u == *'**'* || $u == *'<'* || $u == *'>'* || $u == *'…'* ]]; then
   echo "That's a hidden or placeholder value: copy the full string. Nothing was backed up."
+elif [[ $u =~ $overrides ]]; then
+  echo "That URL sets its host, port, database or user in the query. Copy the plain string. Nothing was backed up."
 elif [[ $u =~ $url_format ]]; then
   pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql.tmp && mv openrev-backup.sql.tmp openrev-backup.sql
 else
@@ -143,7 +146,8 @@ fi
 
 The check stops before `pg_dump` unless the string has a user, a host name, an optional port and a database name, in
 that order: given a bare `postgresql://`, or one without a host or database, `pg_dump` would fall back to local
-defaults and could back up another database. The dump goes to `openrev-backup.sql.tmp` first and replaces
+defaults and could back up another database. Query parameters that change where it connects (`host=`, `dbname=` and
+the like) are refused for the same reason. The dump goes to `openrev-backup.sql.tmp` first and replaces
 `openrev-backup.sql` only when it succeeds, so a failed run keeps your previous backup. If your password really
 contains `**`, write each `*` as `%2A`, or the check reads it as hidden.
 
