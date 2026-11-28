@@ -3,7 +3,7 @@ import { decryptString, encryptString } from "../lib/crypto";
 import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
-import { recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { notifyPayment } from "./notify";
@@ -86,14 +86,15 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
 }
 
 async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: NormalizedGoal): Promise<string | null> {
-  if (g.visitorId) return g.visitorId;
   const db = rt.db;
+  // As with payments, an id the provider sent only counts once the website has seen that visitor.
+  if (g.visitorId && (await isKnownVisitor(db, site.id, g.visitorId))) return g.visitorId;
   if (g.customerId) {
     const c = await db.first<{ visitor_id: string | null }>(
       "SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ?",
       [site.id, provider, g.customerId],
     );
-    if (c?.visitor_id) return c.visitor_id;
+    if (c?.visitor_id && (await isKnownVisitor(db, site.id, c.visitor_id))) return c.visitor_id;
   }
   if (g.ref) {
     const r = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [site.id, g.ref]);
@@ -104,7 +105,7 @@ async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: 
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND LOWER(email) = ? LIMIT 2", [site.id, g.email.toLowerCase()]);
     if (vs.length === 1) return vs[0].id;
   }
-  return null;
+  return g.visitorId ?? null;
 }
 
 export interface WebhookOutcome {

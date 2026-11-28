@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts } from "./alerts";
+import { relinkCheckoutHints } from "./payments";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { getRates } from "../lib/currency";
@@ -51,6 +52,8 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   for (const sync of syncs) await sync();
 
   await run("cleanup", 24 * 3_600_000, async () => {
+    // Before old success-page hints are deleted below.
+    await relinkCheckoutHints(rt);
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM checkout_refs WHERE created_at < ?", [now - 60 * 86_400_000]);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);

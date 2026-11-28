@@ -107,8 +107,21 @@ export async function attributionSessions(
   };
 }
 
+/** SQL that is true when `table`'s visitor_id is a visitor the website has seen. */
+const knownVisitorSql = (table: string) => `EXISTS (SELECT 1 FROM visitors kv WHERE kv.site_id = ${table}.site_id AND kv.id = ${table}.visitor_id)`;
+
+/** True when the website has seen this visitor (the tracker recorded a visit for it). */
+export async function isKnownVisitor(db: Database, siteId: string, visitorId: string | null | undefined): Promise<boolean> {
+  if (!isValidClientId(visitorId)) return false;
+  return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
+}
+
 async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<string | null> {
-  if (isValidClientId(p.visitorId)) return p.visitorId;
+  // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
+  // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
+  // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
+  const given = isValidClientId(p.visitorId) ? p.visitorId : null;
+  if (given && (await isKnownVisitor(db, site.id, given))) return given;
   if (p.ref) {
     const hint = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [
       site.id,
@@ -118,19 +131,19 @@ async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): P
   }
   if (p.relatedTransactionId) {
     const original = await db.first<{ visitor_id: string | null }>(
-      "SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND visitor_id IS NOT NULL LIMIT 1",
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${knownVisitorSql("payments")} LIMIT 1`,
       [site.id, p.provider, p.relatedTransactionId, p.relatedTransactionId],
     );
     if (original?.visitor_id) return original.visitor_id;
   }
   if (p.customerId) {
     const c = await db.first<{ visitor_id: string | null }>(
-      "SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ?",
+      `SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ? AND ${knownVisitorSql("customers")}`,
       [site.id, p.provider, p.customerId],
     );
     if (c?.visitor_id) return c.visitor_id;
     const prev = await db.first<{ visitor_id: string | null }>(
-      "SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND visitor_id IS NOT NULL ORDER BY ts ASC LIMIT 1",
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.customerId],
     );
     if (prev?.visitor_id) return prev.visitor_id;
@@ -140,7 +153,7 @@ async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): P
     // when several visitors claim the email, attribute to none of them rather than guess.
     const email = p.email.toLowerCase();
     const prev = await db.first<{ visitor_id: string | null }>(
-      "SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND visitor_id IS NOT NULL ORDER BY ts ASC LIMIT 1",
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, email],
     );
     if (prev?.visitor_id) return prev.visitor_id;
@@ -151,7 +164,8 @@ async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): P
     ]);
     if (vs.length === 1) return vs[0].id;
   }
-  return null;
+  // Nothing identifies a visitor this website has seen: keep the id the provider sent, as before.
+  return given;
 }
 
 export interface RecordResult {
@@ -175,7 +189,11 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     [site.id, input.provider, txId],
   );
 
-  const visitorId = existing?.visitor_id ?? (await resolveVisitor(db, site, input));
+  let visitorId = existing?.visitor_id ?? null;
+  // A redelivered payment that is still unattributed gets another chance: a success-page hint may have arrived since.
+  if (!existing?.last_session_id && !(await isKnownVisitor(db, site.id, visitorId))) {
+    visitorId = (await resolveVisitor(db, site, input)) ?? visitorId;
+  }
   let sessions: AttributionSessions = {
     first: existing?.first_session_id ?? null,
     last: existing?.last_session_id ?? null,
@@ -249,11 +267,18 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     },
   ];
 
+  if (existing && visitorId !== existing.visitor_id) {
+    // The upsert keeps a stored visitor id, so set the newly found one first (still unattributed, so nothing is lost).
+    statements.unshift({
+      sql: "UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND last_session_id IS NULL",
+      params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id],
+    });
+  }
   if (input.customerId) {
     statements.push({
       sql: `INSERT INTO customers (site_id, provider, customer_id, visitor_id, email, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, customer_id) DO UPDATE SET
-              visitor_id = COALESCE(customers.visitor_id, excluded.visitor_id),
+              visitor_id = CASE WHEN ${knownVisitorSql("customers")} THEN customers.visitor_id ELSE COALESCE(excluded.visitor_id, customers.visitor_id) END,
               email = COALESCE(customers.email, excluded.email),
               name = COALESCE(customers.name, excluded.name)`,
       params: [site.id, input.provider, input.customerId.slice(0, 200), visitorId, email, input.name ?? null, now],
@@ -321,8 +346,15 @@ export async function attachVisitorToPayments(
   if (!conditions.length) return 0;
   const recent = link.trusted ? "" : " AND ts >= ?";
   if (!link.trusted) params.push(Date.now() - CLAIM_WINDOW_MS);
+  // The checkout's own reference is strong evidence, so it may also replace a visitor id this website has never seen
+  // (an app's user id sent as the visitor). Emails and customer ids only fill payments that have no visitor.
+  let open = "visitor_id IS NULL";
+  if (link.ref) {
+    open = `(visitor_id IS NULL OR (ref = ? AND NOT ${knownVisitorSql("payments")}))`;
+    params.push(link.ref);
+  }
   const rows = await db.all<PaymentRow>(
-    `SELECT * FROM payments WHERE site_id = ? AND visitor_id IS NULL AND (${conditions.join(" OR ")})${recent} LIMIT 100`,
+    `SELECT * FROM payments WHERE site_id = ? AND (${conditions.join(" OR ")})${recent} AND ${open} LIMIT 100`,
     params,
   );
   for (const p of rows) {
@@ -330,20 +362,53 @@ export async function attachVisitorToPayments(
     const bindCustomer = p.customer_id && (link.trusted || (link.ref && p.ref === link.ref));
     await db.batch([
       {
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND visitor_id IS NULL`,
-        params: [link.visitorId, s.first, s.last, s.touch, p.id],
+        // Unchanged since it was read, so concurrent claims can't overwrite each other.
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND COALESCE(visitor_id, '') = ?`,
+        params: [link.visitorId, s.first, s.last, s.touch, p.id, p.visitor_id ?? ""],
       },
-      ...(bindCustomer
-        ? [
-            {
-              sql: "UPDATE customers SET visitor_id = COALESCE(visitor_id, ?) WHERE site_id = ? AND provider = ? AND customer_id = ?",
-              params: [link.visitorId, site.id, p.provider, p.customer_id as string],
-            },
-          ]
-        : []),
+      ...(bindCustomer ? [bindCustomerStatement(site.id, p.provider, p.customer_id as string, link.visitorId)] : []),
     ]);
   }
   return rows.length;
+}
+
+/** Links a provider's customer to a visitor, unless it is already linked to a visitor this website has seen. */
+function bindCustomerStatement(siteId: string, provider: string, customerId: string, visitorId: string): Statement {
+  return {
+    sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND provider = ? AND customer_id = ? AND NOT ${knownVisitorSql("customers")}`,
+    params: [visitorId, siteId, provider, customerId],
+  };
+}
+
+/**
+ * Re-links unattributed payments whose checkout success page the tracker saw: payments recorded before this fix
+ * kept an id the provider sent even when it wasn't a visitor of the website, which hid the success-page hint.
+ * Runs with the daily cleanup, before old hints are deleted. Returns how many payments it linked.
+ */
+export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<number> {
+  const db = rt.db;
+  const rows = await db.all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
+    `SELECT payments.id, payments.site_id, payments.ts, payments.provider, payments.customer_id, payments.visitor_id AS old,
+            c.visitor_id, c.session_id
+       FROM payments JOIN checkout_refs c ON c.site_id = payments.site_id AND c.ref = payments.ref
+      WHERE payments.last_session_id IS NULL AND NOT ${knownVisitorSql("payments")}
+        AND EXISTS (SELECT 1 FROM visitors cv WHERE cv.site_id = c.site_id AND cv.id = c.visitor_id)
+      LIMIT ?`,
+    [limit],
+  );
+  let linked = 0;
+  for (const p of rows) {
+    const s = await attributionSessions(db, p.site_id, p.visitor_id, Number(p.ts), p.session_id);
+    await db.batch([
+      {
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ? AND COALESCE(visitor_id, '') = ?`,
+        params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
+      },
+      ...(p.customer_id ? [bindCustomerStatement(p.site_id, p.provider, p.customer_id, p.visitor_id)] : []),
+    ]);
+    linked++;
+  }
+  return linked;
 }
 
 export async function deletePayment(db: Database, siteId: string, idOrTransaction: string): Promise<boolean> {

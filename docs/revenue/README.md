@@ -12,6 +12,8 @@ The tracking script gives each visitor an id, stored in the first-party cookie `
 4. **Returning customers** — a refund reuses the visitor of the payment it refunds; otherwise renewals and refunds reuse the first visitor linked to the customer (`customer_id`), from their earliest attributed payment.
 5. **Email** — if you call `openrev("identify", { email })` or `openrev("payment", { email })`, payments with that email are linked: those that arrive later, and unattributed ones from the last 2 hours ([server-side identify](../api/README.md#identify) reaches older ones too). `identify` sets the visitor's email (replacing an earlier one); `payment` only records it when the visitor has no email yet. If several visitors claim the same email and no earlier payment with that email is linked yet, a payment that only matches by email stays unattributed rather than guessing.
 
+An id from the checkout (steps 1 and 2) only counts when the tracker has seen that visitor on your website. Apps often put their own user id in Stripe's `client_reference_id` or a `visitor_id` metadata key; OpenRev then falls back to steps 3–5 instead of trusting an id it has never seen. A success page that reports the checkout also replaces such an id later, whenever it arrives.
+
 Payments that can't be linked still count toward totals and show as **Unattributed**.
 
 ## Attribution models
