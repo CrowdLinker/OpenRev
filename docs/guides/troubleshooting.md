@@ -146,6 +146,7 @@ Provider-specific steps are in [Revenue](../revenue/README.md).
 OpenRev couldn't link the payment to a visitor, or that visitor has no recorded sessions.
 
 - **No visitor id in the checkout metadata.** Pass `openrev_visitor_id` (the value of the `openrev_visitor_id` cookie) in your checkout metadata; `datafast_visitor_id` is still accepted for migrated integrations. Payment Links, Lemon Squeezy checkout links, Gumroad links and Shopify carts are tagged automatically by the script, unless `data-disable-payments` is set.
+- **The checkout sends your own user id.** An id in `client_reference_id` or a `visitor_id` metadata key that isn't an OpenRev visitor id is ignored: OpenRev falls back to the success page, the customer and the email. Pass `openrev_visitor_id` as well for reliable attribution.
 - **Reading the wrong cookie after migrating from DataFast.** New visitors only have `openrev_visitor_id`; see [Migrate from DataFast](migrate-from-datafast.md#5-update-your-checkout-code).
 - **The buyer's browser blocked the script,** so there are no sessions to credit. A [proxy](../tracking/proxy.md) fixes most of these.
 - **Checkout on another domain** that isn't set up for [cross-domain tracking](../tracking/cross-domain.md).
