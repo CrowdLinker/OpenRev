@@ -43,6 +43,22 @@ docker compose -f docker-compose.postgres.yml up -d
 
 To use an existing PostgreSQL server (Neon, Supabase, RDS…), set `DATABASE_URL=postgres://user:password@host:5432/db?sslmode=require` (or `sslmode=verify-full` to also verify the server certificate, see [configuration](configuration.md)).
 
+## Email
+
+To send invitations, email alerts and digests, set either `RESEND_API_KEY` or your SMTP server in `.env` (both compose
+files pass these variables to the container), or with `-e` on `docker run`:
+
+```bash
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=openrev@example.com
+SMTP_PASSWORD=app-password
+OPENREV_EMAIL_FROM='OpenRev <openrev@example.com>'
+```
+
+See [Email](configuration.md#email) for how TLS and logins work. The container's startup log says which service
+sends emails.
+
 ## HTTPS with a reverse proxy
 
 Run OpenRev behind a TLS-terminating proxy. With [Caddy](https://caddyserver.com) (automatic HTTPS):

@@ -142,7 +142,7 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
       if (!config.url) throw new Error("Missing webhook URL");
       return post(rt, config.url, { event: msg.event, website: { id: site.id, domain: site.domain, name: site.name }, title: msg.title, text: msg.lines.join("\n"), url: msg.url ?? null, data: msg.data });
     case "email": {
-      if (!emailEnabled(rt)) throw new Error("Email is not configured on this instance (RESEND_API_KEY)");
+      if (!emailEnabled(rt)) throw new Error("Email is not configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)");
       const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
       if (!to.length) throw new Error("Missing recipient email");
       const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">

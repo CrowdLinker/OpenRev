@@ -8,9 +8,15 @@
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are additive and safe to run concurrently.
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently, and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
+
+### After 0.2.0: invitations are for one email address
+
+Invitations now need an email, and only that address can use the link. Pending invitations created without an email
+are deleted when you update, since they can't be tied to anyone: invite those people again by email from
+**Settings → Team**.
 
 ### Upgrading to 0.2.0: who sees revenue
 

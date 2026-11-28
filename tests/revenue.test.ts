@@ -87,7 +87,7 @@ type Client = ReturnType<typeof client>;
 
 /** Joins a website through an invitation from `inviter`, as a new account. */
 async function join(app: ReturnType<typeof createApp>, inviter: Client, siteId: string, email: string, invite: Record<string, unknown>) {
-  const link = await inviter(`/api/sites/${siteId}/invites`, { body: invite });
+  const link = await inviter(`/api/sites/${siteId}/invites`, { body: { email, ...invite } });
   const member = client(app);
   const signup = await member("/api/auth/signup", { body: { email, password: "supersecret", invite: new URL(link.json.url).pathname.split("/").pop() } });
   expect(signup.status).toBe(200);
@@ -355,8 +355,8 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
         expect((await admin.call(`/api/sites/${siteId}/members/${id}`, { method: "PATCH", body: { can_see_revenue } })).status).toBe(403);
       }
     }
-    expect((await admin.call(`/api/sites/${siteId}/invites`, { body: { role: "viewer", can_see_revenue: true } })).status).toBe(403);
-    expect((await admin.call(`/api/sites/${siteId}/invites`, { body: { role: "viewer" } })).status).toBe(200);
+    expect((await admin.call(`/api/sites/${siteId}/invites`, { body: { email: "someone@example.com", role: "viewer", can_see_revenue: true } })).status).toBe(403);
+    expect((await admin.call(`/api/sites/${siteId}/invites`, { body: { email: "someone@example.com", role: "viewer" } })).status).toBe(200);
     expect((await admin.call(overview)).json.current).not.toHaveProperty("revenue");
 
     // Once given it, they can pass it on, to members and in invitations.
@@ -367,7 +367,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     const invited = await join(app, admin.call, siteId, "invited-with-revenue@example.com", { role: "viewer", can_see_revenue: true });
     expect((await invited.call(overview)).json.current.revenue).toBe(14700);
     // An invitation only passes it on while its creator still has it.
-    const pending = (await admin.call(`/api/sites/${siteId}/invites`, { body: { role: "viewer", can_see_revenue: true } })).json.url as string;
+    const pending = (await admin.call(`/api/sites/${siteId}/invites`, { body: { email: "late@example.com", role: "viewer", can_see_revenue: true } })).json.url as string;
     await owner(`/api/sites/${siteId}/members/${admin.id}`, { method: "PATCH", body: { can_see_revenue: false } });
     const late = client(app);
     expect((await late("/api/auth/signup", { body: { email: "late@example.com", password: "supersecret", invite: new URL(pending).pathname.split("/").pop() } })).status).toBe(200);
@@ -532,7 +532,7 @@ describe.each([
     expect((await owner("/api/sites/site-a/members")).json.revenue_notice).toBe(false);
 
     // New invitations start without it.
-    const link = (await owner("/api/sites/site-a/invites", { body: { role: "admin" } })).json.url as string;
+    const link = (await owner("/api/sites/site-a/invites", { body: { email: "newcomer@example.com", role: "admin" } })).json.url as string;
     const newcomer = client(app);
     await newcomer("/api/auth/signup", { body: { email: "newcomer@example.com", password: "supersecret", invite: link.split("/").pop() } });
     expect((await newcomer(overview)).json.current).not.toHaveProperty("revenue");

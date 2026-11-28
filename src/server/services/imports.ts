@@ -164,7 +164,14 @@ export function deleteImportStatements(importId: string): Statement[] {
   ];
 }
 
-export class ImportError extends Error {}
+export class ImportError extends Error {
+  /** `permission_denied`: the credentials can't read the property. An import with the Google connection then waits. */
+  code: "permission_denied" | null;
+  constructor(message: string, code: "permission_denied" | null = null) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export function sourceLabel(source: string): string {
   return source === "ga4" ? "Google Analytics" : source === "plausible" ? "Plausible" : source;
