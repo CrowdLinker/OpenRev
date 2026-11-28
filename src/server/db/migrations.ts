@@ -449,6 +449,12 @@ UPDATE site_members SET revenue_notice = 1
 `,
   },
   {
+    id: 8,
+    name: "social exclusions",
+    // Words or phrases that rule out a post that matched a keyword (a JSON list, like `keywords`).
+    sql: `ALTER TABLE social_config ADD COLUMN exclude TEXT;`,
+  },
+  {
     id: 10,
     name: "invites need an email",
     // Every invitation is now for one address: only that address can sign up or accept with it. Links created without

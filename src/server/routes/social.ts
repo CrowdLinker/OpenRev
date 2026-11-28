@@ -3,7 +3,7 @@ import type { AppEnv } from "../context";
 import { disconnectSocialStatements, getSocialConfig, publicSocialConfig, saveSocialConfig, SocialError, syncSocial } from "../services/social";
 import { fail, readJson, siteForUser } from "./helpers";
 
-/** Social monitoring settings: the 𝕏 bearer token, keywords, profile handles and Hacker News. */
+/** Social monitoring settings: the 𝕏 bearer token, keywords and exclusions, profile handles and Hacker News. */
 export function socialRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -14,11 +14,12 @@ export function socialRoutes() {
 
   app.patch("/", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId")!, "admin");
-    const body = await readJson<{ x_token?: unknown; keywords?: unknown; handles?: unknown; x_monthly_cap?: unknown; hn?: unknown }>(c);
+    const body = await readJson<{ x_token?: unknown; keywords?: unknown; exclude?: unknown; handles?: unknown; x_monthly_cap?: unknown; hn?: unknown }>(c);
     try {
       const row = await saveSocialConfig(c.get("rt"), site, {
         xToken: body.x_token,
         keywords: body.keywords,
+        exclude: body.exclude,
         handles: body.handles,
         xMonthlyCap: body.x_monthly_cap,
         hn: body.hn,

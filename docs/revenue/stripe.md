@@ -62,7 +62,7 @@ const jar = await cookies();
 const visitorId = jar.get("openrev_visitor_id")?.value;
 ```
 
-`client_reference_id: visitorId` works too.
+`client_reference_id: visitorId` works too. If `client_reference_id` already holds your own user id, keep it and pass the visitor id in `metadata.openrev_visitor_id`: OpenRev ignores an id it has never seen as a visitor, and falls back to the success page, the customer and the email.
 
 ### Payment Links
 
