@@ -195,6 +195,13 @@ export function authRoutes() {
     for (const siteId of moves.sites) invalidateAlerts(siteId);
     const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
     if (now?.email !== email) fail(409, "Your account changed while saving. Reload and try again.");
+    // An alert edited between the read and the batch was skipped by its guard: move what still lists the old address.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const left = await emailAlertMoves(db, user.id, user.email, email);
+      if (!left.statements.length) break;
+      await db.batch(left.statements);
+      for (const siteId of left.sites) invalidateAlerts(siteId);
+    }
     return c.json({ ok: true });
   });
 

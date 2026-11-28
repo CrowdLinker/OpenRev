@@ -186,6 +186,26 @@ describe("alerts can't be used to flood email or chat", () => {
     expect(JSON.parse(row!.config).email).toBe("owner@shop.example, intern@elsewhere.example");
   });
 
+  it("moves an alert that an admin edited while the email was changing", async () => {
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "intern@elsewhere.example" } } })).json.alert;
+    // Between the change reading the alerts and saving, an admin edits this one and keeps the old address.
+    const batch = rt.db.batch.bind(rt.db);
+    rt.db.batch = async (statements) => {
+      if (statements[0]?.sql.startsWith("UPDATE users SET name")) {
+        rt.db.batch = batch;
+        await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: "intern@elsewhere.example, owner@shop.example" }), alert.id]);
+      }
+      return batch(statements);
+    };
+    try {
+      expect((await viewer("/api/account", { method: "PATCH", body: { email: "intern@moved.example", current: "member-password-1" } })).status).toBe(200);
+    } finally {
+      rt.db.batch = batch;
+    }
+    const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]);
+    expect(JSON.parse(row!.config).email).toBe("intern@moved.example, owner@shop.example");
+  });
+
   it("two email changes at once leave the alerts on the address the account ends up with", async () => {
     const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "contractor@agency.example" } } })).json.alert;
     // The first change's body arrives after the second change is saved.
