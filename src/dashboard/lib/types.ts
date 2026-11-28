@@ -11,6 +11,8 @@ export interface Instance {
   hasUsers: boolean;
   signupEnabled: boolean;
   emailEnabled: boolean;
+  /** The instance has a Google OAuth client: "Connect with Google" is offered for GA4 and Search Console. */
+  googleOAuth: boolean;
 }
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";

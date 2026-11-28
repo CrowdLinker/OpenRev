@@ -1,7 +1,8 @@
 import type { Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { decryptString, encryptString } from "../lib/crypto";
-import { accessToken, GoogleError, googleJson, parseServiceAccountKey, type ServiceAccountKey } from "../lib/google";
+import { accessToken, GOOGLE_SCOPES, GoogleError, googleJson, parseServiceAccountKey, type GoogleCredentials, type ServiceAccountKey } from "../lib/google";
+import { googleOAuthCredentials } from "./google-oauth";
 import { dayStart } from "./imports";
 import { getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
@@ -9,11 +10,14 @@ import { attributionColumn, includesRevenue, type StatsQuery } from "./stats";
 
 /**
  * Google Search Console: clicks, impressions and positions per day, query and landing page, read with a service
- * account that's a user on the property. Each query's revenue is estimated from the landing pages it brought clicks
- * to: the revenue of Google organic visits that entered on a page is shared between that page's queries by clicks.
+ * account that's a user on the property, or with the website's Google connection (OAuth). Each query's revenue is
+ * estimated from the landing pages it brought clicks to: the revenue of Google organic visits that entered on a page is
+ * shared between that page's queries by clicks.
  */
 
-export const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+export const GSC_SCOPE = GOOGLE_SCOPES["search-console"];
+/** `search_console.config` of a connection that reads with the website's Google connection instead of a saved key. */
+export const OAUTH_CONFIG = "google-oauth";
 const API = "https://searchconsole.googleapis.com/webmasters/v3";
 /** Search Console keeps 16 months of data. */
 export const HISTORY_DAYS = 486;
@@ -51,6 +55,8 @@ export function publicSearchConsole(row: SearchConsoleRow | null, now = Date.now
   const limit = addDays(isoDay(now - DAY), -HISTORY_DAYS);
   return {
     property: row.property,
+    /** How OpenRev signs in to read it: the website's Google connection, or a service account key. */
+    auth: row.config === OAUTH_CONFIG ? ("google" as const) : ("service_account" as const),
     oldest: row.oldest,
     newest: row.newest,
     backfilled: !!row.oldest && row.oldest <= limit,
@@ -63,10 +69,12 @@ export async function getSearchConsole(db: Database, siteId: string): Promise<Se
   return db.first<SearchConsoleRow>("SELECT * FROM search_console WHERE site_id = ?", [siteId]);
 }
 
-/** Properties the service account can read, best match for the website first. */
-export async function listProperties(key: ServiceAccountKey, site: Pick<Site, "domain">, fetchFn: FetchFn = fetch): Promise<string[]> {
-  const token = await accessToken(key, GSC_SCOPE, fetchFn);
-  const res = await googleJson<{ siteEntry?: { siteUrl: string; permissionLevel: string }[] }>(`${API}/sites`, token, undefined, fetchFn);
+const isOAuth = (creds: GoogleCredentials | ServiceAccountKey) => !("client_email" in creds) && creds.type === "oauth";
+
+/** Properties the credentials can read, best match for the website first. */
+export async function listProperties(creds: GoogleCredentials | ServiceAccountKey, site: Pick<Site, "domain">, fetchFn: FetchFn = fetch): Promise<string[]> {
+  const token = await accessToken(creds, GSC_SCOPE, fetchFn);
+  const res = await googleJson<{ siteEntry?: { siteUrl: string; permissionLevel: string }[] }>(`${API}/sites`, token, undefined, fetchFn, { oauth: isOAuth(creds) });
   const urls = (res.siteEntry ?? []).filter((s) => s.permissionLevel !== "siteUnverifiedUser").map((s) => s.siteUrl);
   const domain = site.domain.replace(/^www\./, "").toLowerCase();
   const rank = (u: string) => {
@@ -82,34 +90,48 @@ export async function listProperties(key: ServiceAccountKey, site: Pick<Site, "d
   return urls.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
+/** The property for the website's domain among `properties` (a domain property first, as sorted), or null. */
+export function matchingProperty(properties: string[], site: Pick<Site, "domain">): string | null {
+  const domain = site.domain.replace(/^www\./, "");
+  return properties.find((p) => p === `sc-domain:${domain}` || /^https?:\/\/(www\.)?/.test(p) && p.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") === domain) ?? null;
+}
+
 /**
- * Connects a website to a Search Console property. Without `property`, picks the one that matches the website's
- * domain; when none does, throws with the properties the key can read, so the user can choose.
+ * Connects a website to a Search Console property, with a service account `key` or the website's Google connection
+ * (`credentials`). Without `property`, picks the one that matches the website's domain; when none does, throws with
+ * the properties the credentials can read, so the user can choose.
  */
 export async function connectSearchConsole(
   rt: Runtime,
   site: Site,
-  input: { key: unknown; property?: unknown },
+  input: { key?: unknown; credentials?: GoogleCredentials; property?: unknown },
   fetchFn: FetchFn = fetch,
   now = Date.now(),
 ): Promise<SearchConsoleRow> {
-  const key = parseServiceAccountKey(input.key);
-  const properties = await listProperties(key, site, fetchFn);
+  const creds: GoogleCredentials = input.credentials ?? { type: "service_account", key: parseServiceAccountKey(input.key) };
+  const who = creds.type === "oauth" ? "The Google account you connected" : "The service account";
+  const properties = await listProperties(creds, site, fetchFn);
   if (!properties.length) {
     throw new SearchConsoleError(
-      `The service account can't see any Search Console property. In Search Console, open Settings → Users and permissions and add ${key.client_email} as a user.`,
+      creds.type === "oauth"
+        ? "The Google account you connected can't see any Search Console property. Connect with an account that's a user on your property (Search Console → Settings → Users and permissions)."
+        : `The service account can't see any Search Console property. In Search Console, open Settings → Users and permissions and add ${creds.key.client_email} as a user.`,
     );
   }
   const wanted = typeof input.property === "string" && input.property ? input.property : null;
-  if (wanted && !properties.includes(wanted)) throw new SearchConsoleError(`The service account can't read ${wanted}.`, properties);
-  const domain = site.domain.replace(/^www\./, "");
-  const property = wanted ?? properties.find((p) => p === `sc-domain:${domain}` || /^https?:\/\/(www\.)?/.test(p) && p.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") === domain);
-  if (!property) throw new SearchConsoleError(`None of the service account's properties is for ${domain}. Choose one:`, properties);
+  if (wanted && !properties.includes(wanted)) throw new SearchConsoleError(`${who} can't read ${wanted}.`, properties);
+  const property = wanted ?? matchingProperty(properties, site);
+  if (!property) {
+    const whose = creds.type === "oauth" ? "your Google account's" : "the service account's";
+    throw new SearchConsoleError(`None of ${whose} properties is for ${site.domain.replace(/^www\./, "")}. Choose one:`, properties);
+  }
 
   const previous = await getSearchConsole(rt.db, site.id);
-  const config = await encryptString(await getSecret(rt), JSON.stringify(key));
+  const config = creds.type === "oauth" ? OAUTH_CONFIG : await encryptString(await getSecret(rt), JSON.stringify(creds.key));
   const statements: Statement[] = [];
   if (previous && previous.property !== property) statements.push({ sql: "DELETE FROM search_stats WHERE site_id = ?", params: [site.id] });
+  // A key replaces the Google connection, which would otherwise stay saved unused (it isn't revoked: see disconnectGoogle).
+  if (creds.type === "service_account") statements.push({ sql: "DELETE FROM google_connections WHERE site_id = ? AND purpose = 'search-console'", params: [site.id] });
   const keep = previous?.property === property;
   statements.push({
     sql: `INSERT INTO search_console (site_id, property, config, oldest, newest, recent_synced_at, last_error, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
@@ -163,15 +185,30 @@ interface QueryRow {
   position?: number;
 }
 
-async function fetchDay(key: ServiceAccountKey, property: string, date: string, fetchFn: FetchFn): Promise<QueryRow[]> {
-  const token = await accessToken(key, GSC_SCOPE, fetchFn);
+async function fetchDay(creds: GoogleCredentials, property: string, date: string, fetchFn: FetchFn): Promise<QueryRow[]> {
+  const token = await accessToken(creds, GSC_SCOPE, fetchFn);
   const res = await googleJson<{ rows?: QueryRow[] }>(
     `${API}/sites/${encodeURIComponent(property)}/searchAnalytics/query`,
     token,
     { startDate: date, endDate: date, dimensions: ["query", "page"], type: "web", dataState: "all", rowLimit: ROWS_PER_DAY },
     fetchFn,
+    { oauth: creds.type === "oauth" },
   );
   return res.rows ?? [];
+}
+
+/** What a connection reads with: its saved service account key, or the website's Google connection. */
+export async function searchConsoleCredentials(rt: Runtime, row: Pick<SearchConsoleRow, "site_id" | "config">): Promise<GoogleCredentials> {
+  if (row.config === OAUTH_CONFIG) {
+    const creds = await googleOAuthCredentials(rt, row.site_id, "search-console");
+    if (!creds) throw new SearchConsoleError("Google was disconnected. Connect with Google again in Settings → General → Google Search Console.");
+    return creds;
+  }
+  try {
+    return { type: "service_account", key: JSON.parse(await decryptString(await getSecret(rt), row.config)) as ServiceAccountKey };
+  } catch {
+    throw new SearchConsoleError("The saved key can't be read (OPENREV_SECRET changed). Connect Search Console again.");
+  }
 }
 
 const ROWS_PER_INSERT = 14; // 7 parameters each: D1 allows 100 per statement
@@ -244,12 +281,6 @@ export async function syncSearchConsole(
   const budget = opts.budget ?? { left: opts.maxStatements ?? 600, wrote: false };
   const yesterday = isoDay(now - DAY);
   const limit = addDays(yesterday, -HISTORY_DAYS);
-  let key: ServiceAccountKey;
-  try {
-    key = JSON.parse(await decryptString(await getSecret(rt), row.config));
-  } catch {
-    throw new SearchConsoleError("The saved key can't be read (OPENREV_SECRET changed). Connect Search Console again.");
-  }
 
   let { oldest, newest } = row;
   let recentSyncedAt = row.recent_synced_at;
@@ -263,12 +294,14 @@ export async function syncSearchConsole(
   let done = 0;
   let stopped = false;
   try {
+    // Inside the try, so a connection that can't be used (Google disconnected, key unreadable) shows why.
+    const creds = await searchConsoleCredentials(rt, row);
     for (const { date, recent } of days) {
       if (budget.wrote && budget.left <= 0) {
         stopped = true;
         break;
       }
-      const stmts = dayStatements(site, date, await fetchDay(key, row.property, date, fetchFn));
+      const stmts = dayStatements(site, date, await fetchDay(creds, row.property, date, fetchFn));
       if (budget.wrote && stmts.length > budget.left) {
         stopped = true;
         break;

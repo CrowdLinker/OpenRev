@@ -770,7 +770,7 @@ function TeamSettings({ site }: { site: Site }) {
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("viewer");
   const [inviteRevenue, setInviteRevenue] = useState(false);
-  const [link, setLink] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ url: string; email: string; emailed: boolean; emailError?: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const update = async (m: Row, body: { role?: string; can_see_revenue?: boolean }) => {
@@ -859,19 +859,26 @@ function TeamSettings({ site }: { site: Site }) {
           ))}
         </div>
       </Section>
-      <Section title="Invite someone" description={instance?.emailEnabled ? "They'll receive an email with a link." : "Share the generated link with them (email isn't configured on this instance)."}>
+      <Section
+        title="Invite someone"
+        description={
+          instance?.emailEnabled
+            ? "We'll email them a link. It only works for the address you enter, and you can also copy it and send it yourself."
+            : "Email isn't configured on this instance: copy the link and send it to them. It only works for the address you enter."
+        }
+      >
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
             setError(null);
-            setLink(null);
+            setCreated(null);
             try {
-              const r = await api<{ url?: string; added?: boolean; emailed?: boolean }>(`/api/sites/${site.id}/invites`, {
-                body: { email: email || undefined, role: inviteRole, can_see_revenue: inviteRevenue },
+              const r = await api<{ url: string; email: string; emailed: boolean; emailError?: string }>(`/api/sites/${site.id}/invites`, {
+                body: { email, role: inviteRole, can_see_revenue: inviteRevenue },
               });
-              if (r.url) setLink(r.url);
+              setCreated(r);
               setEmail("");
               setInviteRevenue(false);
               reload();
@@ -883,8 +890,8 @@ function TeamSettings({ site }: { site: Site }) {
           }}
         >
           <div className="min-w-[220px] flex-1">
-            <Field label="Email (optional)">
-              <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teammate@example.com" />
+            <Field label="Email">
+              <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teammate@example.com" />
             </Field>
           </div>
           <Field label="Role">
@@ -904,10 +911,19 @@ function TeamSettings({ site }: { site: Site }) {
           </Button>
         </form>
         <ErrorBox error={error} />
-        {link && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg bg-zinc-50 p-2 dark:bg-zinc-800/50">
-            <code className="code flex-1 truncate">{link}</code>
-            <CopyButton text={link} />
+        {created && (
+          <div className="mt-3 space-y-2">
+            <p className={cx("text-sm", created.emailError ? "text-amber-700 dark:text-amber-400" : "text-zinc-600 dark:text-zinc-400")}>
+              {created.emailed
+                ? `Invitation emailed to ${created.email}. You can also copy the link and send it yourself:`
+                : created.emailError
+                  ? `The email to ${created.email} couldn't be sent (${created.emailError}). Copy the link and send it to them yourself:`
+                  : `Copy the link and send it to ${created.email}. It only works for that address:`}
+            </p>
+            <div className="flex items-center gap-2 rounded-lg bg-zinc-50 p-2 dark:bg-zinc-800/50">
+              <code className="code flex-1 truncate">{created.url}</code>
+              <CopyButton text={created.url} />
+            </div>
           </div>
         )}
         {!!data?.invites.length && (
@@ -1178,7 +1194,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         help={
           emailEnabled
             ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
-            : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY)."
+            : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
         <input className="input" value={String(config.email ?? "")} onChange={(e) => set("email", e.target.value)} placeholder="you@example.com" />

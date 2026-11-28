@@ -10,7 +10,14 @@
 
 Owners always see revenue. Admins and viewers see it when they have **Can see revenue** (below).
 
-Invite people from **Settings → Team**. You get an invitation link (valid 14 days, single-use, also emailed if email is configured), even when the person already has an account: account emails aren't verified, so only whoever opens the link joins. A link stops working when the person who created it is removed from the website, loses the admin role or has their account deleted. Accepting an invitation doesn't change the role of someone who is already a member: change roles in the members list. Only owners can change an owner's role or remove an owner, and the last owner can't be demoted, removed or leave. Instance admins (the first account, and anyone they promote in **Account → Instance administration**) can see every website and toggle public sign-ups.
+Invite people by email from **Settings → Team**. You get an invitation link (valid 14 days, single-use), also emailed
+when the instance has [email](../self-hosting/configuration.md#email) set up. You can always copy the link and send it
+yourself, for example when a strict mail policy blocks the email; when the email fails, the reason shows next to the
+link. The link only works for the address you invited: its page shows that address and signs up with it, and someone
+signed in with another account is told the invitation isn't for them, with a button to sign out. Someone who already
+has an account with that address signs in, then accepts. OpenRev doesn't verify email addresses, so keep links private:
+whoever has one can sign up with the invited address. You get a link even when the person already has an account:
+account emails aren't verified, so only whoever opens the link joins. Each member can create 20 invitations an hour. A link stops working when the person who created it is removed from the website, loses the admin role or has their account deleted. Accepting an invitation doesn't change the role of someone who is already a member: change roles in the members list. Only owners can change an owner's role or remove an owner, and the last owner can't be demoted, removed or leave. Instance admins (the first account, and anyone they promote in **Account → Instance administration**) can see every website and toggle public sign-ups.
 
 ## Who sees revenue
 

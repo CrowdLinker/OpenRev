@@ -1,2 +1,5 @@
 # Secret used to encrypt payment provider credentials. Generate one with: openssl rand -hex 32
 OPENREV_SECRET=
+# Optional: "Connect with Google" (GA4 imports, Search Console). Redirect URI: http://localhost:8787/api/google/callback
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=

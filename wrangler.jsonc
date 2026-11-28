@@ -21,6 +21,8 @@
   ],
   // Alerts, digests, FX rates and cleanup.
   "triggers": { "crons": ["*/10 * * * *"] },
+  // Email: RESEND_API_KEY (secret), or SMTP_HOST, SMTP_PORT (587 or 465: port 25 is blocked on Workers), SMTP_USER
+  // and SMTP_PASSWORD (secret), with OPENREV_EMAIL_FROM. See docs/self-hosting/configuration.md#email.
   "vars": {
     "DISABLE_SIGNUP": "false"
   }
