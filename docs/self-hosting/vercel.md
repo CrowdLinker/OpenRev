@@ -94,17 +94,17 @@ git clone <your copy's URL> openrev && cd openrev
 git remote add upstream https://github.com/CrowdLinker/OpenRev.git
 git fetch upstream
 git merge upstream/main --allow-unrelated-histories -X theirs   # first update only
-git push                                                        # Vercel redeploys
 ```
 
 If you changed files in your copy, leave out `-X theirs` and resolve the conflicts yourself.
 
-The merge keeps files that OpenRev has deleted since your copy was made. Before pushing, list the files your copy has
-and OpenRev doesn't, then remove the ones you didn't add yourself:
+The merge keeps files that OpenRev has deleted since your copy was made. List the files your copy has and OpenRev
+doesn't, remove the ones you didn't add yourself, and only then push:
 
 ```bash
 git diff --name-only --diff-filter=A upstream/main HEAD   # files only your copy has
 git rm <each file OpenRev deleted> && git commit -m "Remove files OpenRev deleted"
+git push                                                  # Vercel redeploys
 ```
 
 After the first update the histories are joined, and later updates are `git fetch upstream && git merge upstream/main
@@ -130,8 +130,28 @@ integration also stores it in your Vercel project as `DATABASE_URL_UNPOOLED`, or
 
 ```bash
 printf 'Direct connection string: ' && read -rs DATABASE_URL_UNPOOLED && echo   # not echoed, not in your history
-case "$DATABASE_URL_UNPOOLED" in postgres://* | postgresql://*) pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql ;; *) echo "That isn't a postgres:// URL; nothing was backed up." ;; esac
+host_format='([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?'
+url_format="^postgres(ql)?://[^:@/?#,]+(:[^@/?#]*)?@$host_format(,$host_format)*/[^/?#]+([?][^#]*)?\$"
+overrides='[?]([^#]*&)?([^=&#]*%|(host|hostaddr|port|dbname|user|service)=)'
+u=$DATABASE_URL_UNPOOLED
+if [[ $u == *'**'* || $u == *'<'* || $u == *'>'* || $u == *'…'* ]]; then
+  echo "That's a hidden or placeholder value: copy the full string. Nothing was backed up."
+elif [[ $u =~ $overrides ]]; then
+  echo "That URL sets its host, port, database or user in the query. Copy the plain string. Nothing was backed up."
+elif [[ $u =~ $url_format ]]; then
+  tmp=$(mktemp openrev-backup.sql.XXXXXX) && pg_dump "$DATABASE_URL_UNPOOLED" > "$tmp" && mv "$tmp" openrev-backup.sql
+else
+  echo "That isn't a full postgres:// URL with a user, host and database. Nothing was backed up."
+fi
 ```
+
+The check stops before `pg_dump` unless the string has a user, a host (or several, separated by commas), an optional
+port and a database name, in that order: given a bare `postgresql://`, or one without a host or database, `pg_dump`
+would fall back to local defaults and could back up another database. Query parameters that change where it connects
+(`host=`, `dbname=` and the like, also percent-encoded) are refused for the same reason. The dump goes to a new
+temporary file first and replaces `openrev-backup.sql` only when it succeeds, so a failed run keeps your previous
+backup (and leaves its partial `openrev-backup.sql.*` file, which you can delete). If your password really contains
+`**`, write each `*` as `%2A`, or the check reads it as hidden.
 
 `vercel env pull` doesn't help here: it can't read variables marked Sensitive, and production database URLs often are.
 
