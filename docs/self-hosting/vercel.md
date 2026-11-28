@@ -1,0 +1,102 @@
+# Deploy OpenRev on Vercel
+
+On Vercel, OpenRev's API runs as a Node.js Vercel Function and the dashboard and tracking script are served as static files from Vercel's CDN. The data lives in PostgreSQL: the Deploy button adds a [Neon](https://vercel.com/marketplace/neon) database from the Vercel Marketplace.
+
+What gets deployed to **your** Vercel account:
+
+| Resource | Purpose |
+|---|---|
+| Project `openrev`, built from your copy of the repository | Redeploys on every push |
+| Static files | The dashboard and the tracking script (`/js/script.js`) |
+| Vercel Function `/api` | API, event collection, webhooks, MCP server |
+| Neon Postgres | All analytics, payments and settings. Sets `DATABASE_URL` |
+| Cron Job (`/api/cron`, daily) | Runs the [scheduled jobs](#scheduled-jobs) when no requests arrive |
+
+Visitor geolocation comes from Vercel's request headers, including city and coordinates for the realtime globe.
+
+Vercel's free Hobby plan is for personal, non-commercial use; commercial use needs a Pro plan ([fair use guidelines](https://vercel.com/docs/limits/fair-use-guidelines)).
+
+## Option 1 — Deploy button
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FCrowdLinker%2FOpenRev&project-name=openrev&repository-name=openrev&env=OPENREV_SECRET&envDescription=A%20long%20random%20string%20that%20encrypts%20payment-provider%20keys.%20Generate%20one%20with%20%60openssl%20rand%20-hex%2032%60%20and%20keep%20a%20copy.&envLink=https%3A%2F%2Fgithub.com%2FCrowdLinker%2FOpenRev%2Fblob%2Fmain%2Fdocs%2Fself-hosting%2Fvercel.md%23configuration&stores=%5B%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22storage%22%2C%22productSlug%22%3A%22neon%22%2C%22integrationSlug%22%3A%22neon%22%7D%5D)
+
+Vercel:
+
+1. copies the repository to your GitHub, GitLab or Bitbucket account and creates the project,
+2. adds a Neon Postgres database (its free plan is enough to start), which sets `DATABASE_URL`,
+3. asks for `OPENREV_SECRET`: generate one with `openssl rand -hex 32` and keep a copy (changing it later means re-entering your payment-provider keys),
+4. builds and deploys. Every push to your copy redeploys.
+
+Open the production URL and create your admin account straight away: the first account becomes the admin, and sign-ups close after it. Database migrations run automatically on the first request.
+
+## Option 2 — Vercel CLI
+
+```bash
+git clone https://github.com/CrowdLinker/OpenRev.git && cd OpenRev
+npx vercel link                      # creates the project
+npx vercel integration add neon      # adds a Neon database and sets DATABASE_URL
+openssl rand -hex 32 | npx vercel env add OPENREV_SECRET production
+npx vercel deploy --prod
+```
+
+Any PostgreSQL database works: set `DATABASE_URL` (or `POSTGRES_URL`) to its `postgres://` URL. Pooled connection strings, such as Neon's default or Supabase's transaction pooler, are fine.
+
+## Custom domain
+
+Vercel dashboard → your project → **Settings → Domains → Add** (e.g. `analytics.example.com`). Then set `PUBLIC_URL` to `https://analytics.example.com` in **Settings → Environment Variables**, so alerts, emails and webhook URLs use it, and redeploy.
+
+Tip: serving OpenRev from a subdomain of the website you track (e.g. `stats.example.com`) also makes the script first-party, which avoids most ad blockers.
+
+## Configuration
+
+Set variables in **Settings → Environment Variables**, then redeploy:
+
+| Name | Description |
+|---|---|
+| `DATABASE_URL` | PostgreSQL URL, set by Neon. `POSTGRES_URL` is used when `DATABASE_URL` isn't a `postgres://` URL. If you gave the database an environment variable prefix, copy its pooled connection string into `DATABASE_URL`. |
+| `OPENREV_SECRET` | Encrypts provider credentials. Asked for by the Deploy button. |
+| `PUBLIC_URL` | Public URL of the instance. |
+| `CRON_SECRET` | Optional. Vercel Cron sends it, and `/api/cron` then refuses calls without it. |
+| `CRON_SCHEDULE` | When Vercel Cron calls `/api/cron`. Default `17 4 * * *` (daily, the most the Hobby plan allows). |
+| `DATABASE_POOL_SIZE` | PostgreSQL connections per function instance. Default `5`. |
+| `DISABLE_SIGNUP` | Sign-ups close after the first (admin) account; `true` keeps them closed even if an admin re-opens them. |
+| `RESEND_API_KEY` | Enables emails (invites, email alerts, digests) via [Resend](https://resend.com). |
+| `OPENREV_EMAIL_FROM` | Sender, e.g. `OpenRev <analytics@example.com>`. |
+| `RETENTION_DAYS` | Delete raw events/sessions older than N days. |
+
+See [configuration.md](configuration.md) for details.
+
+## Scheduled jobs
+
+Alerts (traffic spikes and drops, digests), currency rates, the Search Console and social syncs, and cleanup run on a schedule. On Vercel they start in two ways:
+
+- **From requests.** When a function instance handles a request (a tracked pageview, the dashboard), it starts a run in the background, at most once a minute.
+- **From Vercel Cron**, which calls `/api/cron` once a day, so the jobs also run when no requests arrive.
+
+Every job records its last run in the database, so runs that overlap don't repeat work. While your sites get traffic the jobs run on time. If traffic stops entirely, the hourly checks (including the traffic-drop alert) wait for the next cron run. On a Pro plan, set `CRON_SCHEDULE` to `*/10 * * * *` and redeploy to run them every 10 minutes regardless. On Hobby, a schedule that runs more than once a day fails the deployment.
+
+## Proxied tracking
+
+Vercel replaces `X-Forwarded-For` and its `x-vercel-ip-*` location headers with values for the address that connects to it. If your website [proxies the tracker](../tracking/proxy.md) through its own server, OpenRev on Vercel sees your server's address. Locations still work when the proxy sends the [`X-OpenRev-Country` headers](../tracking/proxy.md#where-openrev-is-hosted-matters), but IP exclusions and cookieless visitor counting see the proxy's address. If you rely on a proxy, host OpenRev on Cloudflare, Docker or Node.js instead.
+
+## Updating
+
+Your project builds from your copy of the repository. Pull upstream changes into it and push, and Vercel redeploys:
+
+```bash
+git pull https://github.com/CrowdLinker/OpenRev.git main && git push
+```
+
+Migrations are applied automatically on the first request.
+
+## Backups
+
+Neon keeps a restore window for point-in-time recovery. For your own copy, use the direct (unpooled) connection string that the Neon integration sets as `DATABASE_URL_UNPOOLED`:
+
+```bash
+pg_dump "$DATABASE_URL_UNPOOLED" > openrev-backup.sql
+```
+
+## How the build works
+
+`vercel.json` makes `npm run build:vercel` the build command. It builds the dashboard and tracking script, then [`scripts/build-vercel.mjs`](../../scripts/build-vercel.mjs) writes `.vercel/output` in Vercel's [Build Output API](https://vercel.com/docs/build-output-api) format: the static files, one function bundled from [`src/runtime/vercel.ts`](../../src/runtime/vercel.ts), the routes and the cron. Run `npm run build:vercel` locally to check a change.

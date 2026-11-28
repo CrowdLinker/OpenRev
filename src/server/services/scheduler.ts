@@ -7,16 +7,21 @@ import { getRates } from "../lib/currency";
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
 
+/**
+ * Claims a job's run in one statement, so two instances calling runScheduled at once (Vercel functions, Node
+ * replicas sharing a PostgreSQL database) can't both run it.
+ */
 async function due(rt: Runtime, name: string, everyMs: number, now: number): Promise<boolean> {
-  const row = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [name]);
-  if (row && now - Number(row.last_run_at) < everyMs) return false;
-  await rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [name, now]);
-  return true;
+  const res = await rt.db.run(
+    "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
+    [name, now, now - everyMs],
+  );
+  return res.changes > 0;
 }
 
 /**
- * Periodic work. Called by a Cloudflare Cron Trigger or an in-process timer on Node.
- * Safe to call as often as you like: every job tracks its own last run.
+ * Periodic work. Called by a Cloudflare Cron Trigger, an in-process timer on Node, or Vercel Cron and incoming
+ * requests on Vercel. Safe to call as often as you like: every job tracks its own last run.
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
   const ran: string[] = [];
