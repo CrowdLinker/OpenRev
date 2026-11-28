@@ -1185,7 +1185,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         help={
           emailEnabled
             ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
-            : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY)."
+            : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
         <input className="input" value={String(config.email ?? "")} onChange={(e) => set("email", e.target.value)} placeholder="you@example.com" />

@@ -36,7 +36,7 @@ recipient of a payment alert can see revenue, **Send test** says so.
 - **Slack** — an [incoming webhook](https://api.slack.com/messaging/webhooks) URL.
 - **Discord** — channel settings → Integrations → Webhooks → copy URL.
 - **Telegram** — create a bot with [@BotFather](https://t.me/BotFather), send it a message, then get your chat id from `https://api.telegram.org/bot<token>/getUpdates`.
-- **Email** — requires `RESEND_API_KEY` on the instance ([configuration](../self-hosting/configuration.md)).
+- **Email** — requires email on the instance: `RESEND_API_KEY`, or your own SMTP server with `SMTP_HOST` ([email](../self-hosting/configuration.md#email)).
 - **Webhook** — OpenRev POSTs JSON:
 
 ```json

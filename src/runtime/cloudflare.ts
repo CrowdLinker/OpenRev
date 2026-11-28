@@ -2,10 +2,12 @@
  * Cloudflare Workers entry point (Workers + D1 + Static Assets + Cron Triggers).
  * Deploy with `npm run deploy` or the "Deploy to Cloudflare" button.
  */
+import { connect } from "cloudflare:sockets";
 import { createApp } from "../server/app";
 import type { Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
+import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 
 export interface Env {
@@ -16,6 +18,12 @@ export interface Env {
   DISABLE_SIGNUP?: string;
   RESEND_API_KEY?: string;
   OPENREV_EMAIL_FROM?: string;
+  /** SMTP instead of Resend. Workers can't connect to port 25: use 587 (STARTTLS) or 465 (implicit TLS). */
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_USER?: string;
+  SMTP_PASSWORD?: string;
+  SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   DEMO_MODE?: string;
 }
@@ -36,6 +44,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       publicUrl: env.PUBLIC_URL || undefined,
       disableSignup: env.DISABLE_SIGNUP === "true",
       resendApiKey: env.RESEND_API_KEY || undefined,
+      smtp: smtpConfigFromEnv(env),
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
@@ -54,6 +63,8 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
+    smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };
 }
 

@@ -81,8 +81,10 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `OPENREV_SECRET` | secret | Encrypts provider credentials. Set by the wizard. |
 | `PUBLIC_URL` | var | Public URL of the instance. |
 | `DISABLE_SIGNUP` | var | Sign-ups close after the first (admin) account; `true` keeps them closed even if an admin re-opens them. |
-| `RESEND_API_KEY` | secret | Enables emails (invites, email alerts, digests) via [Resend](https://resend.com). |
-| `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. |
+| `RESEND_API_KEY` | secret | Sends emails (invites, email alerts, digests) with [Resend](https://resend.com). Used instead of SMTP when both are set. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_SECURE` | var | Sends emails through your own SMTP server instead ([email](configuration.md#email)). Port 25 is blocked on Workers: use 587 (STARTTLS) or 465 (TLS). |
+| `SMTP_PASSWORD` | secret | The SMTP password. |
+| `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
 
 See [configuration.md](configuration.md) for details.
