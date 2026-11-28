@@ -449,7 +449,7 @@ UPDATE site_members SET revenue_notice = 1
 `,
   },
   {
-    id: 8,
+    id: 9,
     name: "connect with google",
     // "Connect with Google": a website's OAuth connection per purpose ('ga4' or 'search-console'), whose `config` is
     // the refresh token and its scopes, encrypted like provider keys. A Search Console connection made with it has
