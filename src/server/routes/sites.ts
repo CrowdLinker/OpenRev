@@ -270,10 +270,22 @@ export function siteRoutes() {
   app.post("/sites/:siteId/share", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const body = await readJson<{ enabled?: boolean }>(c);
-    // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one.
-    if (body.enabled && !site.settings.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
+    const db = c.get("rt").db;
     const token = body.enabled ? site.share_token ?? randomId(20) : null;
-    await c.get("rt").db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+    if (token && !canSeeRevenue) {
+      // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
+      // anyone else, the link is written only while the stored settings still hide revenue.
+      for (let attempt = 0; ; attempt++) {
+        const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+        if (!stored) fail(404, "Website not found");
+        if (!(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
+        const res = await db.run("UPDATE sites SET share_token = ? WHERE id = ? AND settings = ?", [token, site.id, stored.settings]);
+        if (res.changes > 0) break;
+        if (attempt === 2) fail(409, "The settings changed while saving. Reload and try again.");
+      }
+    } else {
+      await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+    }
     invalidateSite(site.id);
     // The live badge caches counts per token; drop them so a turned-off link stops answering here at once.
     if (!token && site.share_token) clearBadgeCache(site.share_token);

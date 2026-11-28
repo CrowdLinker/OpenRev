@@ -137,6 +137,21 @@ describe("share links and 'Can see revenue'", () => {
   });
 });
 
+describe("share link creation races", () => {
+  it("a link asked for while revenue was hidden isn't created once revenue is shown", async () => {
+    expect((await owner(`/api/sites/${siteId}/share`, { body: { enabled: false } })).status).toBe(200);
+    expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
+    // The admin (without revenue) asks for a link; their body arrives slowly. Meanwhile the owner shows revenue.
+    const slow = admin(`/api/sites/${siteId}/share`, { body: { enabled: true }, slowBody: 60 });
+    await sleep(15);
+    expect((await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false } } })).status).toBe(200);
+    const res = await slow;
+    expect(res.status).toBe(403);
+    expect(res.json.share_token).toBeUndefined();
+    expect((await rt.db.first<{ share_token: string | null }>("SELECT share_token FROM sites WHERE id = ?", [siteId]))!.share_token).toBeNull();
+  });
+});
+
 describe("alerts can't be used to flood email or chat", () => {
   it("sends a goal's alert at most a set number of times an hour, and says when it pauses", async () => {
     const created = await owner(`/api/sites/${siteId}/alerts`, { body: { type: "goal", channel: "webhook", config: { url: "https://hooks.example.com/openrev", goal: "signup" } } });
@@ -402,6 +417,38 @@ describe("alerts can't be used to flood email or chat", () => {
     const recipients = async (id: string) => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [id]))!.config).email;
     expect(await recipients(alertB.id)).toBe("swap@moved.example");
     expect(await recipients(alertA.id)).toBe("swap@agency.example");
+  });
+
+  it("a change another request already made to the same address writes nothing, so the account and alerts still match", async () => {
+    const site = (await owner("/api/sites", { body: { domain: "same.example" } })).json.site.id;
+    const m = await member(site, "same@agency.example");
+    const alert = (await owner(`/api/sites/${site}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: "same@agency.example" } } })).json.alert;
+    const state = async () => ({
+      account: (await rt.db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [m.id]))!.email,
+      alert: JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config).email,
+    });
+    // After this change reads the alerts, another change to the same address commits, with the alert.
+    const batch = rt.db.batch.bind(rt.db);
+    let afterFirst: { account: string; alert: string } | null = null;
+    rt.db.batch = async (statements) => {
+      if (!afterFirst && statements.some((st) => st.sql.startsWith("UPDATE users SET"))) {
+        await batch([
+          { sql: "UPDATE users SET email = ? WHERE id = ?", params: ["same@moved.example", m.id] },
+          { sql: "UPDATE alerts SET config = ? WHERE id = ?", params: [JSON.stringify({ email: "same@moved.example" }), alert.id] },
+        ]);
+        await batch(statements);
+        afterFirst = await state();
+        return;
+      }
+      return batch(statements);
+    };
+    try {
+      expect((await m.call("/api/account", { method: "PATCH", body: { email: "same@moved.example", current: "member-password-1" } })).status).toBe(200);
+    } finally {
+      rt.db.batch = batch;
+    }
+    expect(afterFirst).toEqual({ account: "same@moved.example", alert: "same@moved.example" });
+    expect(await state()).toEqual({ account: "same@moved.example", alert: "same@moved.example" });
   });
 
   it("changes the address of a member with many email alerts in statements of at most 100 values (D1's limit)", async () => {

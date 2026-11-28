@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, VERSION, type AppEnv } from "../context";
 import type { Database, Statement } from "../db/types";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
+import { uuid } from "../lib/ids";
 import { oauthClient } from "../lib/google";
 import { RateLimiter } from "../lib/rate-limit";
 import { isEmail } from "../lib/validate";
@@ -33,9 +34,9 @@ const release = (key: string) => attempts.release(key);
  * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
  * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
  * Returns the email alerts on the member's websites as read (`seen`), the updates that move the address, and the
- * websites whose alerts change.
+ * websites whose alerts change. The updates apply only while the account has the address `marker`.
  */
-async function emailAlertMoves(db: Database, userId: string, from: string, to: string) {
+async function emailAlertMoves(db: Database, userId: string, from: string, to: string, marker: string) {
   const seen = await db.all<{ id: string; site_id: string; config: string }>(
     `SELECT a.id, a.site_id, a.config FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'`,
     [userId],
@@ -52,10 +53,10 @@ async function emailAlertMoves(db: Database, userId: string, from: string, to: s
     const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
     if (!list.some((e) => e.toLowerCase() === from)) continue;
     const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
-    // Only once the account has the new address, in the same transaction.
+    // Only if this attempt is changing the address, in the same transaction.
     statements.push({
       sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
-      params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, to],
+      params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, marker],
     });
     sites.add(row.site_id);
   }
@@ -195,23 +196,26 @@ export function authRoutes() {
     // One transaction changes the address and the alerts that follow it, and only if the account still has the address
     // this request started with and the email alerts on its websites are the ones read, unchanged (their rows are
     // locked first). Otherwise nothing changes and the move is read again. The alerts are compared in parts, as D1
-    // binds at most 100 values per statement: the address is set, then put back if any part differs.
+    // binds at most 100 values per statement. Within the transaction the account first gets a placeholder address
+    // unique to this attempt, put back if any part differs; the alert updates and the new address need it, so a batch
+    // that didn't make the change (another request did) writes nothing.
     const memberAlerts = "FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'";
     for (let attempt = 0; ; attempt++) {
-      const moves = await emailAlertMoves(db, user.id, user.email, email);
+      const marker = `changing:${uuid()}`;
+      const moves = await emailAlertMoves(db, user.id, user.email, email, marker);
       await db.batch([
         ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
         {
           sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${memberAlerts}) = ?`,
-          params: [email, user.id, user.email, user.id, moves.seen.length],
+          params: [marker, user.id, user.email, user.id, moves.seen.length],
         },
         ...chunks(moves.seen, 40).map((part) => ({
           sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
                 AND (SELECT COUNT(*) ${memberAlerts} AND (${part.map(() => "(a.id = ? AND a.config = ?)").join(" OR ")})) <> ?`,
-          params: [user.email, user.id, email, user.id, ...part.flatMap((r) => [r.id, r.config]), part.length],
+          params: [user.email, user.id, marker, user.id, ...part.flatMap((r) => [r.id, r.config]), part.length],
         })),
         ...moves.statements,
-        { sql: "UPDATE users SET name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [body.name?.trim() ?? null, user.id, email] },
+        { sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [email, body.name?.trim() ?? null, user.id, marker] },
       ]);
       const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
       if (now?.email === email) {
