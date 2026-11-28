@@ -177,7 +177,7 @@ export function joinStatement(invite: { site_id: string; role: Role; can_see_rev
 /**
  * Looks up an unexpired invite whose creator can still grant it (an instance admin, or an admin/owner of the
  * site). Invites from someone who has since lost that authority are deleted and treated as invalid, and so are invites
- * without an email: every invitation is for one address (migration 8 removed the older ones). "Can see revenue" only
+ * without an email: every invitation is for one address (migration 10 removed the older ones). "Can see revenue" only
  * comes with the invite while its creator can still see revenue.
  */
 export async function findInvite(

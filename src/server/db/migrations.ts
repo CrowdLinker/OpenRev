@@ -449,7 +449,7 @@ UPDATE site_members SET revenue_notice = 1
 `,
   },
   {
-    id: 8,
+    id: 10,
     name: "invites need an email",
     // Every invitation is now for one address: only that address can sign up or accept with it. Links created without
     // an email can't be bound to anyone, so they're removed; admins invite those people again by email.

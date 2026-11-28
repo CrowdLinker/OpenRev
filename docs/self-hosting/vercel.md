@@ -61,7 +61,8 @@ Set variables in **Settings → Environment Variables**, then redeploy:
 | `DATABASE_POOL_SIZE` | PostgreSQL connections per function instance. Default `5`. |
 | `DISABLE_SIGNUP` | Sign-ups close after the first (admin) account; `true` keeps them closed even if an admin re-opens them. |
 | `RESEND_API_KEY` | Enables emails (invites, email alerts, digests) via [Resend](https://resend.com). |
-| `OPENREV_EMAIL_FROM` | Sender, e.g. `OpenRev <analytics@example.com>`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Send emails through your own SMTP server instead. See [Email](configuration.md#email). |
+| `OPENREV_EMAIL_FROM` | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `RETENTION_DAYS` | Delete raw events/sessions older than N days. |
 
 See [configuration.md](configuration.md) for details.
