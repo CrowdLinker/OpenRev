@@ -404,8 +404,12 @@ async function xGet<T>(path: string, params: Record<string, string>, token: stri
 
 /** The recent-search query: links to the website's domains, and the keywords. Reposts are left out. */
 export function xQuery(site: Site, keywords: string[]): string {
-  // @handles and #hashtags are operators of their own; other keywords are exact phrases.
-  const parts = [...siteHosts(site).map((h) => `url:"${h}"`), ...keywords.map((k) => (/^[@#][A-Za-z0-9_]+$/.test(k) ? k : `"${k}"`))];
+  // @handles and #hashtags are operators of their own; other keywords are exact phrases. The leading @ or # is optional
+  // when matching (see termMatcher), so a handle or hashtag is also searched as the bare word.
+  const terms = keywords.flatMap((k) => (/^[@#][A-Za-z0-9_]+$/.test(k) ? [k, `"${k.slice(1)}"`] : [`"${k}"`]));
+  const seen = new Set<string>();
+  const unique = terms.filter((t) => !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
+  const parts = [...siteHosts(site).map((h) => `url:"${h}"`), ...unique];
   return `(${parts.join(" OR ")}) -is:retweet`;
 }
 

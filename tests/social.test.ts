@@ -22,6 +22,10 @@ describe("social helpers", () => {
   it("builds the search query and finds the website's pages in links", () => {
     const site = { domain: "example.com", settings: { allowedHostnames: ["app.example.io"] } } as unknown as Site;
     expect(xQuery(site, ["OpenRev", "@openrev"])).toBe('(url:"example.com" OR url:"app.example.io" OR "OpenRev" OR @openrev) -is:retweet');
+    // A leading @ or # is optional when matching, so handles and hashtags are searched as bare words too.
+    expect(xQuery(site, ["@openrev", "#buildinpublic"])).toBe(
+      '(url:"example.com" OR url:"app.example.io" OR @openrev OR "openrev" OR #buildinpublic OR "buildinpublic") -is:retweet',
+    );
     expect(sitePaths(["https://www.example.com/pricing/?ref=x", "https://blog.example.com/", "https://other.com/x", "example.com", null], ["example.com"])).toEqual([
       "/pricing",
       "/",
