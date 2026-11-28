@@ -483,6 +483,15 @@ CREATE TABLE IF NOT EXISTS google_oauth_states (
 CREATE INDEX IF NOT EXISTS google_oauth_states_user ON google_oauth_states (user_id);
 `,
   },
+  {
+    id: 10,
+    name: "invites need an email",
+    // Every invitation is now for one address: only that address can sign up or accept with it. Links created without
+    // an email can't be bound to anyone, so they're removed; admins invite those people again by email.
+    sql: `
+DELETE FROM invites WHERE email IS NULL OR TRIM(email) = '';
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

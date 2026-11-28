@@ -16,7 +16,9 @@ import { ensureMigrated } from "../server/db/migrations";
 import { postgresDatabase } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { safeEqual } from "../server/lib/crypto";
+import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
+import { connectNodeSocket } from "./node-socket";
 import { postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
@@ -72,6 +74,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
           googleClientId: env.GOOGLE_CLIENT_ID || undefined,
           googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+          smtp: smtpConfigFromEnv(env),
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
@@ -79,6 +82,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
+        smtpConnect: connectNodeSocket,
       }),
       (err) => {
         runtime = null;

@@ -13,6 +13,11 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
       OPENREV_EMAIL_FROM: ${OPENREV_EMAIL_FROM:-}
     volumes:
       - openrev-data:/data

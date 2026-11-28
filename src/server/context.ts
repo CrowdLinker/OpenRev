@@ -2,7 +2,9 @@ import type { Context } from "hono";
 import type { Database } from "./db/types";
 import type { GeoResolver } from "./lib/geo";
 import { isPublicIp } from "./lib/net";
+import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
+import type { SmtpSettings } from "./services/email";
 import type { Site } from "./services/sites";
 
 export const VERSION = "0.2.0";
@@ -20,8 +22,11 @@ export interface AppConfig {
    */
   googleClientId?: string;
   googleClientSecret?: string;
-  /** Resend API key used for emails (invites, alerts, digests). */
+  /** Resend API key used for emails (invites, alerts, digests). Takes precedence over `smtp` when both are set. */
   resendApiKey?: string;
+  /** The operator's SMTP server, for emails without Resend (needs `emailFrom` and the runtime's `smtpConnect`). */
+  smtp?: SmtpSettings;
+  /** Sender of every email, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. */
   emailFrom?: string;
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
@@ -54,6 +59,11 @@ export interface Runtime {
    * plain fetch: Workers can't reach private networks.
    */
   postPublic?: (url: URL, body: string, headers: Record<string, string>) => Promise<{ status: number; body: string }>;
+  /**
+   * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
+   * settings are ignored.
+   */
+  smtpConnect?: SmtpConnect;
 }
 
 export type AppEnv = {

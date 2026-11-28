@@ -23,7 +23,9 @@ import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import type { GeoInfo } from "../server/lib/geo";
+import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
+import { connectNodeSocket } from "./node-socket";
 import { postPublic } from "./public-post";
 
 const env = process.env;
@@ -177,6 +179,7 @@ async function main() {
       publicUrl: env.PUBLIC_URL || undefined,
       disableSignup: env.DISABLE_SIGNUP === "true",
       resendApiKey: env.RESEND_API_KEY || undefined,
+      smtp: smtpConfigFromEnv(env),
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
@@ -185,6 +188,7 @@ async function main() {
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
     },
     geo: (ip) => lookupGeo(ip),
+    smtpConnect: connectNodeSocket,
     waitUntil: (p) => {
       p.catch((err) => console.error("[openrev] background task failed:", err));
     },
@@ -194,6 +198,10 @@ async function main() {
       return incoming?.socket?.remoteAddress ?? null;
     },
   };
+
+  const smtp = rt.config.smtp;
+  if (smtp && rt.config.resendApiKey) log("RESEND_API_KEY and SMTP_HOST are both set: emails are sent with Resend. Unset RESEND_API_KEY to use SMTP.");
+  else if (smtp) log(smtpProblem(rt.config) ? `Emails can't be sent: ${smtpProblem(rt.config)}` : `Sending emails through SMTP (${smtp.host}:${smtp.port})`);
 
   const publicDir = env.PUBLIC_DIR || [join(here, "../public"), resolve("dist/public")].find((p) => existsSync(join(p, "index.html"))) || resolve("dist/public");
   if (!existsSync(join(publicDir, "index.html"))) log(`Warning: dashboard not built (${publicDir}). Run "npm run build".`);

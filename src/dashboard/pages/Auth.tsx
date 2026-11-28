@@ -18,6 +18,12 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle?: Rea
   );
 }
 
+/** Where to go after signing in: `?next=` when it's a path on this site (never another origin), else the dashboard. */
+function nextPath(): string {
+  const next = new URLSearchParams(window.location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+}
+
 export function LoginPage() {
   const { refresh, instance } = useAuth();
   const [, navigate] = useLocation();
@@ -33,7 +39,7 @@ export function LoginPage() {
     try {
       await api("/api/auth/login", { body: { email, password } });
       await refresh();
-      navigate("/");
+      navigate(nextPath());
     } catch (err) {
       setError(err);
     } finally {
@@ -67,9 +73,10 @@ export function LoginPage() {
   );
 }
 
-function SignupForm({ invite, onDone, email: presetEmail }: { invite?: string; onDone: () => void | Promise<void>; email?: string | null }) {
+/** With an invitation, the email is the invited address and can't be changed: the invitation only works for it. */
+function SignupForm({ invite, onDone, lockedEmail }: { invite?: string; onDone: () => void | Promise<void>; lockedEmail?: string }) {
   const [name, setName] = useState("");
-  const [email, setEmail] = useState(presetEmail ?? "");
+  const [email, setEmail] = useState(lockedEmail ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +85,7 @@ function SignupForm({ invite, onDone, email: presetEmail }: { invite?: string; o
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/signup", { body: { name, email, password, invite } });
+      await api("/api/auth/signup", { body: { name, email: lockedEmail ?? email, password, invite } });
       await onDone();
     } catch (err) {
       setError(err);
@@ -91,8 +98,12 @@ function SignupForm({ invite, onDone, email: presetEmail }: { invite?: string; o
       <Field label="Name">
         <input className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </Field>
-      <Field label="Email">
-        <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      <Field label="Email" help={lockedEmail ? "The invitation was sent to this address." : undefined}>
+        {lockedEmail ? (
+          <input className="input cursor-not-allowed bg-zinc-50 text-zinc-600 dark:bg-zinc-800/50 dark:text-zinc-400" type="email" autoComplete="email" value={lockedEmail} readOnly aria-readonly />
+        ) : (
+          <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        )}
       </Field>
       <Field label="Password" help="At least 8 characters.">
         <input className="input" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -144,25 +155,75 @@ export function SignupPage() {
 export function InvitePage({ token }: { token: string }) {
   const { user, refresh } = useAuth();
   const [, navigate] = useLocation();
-  const invite = useApi<{ site: { name: string; domain: string } | null; role: string; email: string | null }>(`/api/invites/${token}`);
+  const invite = useApi<{ site: { name: string; domain: string } | null; role: string; email: string }>(`/api/invites/${token}`);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   if (invite.loading) return <Loading className="min-h-screen" />;
-  if (invite.error)
+  if (invite.error || !invite.data)
     return (
-      <AuthCard title="Invitation not found" subtitle={invite.error.message}>
+      <AuthCard title="Invitation not found" subtitle={invite.error?.message}>
         <Link href="/" className="text-sm font-medium text-brand-600 hover:underline">
           Go to dashboard →
         </Link>
       </AuthCard>
     );
-  const site = invite.data?.site;
+  const { site, role, email } = invite.data;
   const title = `Join ${site?.name ?? "a website"} on OpenRev`;
+  const access = `You'll get ${role} access to ${site?.domain}.`;
+  const invited = (
+    <div className="mb-4 rounded-lg bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-800/50">
+      <div className="text-xs text-zinc-500">Invitation for</div>
+      <div className="font-medium">{email}</div>
+    </div>
+  );
+
+  // Signed in with another account: the invitation only works for the address it was sent to.
+  if (user && user.email.toLowerCase() !== email.toLowerCase()) {
+    return (
+      <AuthCard
+        title="This invitation isn't for you"
+        subtitle={
+          <>
+            It was sent to <b>{email}</b>, and you're signed in as <b>{user.email}</b>. To accept it, sign out, then sign in or create an account with{" "}
+            {email}.
+          </>
+        }
+      >
+        <ErrorBox error={error} />
+        <Button
+          variant="primary"
+          className="w-full"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await api("/api/auth/logout", { method: "POST", body: {} });
+              // Stays on this page, which then offers to sign up or sign in with the invited address.
+              await refresh();
+            } catch (err) {
+              setError(err);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Sign out
+        </Button>
+        <p className="mt-5 text-center text-sm">
+          <Link href="/" className="font-medium text-brand-600 hover:underline">
+            Back to my dashboard
+          </Link>
+        </p>
+      </AuthCard>
+    );
+  }
 
   if (user) {
     return (
-      <AuthCard title={title} subtitle={`You'll get ${invite.data?.role} access to ${site?.domain}.`}>
+      <AuthCard title={title} subtitle={access}>
+        {invited}
         <ErrorBox error={error} />
         <Button
           variant="primary"
@@ -186,21 +247,21 @@ export function InvitePage({ token }: { token: string }) {
     );
   }
   return (
-    <AuthCard title={title} subtitle="Create your account to accept the invitation.">
+    <AuthCard title={title} subtitle={`${access} Create your account to accept the invitation.`}>
       <SignupForm
         invite={token}
-        email={invite.data?.email}
+        lockedEmail={email}
         onDone={async () => {
           await refresh();
           navigate("/");
         }}
       />
       <p className="mt-5 text-center text-sm text-zinc-500">
-        Already have an account?{" "}
-        <Link href={`/login`} className="font-medium text-brand-600 hover:underline">
+        Already have an account with {email}?{" "}
+        <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className="font-medium text-brand-600 hover:underline">
           Sign in
         </Link>{" "}
-        then open this link again.
+        to accept.
       </p>
     </AuthCard>
   );
