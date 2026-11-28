@@ -336,23 +336,14 @@ export async function notifyPayment(rt: Runtime, site: Site, p: PaymentRow): Pro
  */
 export const GOAL_ALERTS_PER_HOUR = 30;
 
-/** How many times an alert was sent (or failed) since `since`, from the delivery log. */
-export async function recentDeliveries(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, since: number): Promise<number> {
-  const row = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?", [
-    alert.site_id,
-    since,
-    alert.id,
-  ]);
-  return Number(row?.n ?? 0);
-}
-
 /**
- * Takes one of the alert's sends for this hour by adding its log row, as pending, before anything is sent, or returns
- * null when they're used up. `last` marks the final one. The count and the insert are one statement, run after locking
- * the alert's row, so goal events arriving together can't all see a free slot (Postgres runs them one after another on
- * that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's outcome.
+ * Takes one of the alert's `limit` sends in the `windowMs` before `now` by adding its log row, as pending, before
+ * anything is sent, or returns null when they're used up. `last` marks the final one. The count and the insert are one
+ * statement, run after locking the alert's row, so sends asked for together can't all see a free slot (Postgres runs
+ * them one after another on that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's
+ * outcome, or removes it when there was no one to send to.
  */
-async function reserveGoalSend(rt: Runtime, alert: AlertRow, now: number, title: string): Promise<{ id: string; last: boolean } | null> {
+async function reserveSend(rt: Runtime, alert: AlertRow, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
   const id = uuid();
   await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
@@ -361,7 +352,7 @@ async function reserveGoalSend(rt: Runtime, alert: AlertRow, now: number, title:
             SELECT ?, ?, ?, CAST(? AS BIGINT), CASE WHEN c.n = ? THEN 'pending_last' ELSE 'pending' END, ?
             FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
             WHERE c.n < ?`,
-      params: [id, alert.id, alert.site_id, now, GOAL_ALERTS_PER_HOUR - 1, title, alert.site_id, now - 3_600_000, alert.id, GOAL_ALERTS_PER_HOUR],
+      params: [id, alert.id, alert.site_id, now, limit - 1, title, alert.site_id, now - windowMs, alert.id, limit],
     },
   ]);
   const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
@@ -378,7 +369,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   let v: { name: string | null; email: string | null } | null;
   try {
     for (const a of matching) {
-      const slot = await reserveGoalSend(rt, a, now, title);
+      const slot = await reserveSend(rt, a, now, title, 3_600_000, GOAL_ALERTS_PER_HOUR);
       if (slot) reserved.set(a.id, slot);
     }
     if (!reserved.size) return;
@@ -518,22 +509,38 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
 }
 
 /** Sends a sample message so users can check their configuration. */
-export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site) {
+/**
+ * Sends a test of the alert, if it was sent fewer than `limit` times in the last `windowMs` (counting every send), and
+ * returns false otherwise.
+ */
+export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, limit: number, windowMs: number): Promise<boolean> {
+  const now = Date.now();
+  const title = "✅ OpenRev test alert";
+  const slot = await reserveSend(rt, alert, now, title, windowMs, limit);
+  if (!slot) return false;
   if (alert.type === "digest") {
     const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
     const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
-    const now = Date.now();
-    await trigger(rt, alert, site, await digestMessage(rt, site, frequency, now), () => digestMessage(rt, site, frequency, now, { revenue: false }));
-    return;
+    let msg: Message;
+    try {
+      msg = await digestMessage(rt, site, frequency, now);
+    } catch (err) {
+      // Nothing was sent: the send is given back.
+      await rt.db.run("DELETE FROM alert_history WHERE id = ?", [slot.id]).catch(() => {});
+      throw err;
+    }
+    await trigger(rt, alert, site, msg, () => digestMessage(rt, site, frequency, now, { revenue: false }), slot.id);
+    return true;
   }
   const msg: Message = {
-    title: "✅ OpenRev test alert",
+    title,
     lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
     url: dashboardUrl(rt, site),
     event: "test",
     data: { alert_id: alert.id, type: alert.type },
   };
   // Like the real thing, a payment alert's test skips members who can't see revenue.
-  const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined);
+  const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
   if (!sent) throw new Error("None of these recipients can see revenue on this website, so they don't get payment alerts");
+  return true;
 }

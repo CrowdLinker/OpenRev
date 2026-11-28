@@ -10,7 +10,7 @@ import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
-import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, recentDeliveries, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -733,15 +733,32 @@ export function siteRoutes() {
   app.patch("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const db = c.get("rt").db;
-    const row = await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    const read = () => db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    let row = await read();
     if (!row) fail(404, "Alert not found");
     const body = await readJson(c);
     // An alert keeps its type: the delivery history is filtered by it for members without revenue.
     if (body.type !== undefined && body.type !== row.type) fail(400, "An alert's type can't be changed. Create a new alert instead.");
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
-    const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
-    const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
-    await db.run("UPDATE alerts SET type = ?, channel = ?, config = ?, enabled = ? WHERE id = ?", [a.type, a.channel, a.config, enabled, row.id]);
+    // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
+    // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
+    for (let attempt = 0; ; attempt++) {
+      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
+      const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
+      const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
+        a.channel,
+        a.config,
+        enabled,
+        row.id,
+        row.channel,
+        row.config,
+        row.enabled,
+      ]);
+      if (res.changes > 0) break;
+      row = await read();
+      if (!row) fail(404, "Alert not found");
+      if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
+    }
     invalidateAlerts(site.id);
     return c.json({ alert: publicAlert((await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
   });
@@ -760,13 +777,14 @@ export function siteRoutes() {
     if (!row) fail(404, "Alert not found");
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
     // Every send, test or not, is logged: a few tests in 10 minutes is plenty, and the operator's email account and
-    // the destination don't get flooded.
-    if ((await recentDeliveries(rt, row, Date.now() - 600_000)) >= TEST_ALERTS_PER_10_MIN) fail(429, "This alert was sent several times in the last 10 minutes. Try again later.");
+    // the destination don't get flooded. A test takes its place in the log before it's sent.
+    let sent: boolean;
     try {
-      await sendTestAlert(rt, row, site);
+      sent = await sendTestAlert(rt, row, site, TEST_ALERTS_PER_10_MIN, 600_000);
     } catch (err) {
       fail(400, err instanceof Error ? err.message : String(err));
     }
+    if (!sent) fail(429, "This alert was sent several times in the last 10 minutes. Try again later.");
     return c.json({ ok: true });
   });
 

@@ -219,6 +219,41 @@ describe("alerts can't be used to flood email or chat", () => {
     expect(statuses).toEqual([200, 200, 200, 200, 200, 429, 429]);
   });
 
+  it("keeps to the test-send limit when tests are asked for together", async () => {
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "traffic_spike", channel: "webhook", config: { url: "https://hooks.example.com/together" } } })).json.alert;
+    const original = rt.postPublic!;
+    let sent = 0;
+    rt.postPublic = async (url, body, headers) => {
+      await sleep(5);
+      sent++;
+      return original(url, body, headers);
+    };
+    let statuses: number[];
+    try {
+      statuses = await Promise.all(Array.from({ length: 12 }, () => owner(`/api/sites/${siteId}/alerts/${alert.id}/test`, { body: {} }).then((r) => r.status)));
+    } finally {
+      rt.postPublic = original;
+    }
+    expect(statuses.filter((s) => s === 200)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+    expect(sent).toBe(5);
+  });
+
+  it("an alert save that started before an email change doesn't put the old address back", async () => {
+    const site = (await owner("/api/sites", { body: { domain: "toggle.example" } })).json.site.id;
+    const m = await member(site, "toggle@agency.example");
+    const alert = (await owner(`/api/sites/${site}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: "toggle@agency.example" } } })).json.alert;
+    // The owner turns the alert off; the request reads the alert, then its body arrives slowly. Meanwhile the member
+    // changes their email, which moves the alert to the new address.
+    const slow = owner(`/api/sites/${site}/alerts/${alert.id}`, { method: "PATCH", body: { enabled: false }, slowBody: 60 });
+    await sleep(15);
+    expect((await m.call("/api/account", { method: "PATCH", body: { email: "toggle@moved.example", current: "member-password-1" } })).status).toBe(200);
+    expect((await slow).status).toBe(200);
+    const row = (await rt.db.first<{ config: string; enabled: number }>("SELECT config, enabled FROM alerts WHERE id = ?", [alert.id]))!;
+    expect(JSON.parse(row.config).email).toBe("toggle@moved.example");
+    expect(Number(row.enabled)).toBe(0);
+  });
+
   it("moves a member's email alerts to their new address, so they keep getting the version without revenue", async () => {
     const alert = (
       await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "owner@shop.example, Intern@shop.example" } } })
