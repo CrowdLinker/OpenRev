@@ -300,8 +300,29 @@ export async function notifyPayment(rt: Runtime, site: Site, p: PaymentRow): Pro
 // Goal alerts
 // ---------------------------------------------------------------------------
 
+/**
+ * Goal alerts sent per alert per hour. Goals come from the public tracker, so anyone can send them: without a cap a
+ * script could make the instance send unlimited emails (through the operator's account) or chat posts.
+ */
+export const GOAL_ALERTS_PER_HOUR = 30;
+
+/** How many times an alert was sent (or failed) since `since`, from the delivery log. */
+export async function recentDeliveries(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, since: number): Promise<number> {
+  const row = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?", [
+    alert.site_id,
+    since,
+    alert.id,
+  ]);
+  return Number(row?.n ?? 0);
+}
+
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
-  const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
+  const matching = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
+  if (!matching.length) return;
+  const hourAgo = Date.now() - 3_600_000;
+  const sent = new Map<string, number>();
+  for (const a of matching) sent.set(a.id, await recentDeliveries(rt, a, hourAgo));
+  const alerts = matching.filter((a) => sent.get(a.id)! < GOAL_ALERTS_PER_HOUR);
   if (!alerts.length) return;
   const s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
   const v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
@@ -316,7 +337,10 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
     event: "goal.completed",
     data: { goal, visitor_id: visitorId, source: s?.source ?? null, channel: s?.channel ?? null, country: s?.country ?? null },
   };
-  await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
+  const last = `⏸ ${GOAL_ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
+  await Promise.allSettled(
+    alerts.map((a) => trigger(rt, a, site, sent.get(a.id)! === GOAL_ALERTS_PER_HOUR - 1 ? { ...msg, lines: [...msg.lines, last] } : msg)),
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -228,14 +228,23 @@ function GeneralSettings({ site }: { site: Site }) {
             </Button>
             <LiveBadge token={site.share_token} />
           </div>
+        ) : site.share_link_hidden ? (
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            This website has a public link that shows revenue, so only members who can see revenue can see or change it.
+          </p>
         ) : (
           <Button
             loading={shareBusy}
             onClick={async () => {
               setShareBusy(true);
-              await api(`/api/sites/${site.id}/share`, { body: { enabled: true } });
-              reloadSite();
-              setShareBusy(false);
+              try {
+                await api(`/api/sites/${site.id}/share`, { body: { enabled: true } });
+                reloadSite();
+              } catch (err) {
+                alert((err as Error).message);
+              } finally {
+                setShareBusy(false);
+              }
             }}
           >
             Create public link

@@ -51,6 +51,16 @@ export function isDimension(d: string): d is Dimension {
   return (ALL_DIMENSIONS as string[]).includes(d);
 }
 
+/**
+ * Filters per query, values per filter and characters per value. Each page or goal filter is a subquery over the
+ * events of every session in range, and share links and API keys can send filters, so their number is bounded.
+ */
+export const MAX_FILTERS = 10;
+export const MAX_FILTER_VALUES = 20;
+export const MAX_FILTER_VALUE_LENGTH = 300;
+
+const filterValues = (values: string[]) => values.slice(0, MAX_FILTER_VALUES).map((v) => v.slice(0, MAX_FILTER_VALUE_LENGTH));
+
 /** Parses filters from `filters=[{"dim":"country","op":"is","values":["US"]}]` or `filter_country=US` params. */
 export function parseFilters(query: Record<string, string | undefined>): Filter[] {
   const out: Filter[] = [];
@@ -62,7 +72,7 @@ export function parseFilters(query: Record<string, string | undefined>): Filter[
           if (!f || typeof f.dim !== "string" || !isDimension(f.dim)) continue;
           const op: FilterOp = ["is", "is_not", "contains", "not_contains"].includes(f.op) ? f.op : "is";
           const values = (Array.isArray(f.values) ? f.values : [f.value]).filter((v: unknown) => v !== undefined && v !== null).map(String);
-          if (values.length) out.push({ dim: f.dim, op, values: values.slice(0, 20) });
+          if (values.length) out.push({ dim: f.dim, op, values: filterValues(values) });
         }
       }
     } catch {
@@ -83,10 +93,13 @@ export function parseFilters(query: Record<string, string | undefined>): Filter[
       op = m[1] === "does_not_contain" ? "not_contains" : (m[1] as FilterOp);
       v = m[2];
     }
-    out.push({ dim, op, values: v.split("|").slice(0, 20) });
+    out.push({ dim, op, values: filterValues(v.split("|")) });
   }
+  if (out.length > MAX_FILTERS) throw new FilterError(`Up to ${MAX_FILTERS} filters at a time`);
   return out;
 }
+
+export class FilterError extends Error {}
 
 interface SqlPart {
   sql: string;

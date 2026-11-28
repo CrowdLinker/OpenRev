@@ -6,10 +6,10 @@ import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
-import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
+import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
-import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, recentDeliveries, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -31,6 +31,7 @@ import {
   seesRevenue,
   type AttributionModel,
   type Role,
+  type Site,
   type SiteSettings,
 } from "../services/sites";
 import * as stats from "../services/stats";
@@ -39,6 +40,11 @@ import { importRoutes } from "./imports";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
+
+/** Email recipients per alert: each delivery is one send through the operator's email account per recipient. */
+const MAX_ALERT_RECIPIENTS = 10;
+/** Deliveries of one alert in 10 minutes after which "Send test" waits. */
+const TEST_ALERTS_PER_10_MIN = 5;
 
 const ROLES: Role[] = ["owner", "admin", "viewer"];
 
@@ -110,13 +116,20 @@ export function siteRoutes() {
 
   // ---- single site -------------------------------------------------------------
 
+  /**
+   * A website as a member sees it. A share link that shows revenue is a way to read revenue, so members who can't see
+   * revenue don't get its token (they still see that one exists).
+   */
+  const memberSite = (site: Site, canSeeRevenue: boolean) =>
+    canSeeRevenue || site.settings.hideRevenue || !site.share_token ? site : { ...site, share_token: null, share_link_hidden: true };
+
   app.get("/sites/:siteId", async (c) => {
     const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"));
-    return c.json({ site, role, canSeeRevenue });
+    return c.json({ site: memberSite(site, canSeeRevenue), role, canSeeRevenue });
   });
 
   app.patch("/sites/:siteId", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const body = await readJson<{
       name?: string;
@@ -163,7 +176,11 @@ export function siteRoutes() {
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
-      if (s.hideRevenue !== undefined) next.hideRevenue = !!s.hideRevenue;
+      if (s.hideRevenue !== undefined) {
+        // Unhiding publishes revenue on the share link: only members who can see it may do that.
+        if (!s.hideRevenue && site.settings.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
+        next.hideRevenue = !!s.hideRevenue;
+      }
       if (s.kpiGoal !== undefined) next.kpiGoal = s.kpiGoal ? sanitizeGoalName(s.kpiGoal) : null;
       if (s.attribution !== undefined) {
         if (!["last_non_direct", "last_touch", "first_touch"].includes(s.attribution as string)) fail(400, "Invalid attribution model");
@@ -180,7 +197,7 @@ export function siteRoutes() {
     invalidateSite(site.id);
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
-    return c.json({ site: updated });
+    return c.json({ site: memberSite(updated, canSeeRevenue) });
   });
 
   app.delete("/sites/:siteId", async (c) => {
@@ -209,8 +226,10 @@ export function siteRoutes() {
   });
 
   app.post("/sites/:siteId/share", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const body = await readJson<{ enabled?: boolean }>(c);
+    // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one.
+    if (body.enabled && !site.settings.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
     const token = body.enabled ? site.share_token ?? randomId(20) : null;
     await c.get("rt").db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
     invalidateSite(site.id);
@@ -621,7 +640,11 @@ export function siteRoutes() {
     if (["slack", "discord", "webhook"].includes(channel) && !publicHttpsUrl(cfg.url)) fail(400, "A public https:// URL is required");
     if (channel === "telegram" && (!cfg.botToken || !cfg.chatId)) fail(400, "Telegram needs a bot token and a chat id");
     if (channel === "telegram" && !TELEGRAM_TOKEN.test(String(cfg.botToken))) fail(400, "That doesn't look like a Telegram bot token");
-    if (channel === "email" && !String(cfg.email ?? "").split(",").every((e) => isEmail(e.trim()))) fail(400, "Enter valid email addresses");
+    if (channel === "email") {
+      const to = String(cfg.email ?? "").split(",").map((e) => e.trim());
+      if (!to.every((e) => isEmail(e))) fail(400, "Enter valid email addresses");
+      if (to.length > MAX_ALERT_RECIPIENTS) fail(400, `Up to ${MAX_ALERT_RECIPIENTS} email addresses per alert`);
+    }
     if (type === "goal") {
       const g = sanitizeGoalName(cfg.goal);
       if (!g) fail(400, "Pick the goal to watch");
@@ -680,6 +703,9 @@ export function siteRoutes() {
     const row = await rt.db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     if (!row) fail(404, "Alert not found");
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
+    // Every send, test or not, is logged: a few tests in 10 minutes is plenty, and the operator's email account and
+    // the destination don't get flooded.
+    if ((await recentDeliveries(rt, row, Date.now() - 600_000)) >= TEST_ALERTS_PER_10_MIN) fail(429, "This alert was sent several times in the last 10 minutes. Try again later.");
     try {
       await sendTestAlert(rt, row, site);
     } catch (err) {

@@ -199,6 +199,18 @@ async function readConfig(path) {
   }
 }
 
+/**
+ * Strips terminal control characters from every string the server sends. Much of it comes from website visitors
+ * (campaign names, names set with identify, social posts), and an escape sequence printed as is could rewrite the
+ * screen, plant a disguised link or change the window title. Line breaks and tabs become spaces, bidi overrides go.
+ */
+export function cleanStrings(value) {
+  if (typeof value === "string") return value.replace(/[\t\n\r]/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
+  if (Array.isArray(value)) return value.map(cleanStrings);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanStrings(v)]));
+  return value;
+}
+
 function makeApi(io, url, key) {
   const base = url.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
   return async function call(path, { query = {}, body } = {}) {
@@ -215,7 +227,7 @@ function makeApi(io, url, key) {
     } catch (err) {
       throw new CliError(`Can't reach ${base} (${err.cause?.code ?? err.message})`);
     }
-    const json = await res.json().catch(() => null);
+    const json = cleanStrings(await res.json().catch(() => null));
     if (!res.ok || json?.status === "error") {
       const message = json?.error?.message ?? `${res.status} ${res.statusText}`;
       if (res.status === 401) throw new CliError(`${message}. Run "openrev login" with a key from Settings → API & MCP.`, 401);

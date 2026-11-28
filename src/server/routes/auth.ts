@@ -15,6 +15,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
+import { invalidateAlerts } from "../services/alerts";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import { claimInvite, joinStatement } from "../services/sites";
@@ -53,6 +54,25 @@ function record(key: string) {
 function release(key: string) {
   const a = attempts.get(key);
   if (a && --a.n <= 0) attempts.delete(key);
+}
+
+/**
+ * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
+ * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
+ */
+async function moveEmailAlerts(db: Database, userId: string, from: string, to: string) {
+  const rows = await db.all<{ id: string; site_id: string; config: string }>(
+    `SELECT a.id, a.site_id, a.config FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'`,
+    [userId],
+  );
+  for (const row of rows) {
+    const cfg = JSON.parse(row.config || "{}") as { email?: string };
+    const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+    if (!list.some((e) => e.toLowerCase() === from)) continue;
+    const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
+    await db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id]);
+    invalidateAlerts(row.site_id);
+  }
 }
 
 function tooMany(): never {
@@ -169,6 +189,7 @@ export function authRoutes() {
       body.email?.toLowerCase() ?? null,
       user.id,
     ]);
+    if (body.email !== undefined && body.email.toLowerCase() !== user.email) await moveEmailAlerts(db, user.id, user.email, body.email.toLowerCase());
     return c.json({ ok: true });
   });
 
