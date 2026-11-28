@@ -207,6 +207,10 @@ export async function saveSocialConfig(
   const hn = input.hn !== undefined ? !!input.hn : current ? !!Number(current.hn) : true;
   // Exclusions only drop posts, but dropping fewer means searching again for the ones skipped before.
   const sameKeywords = JSON.stringify(keywords) === (current?.keywords ?? "[]") && JSON.stringify(exclude) === (current?.exclude ?? "[]");
+  // Settings saved before exclusions existed, when keywords also matched inside longer words ("Spectr" in
+  // "Spectrum"): the first save removes the posts found that way. The searches don't start over, since every post
+  // that still matches stays.
+  const legacy = !!current && current.exclude == null;
   const sameHandles = JSON.stringify(handles) === (current?.handles ?? "[]");
   const sameToken = config === (current?.config ?? null);
   const statements: Statement[] = [
@@ -239,7 +243,7 @@ export async function saveSocialConfig(
     { sql: `DELETE FROM social_links WHERE site_id = ? AND platform = 'x' AND kind = 'bio'${keep.length ? ` AND post_id NOT IN (${ph})` : ""}`, params: [site.id, ...keep] },
     { sql: `DELETE FROM social_posts WHERE site_id = ? AND platform = 'x' AND kind = 'bio'${keep.length ? ` AND id NOT IN (${ph})` : ""}`, params: [site.id, ...keep] },
   );
-  if (current && !sameKeywords) statements.push(...(await prunedPostStatements(rt.db, site, keywords, exclude)));
+  if (current && (!sameKeywords || legacy)) statements.push(...(await prunedPostStatements(rt.db, site, keywords, exclude)));
   await rt.db.batch(statements);
   return (await getSocialConfig(rt.db, site.id))!;
 }

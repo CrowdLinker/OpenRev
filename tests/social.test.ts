@@ -375,4 +375,24 @@ describe.each([
     expect(await ids()).toEqual(["1001", "500", "501"]);
     await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { keywords: "OpenRev" } });
   });
+
+  it("removes the posts that only matched inside a longer word the first time settings saved before the update are saved", async () => {
+    const ids = async () => (await rt.db.all<{ id: string }>("SELECT id FROM social_posts WHERE site_id = ? AND kind = 'post' ORDER BY id", [siteId])).map((r) => r.id);
+    // What an earlier version left: no exclusions column yet, and a post found because "OpenRev" is inside "OpenRevolution".
+    await rt.db.run(
+      `INSERT INTO social_posts (site_id, platform, id, kind, url, text, created_at, links, updated_at) VALUES (?, 'hn', '503', 'post', 'https://news.ycombinator.com/item?id=503', ?, ?, NULL, ?)`,
+      [siteId, "The OpenRevolution in sensor design", NOW, NOW],
+    );
+    await rt.db.run("UPDATE social_config SET exclude = NULL, x_since_id = 'since-1', hn_checked_at = ? WHERE site_id = ?", [NOW, siteId]);
+    const before = await ids();
+    expect(before).toContain("503");
+
+    // Saving the same keywords removes it, keeps the rest, and doesn't start the searches over.
+    expect((await call(`/api/sites/${siteId}/social`, { method: "PATCH", body: { keywords: "OpenRev" } })).status).toBe(200);
+    expect(await ids()).toEqual(before.filter((id) => id !== "503"));
+    const row = (await getSocialConfig(rt.db, siteId))!;
+    expect(row.exclude).toBe("[]");
+    expect(row.x_since_id).toBe("since-1");
+    expect(Number(row.hn_checked_at)).toBe(NOW);
+  });
 });
