@@ -460,6 +460,58 @@ describe("a website's timezone and its Search Console history change together", 
     expect(await stats()).toBe(0);
     expect((await rt.db.first<{ oldest: string | null }>("SELECT oldest FROM search_console WHERE site_id = ?", [site]))!.oldest).toBeNull();
   });
+
+  /** A website with a Search Console connection and one synced row. */
+  const connected = async (domain: string) => {
+    const site = (await owner("/api/sites", { body: { domain } })).json.site.id as string;
+    await rt.db.run("INSERT INTO search_console (site_id, property, config, oldest, newest, created_at) VALUES (?, ?, '{}', '2026-01-01', '2026-11-01', ?)", [site, `sc-domain:${domain}`, Date.now()]);
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'openrev', '/', 3, 10, 1.5)", [site, Date.UTC(2026, 10, 1)]);
+    const stats = async () => (await rt.db.all("SELECT query FROM search_stats WHERE site_id = ?", [site])).length;
+    const timezone = async () => (await rt.db.first<{ timezone: string }>("SELECT timezone FROM sites WHERE id = ?", [site]))!.timezone;
+    return { site, stats, timezone };
+  };
+
+  it("restarts the history when a save puts back a timezone that was changed while its body arrived", async () => {
+    const { site, stats, timezone } = await connected("tz-back.example");
+    const original = await timezone();
+    // The save reads the website, then its body (the original timezone) arrives slowly. Meanwhile the timezone is
+    // changed, and a day is synced in it.
+    const slow = owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: original }, slowBody: 60 });
+    await sleep(15);
+    expect((await owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: "Asia/Tokyo" } })).status).toBe(200);
+    expect(await stats()).toBe(0);
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'tokyo', '/', 1, 2, 3)", [site, Date.UTC(2026, 10, 2)]);
+    expect((await slow).status).toBe(200);
+    expect(await timezone()).toBe(original);
+    expect(await stats()).toBe(0);
+  });
+
+  it("doesn't restart the history when its own update didn't apply", async () => {
+    const { site, stats } = await connected("tz-race.example");
+    // Between this save reading the settings and writing, another save writes the same timezone and settings (and
+    // restarts the history), then a day is synced.
+    const batch = rt.db.batch.bind(rt.db);
+    let raced = false;
+    rt.db.batch = async (statements) => {
+      const update = statements.find((st) => st.sql.startsWith("UPDATE sites SET timezone = ?, settings = ?"));
+      if (!raced && update) {
+        raced = true;
+        await batch([
+          { sql: "DELETE FROM search_stats WHERE site_id = ?", params: [site] },
+          { sql: update.sql.replace(" AND settings = ?", ""), params: update.params!.slice(0, -1) },
+          { sql: "INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'tokyo', '/', 1, 2, 3)", params: [site, Date.UTC(2026, 10, 2)] },
+        ]);
+      }
+      return batch(statements);
+    };
+    try {
+      expect((await owner(`/api/sites/${site}`, { method: "PATCH", body: { timezone: "Asia/Tokyo", settings: { cookieless: true } } })).status).toBe(200);
+    } finally {
+      rt.db.batch = batch;
+    }
+    expect(raced).toBe(true);
+    expect(await stats()).toBe(1);
+  });
 });
 
 describe("stats filters are bounded", () => {

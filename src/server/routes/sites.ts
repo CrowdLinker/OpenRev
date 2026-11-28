@@ -207,7 +207,7 @@ export function siteRoutes() {
         return {};
       }
     };
-    const newTimezone = updates.timezone !== undefined && updates.timezone !== site.timezone ? updates.timezone : null;
+    const timezone = updates.timezone ?? null;
     let applied = false;
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
       // Without settings in the body, the update needs no condition.
@@ -215,17 +215,19 @@ export function siteRoutes() {
       if (body.settings && !stored) fail(404, "Website not found");
       const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parse(stored.settings)) } : updates;
       const cols = Object.keys(values);
-      // A new timezone restarts the Search Console history in the same transaction, and only if this update was saved.
-      const saved: Statement = {
-        sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND timezone = ?${stored ? " AND settings = ?" : ""})`,
-        params: [site.id, newTimezone, ...(stored ? [values.settings] : [])],
+      // A new timezone restarts the Search Console history in the same transaction. With the website's row locked
+      // first, the reset runs only if the update below applies and changes the stored timezone (not the one read when
+      // the request started).
+      const changesTimezone: Statement = {
+        sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND timezone <> ?${stored ? " AND settings = ?" : ""})`,
+        params: [site.id, timezone, ...(stored ? [stored.settings] : [])],
       };
       await rt.db.batch([
+        ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone)] : []),
         {
           sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
           params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
         },
-        ...(newTimezone ? resyncStatements(site.id, saved) : []),
       ]);
       // The batch doesn't say whether its update matched. Without a condition it did, if the website exists; with one,
       // if the website now has every value written.
