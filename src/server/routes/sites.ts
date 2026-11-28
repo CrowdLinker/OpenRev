@@ -32,8 +32,10 @@ import {
   parseSite,
   roleAtLeast,
   seesRevenue,
+  SHARE_SECTIONS,
   type AttributionModel,
   type Role,
+  type ShareSection,
   type SiteSettings,
 } from "../services/sites";
 import * as stats from "../services/stats";
@@ -126,7 +128,7 @@ export function siteRoutes() {
   });
 
   app.patch("/sites/:siteId", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const body = await readJson<{
       name?: string;
@@ -174,6 +176,18 @@ export function siteRoutes() {
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) next.hideRevenue = !!s.hideRevenue;
+      if (s.shareSections !== undefined) {
+        const picked = stringList(s.shareSections, 20);
+        const unknown = picked.find((x) => !(SHARE_SECTIONS as readonly string[]).includes(x));
+        if (unknown) fail(400, `"${unknown}" isn't a dashboard tab`);
+        if (!picked.length) fail(400, "Pick at least one tab for the public dashboard, or turn the link off");
+        // Showing Revenue or MRR publishes revenue: only members who can see it may add them.
+        const before: readonly string[] = site.settings.shareSections ?? SHARE_SECTIONS;
+        if (!canSeeRevenue && picked.some((x) => (x === "revenue" || x === "mrr") && !before.includes(x))) {
+          fail(403, "Only members who can see revenue can add the Revenue or MRR tab to the public dashboard");
+        }
+        next.shareSections = SHARE_SECTIONS.filter((x) => picked.includes(x)) as ShareSection[];
+      }
       if (s.kpiGoal !== undefined) next.kpiGoal = s.kpiGoal ? sanitizeGoalName(s.kpiGoal) : null;
       if (s.attribution !== undefined) {
         if (!["last_non_direct", "last_touch", "first_touch"].includes(s.attribution as string)) fail(400, "Invalid attribution model");
@@ -188,6 +202,8 @@ export function siteRoutes() {
       await rt.db.batch(statements);
     }
     invalidateSite(site.id);
+    // The live badge follows the tabs the link shows.
+    if (body.settings?.shareSections !== undefined && site.share_token) clearBadgeCache(site.share_token);
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
     return c.json({ site: updated });

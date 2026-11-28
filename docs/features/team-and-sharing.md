@@ -37,6 +37,30 @@ keywords, social posts and AI visits.
 
 **Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time.
 
+### What the link shows
+
+Under **What the link shows**, pick the tabs the link has: Dashboard, Realtime, Revenue, MRR, Funnels, Social and
+Crawlers (and Visitors on a demo instance). All of them are on until you change it. For example, share your traffic
+but not your MRR by leaving MRR out.
+
+A tab you leave out disappears from the link, and the server refuses its data, so it isn't one request away either.
+A few reports appear on more than one tab, and stay available while any of those tabs is shared:
+
+| Data | Shared with |
+|---|---|
+| Totals and breakdowns by source, page, location, device and so on | Dashboard or Revenue (the Revenue tab shows revenue per source) |
+| Chart, goals, search keywords, notes and the visitors-online counter | Dashboard |
+| Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
+| Realtime feed | Realtime |
+| Payments and lifetime value | Revenue |
+| MRR | MRR |
+| Social posts, crawlers | Social, Crawlers |
+
+Funnel definitions and goal names are only sent to links that show a tab using them. Revenue and MRR stay off while
+**Hide revenue on share links** (below) is on, whatever you pick. Only members who can see revenue can add the Revenue
+or MRR tab; anyone who manages the website can remove a tab. The [live badge](live-badge.md) shows its numbers only
+while the link shows Dashboard or Realtime.
+
 [`DEMO_MODE`](../self-hosting/configuration.md) is for instances with made-up data only, like the live demo. Their share links also have the Visitors tab, with each visitor's name, email and journey, so never turn it on where real people are tracked.
 
 Turn on **Hide revenue on share links** (**Settings → General**) to share traffic without revenue. The link then

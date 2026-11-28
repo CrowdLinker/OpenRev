@@ -11,7 +11,7 @@ import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field,
 import { api, useApi } from "../lib/api";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
-import type { Row, Site, SiteSettings } from "../lib/types";
+import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 
 const TABS = [
@@ -97,6 +97,72 @@ function SaveRow({ busy, saved, error, onSave }: { busy: boolean; saved: boolean
 }
 
 // ---------------------------------------------------------------------------
+
+const SHARE_SECTION_LABELS: Record<ShareSection, { label: string; help: string }> = {
+  dashboard: { label: "Dashboard", help: "Traffic: visitors, pageviews, sources, pages, locations, devices, goals and search keywords." },
+  realtime: { label: "Realtime", help: "Who's on the site right now." },
+  visitors: { label: "Visitors", help: "Each visitor's profile and journey (demo instances only)." },
+  revenue: { label: "Revenue", help: "Revenue, payments and lifetime value, with revenue by source." },
+  mrr: { label: "MRR", help: "Recurring revenue, with new, expansion and churned MRR." },
+  funnels: { label: "Funnels", help: "Your funnels, step by step." },
+  social: { label: "Social", help: "Posts on X and Hacker News that sent visitors." },
+  crawlers: { label: "Crawlers", help: "AI crawlers and bots reading the site." },
+};
+
+/** Which tabs the public share link shows. The server refuses the other tabs' data, not just the page. */
+function ShareSectionsSettings({ site }: { site: Site }) {
+  const { canSeeRevenue } = useSite();
+  const instance = useApi<Instance>("/api/instance");
+  const saved = site.settings.shareSections ?? SHARE_SECTIONS;
+  const [picked, setPicked] = useState<ShareSection[]>([...saved]);
+  const { busy, error, saved: done, save } = useSave(site);
+  const demo = !!instance.data?.demoMode;
+  const options = SHARE_SECTIONS.filter((s) => s !== "visitors" || demo);
+  const set = (s: ShareSection, on: boolean) => setPicked(SHARE_SECTIONS.filter((x) => (x === s ? on : picked.includes(x))));
+  const badgeOff = !!site.share_token && !picked.includes("dashboard") && !picked.includes("realtime");
+  return (
+    <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+      <div className="text-sm font-medium">What the link shows</div>
+      <p className="mt-0.5 text-xs text-zinc-500">Tabs you leave out disappear from the link, and their data isn't sent to it.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {options.map((s) => {
+          const revenueTab = s === "revenue" || s === "mrr";
+          // Adding a revenue tab publishes revenue: only for members who can see it (removing is always allowed).
+          const locked = revenueTab && !canSeeRevenue && !saved.includes(s);
+          return (
+            <label
+              key={s}
+              className={cx("flex items-start gap-2 text-sm", locked ? "cursor-not-allowed opacity-60" : "cursor-pointer")}
+              title={locked ? "Only members who can see revenue can add this tab" : undefined}
+            >
+              <input type="checkbox" className="mt-1" checked={picked.includes(s)} disabled={locked} onChange={(e) => set(s, e.target.checked)} />
+              <span>
+                <span className="font-medium">{SHARE_SECTION_LABELS[s].label}</span>
+                <span className="block text-xs text-zinc-500">
+                  {revenueTab && site.settings.hideRevenue ? "Hidden while “Hide revenue on share links” is on." : SHARE_SECTION_LABELS[s].help}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {badgeOff && <p className="mt-3 text-xs text-amber-600">The live badge only shows its numbers while the link shows Dashboard or Realtime.</p>}
+      {!site.settings.hideRevenue && (!picked.includes("revenue") || !picked.includes("mrr")) && (
+        <p className="mt-3 text-xs text-zinc-500">
+          Revenue figures on the other tabs (the revenue cards and columns) still show. To leave out every revenue figure, turn on “Hide revenue on share
+          links” above.
+        </p>
+      )}
+      <SaveRow
+        busy={busy}
+        saved={done}
+        error={error}
+        // Visitors only exists on demo instances: elsewhere it's left out rather than kept as an invisible pick.
+        onSave={() => save({ settings: { shareSections: instance.data && !demo ? picked.filter((s) => s !== "visitors") : picked } })}
+      />
+    </div>
+  );
+}
 
 function GeneralSettings({ site }: { site: Site }) {
   const { meta, reloadSite } = useSite();
@@ -247,6 +313,7 @@ function GeneralSettings({ site }: { site: Site }) {
             link exists.
           </p>
         )}
+        <ShareSectionsSettings site={site} />
       </Section>
       <SearchConsoleSettings />
       <SocialSettings />

@@ -1,5 +1,6 @@
 import type { Database } from "../db/types";
 import { startOfLocalDay } from "../lib/time";
+import { parseSettings, sharedSections } from "./sites";
 import { REALTIME_WINDOW } from "./stats";
 
 /**
@@ -23,9 +24,12 @@ export async function badgeData(db: Database, token: string, now = Date.now()): 
   const hit = cache.get(token);
   if (hit && now - hit.at < BADGE_TTL_MS) return hit.data;
 
-  const site = await db.first<{ id: string; timezone: string }>("SELECT id, timezone FROM sites WHERE share_token = ?", [token]);
+  const site = await db.first<{ id: string; timezone: string; settings: string }>("SELECT id, timezone, settings FROM sites WHERE share_token = ?", [
+    token,
+  ]);
   let data: BadgeData | null = null;
-  if (site) {
+  // Visitor counts: only while the share link shows the Dashboard or Realtime tab.
+  if (site && sharedSections(parseSettings(site.settings), false).some((s) => s === "dashboard" || s === "realtime")) {
     // Same definitions as the dashboard: visitors whose session started today (site time zone), and
     // visitors seen within the realtime window.
     const row = await db.first<{ today: number; online: number }>(

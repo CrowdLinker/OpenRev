@@ -1,0 +1,211 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
+import { clearBadgeCache } from "../src/server/services/badge";
+import { ingestEvent } from "../src/server/services/ingest";
+import { recordPayment } from "../src/server/services/payments";
+import { getSite, SHARE_SECTIONS, type ShareSection } from "../src/server/services/sites";
+import { testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+// "What the link shows" (Settings → Public dashboard): a share link only shows, and only answers for, the tabs picked.
+
+const BASE = "http://openrev.test";
+const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+let clients = 0;
+function client(app: ReturnType<typeof createApp>) {
+  let cookie = "";
+  const n = ++clients;
+  const ip = `10.7.${n >> 8}.${n & 255}`;
+  return async (path: string, init: { method?: string; body?: unknown } = {}) => {
+    const headers: Record<string, string> = { "User-Agent": CHROME, "X-Forwarded-For": ip };
+    if (cookie) headers.Cookie = cookie;
+    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await app.request(BASE + path, {
+      method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+    const setCookie = res.headers.get("set-cookie");
+    if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
+    const text = await res.text();
+    let json: Json = text;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* SVG or text */
+    }
+    return { status: res.status, json };
+  };
+}
+
+/** Each share-link endpoint, with the tabs that need it (any one of them opens it). */
+function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown }?][] {
+  return [
+    ["/overview?period=today", ["dashboard", "revenue"]],
+    ["/timeseries?period=today", ["dashboard"]],
+    ["/breakdown/source?period=today", ["dashboard", "revenue"]],
+    ["/goals/signup/properties?period=today", ["dashboard"]],
+    ["/live", ["dashboard"]],
+    ["/search-keywords?period=today", ["dashboard"]],
+    ["/notes?period=today", ["dashboard"]],
+    ["/realtime", ["realtime"]],
+    ["/payments?period=today", ["revenue"]],
+    ["/ltv?period=today", ["revenue"]],
+    ["/mrr?period=today", ["mrr"]],
+    ["/mrr/breakdown?period=today", ["mrr"]],
+    [`/funnels/${funnelId}?period=today`, ["funnels", "dashboard"]],
+    ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
+    ["/social?period=today", ["social"]],
+    ["/crawlers?period=today", ["crawlers"]],
+  ];
+}
+
+const PUBLIC_TABS = SHARE_SECTIONS.filter((s) => s !== "visitors");
+
+describe.each([
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+] as [string, () => Promise<Database>][])("share link tabs (%s)", (_name, makeDb) => {
+  let rt: Runtime;
+  let app: ReturnType<typeof createApp>;
+  let owner: ReturnType<typeof client>;
+  let siteId = "";
+  let token = "";
+  let funnelId = "";
+
+  beforeAll(async () => {
+    rt = await testRuntime(await makeDb());
+    app = createApp(() => rt);
+    owner = client(app);
+    await owner("/api/auth/signup", { body: { email: "owner@example.com", password: "supersecret" } });
+    siteId = (await owner("/api/sites", { body: { domain: "example.com", timezone: "UTC", currency: "USD" } })).json.site.id;
+    const site = (await getSite(rt.db, siteId))!;
+    const geo = { ip: "1.2.3.4", userAgent: CHROME, geo: { country: "CA", city: "Toronto" } };
+    await ingestEvent(rt, { type: "pageview", websiteId: siteId, href: "https://example.com/pricing", referrer: "https://www.google.com/", visitorId: "visitor-tab-0001", sessionId: "session-tab-0001" }, geo);
+    await ingestEvent(rt, { type: "goal", websiteId: siteId, href: "https://example.com/pricing", name: "signup", visitorId: "visitor-tab-0001", sessionId: "session-tab-0001" }, geo);
+    await recordPayment(rt, site, {
+      provider: "stripe",
+      transactionId: "pi_tab_1",
+      type: "new",
+      amount: 4900,
+      currency: "USD",
+      visitorId: "visitor-tab-0001",
+      subscriptionId: "sub_tab_1",
+      interval: { unit: "month", count: 1 },
+    });
+    funnelId = (await owner(`/api/sites/${siteId}/funnels`, { body: { name: "Buy", steps: [{ type: "page", value: "/pricing" }, { type: "payment" }] } })).json.funnel.id;
+    token = (await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token;
+  });
+
+  const setSettings = (settings: Record<string, unknown>) => owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings } });
+  const share = () => client(app);
+  const stats = (path: string) => `/api/share/${token}/stats${path}`;
+
+  it("shows every tab by default", async () => {
+    const meta = (await share()(stats("/meta"))).json;
+    expect(meta.sections).toEqual(PUBLIC_TABS);
+    for (const [path, , init] of endpoints(funnelId)) expect((await share()(stats(path), init)).status, path).toBe(200);
+  });
+
+  it("answers only for the tabs the link shows, one tab at a time", async () => {
+    const viewer = share();
+    for (const tab of PUBLIC_TABS) {
+      expect((await setSettings({ shareSections: [tab] })).status).toBe(200);
+      expect((await viewer(stats("/meta"))).json.sections, tab).toEqual([tab]);
+      for (const [path, tabs, init] of endpoints(funnelId)) {
+        const r = await viewer(stats(path), init);
+        expect(r.status, `${tab}: ${path}`).toBe(tabs.includes(tab) ? 200 : 403);
+        if (r.status === 403) expect(r.json.error).toMatch(/doesn't share this/);
+      }
+    }
+    // Members still see everything.
+    for (const [path, , init] of endpoints(funnelId)) expect((await owner(`/api/sites/${siteId}/stats${path}`, init)).status, path).toBe(200);
+  });
+
+  it("can share traffic and visitors without MRR", async () => {
+    await setSettings({ shareSections: ["dashboard", "realtime", "funnels", "social", "crawlers"] });
+    const viewer = share();
+    const meta = (await viewer(stats("/meta"))).json;
+    expect(meta.sections).toEqual(["dashboard", "realtime", "funnels", "social", "crawlers"]);
+    expect((await viewer(stats("/overview?period=today"))).json.current.visitors).toBe(1);
+    expect((await viewer(stats("/mrr?period=today"))).status).toBe(403);
+    expect((await viewer(stats("/payments?period=today"))).status).toBe(403);
+  });
+
+  it("leaves funnels and goal names out of the page data when no shared tab shows them", async () => {
+    await setSettings({ shareSections: ["mrr"] });
+    const meta = (await share()(stats("/meta"))).json;
+    expect(meta.funnels).toEqual([]);
+    expect(meta.goals).toEqual([]);
+    await setSettings({ shareSections: ["funnels"] });
+    const withFunnels = (await share()(stats("/meta"))).json;
+    expect(withFunnels.funnels.map((f: { id: string }) => f.id)).toEqual([funnelId]);
+    expect(withFunnels.goals).toEqual([]);
+  });
+
+  it("drops Revenue and MRR while revenue is hidden on share links", async () => {
+    await setSettings({ shareSections: ["dashboard", "revenue", "mrr"], hideRevenue: true });
+    const viewer = share();
+    expect((await viewer(stats("/meta"))).json.sections).toEqual(["dashboard"]);
+    expect((await viewer(stats("/payments?period=today"))).status).toBe(403);
+    await setSettings({ hideRevenue: false });
+    expect((await viewer(stats("/meta"))).json.sections).toEqual(["dashboard", "revenue", "mrr"]);
+  });
+
+  it("checks the tabs it's given", async () => {
+    expect((await setSettings({ shareSections: ["dashboard", "payroll"] })).json.error).toMatch(/"payroll" isn't a dashboard tab/);
+    expect((await setSettings({ shareSections: [] })).status).toBe(400);
+    // Kept in the dashboard's order, once each.
+    const saved = await setSettings({ shareSections: ["mrr", "dashboard", "mrr"] });
+    expect(saved.json.site.settings.shareSections).toEqual(["dashboard", "mrr"]);
+  });
+
+  it("lets only members who can see revenue add Revenue or MRR", async () => {
+    await setSettings({ shareSections: ["dashboard", "revenue", "mrr"] });
+    const link = await owner(`/api/sites/${siteId}/invites`, { body: { email: "admin@agency.example", role: "admin", can_see_revenue: false } });
+    const admin = client(app);
+    const code = new URL(link.json.url).pathname.split("/").pop();
+    expect((await admin("/api/auth/signup", { body: { email: "admin@agency.example", password: "supersecret", invite: code } })).status).toBe(200);
+    const patch = (shareSections: string[]) => admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { shareSections } } });
+    // Removing them is fine, and so is adding a tab without revenue.
+    expect((await patch(["dashboard"])).status).toBe(200);
+    expect((await patch(["dashboard", "realtime"])).status).toBe(200);
+    const refused = await patch(["dashboard", "realtime", "mrr"]);
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toMatch(/Only members who can see revenue/);
+    expect((await getSite(rt.db, siteId))!.settings.shareSections).toEqual(["dashboard", "realtime"]);
+  });
+
+  it("shows the live badge only while the link shows Dashboard or Realtime", async () => {
+    clearBadgeCache();
+    await setSettings({ shareSections: ["mrr"] });
+    expect((await share()(`/api/badge/${token}`)).status).toBe(404);
+    await setSettings({ shareSections: ["realtime"] });
+    expect((await share()(`/api/badge/${token}`)).status).toBe(200);
+    await setSettings({ shareSections: ["social"] });
+    expect((await share()(`/api/badge/${token}`)).status).toBe(404);
+    await setSettings({ shareSections: ["dashboard"] });
+    expect((await share()(`/api/badge/${token}`)).json.today).toBe(1);
+  });
+
+  it("can leave out the Visitors tab on a demo instance", async () => {
+    rt.config.demoMode = true;
+    try {
+      await setSettings({ shareSections: [...SHARE_SECTIONS] });
+      const viewer = share();
+      expect((await viewer("/api/instance")).json.demoMode).toBe(true);
+      expect((await viewer(stats("/meta"))).json.sections).toEqual(SHARE_SECTIONS);
+      expect((await viewer(stats("/visitors?period=today"))).status).toBe(200);
+      await setSettings({ shareSections: ["dashboard"] });
+      const meta = (await viewer(stats("/meta"))).json;
+      expect(meta.visitors).toBe(false);
+      expect((await viewer(stats("/visitors?period=today"))).status).toBe(403);
+    } finally {
+      rt.config.demoMode = false;
+    }
+  });
+});

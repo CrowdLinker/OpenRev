@@ -4,7 +4,7 @@ import { Link, Route, Switch, useLocation } from "wouter";
 import { cx, Empty, ErrorBox, Loading } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, SiteContext, useSite } from "../lib/context";
-import type { Role, Site, SiteMeta } from "../lib/types";
+import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
 import { FunnelsPage } from "./Funnels";
@@ -22,6 +22,7 @@ export function SiteNav({
   crawlers = true,
   social = true,
   visitors = !isPublic,
+  sections,
 }: {
   isPublic?: boolean;
   role: Role | null;
@@ -30,23 +31,25 @@ export function SiteNav({
   social?: boolean;
   /** Share links have no Visitors tab, except on a demo instance. */
   visitors?: boolean;
+  /** On a share link: the tabs its website shares (Settings → Public dashboard). */
+  sections?: readonly ShareSection[];
 }) {
   const [location] = useLocation();
-  const items = [
-    { href: "/", label: "Dashboard", icon: BarChart3, match: (l: string) => l === "/" || l === "" },
-    { href: "/realtime", label: "Realtime", icon: Radio },
-    ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users }] : []),
+  const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean }[] = [
+    { href: "/", label: "Dashboard", icon: BarChart3, section: "dashboard" as const, match: (l: string) => l === "/" || l === "" },
+    { href: "/realtime", label: "Realtime", icon: Radio, section: "realtime" as const },
+    ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users, section: "visitors" as const }] : []),
     ...(hideRevenue
       ? []
       : [
-          { href: "/revenue", label: "Revenue", icon: DollarSign },
-          { href: "/mrr", label: "MRR", icon: Repeat },
+          { href: "/revenue", label: "Revenue", icon: DollarSign, section: "revenue" as const },
+          { href: "/mrr", label: "MRR", icon: Repeat, section: "mrr" as const },
         ]),
-    { href: "/funnels", label: "Funnels", icon: FunnelIcon },
-    ...(social ? [{ href: "/social", label: "Social", icon: Megaphone }] : []),
-    ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot }] : []),
+    { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
+    ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
+    ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
-  ];
+  ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
     <nav className="scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
       {items.map((item) => {

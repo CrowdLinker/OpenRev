@@ -1,10 +1,11 @@
-import { Route, Switch } from "wouter";
+import type { ComponentType } from "react";
+import { Redirect, Route, Switch } from "wouter";
 import { Logo, useTheme } from "../components/Shell";
-import { ErrorBox, Favicon, Loading } from "../components/ui";
+import { Empty, ErrorBox, Favicon, Loading } from "../components/ui";
 import { useApi } from "../lib/api";
 import { SiteContext } from "../lib/context";
-import type { SiteMeta } from "../lib/types";
-import { Moon, Sun } from "lucide-react";
+import type { ShareSection, SiteMeta } from "../lib/types";
+import { EyeOff, Moon, Sun } from "lucide-react";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
 import { FunnelsPage } from "./Funnels";
@@ -14,6 +15,26 @@ import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
 import { RevenueOnly, SiteNav } from "./SiteLayout";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
+
+/** Where each tab lives on a share link. */
+const SECTION_PATHS: Record<ShareSection, string> = {
+  dashboard: "/",
+  realtime: "/realtime",
+  visitors: "/visitors",
+  revenue: "/revenue",
+  mrr: "/mrr",
+  funnels: "/funnels",
+  social: "/social",
+  crawlers: "/crawlers",
+};
+
+function NotShared() {
+  return (
+    <Empty title="Not shared" icon={<EyeOff className="h-6 w-6" />}>
+      This public dashboard doesn't show this page.
+    </Empty>
+  );
+}
 
 /** Public, read-only dashboard: /share/:token */
 export function SharePage({ token }: { token: string }) {
@@ -38,6 +59,10 @@ export function SharePage({ token }: { token: string }) {
     reloadSite: () => {},
     reloadMeta: meta.reload,
   };
+  // The tabs the website shares (Settings → Public dashboard). The server refuses the others' data too.
+  const sections = meta.data?.sections ?? [];
+  const page = (section: ShareSection, Page: ComponentType) => (sections.includes(section) ? Page : NotShared);
+  const first = sections[0];
   return (
     <SiteContext.Provider value={ctx}>
       <div className="min-h-screen">
@@ -63,18 +88,22 @@ export function SharePage({ token }: { token: string }) {
             crawlers={!!meta.data?.crawlers}
             social={!!meta.data?.social}
             visitors={!!meta.data?.visitors}
+            sections={sections}
           />
           <Switch>
-            <Route path="/" component={DashboardPage} />
-            <Route path="/realtime" component={RealtimePage} />
+            {/* Without the Dashboard tab, the link opens on the first tab it shares. */}
+            <Route path="/">
+              {sections.includes("dashboard") ? <DashboardPage /> : first ? <Redirect to={SECTION_PATHS[first]} replace /> : <NotShared />}
+            </Route>
+            <Route path="/realtime" component={page("realtime", RealtimePage)} />
             {/* Only on a demo instance (DEMO_MODE): share links never list visitors otherwise. */}
             {meta.data?.visitors && <Route path="/visitors" component={VisitorsPage} />}
             {meta.data?.visitors && <Route path="/visitors/:visitorId">{(p) => <VisitorProfilePage visitorId={p.visitorId} />}</Route>}
-            <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
-            <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
-            <Route path="/funnels" component={FunnelsPage} />
-            <Route path="/social" component={SocialPage} />
-            <Route path="/crawlers" component={CrawlersPage} />
+            <Route path="/revenue">{() => (sections.includes("revenue") ? <RevenueOnly page={RevenuePage} /> : <NotShared />)}</Route>
+            <Route path="/mrr">{() => (sections.includes("mrr") ? <RevenueOnly page={MrrPage} /> : <NotShared />)}</Route>
+            <Route path="/funnels" component={page("funnels", FunnelsPage)} />
+            <Route path="/social" component={page("social", SocialPage)} />
+            <Route path="/crawlers" component={page("crawlers", CrawlersPage)} />
           </Switch>
         </main>
       </div>

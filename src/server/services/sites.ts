@@ -2,6 +2,21 @@ import type { Database } from "../db/types";
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
+/** The tabs a public share link can show, in the dashboard's order. */
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "revenue", "mrr", "funnels", "social", "crawlers"] as const;
+export type ShareSection = (typeof SHARE_SECTIONS)[number];
+
+/**
+ * The tabs a website's share link shows: the ones picked in Settings (all by default), without Revenue and MRR while
+ * "Hide revenue on share links" is on, and without Visitors except on a demo instance (`DEMO_MODE`).
+ */
+export function sharedSections(settings: SiteSettings, demoMode: boolean): ShareSection[] {
+  const picked: readonly string[] = settings.shareSections ?? SHARE_SECTIONS;
+  return SHARE_SECTIONS.filter(
+    (s) => picked.includes(s) && (s !== "visitors" || demoMode) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
+  );
+}
+
 export interface SiteSettings {
   /** Extra root domains tracked as part of this website (cross-domain tracking). */
   allowedHostnames?: string[];
@@ -22,6 +37,8 @@ export interface SiteSettings {
   hideRevenue?: boolean;
   /** Mobile apps allowed to send events with the SDK: iOS bundle ids and Android package names, lowercase. */
   appIds?: string[];
+  /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
+  shareSections?: ShareSection[];
 }
 
 export interface Site {
@@ -40,14 +57,17 @@ interface SiteRow extends Omit<Site, "settings"> {
   settings: string;
 }
 
-export function parseSite(row: SiteRow): Site {
-  let settings: SiteSettings = {};
+/** A website's stored settings (JSON); empty if they can't be read. */
+export function parseSettings(raw: string | null | undefined): SiteSettings {
   try {
-    settings = JSON.parse(row.settings || "{}");
+    return JSON.parse(raw || "{}");
   } catch {
-    settings = {};
+    return {};
   }
-  return { ...row, created_at: Number(row.created_at), settings };
+}
+
+export function parseSite(row: SiteRow): Site {
+  return { ...row, created_at: Number(row.created_at), settings: parseSettings(row.settings) };
 }
 
 const cache = new Map<string, { site: Site | null; at: number }>();
