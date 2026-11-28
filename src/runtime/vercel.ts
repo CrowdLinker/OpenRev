@@ -70,6 +70,8 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           disableSignup: env.DISABLE_SIGNUP === "true",
           resendApiKey: env.RESEND_API_KEY || undefined,
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
+          googleClientId: env.GOOGLE_CLIENT_ID || undefined,
+          googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
