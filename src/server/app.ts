@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
 import { authRoutes } from "./routes/auth";
+import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
 import { siteRoutes } from "./routes/sites";
@@ -89,6 +90,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
 
   app.route("/api", authRoutes());
   app.route("/api", siteRoutes());
+  app.route("/api", googleRoutes());
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
   if (options.staticHandler) app.use("*", options.staticHandler);

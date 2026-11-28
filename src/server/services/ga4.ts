@@ -1,22 +1,38 @@
 import type { Database } from "../db/types";
-import { accessToken, GoogleError, googleJson, parseServiceAccountKey, type ServiceAccountKey } from "../lib/google";
+import { accessToken, GOOGLE_SCOPES, GoogleError, googleJson, parseServiceAccountKey, type GoogleCredentials, type ServiceAccountKey } from "../lib/google";
 import { addImportChunk, finishImport, ImportError, maxChunkRows, type ImportRecord, type ImportRow, type ImportTable } from "./imports";
 import type { Site } from "./sites";
 
 /**
- * Google Analytics 4 history, read with the Data API (runReport) and a service account that is a Viewer on the
- * property. Each report is one export table; the dashboard calls `ga4Step` until it's done, one page of rows per call.
+ * Google Analytics 4 history, read with the Data API (runReport), signed in as a service account that is a Viewer on
+ * the property or with the website's Google connection (OAuth). Each report is one export table; the dashboard calls
+ * `ga4Step` until it's done, one page of rows per call.
  */
 
-export const GA4_SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
+export const GA4_SCOPE = GOOGLE_SCOPES.ga4;
 const API = "https://analyticsdata.googleapis.com/v1beta";
+const ADMIN_API = "https://analyticsadmin.googleapis.com/v1beta";
 const PAGE = 5000;
 /** Rows per request: at most PAGE, and few enough that one page fits in one chunk. */
 const pageSize = (table: ImportTable) => Math.min(PAGE, maxChunkRows(table));
 
 export interface Ga4Config {
   propertyId: string;
-  key: ServiceAccountKey;
+  credentials: GoogleCredentials;
+}
+
+/**
+ * What a running import stores, encrypted: the service account key itself, or `oauth` when it reads with the website's
+ * Google connection (whose token stays in google_connections, so disconnecting stops the import too).
+ */
+export interface StoredGa4Config {
+  propertyId: string;
+  key?: ServiceAccountKey;
+  oauth?: boolean;
+}
+
+export function storedGa4Config(cfg: Ga4Config): StoredGa4Config {
+  return cfg.credentials.type === "oauth" ? { propertyId: cfg.propertyId, oauth: true } : { propertyId: cfg.propertyId, key: cfg.credentials.key };
 }
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -116,7 +132,8 @@ interface RunReportResponse {
 }
 
 async function runReport(cfg: Ga4Config, report: Report, from: string, to: string, offset: number, limit: number, fetchFn: FetchFn) {
-  const token = await accessToken(cfg.key, GA4_SCOPE, fetchFn);
+  const oauth = cfg.credentials.type === "oauth";
+  const token = await accessToken(cfg.credentials, GA4_SCOPE, fetchFn);
   try {
     return await googleJson<RunReportResponse>(
       `${API}/properties/${cfg.propertyId}:runReport`,
@@ -129,20 +146,32 @@ async function runReport(cfg: Ga4Config, report: Report, from: string, to: strin
         offset,
       },
       fetchFn,
+      { oauth },
     );
   } catch (err) {
-    if (err instanceof GoogleError && err.status === 403 && !/isn't enabled/.test(err.message)) {
+    if (err instanceof GoogleError && err.code === "permission_denied") {
       throw new ImportError(
-        `The service account can't read property ${cfg.propertyId}. In Google Analytics, open Admin → Property access management and add ${cfg.key.client_email} as a Viewer.`,
+        cfg.credentials.type === "oauth"
+          ? `The Google account you connected can't read property ${cfg.propertyId}. Ask for the Viewer role on it (Google Analytics → Admin → Property access management), or connect another account.`
+          : `The service account can't read property ${cfg.propertyId}. In Google Analytics, open Admin → Property access management and add ${cfg.credentials.key.client_email} as a Viewer.`,
       );
     }
     throw err;
   }
 }
 
-/** Checks the key and property with a one-row report, before an import is created. */
-export async function checkGa4Access(input: { propertyId: unknown; key: unknown }, from: string, to: string, fetchFn: FetchFn = fetch): Promise<Ga4Config> {
-  const cfg: Ga4Config = { propertyId: parsePropertyId(input.propertyId), key: parseServiceAccountKey(input.key) };
+/**
+ * Checks the credentials and property with a one-row report, before an import is created: a pasted service account
+ * `key`, or the website's Google connection (`credentials`).
+ */
+export async function checkGa4Access(
+  input: { propertyId: unknown; key?: unknown; credentials?: GoogleCredentials },
+  from: string,
+  to: string,
+  fetchFn: FetchFn = fetch,
+): Promise<Ga4Config> {
+  const credentials: GoogleCredentials = input.credentials ?? { type: "service_account", key: parseServiceAccountKey(input.key) };
+  const cfg: Ga4Config = { propertyId: parsePropertyId(input.propertyId), credentials };
   const res = await runReport(cfg, GA4_REPORTS[0], from, to, 0, 1, fetchFn);
   if (!res.rowCount) throw new ImportError(`Property ${cfg.propertyId} has no data between ${from} and ${to}.`);
   return cfg;
@@ -183,4 +212,48 @@ export async function ga4Step(db: Database, site: Site, imp: ImportRecord, cfg: 
   }
   await db.run("UPDATE imports SET cursor = ?, updated_at = ? WHERE id = ?", [JSON.stringify(next), now, imp.id]);
   return { next, report: GA4_REPORTS[next.r].label, reportIndex: next.r, reports: GA4_REPORTS.length };
+}
+
+export interface Ga4Property {
+  /** The numeric property ID. */
+  id: string;
+  name: string;
+  account: string;
+}
+
+interface AccountSummaries {
+  accountSummaries?: { displayName?: string; propertySummaries?: { property?: string; displayName?: string }[] }[];
+  nextPageToken?: string;
+}
+
+/**
+ * The GA4 properties the credentials can read, from the Analytics Admin API (accountSummaries.list). Properties whose
+ * name includes the website's domain come first.
+ */
+export async function listGa4Properties(creds: GoogleCredentials, site: Pick<Site, "domain">, fetchFn: FetchFn = fetch): Promise<Ga4Property[]> {
+  const token = await accessToken(creds, GA4_SCOPE, fetchFn);
+  const out: Ga4Property[] = [];
+  let pageToken = "";
+  for (let page = 0; page < 25; page++) {
+    const q = new URLSearchParams({ pageSize: "200" });
+    if (pageToken) q.set("pageToken", pageToken);
+    const res = await googleJson<AccountSummaries>(`${ADMIN_API}/accountSummaries?${q}`, token, undefined, fetchFn, { oauth: creds.type === "oauth" });
+    for (const account of res.accountSummaries ?? []) {
+      for (const p of account.propertySummaries ?? []) {
+        const id = p.property?.replace(/^properties\//, "") ?? "";
+        if (/^\d{4,15}$/.test(id)) out.push({ id, name: p.displayName || id, account: account.displayName ?? "" });
+      }
+    }
+    pageToken = res.nextPageToken ?? "";
+    if (!pageToken) break;
+  }
+  const domain = site.domain.replace(/^www\./, "").toLowerCase();
+  const matches = (p: Ga4Property) => (p.name.toLowerCase().includes(domain) ? 0 : 1);
+  return out.sort((a, b) => matches(a) - matches(b) || a.account.localeCompare(b.account) || a.name.localeCompare(b.name));
+}
+
+/** The property to suggest for the website: the first whose name includes its domain. */
+export function matchingGa4Property(properties: Ga4Property[], site: Pick<Site, "domain">): string | null {
+  const domain = site.domain.replace(/^www\./, "").toLowerCase();
+  return properties.find((p) => p.name.toLowerCase().includes(domain))?.id ?? null;
 }
