@@ -159,14 +159,10 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
  * Splits an email alert's recipients by "Can see revenue": members of the website who can't see it are `restricted`.
  * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up.
  */
-async function emailRecipients(rt: Runtime, site: Site, config: AlertConfig): Promise<{ full: string[]; restricted: string[] }> {
+type Member = { email: string | null; role: string | null; can_see_revenue: number | null };
+function emailRecipients(config: AlertConfig, members: Member[]): { full: string[]; restricted: string[] } {
   const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-  if (!to.length) return { full: [], restricted: [] };
-  const members = await rt.db.all<{ email: string; role: string; can_see_revenue: number }>(
-    "SELECT u.email, m.role, m.can_see_revenue FROM site_members m JOIN users u ON u.id = m.user_id WHERE m.site_id = ?",
-    [site.id],
-  );
-  const hidden = new Set(members.filter((m) => !seesRevenue(m.role, m.can_see_revenue)).map((m) => m.email.toLowerCase()));
+  const hidden = new Set(members.filter((m) => m.email && !seesRevenue(m.role, m.can_see_revenue)).map((m) => m.email!.toLowerCase()));
   return { full: to.filter((e) => !hidden.has(e.toLowerCase())), restricted: to.filter((e) => hidden.has(e.toLowerCase())) };
 }
 
@@ -184,15 +180,28 @@ async function trigger(
   restricted?: (() => Promise<Message>) | null,
   historyId?: string,
 ): Promise<boolean> {
-  // Email recipients are read now, not from the cache: a member's alerts follow a new address as soon as it's saved,
-  // and an address left behind would get the version with revenue.
-  const stored = alert.channel === "email" ? await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]) : null;
-  const config = JSON.parse((stored?.config ?? alert.config) || "{}") as AlertConfig;
+  // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
+  // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
+  // after, never an old recipient next to the new member address, which would make it an outsider that gets revenue.
+  const audience =
+    alert.channel === "email"
+      ? await rt.db.all<Member & { config: string }>(
+          `SELECT a.config, u.email, m.role, m.can_see_revenue FROM alerts a
+           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?`,
+          [alert.id],
+        )
+      : [];
+  if (alert.channel === "email" && !audience.length) {
+    // Deleted meanwhile.
+    if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
+    return false;
+  }
+  const config = JSON.parse((audience[0]?.config ?? alert.config) || "{}") as AlertConfig;
   let status = "sent";
   let error: string | null = null;
   try {
     if (alert.channel === "email" && restricted !== undefined) {
-      const to = await emailRecipients(rt, site, config);
+      const to = emailRecipients(config, audience);
       // Built before any send starts, so a failure here can't leave a send running unobserved.
       const restrictedMsg = to.restricted.length && restricted ? await restricted() : null;
       const sends: Promise<unknown>[] = [];

@@ -2,7 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { cleanStrings, main } from "../packages/openrev/index.mjs";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
-import { GOAL_ALERTS_PER_HOUR, notifyGoal } from "../src/server/services/alerts";
+import type { SqlValue } from "../src/server/db/types";
+import { GOAL_ALERTS_PER_HOUR, notifyGoal, notifyPayment } from "../src/server/services/alerts";
+import type { PaymentRow } from "../src/server/services/payments";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { testRuntime } from "./helpers";
@@ -192,11 +194,15 @@ describe("alerts can't be used to flood email or chat", () => {
     const config = async () => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config).email;
     const account = async () => (await viewer("/api/auth/me")).json.user.email;
     const batch = rt.db.batch.bind(rt.db);
-    // Between the change reading the alerts and saving, an admin edits this one (`edits` times) and keeps the old address.
-    const changeWithEdits = async (to: string, edits: number) => {
-      let n = 0;
+    // Between the change reading the alerts and saving, an admin edits this one (`edits` times), keeping `kept`.
+    let n = 0;
+    const changeWithEdits = async (to: string, edits: number, kept: string) => {
+      let done = 0;
       rt.db.batch = async (statements) => {
-        if (n < edits && statements.some((st) => st.sql.startsWith("UPDATE users SET name"))) await edit(`intern@elsewhere.example, edit${++n}@shop.example`);
+        if (done < edits && statements.some((st) => st.sql.startsWith("UPDATE users SET name"))) {
+          done++;
+          await edit(`${kept}, edit${++n}@shop.example`);
+        }
         return batch(statements);
       };
       try {
@@ -207,15 +213,54 @@ describe("alerts can't be used to flood email or chat", () => {
     };
 
     // One edit: nothing is saved that time, and the change is read again and saved with the edited alert.
-    expect(await changeWithEdits("intern@moved.example", 1)).toBe(200);
+    expect(await changeWithEdits("intern@moved.example", 1, "intern@elsewhere.example")).toBe(200);
     expect(await account()).toBe("intern@moved.example");
     expect(await config()).toBe("intern@moved.example, edit1@shop.example");
 
     // Edits every time: the change gives up with 409 and nothing changes, so the alert still matches the account.
-    await edit("intern@moved.example");
-    expect(await changeWithEdits("intern@again.example", 99)).toBe(409);
+    expect(await changeWithEdits("intern@again.example", 99, "intern@moved.example")).toBe(409);
     expect(await account()).toBe("intern@moved.example");
-    expect(await config()).toBe("intern@elsewhere.example, edit3@shop.example");
+    expect(await config()).toBe("intern@moved.example, edit4@shop.example");
+  });
+
+  it("reads an email alert's recipients and the members in one go, so an email change can't fall in between", async () => {
+    // Only this payment alert is on, for a member without revenue: they get no payment emails.
+    await rt.db.run("UPDATE alerts SET enabled = 0 WHERE site_id = ? AND type = 'payment'", [siteId]);
+    const alert = (await owner(`/api/sites/${siteId}/alerts`, { body: { type: "payment", channel: "email", config: { email: "contractor@agency.example" } } })).json.alert;
+    const site = (await getSite(rt.db, siteId))!;
+    const payment = (await rt.db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ?", [siteId]))!;
+    const sent: string[] = [];
+    const fetchBefore = globalThis.fetch;
+    const { all, first } = { all: rt.db.all.bind(rt.db), first: rt.db.first.bind(rt.db) };
+    let changed = false;
+    // Right after the send first reads the alert's recipients, the member's address changes (with the alert, as one
+    // committed transaction would).
+    const after = async <T>(sql: string, result: T) => {
+      if (!changed && /FROM alerts/.test(sql) && /config/.test(sql)) {
+        changed = true;
+        await rt.db.run("UPDATE users SET email = 'third@agency.example' WHERE email = 'contractor@agency.example'");
+        await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: "third@agency.example" }), alert.id]);
+      }
+      return result;
+    };
+    rt.db.all = (async (sql: string, params?: SqlValue[]) => after(sql, await all(sql, params))) as typeof rt.db.all;
+    rt.db.first = (async (sql: string, params?: SqlValue[]) => after(sql, await first(sql, params))) as typeof rt.db.first;
+    rt.config.resendApiKey = "re_test";
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent.push(...(JSON.parse(String(init?.body)).to as string[]));
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    try {
+      await notifyPayment(rt, site, payment);
+    } finally {
+      rt.db.all = all;
+      rt.db.first = first;
+      rt.config.resendApiKey = undefined;
+      globalThis.fetch = fetchBefore;
+      await rt.db.run("UPDATE users SET email = 'contractor@agency.example' WHERE email = 'third@agency.example'");
+    }
+    expect(changed).toBe(true);
+    expect(sent).toEqual([]);
   });
 
   it("sends email alerts to the recipients stored now, not a cached copy", async () => {
