@@ -29,6 +29,7 @@ import {
   joinStatement,
   normalizeAppId,
   normalizeDomain,
+  parseSettings,
   parseSite,
   roleAtLeast,
   seesRevenue,
@@ -154,9 +155,11 @@ export function siteRoutes() {
       updates.currency = body.currency.toUpperCase();
       currencyChanged = updates.currency !== site.currency;
     }
-    if (body.settings) {
-      const s = body.settings;
-      const next: SiteSettings = { ...site.settings };
+    // Settings are rebuilt from the stored value, so a change saved meanwhile (by another request, or while this
+    // request's body was arriving) isn't overwritten with an old copy, and the tabs are checked against what's stored.
+    const settingsFrom = (current: SiteSettings): string => {
+      const s = body.settings!;
+      const next: SiteSettings = { ...current };
       if (s.allowedHostnames !== undefined) next.allowedHostnames = stringList(s.allowedHostnames).map(normalizeDomain).filter(isValidDomain);
       if (s.appIds !== undefined) {
         const ids = stringList(s.appIds);
@@ -182,7 +185,7 @@ export function siteRoutes() {
         if (unknown) fail(400, `"${unknown}" isn't a dashboard tab`);
         if (!picked.length) fail(400, "Pick at least one tab for the public dashboard, or turn the link off");
         // Showing Revenue or MRR publishes revenue: only members who can see it may add them.
-        const before: readonly string[] = site.settings.shareSections ?? SHARE_SECTIONS;
+        const before: readonly string[] = current.shareSections ?? SHARE_SECTIONS;
         if (!canSeeRevenue && picked.some((x) => (x === "revenue" || x === "mrr") && !before.includes(x))) {
           fail(403, "Only members who can see revenue can add the Revenue or MRR tab to the public dashboard");
         }
@@ -193,14 +196,30 @@ export function siteRoutes() {
         if (!["last_non_direct", "last_touch", "first_touch"].includes(s.attribution as string)) fail(400, "Invalid attribution model");
         next.attribution = s.attribution as AttributionModel;
       }
-      updates.settings = JSON.stringify(next);
-    }
-    const keys = Object.keys(updates);
-    if (keys.length) {
-      const statements: Statement[] = [{ sql: `UPDATE sites SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, params: [...keys.map((k) => updates[k]), site.id] }];
+      return JSON.stringify(next);
+    };
+    let applied = false;
+    for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
+      // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
+      const stored = body.settings ? await rt.db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]) : null;
+      if (body.settings && !stored) fail(404, "Website not found");
+      const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parseSettings(stored.settings)) } : updates;
+      const cols = Object.keys(values);
+      const statements: Statement[] = [
+        {
+          sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
+          params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
+        },
+      ];
       if (updates.timezone && updates.timezone !== site.timezone) statements.push(...resyncStatements(site.id));
       await rt.db.batch(statements);
+      // The batch doesn't say whether its update matched. Without a condition it did, if the website exists; with one,
+      // if the website now has every value written.
+      const now = await rt.db.first<Record<string, unknown>>(`SELECT ${cols.join(", ")} FROM sites WHERE id = ?`, [site.id]);
+      if (!now) fail(404, "Website not found");
+      applied = !stored || cols.every((k) => now[k] === values[k]);
     }
+    if (body.settings && !applied) fail(409, "The settings changed while saving. Reload and try again.");
     invalidateSite(site.id);
     // The live badge follows the tabs the link shows.
     if (body.settings?.shareSections !== undefined && site.share_token) clearBadgeCache(site.share_token);

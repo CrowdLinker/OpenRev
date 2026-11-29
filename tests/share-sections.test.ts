@@ -15,20 +15,48 @@ const BASE = "http://openrev.test";
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Two-step handshake: `reached` resolves when the code under test gets there, which then waits for `release()`. */
+function barrier() {
+  let arrive = () => {};
+  let go = () => {};
+  const reached = new Promise<void>((r) => (arrive = r));
+  const released = new Promise<void>((r) => (go = r));
+  return { reached, released, arrive: () => arrive(), release: () => go() };
+}
+
 let clients = 0;
 function client(app: ReturnType<typeof createApp>) {
   let cookie = "";
   const n = ++clients;
   const ip = `10.7.${n >> 8}.${n & 255}`;
-  return async (path: string, init: { method?: string; body?: unknown } = {}) => {
+  return async (path: string, init: { method?: string; body?: unknown; held?: ReturnType<typeof barrier> } = {}) => {
     const headers: Record<string, string> = { "User-Agent": CHROME, "X-Forwarded-For": ip };
     if (cookie) headers.Cookie = cookie;
-    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    const payload = init.body !== undefined ? JSON.stringify(init.body) : undefined;
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    // A held body arrives only on release(), as over a slow connection: the route has already read the website by then.
+    const held = init.held;
+    if (payload !== undefined && held) headers["Content-Length"] = String(new TextEncoder().encode(payload).length);
+    const body =
+      payload !== undefined && held
+        ? new ReadableStream<Uint8Array>(
+            {
+              async pull(ctrl) {
+                held.arrive();
+                await held.released;
+                ctrl.enqueue(new TextEncoder().encode(payload));
+                ctrl.close();
+              },
+            },
+            { highWaterMark: 0 },
+          )
+        : payload;
     const res = await app.request(BASE + path, {
-      method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
+      method: init.method ?? (payload !== undefined ? "POST" : "GET"),
       headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-    });
+      body,
+      ...(held ? { duplex: "half" } : {}),
+    } as RequestInit);
     const setCookie = res.headers.get("set-cookie");
     if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
     const text = await res.text();
@@ -180,6 +208,56 @@ describe.each([
     // Kept in the dashboard's order, once each.
     const saved = await setSettings({ shareSections: ["mrr", "dashboard", "mrr"] });
     expect(saved.json.site.settings.shareSections).toEqual(["dashboard", "mrr"]);
+  });
+
+  it("a tab save that started before Hide revenue was turned on doesn't turn it off again", async () => {
+    await setSettings({ hideRevenue: false, shareSections: ["dashboard"] });
+    // The tab save reads the website, then its body arrives slowly. Meanwhile another save hides revenue.
+    const held = barrier();
+    const slow = owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { shareSections: ["dashboard", "realtime"] } }, held });
+    await held.reached;
+    expect((await setSettings({ hideRevenue: true })).status).toBe(200);
+    held.release();
+    expect((await slow).status).toBe(200);
+    const settings = (await getSite(rt.db, siteId))!.settings;
+    expect(settings.hideRevenue).toBe(true);
+    expect(settings.shareSections).toEqual(["dashboard", "realtime"]);
+    await setSettings({ hideRevenue: false });
+  });
+
+  it("re-applies a settings save over a change written between its read and its write", async () => {
+    await setSettings({ hideRevenue: false, shareSections: ["dashboard"] });
+    const db = rt.db;
+    const gate = barrier();
+    let held = false;
+    // Holds the first conditional update until another save has changed the settings.
+    rt.db = new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "batch") return Reflect.get(target, key, receiver);
+        return async (statements: { sql: string }[]) => {
+          if (!held && statements.some((st) => st.sql.includes("AND settings = ?"))) {
+            held = true;
+            gate.arrive();
+            await gate.released;
+          }
+          return target.batch(statements as never);
+        };
+      },
+    });
+    try {
+      const tabs = setSettings({ shareSections: ["dashboard", "social"] });
+      await gate.reached;
+      rt.db = db; // the other save goes straight through
+      expect((await setSettings({ hideRevenue: true })).status).toBe(200);
+      gate.release();
+      expect((await tabs).status).toBe(200);
+    } finally {
+      rt.db = db;
+    }
+    const settings = (await getSite(rt.db, siteId))!.settings;
+    expect(settings.hideRevenue).toBe(true);
+    expect(settings.shareSections).toEqual(["dashboard", "social"]);
+    await setSettings({ hideRevenue: false });
   });
 
   it("lets only members who can see revenue add Revenue or MRR", async () => {
