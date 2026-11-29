@@ -403,6 +403,21 @@ describe.each([
     expect((await share()(`/api/badge/${token}`)).status).toBe(404);
   });
 
+  it("forgets badge counts for a link created while the tabs were being saved", async () => {
+    await setSettings({ shareSections: ["dashboard"] });
+    await owner(`/api/sites/${siteId}/share`, { body: { enabled: false } });
+    // The tab save reads the website (no link yet), then its body arrives slowly. Meanwhile a link is created and its
+    // badge is shown.
+    const held = barrier();
+    const save = owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { shareSections: ["mrr"] } }, held });
+    await held.reached;
+    token = (await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token;
+    expect((await share()(`/api/badge/${token}`)).status).toBe(200);
+    held.release();
+    expect((await save).status).toBe(200);
+    expect((await share()(`/api/badge/${token}`)).status).toBe(404);
+  });
+
   it("can leave out the Visitors tab on a demo instance", async () => {
     rt.config.demoMode = true;
     try {

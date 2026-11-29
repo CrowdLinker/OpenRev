@@ -205,7 +205,7 @@ describe("openrev CLI", () => {
     // Keywords and a Hacker News post, so those reports have rows.
     const now = Date.now();
     await rt.db.run("INSERT INTO search_console (site_id, property, config, created_at) VALUES (?, ?, ?, ?)", [siteId, "sc-domain:example.com", "{}", now]);
-    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?)", [siteId, now - 60_000, "openrev", "/pricing", 5, 50, 100]);
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?)", [siteId, now, "openrev", "/pricing", 5, 50, 100]);
     await rt.db.run(
       "INSERT INTO social_posts (site_id, platform, id, kind, url, author, text, created_at, likes, reposts, replies, links, updated_at) VALUES (?, 'hn', 'hn1', 'post', ?, 'pg', 'Show HN: OpenRev', ?, 1, 0, 0, '[]', ?)",
       [siteId, "https://news.ycombinator.com/item?id=1", now - 60_000, now],

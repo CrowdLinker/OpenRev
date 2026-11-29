@@ -244,8 +244,9 @@ export function siteRoutes() {
     }
     if (body.settings && !applied) fail(409, "The settings changed while saving. Reload and try again.");
     invalidateSite(site.id);
-    // The live badge follows the tabs the link shows.
-    if (body.settings?.shareSections !== undefined && site.share_token) clearBadgeCache(site.share_token);
+    // The live badge follows the tabs the link shows. Every token is cleared: the link may have been created, with a new
+    // token, after this request read the website.
+    if (body.settings?.shareSections !== undefined) clearBadgeCache();
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
     return c.json({ site: memberSite(updated, canSeeRevenue) });
@@ -296,8 +297,9 @@ export function siteRoutes() {
       await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
     }
     invalidateSite(site.id);
-    // The live badge caches counts per token; drop them so a turned-off link stops answering here at once.
-    if (!token && site.share_token) clearBadgeCache(site.share_token);
+    // The live badge caches counts per token; drop them so a turned-off link stops answering here at once. Every token is
+    // cleared, as the link may have been created after this request read the website.
+    if (!token) clearBadgeCache();
     return c.json({ share_token: token, url: token ? `${publicUrl(c)}/share/${token}` : null });
   });
 
