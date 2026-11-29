@@ -1,5 +1,6 @@
 import type { Database } from "../db/types";
 import { startOfLocalDay } from "../lib/time";
+import { parseSettings, sharedSections } from "./sites";
 import { REALTIME_WINDOW } from "./stats";
 
 /**
@@ -15,6 +16,8 @@ export interface BadgeData {
 export const BADGE_TTL_MS = 30_000;
 const MAX_CACHED = 1000;
 const cache = new Map<string, { at: number; data: BadgeData | null }>();
+/** Bumped by clearBadgeCache, so a count that was being read while settings changed isn't cached. */
+let clears = 0;
 
 export const isShareToken = (token: string) => /^[a-z0-9]{10,40}$/.test(token);
 
@@ -22,10 +25,14 @@ export const isShareToken = (token: string) => /^[a-z0-9]{10,40}$/.test(token);
 export async function badgeData(db: Database, token: string, now = Date.now()): Promise<BadgeData | null> {
   const hit = cache.get(token);
   if (hit && now - hit.at < BADGE_TTL_MS) return hit.data;
+  const generation = clears;
 
-  const site = await db.first<{ id: string; timezone: string }>("SELECT id, timezone FROM sites WHERE share_token = ?", [token]);
+  const site = await db.first<{ id: string; timezone: string; settings: string }>("SELECT id, timezone, settings FROM sites WHERE share_token = ?", [
+    token,
+  ]);
   let data: BadgeData | null = null;
-  if (site) {
+  // Visitor counts: only while the share link shows the Dashboard or Realtime tab.
+  if (site && sharedSections(parseSettings(site.settings), false).some((s) => s === "dashboard" || s === "realtime")) {
     // Same definitions as the dashboard: visitors whose session started today (site time zone), and
     // visitors seen within the realtime window.
     const row = await db.first<{ today: number; online: number }>(
@@ -36,13 +43,16 @@ export async function badgeData(db: Database, token: string, now = Date.now()): 
     data = { online: Number(row?.online ?? 0), today: Number(row?.today ?? 0) };
   }
 
-  if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
-  cache.set(token, { at: now, data });
+  if (generation === clears) {
+    if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
+    cache.set(token, { at: now, data });
+  }
   return data;
 }
 
 /** Forgets cached counts, e.g. when a share link is turned off. */
 export function clearBadgeCache(token?: string | null) {
+  clears++;
   if (token) cache.delete(token);
   else cache.clear();
 }

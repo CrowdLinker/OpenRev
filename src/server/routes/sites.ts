@@ -29,11 +29,14 @@ import {
   joinStatement,
   normalizeAppId,
   normalizeDomain,
+  parseSettings,
   parseSite,
   roleAtLeast,
   seesRevenue,
+  SHARE_SECTIONS,
   type AttributionModel,
   type Role,
+  type ShareSection,
   type Site,
   type SiteSettings,
 } from "../services/sites";
@@ -166,7 +169,7 @@ export function siteRoutes() {
       currencyChanged = updates.currency !== site.currency;
     }
     // Settings are rebuilt from the stored value, so a change saved meanwhile (by another request, or while this
-    // request's body was arriving) isn't overwritten with an old copy, and Hide revenue is checked against what's stored.
+    // request's body was arriving) isn't overwritten with an old copy, and Hide revenue and the tabs are checked against what's stored.
     const settingsFrom = (current: SiteSettings): string => {
       const s = body.settings!;
       const next: SiteSettings = { ...current };
@@ -193,6 +196,18 @@ export function siteRoutes() {
         if (!s.hideRevenue && current.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
         next.hideRevenue = !!s.hideRevenue;
       }
+      if (s.shareSections !== undefined) {
+        const picked = stringList(s.shareSections, 20);
+        const unknown = picked.find((x) => !(SHARE_SECTIONS as readonly string[]).includes(x));
+        if (unknown) fail(400, `"${unknown}" isn't a dashboard tab`);
+        if (!picked.length) fail(400, "Pick at least one tab for the public dashboard, or turn the link off");
+        // Showing Revenue or MRR publishes revenue: only members who can see it may add them.
+        const before: readonly string[] = current.shareSections ?? SHARE_SECTIONS;
+        if (!canSeeRevenue && picked.some((x) => (x === "revenue" || x === "mrr") && !before.includes(x))) {
+          fail(403, "Only members who can see revenue can add the Revenue or MRR tab to the public dashboard");
+        }
+        next.shareSections = SHARE_SECTIONS.filter((x) => picked.includes(x)) as ShareSection[];
+      }
       if (s.kpiGoal !== undefined) next.kpiGoal = s.kpiGoal ? sanitizeGoalName(s.kpiGoal) : null;
       if (s.attribution !== undefined) {
         if (!["last_non_direct", "last_touch", "first_touch"].includes(s.attribution as string)) fail(400, "Invalid attribution model");
@@ -200,20 +215,13 @@ export function siteRoutes() {
       }
       return JSON.stringify(next);
     };
-    const parse = (raw: string): SiteSettings => {
-      try {
-        return JSON.parse(raw || "{}");
-      } catch {
-        return {};
-      }
-    };
     const timezone = updates.timezone ?? null;
     let applied = false;
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
-      // Without settings in the body, the update needs no condition.
+      // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
       const stored = body.settings ? await rt.db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]) : null;
       if (body.settings && !stored) fail(404, "Website not found");
-      const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parse(stored.settings)) } : updates;
+      const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parseSettings(stored.settings)) } : updates;
       const cols = Object.keys(values);
       // A new timezone restarts the Search Console history in the same transaction. With the website's row locked
       // first, the reset runs only if the update below applies and changes the stored timezone (not the one read when
@@ -222,21 +230,22 @@ export function siteRoutes() {
         sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND timezone <> ?${stored ? " AND settings = ?" : ""})`,
         params: [site.id, timezone, ...(stored ? [stored.settings] : [])],
       };
-      await rt.db.batch([
+      const results = await rt.db.batch([
         ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone)] : []),
         {
           sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
           params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
         },
       ]);
-      // The batch doesn't say whether its update matched. Without a condition it did, if the website exists; with one,
-      // if the website now has every value written.
-      const now = await rt.db.first<Record<string, unknown>>(`SELECT ${cols.join(", ")} FROM sites WHERE id = ?`, [site.id]);
-      if (!now) fail(404, "Website not found");
-      applied = !stored || cols.every((k) => now[k] === values[k]);
+      // The last statement is the update: it applied if it matched the website (with a condition, over the settings
+      // read). A save that changes the settings after it doesn't make it look failed.
+      applied = (results.at(-1)?.changes ?? 0) > 0;
+      if (!applied && !stored) fail(404, "Website not found");
     }
     if (body.settings && !applied) fail(409, "The settings changed while saving. Reload and try again.");
     invalidateSite(site.id);
+    // The live badge follows the tabs the link shows.
+    if (body.settings?.shareSections !== undefined && site.share_token) clearBadgeCache(site.share_token);
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
     return c.json({ site: memberSite(updated, canSeeRevenue) });

@@ -16,8 +16,8 @@ export interface Database {
   all<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): Promise<T[]>;
   first<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): Promise<T | null>;
   run(sql: string, params?: SqlValue[]): Promise<{ changes: number }>;
-  /** Runs statements atomically (in a transaction where the driver supports it). */
-  batch(statements: Statement[]): Promise<void>;
+  /** Runs statements atomically (in a transaction where the driver supports it). Returns each statement's changed rows. */
+  batch(statements: Statement[]): Promise<{ changes: number }[]>;
   /** Executes one or more statements without parameters (used for migrations). */
   exec(sql: string): Promise<void>;
   close?(): Promise<void>;

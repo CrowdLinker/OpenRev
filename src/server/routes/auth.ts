@@ -111,6 +111,8 @@ export function authRoutes() {
       emailEnabled: emailEnabled(rt),
       /** The instance has an OAuth client, so the dashboard offers "Connect with Google". */
       googleOAuth: !!oauthClient(rt.config),
+      /** A demo instance (`DEMO_MODE`): its share links can also show the Visitors tab. */
+      demoMode: !!rt.config.demoMode,
     });
   });
 

@@ -63,6 +63,7 @@ minutes, so it updates less often than the script version.
 - **Visitors today:** unique visitors since midnight in the site's time zone, as on the dashboard with **Today**
   selected.
 
-Both numbers are already on your public dashboard, and the badge only works while that dashboard is shared. Its data
+Both numbers are already on your public dashboard, and the badge only works while that dashboard is shared, with the
+Dashboard or Realtime tab ([What the link shows](team-and-sharing.md#what-the-link-shows)). Its data
 comes from `GET /api/badge/<token>`, which returns `{ "online": 3, "today": 1297 }`. It's cached for 30 seconds and
 can be read from any site.

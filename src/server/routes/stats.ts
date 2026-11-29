@@ -4,6 +4,7 @@ import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
+import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasSocialPosts, socialReport } from "../services/social";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
@@ -40,6 +41,21 @@ function showsVisitors(c: Context<AppEnv>): boolean {
   return !c.get("isPublic") || !!c.get("rt").config.demoMode;
 }
 
+/** The tabs this viewer has: on a share link the ones its website shares (Settings → Public dashboard), for members all. */
+function sections(c: Context<AppEnv>): readonly ShareSection[] {
+  return c.get("isPublic") ? sharedSections(c.get("site").settings, !!c.get("rt").config.demoMode) : SHARE_SECTIONS;
+}
+
+/**
+ * Refuses a share-link request for data only the given tabs show, unless the website shares one of them. Hiding a tab
+ * on the page isn't enough: its numbers would still be one request away.
+ */
+function shared(c: Context<AppEnv>, ...tabs: ShareSection[]) {
+  if (!c.get("isPublic")) return;
+  const open = sections(c);
+  if (!tabs.some((t) => open.includes(t))) fail(403, "This public dashboard doesn't share this.");
+}
+
 /** Sends a response, without its revenue data for viewers who can't see revenue (lib/revenue.ts). */
 function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchaseConversion?: boolean } = {}) {
   return c.json(c.get("canSeeRevenue") ? data : withoutRevenue(data, opts));
@@ -52,13 +68,21 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
+  // The Revenue tab shows the overview's revenue cards and the revenue breakdowns too.
   app.get("/overview", async (c) => {
+    shared(c, "dashboard", "revenue");
     const q = await statsQuery(c, c.get("site"));
     const result = await stats.overview(c.get("rt").db, q, c.req.query("compare") !== "0");
+    // The #1 KPI is a goal name: only the Dashboard tab shows it.
+    if (!sections(c).includes("dashboard")) {
+      result.current.kpi = null;
+      if (result.previous) result.previous.kpi = null;
+    }
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...result }, { purchaseConversion: true });
   });
 
   app.get("/timeseries", async (c) => {
+    shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     const points = await stats.timeseries(c.get("rt").db, q);
     return send(c, { range: rangeInfo(q), currency: q.site.currency, interval: q.range.interval, points });
@@ -66,6 +90,8 @@ export function statsRoutes() {
 
   app.get("/breakdown/:dimension", async (c) => {
     const dim = c.req.param("dimension");
+    // Goals are on the Dashboard tab only; the Revenue tab breaks revenue down by where visitors came from.
+    shared(c, ...(dim === "goal" ? (["dashboard"] as const) : (["dashboard", "revenue"] as const)));
     if (!stats.isDimension(dim)) fail(400, `Unknown dimension "${dim}"`);
     const q = await statsQuery(c, c.get("site"));
     const sort = c.req.query("sort") as "visitors" | "revenue" | "conversion_rate" | "completions" | undefined;
@@ -74,12 +100,14 @@ export function statsRoutes() {
   });
 
   app.get("/goals/:goal/properties", async (c) => {
+    shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     return c.json({ properties: await stats.goalProperties(c.get("rt").db, q, c.req.param("goal")) });
   });
 
   /** Lightweight "visitors online" counter for the dashboard header. */
   app.get("/live", async (c) => {
+    shared(c, "dashboard");
     const row = await c
       .get("rt")
       .db.first<{ visitors: number }>("SELECT COUNT(DISTINCT visitor_id) AS visitors FROM sessions WHERE site_id = ? AND last_seen_at > ?", [
@@ -90,6 +118,7 @@ export function statsRoutes() {
   });
 
   app.get("/realtime", async (c) => {
+    shared(c, "realtime");
     const data = await stats.realtime(c.get("rt").db, c.get("site"), Date.now(), { revenue: c.get("canSeeRevenue") });
     if (c.get("isPublic")) {
       data.sessions = data.sessions.map((s) => scrub({ ...s, id: null }));
@@ -102,6 +131,7 @@ export function statsRoutes() {
 
   app.get("/visitors", async (c) => {
     if (!showsVisitors(c)) fail(403, "Visitor details are not available on public dashboards");
+    shared(c, "visitors");
     // Listing only the visitors who paid would list the customers.
     if (c.req.query("customers") === "1") requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
@@ -117,6 +147,7 @@ export function statsRoutes() {
 
   app.get("/visitors/:visitorId", async (c) => {
     if (!showsVisitors(c)) fail(403, "Visitor details are not available on public dashboards");
+    shared(c, "visitors");
     const profile = await stats.visitorProfile(c.get("rt").db, c.get("site"), c.req.param("visitorId"), { revenue: c.get("canSeeRevenue") });
     if (!profile) fail(404, "Visitor not found");
     return send(c, { currency: c.get("site").currency, ...profile });
@@ -124,6 +155,7 @@ export function statsRoutes() {
 
   // Payments, lifetime value and MRR are revenue as a whole: refused to viewers who can't see revenue.
   app.get("/payments", async (c) => {
+    shared(c, "revenue");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     let rows = await stats.listPayments(c.get("rt").db, q, {
@@ -135,6 +167,7 @@ export function statsRoutes() {
   });
 
   app.get("/ltv", async (c) => {
+    shared(c, "revenue");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = (c.req.query("group") ?? "source") as "source" | "channel" | "country" | "utm_campaign";
@@ -142,6 +175,7 @@ export function statsRoutes() {
   });
 
   app.get("/mrr", async (c) => {
+    shared(c, "mrr");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const report = await mrrReport(c.get("rt").db, q);
@@ -149,18 +183,21 @@ export function statsRoutes() {
   });
 
   app.get("/crawlers", async (c) => {
+    shared(c, "crawlers");
     const q = await statsQuery(c, c.get("site"));
     const report = await crawlerReport(c.get("rt").db, q, { timezone: c.get("site").timezone, category: c.req.query("category") });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
   app.get("/social", async (c) => {
+    shared(c, "social");
     const q = await statsQuery(c, c.get("site"));
     const report = await socialReport(c.get("rt").db, q, { platform: c.req.query("platform"), limit: Number(c.req.query("limit")) || undefined });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
   app.get("/search-keywords", async (c) => {
+    shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     const sort = c.req.query("sort");
     const report = await searchKeywords(c.get("rt").db, q, {
@@ -171,13 +208,16 @@ export function statsRoutes() {
   });
 
   app.get("/mrr/breakdown", async (c) => {
+    shared(c, "mrr");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = mrrGroup(c.req.query("group"));
     return c.json({ range: rangeInfo(q), currency: q.site.currency, group, rows: await mrrBreakdown(c.get("rt").db, q, group) });
   });
 
+  // The Dashboard shows a funnel too.
   app.get("/funnels/:funnelId", async (c) => {
+    shared(c, "funnels", "dashboard");
     const site = c.get("site");
     const row = await c
       .get("rt")
@@ -192,12 +232,14 @@ export function statsRoutes() {
   });
 
   app.post("/funnels/preview", async (c) => {
+    shared(c, "funnels");
     const body = await readJson<{ steps?: stats.FunnelStep[] }>(c);
     const q = await statsQuery(c, c.get("site"));
     return send(c, { results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
   });
 
   app.get("/notes", async (c) => {
+    shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     const notes = await c
       .get("rt")
@@ -208,6 +250,8 @@ export function statsRoutes() {
   app.get("/meta", async (c) => {
     const site = c.get("site");
     const db = c.get("rt").db;
+    const tabs = sections(c);
+    const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
     const [funnels, goals, imports, searchConsole, crawlers, social] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       db.all<{ name: string }>(
@@ -229,14 +273,15 @@ export function statsRoutes() {
         domain: site.domain,
         timezone: site.timezone,
         currency: site.currency,
-        kpiGoal: site.settings.kpiGoal ?? null,
+        kpiGoal: has("dashboard") ? (site.settings.kpiGoal ?? null) : null,
         attribution: site.settings.attribution ?? "last_non_direct",
         created_at: site.created_at,
       },
       /** Whether this viewer sees revenue. When not, the server leaves it out of every response, and the dashboard hides it. */
       canSeeRevenue: c.get("canSeeRevenue"),
-      funnels: funnels.map((f) => ({ id: f.id, name: f.name, steps: JSON.parse(f.steps) })),
-      goals: goals.map((g) => g.name),
+      // Funnels and goal names (with the #1 KPI above) only go to share links that show them (the Dashboard, the Funnels tab, the visitor filter).
+      funnels: has("dashboard", "funnels") ? funnels.map((f) => ({ id: f.id, name: f.name, steps: JSON.parse(f.steps) })) : [],
+      goals: has("dashboard", "visitors") ? goals.map((g) => g.name) : [],
       /** Completed history imports: the dashboard says when a chart includes them, or leaves them out under filters. */
       imports,
       /** Whether Google Search Console is connected, so the dashboard shows search keywords. */
@@ -246,7 +291,9 @@ export function statsRoutes() {
       /** Whether posts on X or Hacker News were found: shared dashboards only show the Social page then. */
       social,
       /** Whether this dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
-      visitors: showsVisitors(c),
+      visitors: showsVisitors(c) && has("visitors"),
+      /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */
+      sections: tabs,
     });
   });
 

@@ -50,10 +50,12 @@ export async function postgresDatabase(url: string, opts: { schema?: string; max
       return { changes: res.count ?? 0 };
     },
     async batch(statements: Statement[]) {
-      if (statements.length === 0) return;
+      if (statements.length === 0) return [];
+      const changes: { changes: number }[] = [];
       await sql.begin(async (tx) => {
-        for (const s of statements) await run(tx as never, s.sql, s.params);
+        for (const s of statements) changes.push({ changes: (await run(tx as never, s.sql, s.params)).count ?? 0 });
       });
+      return changes;
     },
     async exec(text: string) {
       await sql.unsafe(text);

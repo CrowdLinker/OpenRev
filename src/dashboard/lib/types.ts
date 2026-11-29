@@ -13,6 +13,8 @@ export interface Instance {
   emailEnabled: boolean;
   /** The instance has a Google OAuth client: "Connect with Google" is offered for GA4 and Search Console. */
   googleOAuth: boolean;
+  /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */
+  demoMode?: boolean;
 }
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
@@ -32,7 +34,13 @@ export interface SiteSettings {
   hideRevenue?: boolean;
   /** Mobile apps (bundle ids, package names) allowed to send events with the SDK. */
   appIds?: string[];
+  /** The tabs the public share link shows. Unset: all of them. */
+  shareSections?: ShareSection[];
 }
+
+/** The tabs a public share link can show, in the dashboard's order. */
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "revenue", "mrr", "funnels", "social", "crawlers"] as const;
+export type ShareSection = (typeof SHARE_SECTIONS)[number];
 
 export interface Site {
   id: string;
@@ -193,6 +201,8 @@ export interface SiteMeta {
   social?: boolean;
   /** The dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
   visitors?: boolean;
+  /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */
+  sections?: ShareSection[];
 }
 
 export interface Note {

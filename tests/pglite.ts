@@ -31,9 +31,11 @@ export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Databa
       return { changes: r.affectedRows ?? 0 };
     },
     async batch(statements: Statement[]) {
+      const changes: { changes: number }[] = [];
       await pg.transaction(async (tx) => {
-        for (const s of statements) await tx.query(toPostgresPlaceholders(s.sql), normalizeParams(s.params) as unknown[]);
+        for (const s of statements) changes.push({ changes: (await tx.query(toPostgresPlaceholders(s.sql), normalizeParams(s.params) as unknown[])).affectedRows ?? 0 });
       });
+      return changes;
     },
     async exec(sql: string) {
       await pg.exec(sql);

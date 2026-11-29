@@ -460,9 +460,9 @@ describe("alerts can't be used to flood email or chat", () => {
           { sql: "UPDATE users SET email = ? WHERE id = ?", params: ["same@moved.example", m.id] },
           { sql: "UPDATE alerts SET config = ? WHERE id = ?", params: [JSON.stringify({ email: "same@moved.example" }), alert.id] },
         ]);
-        await batch(statements);
+        const out = await batch(statements);
         afterFirst = await state();
-        return;
+        return out;
       }
       return batch(statements);
     };
