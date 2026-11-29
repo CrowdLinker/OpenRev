@@ -42,6 +42,8 @@ export interface Site {
   currency: string;
   settings: SiteSettings;
   share_token: string | null;
+  /** A share link that shows revenue exists, but this member can't see revenue, so its token isn't sent. */
+  share_link_hidden?: boolean;
   created_at: number;
 }
 

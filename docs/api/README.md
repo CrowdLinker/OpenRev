@@ -78,7 +78,7 @@ A range covers at most 10 years (3,660 days): longer ranges, including `all`, ke
 filters=[{"dim":"country","op":"is","values":["US","CA"]},{"dim":"page","op":"contains","values":["/blog"]}]
 ```
 
-or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filter_page=contains:/blog`, `filter_country=US|CA`). Operators: `is`, `is_not`, `contains`, `not_contains`.
+or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filter_page=contains:/blog`, `filter_country=US|CA`). Operators: `is`, `is_not`, `contains`, `not_contains`. Up to 10 filters per request (more is a `400`), 20 values per filter and 300 characters per value (the rest is dropped).
 
 **Dimensions**: `channel`, `source` (referrer name), `referrer` (domain), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `ref`, `page`, `entry_page`, `exit_page`, `hostname`, `outbound`, `country`, `region`, `city`, `device`, `browser`, `os`, `goal`.
 

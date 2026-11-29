@@ -54,6 +54,8 @@ export const REVENUE_HIDDEN = "You can't see revenue on this website. An owner, 
 export const REVENUE_GRANT = "Only members who can see revenue can change who sees it";
 /** Why a member without "Can see revenue" can't set up an alert that sends revenue. */
 export const REVENUE_ALERT = "Only members who can see revenue can set up payment alerts and digests";
+/** A share link that shows revenue publishes it, so only members who can see revenue may create one or unhide it. */
+export const REVENUE_SHARE = "Only members who can see revenue can share revenue: turn on “Hide revenue on share links” first, or ask an owner";
 /** The same, on a public share link with "Hide revenue on share links". */
 export const REVENUE_HIDDEN_PUBLIC = "Revenue is hidden on this dashboard";
 

@@ -11,3 +11,5 @@ export interface Io {
 export function main(argv: string[], io?: Io): Promise<number>;
 export function parseLogLine(line: string): { path: string; user_agent: string; timestamp?: number } | null;
 export function configPath(env: Record<string, string | undefined>, home?: string): string;
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export function cleanStrings(value: Json): Json;

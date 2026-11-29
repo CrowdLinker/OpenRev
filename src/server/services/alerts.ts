@@ -159,14 +159,10 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
  * Splits an email alert's recipients by "Can see revenue": members of the website who can't see it are `restricted`.
  * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up.
  */
-async function emailRecipients(rt: Runtime, site: Site, config: AlertConfig): Promise<{ full: string[]; restricted: string[] }> {
+type Member = { email: string | null; role: string | null; can_see_revenue: number | null };
+function emailRecipients(config: AlertConfig, members: Member[]): { full: string[]; restricted: string[] } {
   const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-  if (!to.length) return { full: [], restricted: [] };
-  const members = await rt.db.all<{ email: string; role: string; can_see_revenue: number }>(
-    "SELECT u.email, m.role, m.can_see_revenue FROM site_members m JOIN users u ON u.id = m.user_id WHERE m.site_id = ?",
-    [site.id],
-  );
-  const hidden = new Set(members.filter((m) => !seesRevenue(m.role, m.can_see_revenue)).map((m) => m.email.toLowerCase()));
+  const hidden = new Set(members.filter((m) => m.email && !seesRevenue(m.role, m.can_see_revenue)).map((m) => m.email!.toLowerCase()));
   return { full: to.filter((e) => !hidden.has(e.toLowerCase())), restricted: to.filter((e) => hidden.has(e.toLowerCase())) };
 }
 
@@ -174,20 +170,47 @@ async function emailRecipients(rt: Runtime, site: Site, config: AlertConfig): Pr
  * Sends an alert and logs it. Slack, Discord, Telegram and webhooks get `msg`. So do email recipients, except members
  * who can't see revenue when the alert has some: they get `restricted` instead, or nothing when it's null (payment
  * alerts). Leave `restricted` out for alerts without revenue. Returns false when there was no one to send to.
+ * `historyId` is a log row reserved before the send (goal alerts); it's filled in instead of adding one.
  */
-async function trigger(rt: Runtime, alert: AlertRow, site: Site, msg: Message, restricted?: (() => Promise<Message>) | null): Promise<boolean> {
-  const config = JSON.parse(alert.config || "{}") as AlertConfig;
+async function trigger(
+  rt: Runtime,
+  alert: AlertRow,
+  site: Site,
+  msg: Message,
+  restricted?: (() => Promise<Message>) | null,
+  historyId?: string,
+): Promise<boolean> {
+  // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
+  // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
+  // after, never an old recipient next to the new member address, which would make it an outsider that gets revenue.
+  const audience =
+    alert.channel === "email"
+      ? await rt.db.all<Member & { config: string }>(
+          `SELECT a.config, u.email, m.role, m.can_see_revenue FROM alerts a
+           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?`,
+          [alert.id],
+        )
+      : [];
+  if (alert.channel === "email" && !audience.length) {
+    // Deleted meanwhile.
+    if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
+    return false;
+  }
+  const config = JSON.parse((audience[0]?.config ?? alert.config) || "{}") as AlertConfig;
   let status = "sent";
   let error: string | null = null;
   try {
     if (alert.channel === "email" && restricted !== undefined) {
-      const to = await emailRecipients(rt, site, config);
+      const to = emailRecipients(config, audience);
       // Built before any send starts, so a failure here can't leave a send running unobserved.
       const restrictedMsg = to.restricted.length && restricted ? await restricted() : null;
       const sends: Promise<unknown>[] = [];
       if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site));
       if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site));
-      if (!sends.length) return false;
+      if (!sends.length) {
+        if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
+        return false;
+      }
       await Promise.all(sends);
     } else {
       await deliver(rt, alert.channel, config, msg, site);
@@ -196,26 +219,33 @@ async function trigger(rt: Runtime, alert: AlertRow, site: Site, msg: Message, r
     status = "failed";
     error = err instanceof Error ? err.message : String(err);
   }
+  const message = (error ? `${msg.title} — ${error}` : msg.title).slice(0, 500);
   await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = ? WHERE id = ?", params: [Date.now(), alert.id] },
-    {
-      sql: "INSERT INTO alert_history (id, alert_id, site_id, ts, status, message) VALUES (?, ?, ?, ?, ?, ?)",
-      params: [uuid(), alert.id, site.id, Date.now(), status, (error ? `${msg.title} — ${error}` : msg.title).slice(0, 500)],
-    },
+    historyId
+      ? { sql: "UPDATE alert_history SET status = ?, message = ? WHERE id = ?", params: [status, message, historyId] }
+      : {
+          sql: "INSERT INTO alert_history (id, alert_id, site_id, ts, status, message) VALUES (?, ?, ?, ?, ?, ?)",
+          params: [uuid(), alert.id, site.id, Date.now(), status, message],
+        },
   ]);
   if (error) throw new Error(error);
   return true;
 }
 
 const alertCache = new Map<string, { rows: AlertRow[]; at: number }>();
+// Bumped by invalidateAlerts, so a read that started before a change doesn't put the old rows back in the cache.
+const alertGeneration = new Map<string, number>();
 async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
   const hit = alertCache.get(siteId);
   if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+  const generation = alertGeneration.get(siteId) ?? 0;
   const rows = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? AND enabled = 1", [siteId]);
-  alertCache.set(siteId, { rows, at: Date.now() });
+  if ((alertGeneration.get(siteId) ?? 0) === generation) alertCache.set(siteId, { rows, at: Date.now() });
   return rows;
 }
 export function invalidateAlerts(siteId: string) {
+  alertGeneration.set(siteId, (alertGeneration.get(siteId) ?? 0) + 1);
   alertCache.delete(siteId);
 }
 
@@ -300,13 +330,60 @@ export async function notifyPayment(rt: Runtime, site: Site, p: PaymentRow): Pro
 // Goal alerts
 // ---------------------------------------------------------------------------
 
+/**
+ * Goal alerts sent per alert per hour. Goals come from the public tracker, so anyone can send them: without a cap a
+ * script could make the instance send unlimited emails (through the operator's account) or chat posts.
+ */
+export const GOAL_ALERTS_PER_HOUR = 30;
+
+/**
+ * Takes one of the alert's `limit` sends in the `windowMs` before `now` by adding its log row, as pending, before
+ * anything is sent, or returns null when they're used up. `last` marks the final one. The count and the insert are one
+ * statement, run after locking the alert's row, so sends asked for together can't all see a free slot (Postgres runs
+ * them one after another on that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's
+ * outcome, or removes it when there was no one to send to.
+ */
+async function reserveSend(rt: Runtime, alert: AlertRow, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
+  const id = uuid();
+  await rt.db.batch([
+    { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
+    {
+      sql: `INSERT INTO alert_history (id, alert_id, site_id, ts, status, message)
+            SELECT ?, ?, ?, CAST(? AS BIGINT), CASE WHEN c.n = ? THEN 'pending_last' ELSE 'pending' END, ?
+            FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
+            WHERE c.n < ?`,
+      params: [id, alert.id, alert.site_id, now, limit - 1, title, alert.site_id, now - windowMs, alert.id, limit],
+    },
+  ]);
+  const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
+  return row ? { id, last: row.status === "pending_last" } : null;
+}
+
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
-  const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
-  if (!alerts.length) return;
-  const s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
-  const v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
+  const matching = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
+  if (!matching.length) return;
+  const now = Date.now();
+  const title = `🎯 Goal completed: ${goal}`;
+  const reserved = new Map<string, { id: string; last: boolean }>();
+  let s: Record<string, string | null> | null;
+  let v: { name: string | null; email: string | null } | null;
+  try {
+    for (const a of matching) {
+      const slot = await reserveSend(rt, a, now, title, 3_600_000, GOAL_ALERTS_PER_HOUR);
+      if (slot) reserved.set(a.id, slot);
+    }
+    if (!reserved.size) return;
+    s = await rt.db.first<Record<string, string | null>>("SELECT source, channel, country, city, entry_page FROM sessions WHERE id = ?", [sessionId]);
+    v = await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM visitors WHERE site_id = ? AND id = ?", [site.id, visitorId]);
+  } catch (err) {
+    // Nothing was sent: the sends taken for this event go back.
+    const ids = [...reserved.values()].map((r) => r.id);
+    if (ids.length) await rt.db.run(`DELETE FROM alert_history WHERE id IN (${ids.map(() => "?").join(", ")})`, ids).catch(() => {});
+    throw err;
+  }
+  const alerts = matching.filter((a) => reserved.has(a.id));
   const msg: Message = {
-    title: `🎯 Goal completed: ${goal}`,
+    title,
     lines: [
       `📣 Source: ${s?.source ?? "Direct"} (${s?.channel ?? "Direct"})`,
       `${flag(s?.country)} ${[s?.city, countryName(s?.country)].filter(Boolean).join(", ")}`,
@@ -316,7 +393,13 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
     event: "goal.completed",
     data: { goal, visitor_id: visitorId, source: s?.source ?? null, channel: s?.channel ?? null, country: s?.country ?? null },
   };
-  await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
+  const last = `⏸ ${GOAL_ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
+  await Promise.allSettled(
+    alerts.map((a) => {
+      const slot = reserved.get(a.id)!;
+      return trigger(rt, a, site, slot.last ? { ...msg, lines: [...msg.lines, last] } : msg, undefined, slot.id);
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -426,22 +509,38 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
 }
 
 /** Sends a sample message so users can check their configuration. */
-export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site) {
+/**
+ * Sends a test of the alert, if it was sent fewer than `limit` times in the last `windowMs` (counting every send), and
+ * returns false otherwise.
+ */
+export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, limit: number, windowMs: number): Promise<boolean> {
+  const now = Date.now();
+  const title = "✅ OpenRev test alert";
+  const slot = await reserveSend(rt, alert, now, title, windowMs, limit);
+  if (!slot) return false;
   if (alert.type === "digest") {
     const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
     const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
-    const now = Date.now();
-    await trigger(rt, alert, site, await digestMessage(rt, site, frequency, now), () => digestMessage(rt, site, frequency, now, { revenue: false }));
-    return;
+    let msg: Message;
+    try {
+      msg = await digestMessage(rt, site, frequency, now);
+    } catch (err) {
+      // Nothing was sent: the send is given back.
+      await rt.db.run("DELETE FROM alert_history WHERE id = ?", [slot.id]).catch(() => {});
+      throw err;
+    }
+    await trigger(rt, alert, site, msg, () => digestMessage(rt, site, frequency, now, { revenue: false }), slot.id);
+    return true;
   }
   const msg: Message = {
-    title: "✅ OpenRev test alert",
+    title,
     lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
     url: dashboardUrl(rt, site),
     event: "test",
     data: { alert_id: alert.id, type: alert.type },
   };
   // Like the real thing, a payment alert's test skips members who can't see revenue.
-  const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined);
+  const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
   if (!sent) throw new Error("None of these recipients can see revenue on this website, so they don't get payment alerts");
+  return true;
 }
