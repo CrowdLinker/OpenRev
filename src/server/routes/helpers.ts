@@ -4,7 +4,7 @@ import type { AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { REVENUE_HIDDEN, REVENUE_HIDDEN_PUBLIC } from "../lib/revenue";
 import { resolveRange } from "../lib/time";
-import { firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
+import { FilterError, firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
 import { getMembership, getSite, roleAtLeast, type Role, type Site } from "../services/sites";
 
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500, message: string): never {
@@ -73,10 +73,17 @@ export async function buildStatsQuery(db: Database, site: Site, q: Record<string
     Date.now(),
     first ?? site.created_at,
   );
+  let filters: StatsQuery["filters"];
+  try {
+    filters = parseFilters(q);
+  } catch (err) {
+    if (err instanceof FilterError) fail(400, err.message);
+    throw err;
+  }
   return {
     site: siteForTz,
     range,
-    filters: parseFilters(q),
+    filters,
     attribution: q.attribution ?? null,
     imported: q.imported !== "false" && q.imported !== "0",
     revenue: opts.revenue,

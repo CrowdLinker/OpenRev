@@ -7,7 +7,7 @@ import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
-import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
+import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
@@ -37,6 +37,7 @@ import {
   type AttributionModel,
   type Role,
   type ShareSection,
+  type Site,
   type SiteSettings,
 } from "../services/sites";
 import * as stats from "../services/stats";
@@ -45,6 +46,11 @@ import { importRoutes } from "./imports";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
+
+/** Email recipients per alert: each delivery is one send through the operator's email account per recipient. */
+const MAX_ALERT_RECIPIENTS = 10;
+/** Deliveries of one alert in 10 minutes after which "Send test" waits. */
+const TEST_ALERTS_PER_10_MIN = 5;
 
 const ROLES: Role[] = ["owner", "admin", "viewer"];
 
@@ -123,9 +129,16 @@ export function siteRoutes() {
 
   // ---- single site -------------------------------------------------------------
 
+  /**
+   * A website as a member sees it. A share link that shows revenue is a way to read revenue, so members who can't see
+   * revenue don't get its token (they still see that one exists).
+   */
+  const memberSite = (site: Site, canSeeRevenue: boolean) =>
+    canSeeRevenue || site.settings.hideRevenue || !site.share_token ? site : { ...site, share_token: null, share_link_hidden: true };
+
   app.get("/sites/:siteId", async (c) => {
     const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"));
-    return c.json({ site, role, canSeeRevenue });
+    return c.json({ site: memberSite(site, canSeeRevenue), role, canSeeRevenue });
   });
 
   app.patch("/sites/:siteId", async (c) => {
@@ -156,7 +169,7 @@ export function siteRoutes() {
       currencyChanged = updates.currency !== site.currency;
     }
     // Settings are rebuilt from the stored value, so a change saved meanwhile (by another request, or while this
-    // request's body was arriving) isn't overwritten with an old copy, and the tabs are checked against what's stored.
+    // request's body was arriving) isn't overwritten with an old copy, and Hide revenue and the tabs are checked against what's stored.
     const settingsFrom = (current: SiteSettings): string => {
       const s = body.settings!;
       const next: SiteSettings = { ...current };
@@ -178,7 +191,11 @@ export function siteRoutes() {
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
-      if (s.hideRevenue !== undefined) next.hideRevenue = !!s.hideRevenue;
+      if (s.hideRevenue !== undefined) {
+        // Unhiding publishes revenue on the share link: only members who can see it may do that.
+        if (!s.hideRevenue && current.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
+        next.hideRevenue = !!s.hideRevenue;
+      }
       if (s.shareSections !== undefined) {
         const picked = stringList(s.shareSections, 20);
         const unknown = picked.find((x) => !(SHARE_SECTIONS as readonly string[]).includes(x));
@@ -231,7 +248,7 @@ export function siteRoutes() {
     if (body.settings?.shareSections !== undefined && site.share_token) clearBadgeCache(site.share_token);
     const updated = (await getSite(rt.db, site.id))!;
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
-    return c.json({ site: updated });
+    return c.json({ site: memberSite(updated, canSeeRevenue) });
   });
 
   app.delete("/sites/:siteId", async (c) => {
@@ -260,10 +277,24 @@ export function siteRoutes() {
   });
 
   app.post("/sites/:siteId/share", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const body = await readJson<{ enabled?: boolean }>(c);
+    const db = c.get("rt").db;
     const token = body.enabled ? site.share_token ?? randomId(20) : null;
-    await c.get("rt").db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+    if (token && !canSeeRevenue) {
+      // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
+      // anyone else, the link is written only while the stored settings still hide revenue.
+      for (let attempt = 0; ; attempt++) {
+        const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+        if (!stored) fail(404, "Website not found");
+        if (!(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
+        const res = await db.run("UPDATE sites SET share_token = ? WHERE id = ? AND settings = ?", [token, site.id, stored.settings]);
+        if (res.changes > 0) break;
+        if (attempt === 2) fail(409, "The settings changed while saving. Reload and try again.");
+      }
+    } else {
+      await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+    }
     invalidateSite(site.id);
     // The live badge caches counts per token; drop them so a turned-off link stops answering here at once.
     if (!token && site.share_token) clearBadgeCache(site.share_token);
@@ -688,7 +719,11 @@ export function siteRoutes() {
     if (["slack", "discord", "webhook"].includes(channel) && !publicHttpsUrl(cfg.url)) fail(400, "A public https:// URL is required");
     if (channel === "telegram" && (!cfg.botToken || !cfg.chatId)) fail(400, "Telegram needs a bot token and a chat id");
     if (channel === "telegram" && !TELEGRAM_TOKEN.test(String(cfg.botToken))) fail(400, "That doesn't look like a Telegram bot token");
-    if (channel === "email" && !String(cfg.email ?? "").split(",").every((e) => isEmail(e.trim()))) fail(400, "Enter valid email addresses");
+    if (channel === "email") {
+      const to = String(cfg.email ?? "").split(",").map((e) => e.trim());
+      if (!to.every((e) => isEmail(e))) fail(400, "Enter valid email addresses");
+      if (to.length > MAX_ALERT_RECIPIENTS) fail(400, `Up to ${MAX_ALERT_RECIPIENTS} email addresses per alert`);
+    }
     if (type === "goal") {
       const g = sanitizeGoalName(cfg.goal);
       if (!g) fail(400, "Pick the goal to watch");
@@ -721,15 +756,32 @@ export function siteRoutes() {
   app.patch("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const db = c.get("rt").db;
-    const row = await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    const read = () => db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    let row = await read();
     if (!row) fail(404, "Alert not found");
     const body = await readJson(c);
     // An alert keeps its type: the delivery history is filtered by it for members without revenue.
     if (body.type !== undefined && body.type !== row.type) fail(400, "An alert's type can't be changed. Create a new alert instead.");
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
-    const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
-    const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
-    await db.run("UPDATE alerts SET type = ?, channel = ?, config = ?, enabled = ? WHERE id = ?", [a.type, a.channel, a.config, enabled, row.id]);
+    // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
+    // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
+    for (let attempt = 0; ; attempt++) {
+      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
+      const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
+      const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
+        a.channel,
+        a.config,
+        enabled,
+        row.id,
+        row.channel,
+        row.config,
+        row.enabled,
+      ]);
+      if (res.changes > 0) break;
+      row = await read();
+      if (!row) fail(404, "Alert not found");
+      if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
+    }
     invalidateAlerts(site.id);
     return c.json({ alert: publicAlert((await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
   });
@@ -747,11 +799,15 @@ export function siteRoutes() {
     const row = await rt.db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     if (!row) fail(404, "Alert not found");
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
+    // Every send, test or not, is logged: a few tests in 10 minutes is plenty, and the operator's email account and
+    // the destination don't get flooded. A test takes its place in the log before it's sent.
+    let sent: boolean;
     try {
-      await sendTestAlert(rt, row, site);
+      sent = await sendTestAlert(rt, row, site, TEST_ALERTS_PER_10_MIN, 600_000);
     } catch (err) {
       fail(400, err instanceof Error ? err.message : String(err));
     }
+    if (!sent) fail(429, "This alert was sent several times in the last 10 minutes. Try again later.");
     return c.json({ ok: true });
   });
 
