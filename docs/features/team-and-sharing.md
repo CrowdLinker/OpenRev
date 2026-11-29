@@ -56,7 +56,7 @@ A few reports appear on more than one tab, and stay available while any of those
 | MRR | MRR |
 | Social posts, crawlers | Social, Crawlers |
 
-Funnel definitions and goal names are only sent to links that show a tab using them. Revenue and MRR stay off while
+Funnel definitions and goal names (the #1 KPI included) are only sent to links that show a tab using them. Revenue and MRR stay off while
 **Hide revenue on share links** (below) is on, whatever you pick. Only members who can see revenue can add the Revenue
 or MRR tab; anyone who manages the website can remove a tab. The [live badge](live-badge.md) shows its numbers only
 while the link shows Dashboard or Realtime.

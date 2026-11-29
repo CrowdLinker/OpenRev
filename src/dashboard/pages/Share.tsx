@@ -96,9 +96,9 @@ export function SharePage({ token }: { token: string }) {
               {sections.includes("dashboard") ? <DashboardPage /> : first ? <Redirect to={SECTION_PATHS[first]} replace /> : <NotShared />}
             </Route>
             <Route path="/realtime" component={page("realtime", RealtimePage)} />
-            {/* Only on a demo instance (DEMO_MODE): share links never list visitors otherwise. */}
-            {meta.data?.visitors && <Route path="/visitors" component={VisitorsPage} />}
-            {meta.data?.visitors && <Route path="/visitors/:visitorId">{(p) => <VisitorProfilePage visitorId={p.visitorId} />}</Route>}
+            {/* Only on a demo instance (DEMO_MODE) that shares the tab: share links never list visitors otherwise. */}
+            <Route path="/visitors" component={meta.data?.visitors ? VisitorsPage : NotShared} />
+            <Route path="/visitors/:visitorId">{(p) => (meta.data?.visitors ? <VisitorProfilePage visitorId={p.visitorId} /> : <NotShared />)}</Route>
             <Route path="/revenue">{() => (sections.includes("revenue") ? <RevenueOnly page={RevenuePage} /> : <NotShared />)}</Route>
             <Route path="/mrr">{() => (sections.includes("mrr") ? <RevenueOnly page={MrrPage} /> : <NotShared />)}</Route>
             <Route path="/funnels" component={page("funnels", FunnelsPage)} />

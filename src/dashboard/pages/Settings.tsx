@@ -45,7 +45,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         ))}
       </nav>
       <div className="min-w-0 space-y-6">
-        {tab === "general" && <GeneralSettings site={site} />}
+        {tab === "general" && <GeneralSettings key={site.id} site={site} />}
         {tab === "tracking" && <TrackingSettings site={site} />}
         {tab === "revenue" && <RevenueSettings site={site} />}
         {tab === "exclusions" && <ExclusionSettings site={site} />}

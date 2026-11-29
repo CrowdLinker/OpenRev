@@ -73,6 +73,11 @@ export function statsRoutes() {
     shared(c, "dashboard", "revenue");
     const q = await statsQuery(c, c.get("site"));
     const result = await stats.overview(c.get("rt").db, q, c.req.query("compare") !== "0");
+    // The #1 KPI is a goal name: only the Dashboard tab shows it.
+    if (!sections(c).includes("dashboard")) {
+      result.current.kpi = null;
+      if (result.previous) result.previous.kpi = null;
+    }
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...result }, { purchaseConversion: true });
   });
 
@@ -84,8 +89,9 @@ export function statsRoutes() {
   });
 
   app.get("/breakdown/:dimension", async (c) => {
-    shared(c, "dashboard", "revenue");
     const dim = c.req.param("dimension");
+    // Goals are on the Dashboard tab only; the Revenue tab breaks revenue down by where visitors came from.
+    shared(c, ...(dim === "goal" ? (["dashboard"] as const) : (["dashboard", "revenue"] as const)));
     if (!stats.isDimension(dim)) fail(400, `Unknown dimension "${dim}"`);
     const q = await statsQuery(c, c.get("site"));
     const sort = c.req.query("sort") as "visitors" | "revenue" | "conversion_rate" | "completions" | undefined;
@@ -267,13 +273,13 @@ export function statsRoutes() {
         domain: site.domain,
         timezone: site.timezone,
         currency: site.currency,
-        kpiGoal: site.settings.kpiGoal ?? null,
+        kpiGoal: has("dashboard") ? (site.settings.kpiGoal ?? null) : null,
         attribution: site.settings.attribution ?? "last_non_direct",
         created_at: site.created_at,
       },
       /** Whether this viewer sees revenue. When not, the server leaves it out of every response, and the dashboard hides it. */
       canSeeRevenue: c.get("canSeeRevenue"),
-      // Funnels and goal names only go to share links that show them (the Dashboard, the Funnels tab, the visitor filter).
+      // Funnels and goal names (with the #1 KPI above) only go to share links that show them (the Dashboard, the Funnels tab, the visitor filter).
       funnels: has("dashboard", "funnels") ? funnels.map((f) => ({ id: f.id, name: f.name, steps: JSON.parse(f.steps) })) : [],
       goals: has("dashboard", "visitors") ? goals.map((g) => g.name) : [],
       /** Completed history imports: the dashboard says when a chart includes them, or leaves them out under filters. */

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
-import { clearBadgeCache } from "../src/server/services/badge";
+import { badgeData, clearBadgeCache } from "../src/server/services/badge";
 import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite, SHARE_SECTIONS, type ShareSection } from "../src/server/services/sites";
@@ -48,6 +48,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/overview?period=today", ["dashboard", "revenue"]],
     ["/timeseries?period=today", ["dashboard"]],
     ["/breakdown/source?period=today", ["dashboard", "revenue"]],
+    ["/breakdown/goal?period=today", ["dashboard"]],
     ["/goals/signup/properties?period=today", ["dashboard"]],
     ["/live", ["dashboard"]],
     ["/search-keywords?period=today", ["dashboard"]],
@@ -147,6 +148,23 @@ describe.each([
     expect(withFunnels.goals).toEqual([]);
   });
 
+  it("leaves the #1 KPI goal out unless the link shows the Dashboard", async () => {
+    await setSettings({ kpiGoal: "signup", shareSections: ["revenue", "mrr"] });
+    const viewer = share();
+    expect((await viewer(stats("/meta"))).json.site.kpiGoal).toBeNull();
+    const overview = (await viewer(stats("/overview?period=today"))).json;
+    expect(overview.current.revenue).toBe(4900);
+    expect(overview.current.kpi).toBeNull();
+    expect(overview.previous.kpi).toBeNull();
+    await setSettings({ shareSections: ["dashboard"] });
+    expect((await viewer(stats("/meta"))).json.site.kpiGoal).toBe("signup");
+    expect((await viewer(stats("/overview?period=today"))).json.current.kpi.goal).toBe("signup");
+    // Members always get it.
+    await setSettings({ shareSections: ["mrr"] });
+    expect((await owner(`/api/sites/${siteId}/stats/overview?period=today`)).json.current.kpi.goal).toBe("signup");
+    await setSettings({ kpiGoal: null });
+  });
+
   it("drops Revenue and MRR while revenue is hidden on share links", async () => {
     await setSettings({ shareSections: ["dashboard", "revenue", "mrr"], hideRevenue: true });
     const viewer = share();
@@ -190,6 +208,35 @@ describe.each([
     expect((await share()(`/api/badge/${token}`)).status).toBe(404);
     await setSettings({ shareSections: ["dashboard"] });
     expect((await share()(`/api/badge/${token}`)).json.today).toBe(1);
+  });
+
+  it("doesn't cache badge counts read while the tabs were changing", async () => {
+    await setSettings({ shareSections: ["dashboard"] });
+    clearBadgeCache();
+    // Hold the count query until the link stops showing Dashboard and Realtime.
+    let reached!: () => void;
+    let release!: () => void;
+    const atCount = new Promise<void>((r) => (reached = r));
+    const gate = new Promise<void>((r) => (release = r));
+    const db = new Proxy(rt.db, {
+      get(target, key, receiver) {
+        if (key !== "first") return Reflect.get(target, key, receiver);
+        return async (sql: string, params?: unknown[]) => {
+          if (sql.includes("COUNT(DISTINCT visitor_id)")) {
+            reached();
+            await gate;
+          }
+          return target.first(sql, params as never);
+        };
+      },
+    });
+    const inFlight = badgeData(db, token);
+    await atCount;
+    await setSettings({ shareSections: ["mrr"] });
+    release();
+    expect((await inFlight)?.today).toBe(1); // read before the change
+    expect(await badgeData(rt.db, token)).toBeNull(); // but not kept
+    expect((await share()(`/api/badge/${token}`)).status).toBe(404);
   });
 
   it("can leave out the Visitors tab on a demo instance", async () => {
