@@ -61,11 +61,12 @@ export async function nodeSqliteDatabase(path: string): Promise<Database> {
       return { changes: Number(res.changes) };
     },
     async batch(statements: Statement[]) {
-      if (statements.length === 0) return;
+      if (statements.length === 0) return [];
       db.exec("BEGIN");
       try {
-        for (const s of statements) stmt(s.sql).run(...normalizeParams(s.params));
+        const changes = statements.map((s) => ({ changes: Number(stmt(s.sql).run(...normalizeParams(s.params)).changes) }));
         db.exec("COMMIT");
+        return changes;
       } catch (err) {
         db.exec("ROLLBACK");
         throw err;

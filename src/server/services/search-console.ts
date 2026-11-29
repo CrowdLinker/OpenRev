@@ -153,11 +153,14 @@ export function disconnectStatements(siteId: string): Statement[] {
 /**
  * Deletes the synced days and starts the history again, keeping the connection. Days are stored at their start in the
  * website's timezone, so a new timezone needs new rows: the old ones wouldn't be replaced and would count twice.
+ * With `when`, a condition both statements add, they only run while it holds.
  */
-export function resyncStatements(siteId: string): Statement[] {
+export function resyncStatements(siteId: string, when?: Statement): Statement[] {
+  const and = when ? ` AND ${when.sql}` : "";
+  const extra = when?.params ?? [];
   return [
-    { sql: "DELETE FROM search_stats WHERE site_id = ?", params: [siteId] },
-    { sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] },
+    { sql: `DELETE FROM search_stats WHERE site_id = ?${and}`, params: [siteId, ...extra] },
+    { sql: `UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?${and}`, params: [siteId, ...extra] },
   ];
 }
 

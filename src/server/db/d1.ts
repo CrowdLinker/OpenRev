@@ -29,8 +29,9 @@ export function d1Database(d1: D1DatabaseBinding): Database {
       return { changes: res.meta?.changes ?? 0 };
     },
     async batch(statements: Statement[]) {
-      if (statements.length === 0) return;
-      await d1.batch(statements.map((s) => prep(s.sql, s.params)));
+      if (statements.length === 0) return [];
+      const results = (await d1.batch(statements.map((s) => prep(s.sql, s.params)))) as { meta?: { changes?: number } }[];
+      return results.map((r) => ({ changes: r.meta?.changes ?? 0 }));
     },
     async exec(sql: string) {
       const statements = splitSql(sql);

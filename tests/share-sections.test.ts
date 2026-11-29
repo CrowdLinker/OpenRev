@@ -260,6 +260,92 @@ describe.each([
     await setSettings({ hideRevenue: false });
   });
 
+  /** Swaps in a database whose conditional settings updates run `before` first (with the real database). */
+  async function withConditionalUpdates<T>(before: (db: Database) => Promise<void>, work: () => Promise<T>): Promise<{ result: T; conditional: number }> {
+    const db = rt.db;
+    let conditional = 0;
+    rt.db = new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "batch") return Reflect.get(target, key, receiver);
+        return async (statements: { sql: string }[]) => {
+          if (statements.some((st) => st.sql.includes("AND settings = ?") && st.sql.startsWith("UPDATE sites SET"))) {
+            conditional++;
+            await before(target);
+          }
+          return target.batch(statements as never);
+        };
+      },
+    });
+    try {
+      return { result: await work(), conditional };
+    } finally {
+      rt.db = db;
+    }
+  }
+
+  it("keeps the Search Console history when a timezone change doesn't apply", async () => {
+    await rt.db.run("INSERT INTO search_console (site_id, property, config, oldest, newest, recent_synced_at, created_at) VALUES (?, ?, '{}', ?, ?, ?, ?)", [
+      siteId,
+      "sc-domain:example.com",
+      "2026-01-01",
+      "2026-11-27",
+      Date.now(),
+      Date.now(),
+    ]);
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'openrev', '/pricing', 1, 10, 30)", [siteId, Date.now() - 86_400_000]);
+    try {
+      // Every attempt loses to another settings save, so the save gives up without changing the timezone.
+      let n = 0;
+      const { result, conditional } = await withConditionalUpdates(
+        (db) => db.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ excludedIps: [`10.0.0.${++n}`] }), siteId]).then(() => {}),
+        () => owner(`/api/sites/${siteId}`, { method: "PATCH", body: { timezone: "America/Toronto", settings: { cookieless: true } } }),
+      );
+      expect(result.status).toBe(409);
+      expect(conditional).toBe(3);
+      const after = (await getSite(rt.db, siteId))!;
+      expect(after.timezone).toBe("UTC");
+      expect(await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM search_stats WHERE site_id = ?", [siteId])).toEqual({ n: 1 });
+      expect((await rt.db.first<{ oldest: string }>("SELECT oldest FROM search_console WHERE site_id = ?", [siteId]))?.oldest).toBe("2026-01-01");
+    } finally {
+      await rt.db.run("DELETE FROM search_stats WHERE site_id = ?", [siteId]);
+      await rt.db.run("DELETE FROM search_console WHERE site_id = ?", [siteId]);
+      await rt.db.run("UPDATE sites SET settings = '{}' WHERE id = ?", [siteId]);
+    }
+  });
+
+  it("counts a save as done once its update applied, even if another save lands right after", async () => {
+    await setSettings({ hideRevenue: false, shareSections: ["dashboard"] });
+    let conditional = 0;
+    const db = rt.db;
+    // The other save commits just after this one's update, before the request finishes.
+    rt.db = new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== "batch") return Reflect.get(target, key, receiver);
+        return async (statements: { sql: string }[]) => {
+          const out = await target.batch(statements as never);
+          if (statements.some((st) => st.sql.includes("AND settings = ?")) && ++conditional === 1) {
+            const current = (await getSite(target, siteId))!.settings;
+            await target.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ ...current, hideRevenue: true }), siteId]);
+          }
+          return out;
+        };
+      },
+    });
+    let res;
+    try {
+      res = await setSettings({ shareSections: ["dashboard", "crawlers"] });
+    } finally {
+      rt.db = db;
+    }
+    expect(res.status).toBe(200);
+    expect(conditional).toBe(1); // not tried again
+    const settings = (await getSite(rt.db, siteId))!.settings;
+    // Applied once: the later save's change stays.
+    expect(settings.shareSections).toEqual(["dashboard", "crawlers"]);
+    expect(settings.hideRevenue).toBe(true);
+    await setSettings({ hideRevenue: false });
+  });
+
   it("lets only members who can see revenue add Revenue or MRR", async () => {
     await setSettings({ shareSections: ["dashboard", "revenue", "mrr"] });
     const link = await owner(`/api/sites/${siteId}/invites`, { body: { email: "admin@agency.example", role: "admin", can_see_revenue: false } });
