@@ -74,6 +74,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
           googleClientId: env.GOOGLE_CLIENT_ID || undefined,
           googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+          provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           demoMode: env.DEMO_MODE === "true",

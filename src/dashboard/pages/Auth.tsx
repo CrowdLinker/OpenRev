@@ -5,14 +5,14 @@ import { Button, ErrorBox, Field, Loading } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useAuth } from "../lib/context";
 
-function AuthCard({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
+function AuthCard({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
       <Logo className="mb-8 text-lg" />
       <div className="card w-full max-w-sm p-7">
         <h1 className="text-xl font-semibold">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-zinc-500">{subtitle}</p>}
-        <div className="mt-6">{children}</div>
+        {children && <div className="mt-6">{children}</div>}
       </div>
     </div>
   );
@@ -61,6 +61,13 @@ export function LoginPage() {
           Sign in
         </Button>
       </form>
+      {instance?.passwordReset && (
+        <p className="mt-4 text-center text-sm">
+          <Link href="/forgot-password" className="font-medium text-brand-600 hover:underline">
+            Forgot password?
+          </Link>
+        </p>
+      )}
       {instance?.signupEnabled && (
         <p className="mt-5 text-center text-sm text-zinc-500">
           No account?{" "}
@@ -69,6 +76,115 @@ export function LoginPage() {
           </Link>
         </p>
       )}
+    </AuthCard>
+  );
+}
+
+const backToSignIn = (
+  <Link href="/login" className="text-sm font-medium text-brand-600 hover:underline">
+    ← Back to sign in
+  </Link>
+);
+
+/** "Forgot password?": emails a reset link. The answer is the same whether or not the account exists. */
+export function ForgotPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (sentTo) {
+    return (
+      <AuthCard title="Check your email" subtitle={`If an account uses ${sentTo}, we sent it a link to choose a new password. The link works for 1 hour.`}>
+        {backToSignIn}
+      </AuthCard>
+    );
+  }
+  return (
+    <AuthCard title="Reset your password" subtitle="Enter your account's email. We'll send you a link to choose a new password.">
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          try {
+            await api("/api/auth/password-reset", { body: { email } });
+            setSentTo(email.trim());
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Field label="Email">
+          <input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
+        </Field>
+        <ErrorBox error={error} />
+        <Button variant="primary" className="w-full" loading={busy} type="submit">
+          Send link
+        </Button>
+      </form>
+      <p className="mt-5 text-center">{backToSignIn}</p>
+    </AuthCard>
+  );
+}
+
+/**
+ * Sets a new password with a one-time link: from "Forgot password?", from an admin, or for a new owner account. The
+ * token is in the link's fragment (`/reset-password#<token>`), which the browser never sends to the server.
+ */
+export function ResetPasswordPage() {
+  const { refresh, instance } = useAuth();
+  const [, navigate] = useLocation();
+  const [token] = useState(() => window.location.hash.slice(1));
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const newLink = instance?.passwordReset ? (
+    <Link href="/forgot-password" className="font-medium text-brand-600 hover:underline">
+      Get a new link
+    </Link>
+  ) : (
+    "Ask an admin for a new link."
+  );
+
+  if (!token) {
+    return (
+      <AuthCard title="Link incomplete" subtitle="Open the whole link from the message you got, or ask for a new one.">
+        <p className="text-sm text-zinc-500">{newLink}</p>
+      </AuthCard>
+    );
+  }
+  return (
+    <AuthCard title="Choose a new password" subtitle="You'll be signed out everywhere else.">
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          try {
+            await api("/api/auth/password-reset/confirm", { body: { token, password } });
+            await refresh();
+            navigate("/");
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Field label="New password" help="At least 8 characters.">
+          <input className="input" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+        </Field>
+        <ErrorBox error={error} />
+        <Button variant="primary" className="w-full" loading={busy} type="submit">
+          Save password
+        </Button>
+      </form>
+      {error ? <p className="mt-5 text-center text-sm text-zinc-500">{newLink}</p> : null}
     </AuthCard>
   );
 }
@@ -120,6 +236,10 @@ export function SignupPage() {
   const { refresh, instance } = useAuth();
   const [, navigate] = useLocation();
   const first = !instance?.hasUsers;
+  // An instance with PROVISIONING_SECRET gets its first account from POST /api/setup/owner, not from sign-up.
+  if (first && !instance?.signupEnabled) {
+    return <AuthCard title="Not set up yet" subtitle="This OpenRev instance isn't ready yet. Try again later." />;
+  }
   if (!first && !instance?.signupEnabled) {
     return (
       <AuthCard title="Sign-ups are closed" subtitle="Ask the admin of this OpenRev instance to invite you.">

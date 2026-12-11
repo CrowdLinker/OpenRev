@@ -4,7 +4,7 @@
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). |
+| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
 | `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials (AES-GCM). Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered in **Settings → Revenue**. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
@@ -22,6 +22,7 @@
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
+| `PROVISIONING_SECRET` | — | Lets a script create the first account, and stops sign-up from creating it. See [First account from a script](#first-account-from-a-script). |
 | `TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Analytics use the first `X-Forwarded-For` address (the visitor, also when a website proxies the tracker). Login rate limits use the connection's address, or the last `X-Forwarded-For` entry (the one your reverse proxy appends) when the connection comes from a trusted proxy: with `true`, any private or loopback address. Set a comma-separated list of proxy addresses (IPs or IPv4 CIDRs, e.g. `127.0.0.1,10.0.0.0/24`) to trust only those; use it when untrusted clients can reach OpenRev from the same private network. Set `false` if OpenRev is exposed without a reverse proxy: analytics and rate limits then use the connection's address. |
 | `GEOIP_DB` | — | Path to a MaxMind GeoLite2 / DB-IP `.mmdb` file. |
 | `GEOIP_AUTO_DOWNLOAD` | `true` | Download the free DB-IP Lite city database into `DATA_DIR` and refresh it monthly. |
@@ -45,13 +46,14 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
+| `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script) |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,
 use port 587 or 465.
 
 ## Email
 
-Invitations, email alerts and digests are sent with one of:
+Invitations, password reset links, email alerts and digests are sent with one of:
 
 - **[Resend](https://resend.com)**: set `RESEND_API_KEY`, and `OPENREV_EMAIL_FROM` on a domain verified in Resend.
 - **Your own SMTP server** (your email provider, Amazon SES, Postmark, Mailgun, a Postfix relay…): set `SMTP_HOST`,
@@ -79,11 +81,20 @@ How OpenRev uses the SMTP server:
   the same host or a private network, such as a Postfix container next to OpenRev.
 - Each email gives up after 30 seconds.
 
-Without email, everything else works: invitations give you a link to copy. When an invitation email can't be sent,
+Without email, everything else works: invitations give you a link to copy, and admins can copy a link that sets a
+user's password ([Passwords](../features/team-and-sharing.md#passwords)). When an invitation email can't be sent,
 **Settings → Team** shows why (the server's reply code and text, never the password) next to the link, so you can send
 it yourself; failed email alerts show their error in the alert history. On Node, the startup log says which service
 sends emails, and why the SMTP settings can't be used, such as an invalid `SMTP_PORT` or a missing
 `OPENREV_EMAIL_FROM`.
+
+### Password reset
+
+**Forgot password?** emails a link to this instance. Anyone can ask for that email for any account, so the link's
+address can't come from the request's `Host` or `X-Forwarded-Host` header: a forged one would send the account's owner
+a working link to someone else's site. OpenRev uses `PUBLIC_URL`, or without it the hostname Cloudflare or Vercel routed
+the request to. On Node and Docker that hostname is the `Host` header, so **Forgot password?** only appears when
+`PUBLIC_URL` is set. See [Passwords](../features/team-and-sharing.md#passwords).
 
 ## Vercel
 
@@ -115,3 +126,39 @@ Geolocation comes from Vercel's request headers. See [vercel.md](vercel.md).
 Node runs them every minute in-process; Cloudflare uses the Cron Trigger in `wrangler.jsonc` (every 10 minutes): traffic-spike alerts and digests (hourly), exchange-rate refresh, cleanup of expired sessions and old raw data (`RETENTION_DAYS`).
 
 A Worker that can't have Cron Triggers, such as a user Worker in a Workers for Platforms dispatch namespace, can have its jobs run over HTTP instead: set the `CRON_SECRET` secret, and have something call `POST /api/cron` with `Authorization: Bearer <CRON_SECRET>` every 10 minutes (for example the dispatch Worker's own Cron Trigger). Each job records its last run, so extra calls repeat nothing. Without `CRON_SECRET` the route doesn't exist.
+
+## First account from a script
+
+Normally the first person to sign up becomes the instance admin. When a script sets up the instance instead, such as
+a hosting control plane that creates instances for other people, set `PROVISIONING_SECRET` to a long random string
+(`openssl rand -hex 32`). Then:
+
+- Sign-up can't create the first account, so nobody can claim the new instance before the script does. The sign-up
+  page says the instance isn't set up yet.
+- The script creates the owner with `POST /api/setup/owner`, sending the secret:
+
+```bash
+curl -X POST https://analytics.example.com/api/setup/owner \
+  -H "Authorization: Bearer $PROVISIONING_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "owner@example.com", "name": "Olive", "sendEmail": true}'
+```
+
+```json
+{
+  "user": { "id": "…", "email": "owner@example.com", "name": "Olive", "is_admin": 1 },
+  "setPasswordUrl": "https://analytics.example.com/reset-password#…",
+  "expiresAt": 1765459200000,
+  "emailed": true
+}
+```
+
+The owner is an instance admin with no password: nobody can sign in to the account until a password is set with
+`setPasswordUrl`. The link works once, for 7 days (`expiresAt`, in milliseconds since 1970). With `"sendEmail": true`
+and [email](#email) set up, OpenRev also emails it to the owner: `emailed` says whether it did, and `emailError` why
+not. If the link expires, the owner can use **Forgot password?** (with email). Open sign-up is turned off; the owner can
+turn it on in **Account → Instance administration**.
+
+It works once: when the instance has an account, the answer is `409`. It's `401` without the right `Authorization`
+header (the secret is compared in constant time), `405` for methods other than POST, and `400` for an invalid email.
+Without `PROVISIONING_SECRET` the route doesn't exist (`404`) and sign-up works as usual.

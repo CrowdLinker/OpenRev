@@ -11,6 +11,8 @@ export interface Instance {
   hasUsers: boolean;
   signupEnabled: boolean;
   emailEnabled: boolean;
+  /** "Forgot password?" can email a reset link (email works, and the instance knows its public address). */
+  passwordReset: boolean;
   /** The instance has a Google OAuth client: "Connect with Google" is offered for GA4 and Search Console. */
   googleOAuth: boolean;
   /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */

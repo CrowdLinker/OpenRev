@@ -8,6 +8,7 @@ import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
+import { setupRoutes } from "./routes/setup";
 import { siteRoutes } from "./routes/sites";
 import { v1Routes } from "./routes/v1";
 import { SESSION_COOKIE, userFromSession } from "./services/auth";
@@ -26,7 +27,7 @@ export interface CreateAppOptions {
   staticHandler?: MiddlewareHandler<AppEnv>;
 }
 
-const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health"];
+const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health", "/api/setup/"];
 
 /** Largest request body accepted anywhere (webhooks, API, dashboard). */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -88,6 +89,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     await next();
   });
 
+  app.route("/api", setupRoutes());
   app.route("/api", authRoutes());
   app.route("/api", siteRoutes());
   app.route("/api", googleRoutes());

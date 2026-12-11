@@ -76,3 +76,36 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
     await c.settle();
   });
 });
+
+describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
+  const json = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    new Request(url, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "10.4.0.1", ...headers }, body: JSON.stringify(body) });
+
+  it("without it, there's no set-up route and the first sign-up works as before", async () => {
+    const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret" };
+    const c = ctx();
+    const setup = await worker.fetch(json("https://t-a1.openrev.si/api/setup/owner", { email: "owner@example.com" }, { Authorization: "Bearer anything" }), env, c);
+    expect(setup.status).toBe(404);
+    const signup = await worker.fetch(json("https://t-a1.openrev.si/api/auth/signup", { email: "first@example.com", password: "supersecret" }), env, c);
+    expect(signup.status).toBe(200);
+    await c.settle();
+  });
+
+  it("with it, sign-up can't take the fresh instance, and the caller holding it sets up the owner", async () => {
+    const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", PROVISIONING_SECRET: "provisioning-secret-for-tests" };
+    const c = ctx();
+    const signup = await worker.fetch(json("https://t-a1.openrev.si/api/auth/signup", { email: "squatter@example.com", password: "supersecret" }), env, c);
+    expect(signup.status).toBe(403);
+    const url = "https://t-a1.openrev.si/api/setup/owner";
+    expect((await worker.fetch(new Request(url), env, c)).status).toBe(405);
+    expect((await worker.fetch(json(url, { email: "owner@example.com" }, { Authorization: "Bearer wrong" }), env, c)).status).toBe(401);
+    const setup = await worker.fetch(json(url, { email: "owner@example.com" }, { Authorization: "Bearer provisioning-secret-for-tests" }), env, c);
+    expect(setup.status).toBe(200);
+    const body = (await setup.json()) as { user: { email: string; is_admin: number }; setPasswordUrl: string };
+    expect(body.user).toMatchObject({ email: "owner@example.com", is_admin: 1 });
+    expect(body.setPasswordUrl).toMatch(/^https:\/\/t-a1\.openrev\.si\/reset-password#[a-f0-9]{64}$/);
+    const again = await worker.fetch(json(url, { email: "other@example.com" }, { Authorization: "Bearer provisioning-secret-for-tests" }), env, c);
+    expect(again.status).toBe(409);
+    await c.settle();
+  });
+});

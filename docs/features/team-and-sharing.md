@@ -19,6 +19,21 @@ has an account with that address signs in, then accepts. OpenRev doesn't verify 
 whoever has one can sign up with the invited address. You get a link even when the person already has an account:
 account emails aren't verified, so only whoever opens the link joins. Each member can create 20 invitations an hour. A link stops working when the person who created it is removed from the website, loses the admin role or has their account deleted. Accepting an invitation doesn't change the role of someone who is already a member: change roles in the members list. Only owners can change an owner's role or remove an owner, and the last owner can't be demoted, removed or leave. Instance admins (the first account, and anyone they promote in **Account → Instance administration**) can see every website and toggle public sign-ups.
 
+## Passwords
+
+**Forgot password?** on the sign-in page emails a link to choose a new password. It's there when the instance can send
+[email](../self-hosting/configuration.md#email) (on Node and Docker, `PUBLIC_URL` must be set too:
+[why](../self-hosting/configuration.md#password-reset)). The link works once, for 1 hour, and asking again replaces it.
+The page gives the same answer whether or not an account uses the address, so it doesn't tell anyone who has an
+account. Requests are limited per email address and per network.
+
+On instances without email, or when the email doesn't arrive, an instance admin can click **Password link** next to a
+user in **Account → Instance administration**, and send them the link. It works once, for 24 hours, and replaces any
+earlier link. Anyone with the link can set the password, so send it privately.
+
+Setting a password with a link signs the account out everywhere, then signs it in in the browser that used the link.
+Changing your password or your email makes unused links stop working.
+
 ## Who sees revenue
 
 Each member has a **Can see revenue** toggle in **Settings → Team**. It's always on for owners, and it applies at once.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Badge, Button, ErrorBox, Field, Section, Toggle } from "../components/ui";
+import { Badge, Button, CopyButton, ErrorBox, Field, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useAuth } from "../lib/context";
 import { dateTime } from "../lib/format";
@@ -102,6 +102,8 @@ export function AccountPage() {
 function AdminSection({ signupEnabled, onChange }: { signupEnabled: boolean; onChange: () => void }) {
   const { user } = useAuth();
   const { data, reload } = useApi<{ users: Row[] }>("/api/admin/users");
+  const [link, setLink] = useState<{ url: string; email: string } | null>(null);
+  const [linkError, setLinkError] = useState<unknown>(null);
   return (
     <Section title="Instance administration" description="Only visible to instance admins.">
       <Toggle
@@ -140,6 +142,20 @@ function AdminSection({ signupEnabled, onChange }: { signupEnabled: boolean; onC
                   size="sm"
                   variant="ghost"
                   onClick={async () => {
+                    setLinkError(null);
+                    try {
+                      setLink(await api<{ url: string; email: string }>(`/api/admin/users/${u.id}/password-link`, { body: {} }));
+                    } catch (err) {
+                      setLinkError(err);
+                    }
+                  }}
+                >
+                  Password link
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
                     if (!confirm(`Delete ${u.email}?`)) return;
                     await api(`/api/admin/users/${u.id}`, { method: "DELETE" });
                     reload();
@@ -152,6 +168,21 @@ function AdminSection({ signupEnabled, onChange }: { signupEnabled: boolean; onC
           </div>
         ))}
       </div>
+      <ErrorBox error={linkError} />
+      <Modal open={!!link} onClose={() => setLink(null)} title="Password link">
+        {link && (
+          <div className="space-y-3">
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              Send this link to {link.email} yourself. It sets their password once, within 24 hours, and signs them out everywhere. Anyone with the link can use
+              it, so send it privately.
+            </p>
+            <div className="flex items-center gap-2 rounded-lg bg-zinc-50 p-2 dark:bg-zinc-800/50">
+              <code className="code flex-1 truncate">{link.url}</code>
+              <CopyButton text={link.url} />
+            </div>
+          </div>
+        )}
+      </Modal>
     </Section>
   );
 }

@@ -1,0 +1,328 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
+import { createUser } from "../src/server/services/auth";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+// "Forgot password?" and the set-password links admins create.
+
+const BASE = "http://openrev.test";
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+
+let clients = 0;
+
+/** One person: their own session cookie, and their own network address (rate limits count per address). */
+function client(app: ReturnType<typeof createApp>) {
+  let cookie = "";
+  const n = ++clients;
+  const ip = `10.2.${n >> 8}.${n & 255}`;
+  return async (path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) => {
+    const headers: Record<string, string> = { "X-Forwarded-For": ip, ...init.headers };
+    if (cookie) headers.Cookie = cookie;
+    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await app.request(BASE + path, {
+      method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+    const setCookie = res.headers.get("set-cookie");
+    if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
+    const text = await res.text();
+    let json: Json = text;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    return { status: res.status, json };
+  };
+}
+type Client = ReturnType<typeof client>;
+
+/** The token in a set-password link: it's in the fragment, which browsers don't send to the server. */
+const tokenOf = (url: string) => {
+  const m = url.match(/\/reset-password#([a-f0-9]{64})$/);
+  if (!m) throw new Error(`not a set-password link: ${url}`);
+  return m[1];
+};
+
+describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
+  let rt: Runtime;
+  let app: ReturnType<typeof createApp>;
+  /** Work handed to waitUntil, i.e. done after the response. */
+  let background: Promise<unknown>[] = [];
+  const settle = () => Promise.all(background.splice(0));
+  /** Emails sent through Resend (stubbed). `hold` keeps the send waiting until it's released. */
+  let sent: { to: string[]; subject: string; text: string; html: string }[] = [];
+  let hold: Promise<void> | null = null;
+  // Rate limits are per process, so each database run uses its own addresses.
+  const mail = (local: string) => `${local}.${name}@example.com`;
+
+  beforeAll(async () => {
+    rt = { ...(await testRuntime(await makeDb())), waitUntil: (p) => void background.push(p) };
+    rt.config.resendApiKey = "re_test";
+    rt.config.publicUrl = "https://analytics.example.com";
+    app = createApp(() => rt);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function stubEmail() {
+    sent = [];
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (String(url) !== "https://api.resend.com/emails") throw new Error(`unexpected fetch: ${url}`);
+      if (hold) await hold;
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response("{}");
+    });
+  }
+
+  /** Asks for a reset email and returns the token from the link in it. */
+  async function resetToken(email: string, by: Client = client(app)) {
+    stubEmail();
+    expect((await by("/api/auth/password-reset", { body: { email } })).status).toBe(200);
+    await settle();
+    expect(sent).toHaveLength(1);
+    return tokenOf(sent[0].text.match(/https:\S+/)![0]);
+  }
+
+  async function account(local: string, password = "old-password") {
+    const email = mail(local);
+    const user = await createUser(rt.db, { email, password });
+    const session = client(app);
+    expect((await session("/api/auth/login", { body: { email, password } })).status).toBe(200);
+    return { email, id: user.id, session };
+  }
+
+  const confirm = (token: string, password: string, by: Client = client(app)) => by("/api/auth/password-reset/confirm", { body: { token, password } });
+  const canLogIn = async (email: string, password: string) => (await client(app)("/api/auth/login", { body: { email, password } })).status === 200;
+
+  it("answers the same whether or not the account exists, and only emails accounts that do", async () => {
+    const { email } = await account("ana");
+    stubEmail();
+    // The email is sent after the response: held here, the request still returns.
+    let release = () => {};
+    hold = new Promise((resolve) => (release = resolve));
+    const known = await client(app)("/api/auth/password-reset", { body: { email: email.toUpperCase() } });
+    const unknown = await client(app)("/api/auth/password-reset", { body: { email: mail("nobody") } });
+    expect(known).toEqual({ status: 200, json: { ok: true } });
+    expect(unknown).toEqual(known);
+    expect(sent).toHaveLength(0);
+    release();
+    hold = null;
+    await settle();
+    expect(sent.map((s) => s.to)).toEqual([[email]]);
+    expect(sent[0].subject).toBe("Reset your OpenRev password");
+    expect(sent[0].text).toContain("expires in 1 hour");
+    expect(sent[0].text).toContain("https://analytics.example.com/reset-password#");
+    expect(sent[0].html).toContain("https://analytics.example.com/reset-password#");
+    // Nothing is stored for the address without an account.
+    expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM password_resets WHERE user_id NOT IN (SELECT id FROM users)"))?.n).toBe(0);
+  });
+
+  it("stores only a hash of the token", async () => {
+    const { id, email } = await account("hash");
+    const token = await resetToken(email);
+    const rows = await rt.db.all<{ id: string }>("SELECT id FROM password_resets WHERE user_id = ?", [id]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).not.toBe(token);
+    expect(rows[0].id).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("sets the new password once, ends every session and signs in", async () => {
+    const { email, session } = await account("bea");
+    const other = client(app);
+    expect((await other("/api/auth/login", { body: { email, password: "old-password" } })).status).toBe(200);
+    const token = await resetToken(email);
+
+    // A too-short password doesn't use the link up.
+    const short = await confirm(token, "short");
+    expect(short.status).toBe(400);
+    expect(short.json.error).toContain("8 characters");
+
+    const browser = client(app);
+    const done = await confirm(token, "new-password", browser);
+    expect(done.status).toBe(200);
+    expect(done.json.user).toMatchObject({ email, is_admin: 0 });
+    // Signed in where the link was opened, and signed out everywhere else.
+    expect((await browser("/api/auth/me")).json.user.email).toBe(email);
+    expect((await session("/api/auth/me")).json.user).toBeNull();
+    expect((await other("/api/auth/me")).json.user).toBeNull();
+    expect(await canLogIn(email, "old-password")).toBe(false);
+    expect(await canLogIn(email, "new-password")).toBe(true);
+
+    // Single use.
+    const again = await confirm(token, "another-password");
+    expect(again.status).toBe(400);
+    expect(again.json.error).toContain("invalid or has expired");
+    expect(await canLogIn(email, "new-password")).toBe(true);
+  });
+
+  it("refuses links that are made up", async () => {
+    for (const token of [undefined, "", "abc", "0".repeat(64), { $ne: null }]) {
+      const r = await client(app)("/api/auth/password-reset/confirm", { body: { token, password: "new-password" } });
+      expect(r.status, JSON.stringify(token)).toBe(400);
+    }
+  });
+
+  it("expires a link after an hour", async () => {
+    const { email } = await account("cy");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const late = await resetToken(email);
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000 + 1);
+    expect((await confirm(late, "new-password")).status).toBe(400);
+    expect(await canLogIn(email, "old-password")).toBe(true);
+
+    const inTime = await resetToken(email);
+    vi.setSystemTime(Date.now() + 59 * 60 * 1000);
+    expect((await confirm(inTime, "new-password")).status).toBe(200);
+  });
+
+  it("only keeps the newest link", async () => {
+    const { email } = await account("dee");
+    const first = await resetToken(email);
+    const second = await resetToken(email);
+    expect((await confirm(first, "new-password")).status).toBe(400);
+    expect((await confirm(second, "new-password")).status).toBe(200);
+  });
+
+  it("drops unused links when the password or the email changes", async () => {
+    const { email, session } = await account("eli");
+    const token = await resetToken(email);
+    expect((await session("/api/account/password", { body: { current: "old-password", password: "changed-password" } })).status).toBe(200);
+    expect((await confirm(token, "new-password")).status).toBe(400);
+
+    const second = await resetToken(email);
+    const moved = mail("eli-new");
+    expect((await session("/api/account", { method: "PATCH", body: { email: moved, current: "changed-password" } })).status).toBe(200);
+    expect((await confirm(second, "new-password")).status).toBe(400);
+    expect(await canLogIn(moved, "changed-password")).toBe(true);
+  });
+
+  it("limits requests per address and per network peer", async () => {
+    stubEmail();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const { email } = await account("fay");
+    const statuses = [];
+    // Each request comes from another peer: the address alone is limited to 3 in 15 minutes.
+    for (let i = 0; i < 4; i++) statuses.push((await client(app)("/api/auth/password-reset", { body: { email } })).status);
+    expect(statuses).toEqual([200, 200, 200, 429]);
+    // One peer is limited to 10 in 15 minutes, whatever the addresses.
+    const peer = client(app);
+    const fromPeer = [];
+    for (let i = 0; i < 11; i++) fromPeer.push((await peer("/api/auth/password-reset", { body: { email: mail(`someone${i}`) } })).status);
+    expect(fromPeer.slice(0, 10).every((s) => s === 200)).toBe(true);
+    expect(fromPeer[10]).toBe(429);
+    vi.setSystemTime(Date.now() + 15 * 60 * 1000 + 1);
+    expect((await peer("/api/auth/password-reset", { body: { email } })).status).toBe(200);
+    await settle();
+  });
+
+  it("is only offered when the instance can email a trustworthy link", async () => {
+    const config = { ...rt.config };
+    try {
+      expect((await client(app)("/api/instance")).json.passwordReset).toBe(true);
+
+      // No email: nothing is offered, and asking says to get a link from an admin.
+      rt.config.resendApiKey = undefined;
+      expect((await client(app)("/api/instance")).json).toMatchObject({ emailEnabled: false, passwordReset: false });
+      const noEmail = await client(app)("/api/auth/password-reset", { body: { email: mail("gus") } });
+      expect(noEmail.status).toBe(400);
+      expect(noEmail.json.error).toContain("Ask an admin");
+
+      // Node without PUBLIC_URL only knows the Host header, which the sender picks.
+      rt.config.resendApiKey = "re_test";
+      rt.config.publicUrl = undefined;
+      expect((await client(app)("/api/instance")).json).toMatchObject({ emailEnabled: true, passwordReset: false });
+      expect((await client(app)("/api/auth/password-reset", { body: { email: mail("gus") } })).status).toBe(400);
+    } finally {
+      Object.assign(rt.config, config);
+    }
+  });
+
+  it("links to PUBLIC_URL, or the routed hostname on Cloudflare, never a forwarded host", async () => {
+    const { email } = await account("hal");
+    const forged = { "X-Forwarded-Host": "attacker.example" };
+    stubEmail();
+    await client(app)("/api/auth/password-reset", { body: { email }, headers: forged });
+    await settle();
+    expect(sent[0].text).toContain("https://analytics.example.com/reset-password#");
+    expect(sent[0].text).not.toContain("attacker");
+
+    const config = { ...rt.config };
+    const platform = rt.platform;
+    try {
+      rt.config.publicUrl = undefined;
+      rt.platform = "cloudflare";
+      stubEmail();
+      const r = await app.request("https://t-a1.openrev.si/api/auth/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "10.9.9.9", "X-Forwarded-Host": "attacker.example" },
+        body: JSON.stringify({ email }),
+      });
+      expect(r.status).toBe(200);
+      await settle();
+      expect(sent[0].text).toContain("https://t-a1.openrev.si/reset-password#");
+      expect(sent[0].text).not.toContain("attacker");
+    } finally {
+      Object.assign(rt.config, config);
+      rt.platform = platform;
+    }
+  });
+
+  describe("admin links", () => {
+    let admin: Client;
+
+    beforeAll(async () => {
+      await createUser(rt.db, { email: mail("admin"), password: "admin-password", isAdmin: true });
+      admin = client(app);
+      expect((await admin("/api/auth/login", { body: { email: mail("admin"), password: "admin-password" } })).status).toBe(200);
+    });
+
+    it("lets an admin copy a link that sets a user's password, valid 24 hours", async () => {
+      const { email, id, session } = await account("ivy");
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+      const created = await admin(`/api/admin/users/${id}/password-link`, { body: {} });
+      expect(created.status).toBe(200);
+      expect(created.json).toMatchObject({ email, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      expect(created.json.url).toMatch(/^https:\/\/analytics\.example\.com\/reset-password#[a-f0-9]{64}$/);
+
+      vi.setSystemTime(Date.now() + 23 * 60 * 60 * 1000);
+      expect((await confirm(tokenOf(created.json.url), "admin-set-password")).status).toBe(200);
+      expect((await session("/api/auth/me")).json.user).toBeNull();
+      expect(await canLogIn(email, "admin-set-password")).toBe(true);
+
+      const expired = await admin(`/api/admin/users/${id}/password-link`, { body: {} });
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 1);
+      expect((await confirm(tokenOf(expired.json.url), "too-late-password")).status).toBe(400);
+    });
+
+    it("is for admins only, and for users that exist", async () => {
+      const { id, session } = await account("jo");
+      const r = await session(`/api/admin/users/${id}/password-link`, { body: {} });
+      expect(r.status).toBe(403);
+      expect((await admin("/api/admin/users/no-such-user/password-link", { body: {} })).status).toBe(404);
+    });
+
+    it("replaces a reset link, and is removed with the user", async () => {
+      const { email, id } = await account("kai");
+      const emailed = await resetToken(email);
+      const copied = tokenOf((await admin(`/api/admin/users/${id}/password-link`, { body: {} })).json.url);
+      expect((await confirm(emailed, "new-password")).status).toBe(400);
+      expect((await admin(`/api/admin/users/${id}`, { method: "DELETE" })).status).toBe(200);
+      expect(await rt.db.first("SELECT id FROM password_resets WHERE user_id = ?", [id])).toBeNull();
+      expect((await confirm(copied, "new-password")).status).toBe(400);
+    });
+  });
+});

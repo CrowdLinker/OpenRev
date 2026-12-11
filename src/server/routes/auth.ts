@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { getPeerIp, VERSION, type AppEnv } from "../context";
+import { getPeerIp, publicUrl, VERSION, type AppEnv, type AuthUser } from "../context";
 import type { Database, Statement } from "../db/types";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
 import { uuid } from "../lib/ids";
@@ -21,6 +21,16 @@ import {
 import { invalidateAlerts } from "../services/alerts";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
+import {
+  ADMIN_LINK_TTL,
+  emailPasswordReset,
+  INVALID_LINK,
+  newPasswordLink,
+  passwordLinkUrl,
+  passwordLinkUser,
+  resetEmailBase,
+  usePasswordLink,
+} from "../services/password-reset";
 import { claimInvite, findInvite, INVALID_INVITE, inviteForAnotherEmail, inviteIsFor, joinStatement } from "../services/sites";
 import { fail, readJson, requireUser } from "./helpers";
 
@@ -107,8 +117,10 @@ export function authRoutes() {
       version: VERSION,
       platform: rt.platform,
       hasUsers: users > 0,
-      signupEnabled: await signupEnabled(rt.db, rt.config.disableSignup),
+      signupEnabled: await signupEnabled(rt.db, rt.config),
       emailEnabled: emailEnabled(rt),
+      /** "Forgot password?" can email a link: email works, and there's an address to link to (see resetEmailBase). */
+      passwordReset: emailEnabled(rt) && !!resetEmailBase(c),
       /** The instance has an OAuth client, so the dashboard offers "Connect with Google". */
       googleOAuth: !!oauthClient(rt.config),
       /** A demo instance (`DEMO_MODE`): its share links can also show the Visitors tab. */
@@ -125,7 +137,9 @@ export function authRoutes() {
     if (!isEmail(body.email)) fail(400, "Please enter a valid email address");
     if (!body.password || body.password.length < 8) fail(400, "Password must be at least 8 characters");
     const first = (await userCount(rt.db)) === 0;
-    if (!first && !body.invite && !(await signupEnabled(rt.db, rt.config.disableSignup))) {
+    // With PROVISIONING_SECRET, the first account comes from POST /api/setup/owner (routes/setup.ts).
+    if (first && rt.config.provisioningSecret) fail(403, "This OpenRev instance isn't set up yet.");
+    if (!first && !body.invite && !(await signupEnabled(rt.db, rt.config))) {
       fail(403, "Sign-ups are disabled on this OpenRev instance. Ask an admin for an invitation.");
     }
     // An invitation only works for the address it was sent to. It's checked before the account check and the claim,
@@ -177,6 +191,45 @@ export function authRoutes() {
 
   app.get("/auth/me", (c) => c.json({ user: c.get("user") }));
 
+  // ---- password reset ------------------------------------------------------------
+
+  app.post("/auth/password-reset", async (c) => {
+    const rt = c.get("rt");
+    const body = await readJson<{ email?: string }>(c);
+    const base = resetEmailBase(c);
+    if (!emailEnabled(rt) || !base) fail(400, "This OpenRev instance can't send password reset emails. Ask an admin for a link to set your password.");
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!isEmail(email)) fail(400, "Please enter a valid email address");
+    // Limited per network peer and per address, like login. Every request counts, as each can send an email.
+    const ipKey = "reset-ip:" + (getPeerIp(c) ?? "unknown");
+    const emailKey = "reset-email:" + email;
+    if (limited(ipKey, 10) || limited(emailKey, 3)) tooMany();
+    record(ipKey);
+    record(emailKey);
+    // The same answer whether or not the account exists: looking it up and emailing happen after the response.
+    rt.waitUntil(emailPasswordReset(rt, email, base));
+    return c.json({ ok: true });
+  });
+
+  app.post("/auth/password-reset/confirm", async (c) => {
+    const rt = c.get("rt");
+    const body = await readJson<{ token?: string; password?: string }>(c);
+    if (typeof body.password !== "string" || body.password.length < 8) fail(400, "Password must be at least 8 characters");
+    // Links can't be guessed, but each try costs a lookup: failed ones are limited per network peer.
+    const ipKey = "reset-confirm:" + (getPeerIp(c) ?? "unknown");
+    if (limited(ipKey, 20)) tooMany();
+    record(ipKey);
+    const userId = await passwordLinkUser(rt.db, body.token);
+    if (!userId) fail(400, INVALID_LINK);
+    // Hashed before the link is used up, so the slow step can't come between using it and setting the password.
+    const hash = await hashPassword(body.password);
+    if (!(await usePasswordLink(rt.db, body.token!, userId, hash))) fail(400, INVALID_LINK);
+    release(ipKey);
+    await startSession(c, userId);
+    const user = await rt.db.first<AuthUser>("SELECT id, email, name, is_admin FROM users WHERE id = ?", [userId]);
+    return c.json({ user: user && { ...user, is_admin: Number(user.is_admin) } });
+  });
+
   // ---- account ---------------------------------------------------------------
 
   app.patch("/account", async (c) => {
@@ -218,6 +271,8 @@ export function authRoutes() {
         })),
         ...moves.statements,
         { sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [email, body.name?.trim() ?? null, user.id, marker] },
+        // Reset links emailed to the old address stop working once the address changes.
+        { sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, email] },
       ]);
       const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
       if (now?.email === email) {
@@ -235,10 +290,12 @@ export function authRoutes() {
     const db = c.get("rt").db;
     if (!(await checkCurrentPassword(db, user.id, body.current))) fail(400, "Current password is incorrect");
     if (!body.password || body.password.length < 8) fail(400, "New password must be at least 8 characters");
-    // Signs out every other session: a password change is how users cut off someone who got in.
+    // Signs out every other session: a password change is how users cut off someone who got in. Unused reset links stop
+    // working too.
     await db.batch([
       { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [await hashPassword(body.password), user.id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [user.id] },
+      { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [user.id] },
     ]);
     await startSession(c, user.id);
     return c.json({ ok: true });
@@ -282,6 +339,19 @@ export function authRoutes() {
     return c.json({ ok: true });
   });
 
+  /** A link to set a user's password, for the admin to send them by hand (e.g. on instances without email). */
+  app.post("/admin/users/:id/password-link", async (c) => {
+    const user = requireUser(c);
+    if (!user.is_admin) fail(403, "Admins only");
+    const db = c.get("rt").db;
+    const target = await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE id = ?", [c.req.param("id")]);
+    if (!target) fail(404, "User not found");
+    const link = await newPasswordLink(target.id, ADMIN_LINK_TTL);
+    const [, inserted] = await db.batch(link.statements);
+    if (!inserted.changes) fail(404, "User not found");
+    return c.json({ url: passwordLinkUrl(publicUrl(c), link.token), email: target.email, expiresAt: link.expiresAt });
+  });
+
   app.patch("/admin/users/:id", async (c) => {
     const user = requireUser(c);
     if (!user.is_admin) fail(403, "Admins only");
@@ -302,6 +372,7 @@ export function authRoutes() {
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
+      { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);

@@ -35,6 +35,8 @@ export interface Env {
    * dispatch Worker's own cron calls each of them. Without it the route doesn't exist and Cron Triggers run the jobs.
    */
   CRON_SECRET?: string;
+  /** Turns on POST /api/setup/owner, which creates the first account for a caller holding it. See AppConfig. */
+  PROVISIONING_SECRET?: string;
 }
 
 interface ExecutionContextLike {
@@ -60,6 +62,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       trustProxy: true,
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+      provisioningSecret: env.PROVISIONING_SECRET || undefined,
     },
     geo: (_ip, request, proxied) => {
       const cf = (request as CfRequest).cf;

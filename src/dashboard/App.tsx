@@ -6,7 +6,7 @@ import { api, useApi } from "./lib/api";
 import { AuthContext } from "./lib/context";
 import type { Instance, User } from "./lib/types";
 import { AccountPage } from "./pages/Account";
-import { InvitePage, LoginPage, SignupPage } from "./pages/Auth";
+import { ForgotPasswordPage, InvitePage, LoginPage, ResetPasswordPage, SignupPage } from "./pages/Auth";
 import { NewSitePage } from "./pages/NewSite";
 import { SharePage } from "./pages/Share";
 import { SiteLayout } from "./pages/SiteLayout";
@@ -54,6 +54,8 @@ export function App() {
         <Route path="/login">{user ? <Redirect to="/" /> : !instance.data.hasUsers ? <Redirect to="/signup" /> : <LoginPage />}</Route>
         <Route path="/signup">{user ? <Redirect to="/" /> : <SignupPage />}</Route>
         <Route path="/invite/:token">{(p) => <InvitePage token={p.token} />}</Route>
+        <Route path="/forgot-password">{user ? <Redirect to="/" /> : <ForgotPasswordPage />}</Route>
+        <Route path="/reset-password" component={ResetPasswordPage} />
         <Route>
           {!user ? (
             <Redirect to={instance.data.hasUsers ? "/login" : "/signup"} />
