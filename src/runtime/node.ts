@@ -186,6 +186,7 @@ async function main() {
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+      provisioningSecret: env.PROVISIONING_SECRET || undefined,
     },
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,

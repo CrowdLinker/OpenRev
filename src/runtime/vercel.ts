@@ -79,6 +79,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
+          provisioningSecret: env.PROVISIONING_SECRET || undefined,
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
