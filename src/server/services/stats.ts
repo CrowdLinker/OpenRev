@@ -832,9 +832,11 @@ export async function listVisitors(
     extra += " AND EXISTS (SELECT 1 FROM events ge WHERE ge.site_id = v.site_id AND ge.visitor_id = v.id AND ge.type = 'goal' AND ge.name = ?)";
     extraParams.push(opts.goal);
   }
+  // MAX(last_seen_at + 0), not MAX(last_seen_at): the bare column makes SQLite pick sessions_site_last_seen and walk the
+  // whole site's sessions to find this visitor's; "+ 0" keeps it on sessions_visitor.
   const rows = await db.all<Record<string, unknown>>(
     `SELECT v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image,
-            (SELECT MAX(ls.last_seen_at) FROM sessions ls WHERE ls.site_id = v.site_id AND ls.visitor_id = v.id) AS last_active,
+            (SELECT MAX(ls.last_seen_at + 0) FROM sessions ls WHERE ls.site_id = v.site_id AND ls.visitor_id = v.id) AS last_active,
             ${
               withRevenue
                 ? `(SELECT SUM(p.revenue) FROM payments p WHERE p.site_id = v.site_id AND p.visitor_id = v.id) AS revenue,
@@ -883,11 +885,20 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     opts.revenue === false
       ? Promise.resolve([] as Record<string, unknown>[])
       : db.all<Record<string, unknown>>(`SELECT * FROM payments WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY ts DESC`, [site.id, ...ids]),
-    // Over every session, not just the 200 listed: an older session can still be the one with the latest activity.
-    db.first<{ last: number | null }>(`SELECT MAX(last_seen_at) AS last FROM sessions WHERE site_id = ? AND visitor_id IN (${ph})`, [site.id, ...ids]),
+    // Over every linked visitor's row and every session, not just the 200 listed: an older session can still have the
+    // latest activity, and retention may have moved it onto a row. One statement, so a retention run in between can't
+    // hide it ("+ 0" as in listVisitors).
+    db.first<{ last: number | null }>(
+      `SELECT MAX(t) AS last FROM (
+         SELECT last_seen AS t FROM visitors WHERE site_id = ? AND id IN (${ph})
+         UNION ALL
+         SELECT last_seen_at + 0 FROM sessions WHERE site_id = ? AND visitor_id IN (${ph})
+       ) activity`,
+      [site.id, ...ids, site.id, ...ids],
+    ),
   ]);
   const revenue = payments.reduce((acc, p) => acc + n(p.revenue), 0);
-  // The visitor row's last_seen moves once per session; the latest session knows the last activity.
+  // The visitor row's last_seen moves once per session; the sessions and linked rows know the last activity.
   const lastSeen = Math.max(n(visitor.last_seen), n(activity?.last));
   return {
     visitor: { ...visitor, last_seen: lastSeen, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },

@@ -72,8 +72,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
         // A visitor's row keeps the start of their latest session (ingest.ts); before old sessions go, it takes their
         // last activity, so "last seen" stays right for visitors whose sessions are all deleted.
         {
+          // "+ 0" keeps SQLite on sessions_visitor, so each lookup reads one visitor's sessions, not the site's.
           sql: `UPDATE visitors SET last_seen = (
-                  SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
+                  SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
                 WHERE EXISTS (
                   SELECT 1 FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id
                     AND s.started_at < ? AND s.last_seen_at > visitors.last_seen)`,

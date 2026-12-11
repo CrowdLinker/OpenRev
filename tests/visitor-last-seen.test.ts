@@ -129,4 +129,31 @@ describe.each([
     const profile = await call(`/api/sites/${siteId}/stats/visitors/visitor-last-0001`);
     expect(Number(profile.visitor.last_seen)).toBe(T0 + 180_000);
   });
+
+  it("keeps a linked visitor's last activity in the profile when retention deletes its session", async () => {
+    // Two visitors with the same user id share one profile. B's old session has the latest activity; once retention
+    // moves it onto B's row and deletes the session, A's profile still shows it.
+    for (const [id, start, last] of [
+      ["visitor-link-a", T0 + 1_000, T0 + 2_000],
+      ["visitor-link-b", T0, T0 + 500_000],
+    ] as const) {
+      await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions, user_id) VALUES (?, ?, ?, ?, 1, 'user-link')", [siteId, id, start, start]);
+      await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, ?, ?, ?, 'Direct')", [
+        `session-${id}`,
+        siteId,
+        id,
+        start,
+        last,
+      ]);
+    }
+    expect(Number((await call(`/api/sites/${siteId}/stats/visitors/visitor-link-a`)).visitor.last_seen)).toBe(T0 + 500_000);
+    rt.config.retentionDays = 1;
+    try {
+      expect(await runScheduled(rt, T0 + 4 * 86_400_000)).toContain("cleanup");
+    } finally {
+      rt.config.retentionDays = undefined;
+    }
+    expect(await rt.db.first("SELECT id FROM sessions WHERE id = ?", ["session-visitor-link-b"])).toBeNull();
+    expect(Number((await call(`/api/sites/${siteId}/stats/visitors/visitor-link-a`)).visitor.last_seen)).toBe(T0 + 500_000);
+  });
 });
