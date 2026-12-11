@@ -251,11 +251,12 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (type === "engagement") {
     if (!sessionExists) return { ok: true, visitorId, sessionId };
     const engaged = Math.max(0, Math.min(Number(body.engagedMs) || 0, SESSION_TIMEOUT));
+    // The visitor's own row isn't touched: its last_seen moves once per session (below), and readers take the latest
+    // session's last_seen_at. Each write here also rewrites index entries, which is most of D1's cost per pageview.
     statements.push({
       sql: "UPDATE sessions SET duration = duration + ?, last_seen_at = ? WHERE id = ? AND site_id = ?",
       params: [engaged, now, sessionId, site.id],
     });
-    statements.push({ sql: "UPDATE visitors SET last_seen = ? WHERE site_id = ? AND id = ?", params: [now, site.id, visitorId] });
     await db.batch(statements);
     return { ok: true, visitorId, sessionId };
   }
@@ -338,7 +339,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
             WHERE id = ? AND site_id = ?`,
       params: [now, isPageview ? 1 : 0, isGoal ? 1 : 0, isPageview ? 1 : 0, path, isPageview ? path : null, sessionId, site.id],
     });
-    statements.push({ sql: "UPDATE visitors SET last_seen = ? WHERE site_id = ? AND id = ?", params: [now, site.id, visitorId] });
+    // visitors.last_seen only moves when a session starts (above); see the engagement case.
   }
 
   // ---- event ----------------------------------------------------------------
