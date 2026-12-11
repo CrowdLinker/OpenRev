@@ -369,6 +369,9 @@ export function authRoutes() {
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
     await c.get("rt").db.batch([
+      // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
+      // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.
+      { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [id] },
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },

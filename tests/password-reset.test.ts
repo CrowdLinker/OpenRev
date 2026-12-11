@@ -423,6 +423,32 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
       expect((await admin("/api/auth/login", { body: { email: mail("admin"), password: "admin-password" } })).status).toBe(200);
     });
 
+    it.runIf(name === "postgres")("queues deleting a user and a link confirmation instead of deadlocking", async () => {
+      // A trigger holds the real deletion after it has removed the user's links, on a lock the test holds, while a
+      // confirmation starts. Both take the account's row first, so the confirmation waits for the deletion instead of
+      // each holding a row the other needs.
+      const { email, id } = await account("leaving");
+      const token = await resetToken(email);
+      const key = 1 + Math.floor(Math.random() * 2 ** 30);
+      const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+      await rt.db.exec(`CREATE FUNCTION hold_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${key}); RETURN NULL; END $$;
+        CREATE TRIGGER hold_delete AFTER DELETE ON api_keys FOR EACH STATEMENT EXECUTE FUNCTION hold_delete();`);
+      try {
+        await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+        const deleting = admin(`/api/admin/users/${id}`, { method: "DELETE" });
+        await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+        const used = confirm(token, "new-password");
+        // The confirmation waits on a row the deletion holds.
+        await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND (query LIKE 'UPDATE users%' OR query LIKE 'UPDATE password_resets%')");
+        await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+        expect((await deleting).status).toBe(200);
+        expect((await used).status).toBe(400);
+      } finally {
+        await holder.close?.();
+        await rt.db.exec("DROP TRIGGER IF EXISTS hold_delete ON api_keys; DROP FUNCTION IF EXISTS hold_delete();");
+      }
+    });
+
     it("lets an admin copy a link that sets a user's password, valid 24 hours", async () => {
       const { email, id, session } = await account("ivy");
       vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
