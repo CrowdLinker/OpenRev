@@ -44,6 +44,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `GOOGLE_CLIENT_ID` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
+| `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,
 use port 587 or 465.
@@ -112,3 +113,5 @@ Geolocation comes from Vercel's request headers. See [vercel.md](vercel.md).
 ## Scheduled jobs
 
 Node runs them every minute in-process; Cloudflare uses the Cron Trigger in `wrangler.jsonc` (every 10 minutes): traffic-spike alerts and digests (hourly), exchange-rate refresh, cleanup of expired sessions and old raw data (`RETENTION_DAYS`).
+
+A Worker that can't have Cron Triggers, such as a user Worker in a Workers for Platforms dispatch namespace, can have its jobs run over HTTP instead: set the `CRON_SECRET` secret, and have something call `POST /api/cron` with `Authorization: Bearer <CRON_SECRET>` every 10 minutes (for example the dispatch Worker's own Cron Trigger). Each job records its last run, so extra calls repeat nothing. Without `CRON_SECRET` the route doesn't exist.
