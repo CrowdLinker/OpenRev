@@ -62,6 +62,17 @@ describe("Vercel runtime", () => {
     await settle();
   });
 
+  it("reads PROVISIONING_SECRET: the owner set-up route exists, and sign-up can't create the first account", async () => {
+    const { fetch, settle } = await setup({ ...ENV, PROVISIONING_SECRET: "provisioning-secret-for-tests" });
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(new Request(`https://openrev.vercel.app${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }));
+    expect((await post("/api/auth/signup", { email: "squatter@example.com", password: "supersecret" })).status).toBe(403);
+    const owner = await post("/api/setup/owner", { email: "owner@example.com" }, { Authorization: "Bearer provisioning-secret-for-tests" });
+    expect(owner.status).toBe(200);
+    expect((await owner.json()).user).toMatchObject({ email: "owner@example.com", is_admin: 1 });
+    await settle();
+  });
+
   it("requires CRON_SECRET on /api/cron when the project has one", async () => {
     const { fetch, settle } = await setup({ ...ENV, CRON_SECRET: "s3cret" });
     const denied = await fetch(new Request("https://openrev.vercel.app/api/cron", { headers: { authorization: "Bearer nope" } }));

@@ -1,5 +1,5 @@
 import type { Database } from "../db/types";
-import type { AuthUser } from "../context";
+import type { AppConfig, AuthUser } from "../context";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
 import { randomToken, uuid } from "../lib/ids";
 import { getInstanceValue } from "./instance";
@@ -7,14 +7,25 @@ import { getInstanceValue } from "./instance";
 export const SESSION_COOKIE = "openrev_auth";
 export const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * The `password_hash` of an account that has no password yet, like the owner created by POST /api/setup/owner: they
+ * set one with a set-password link. The column can't be NULL; an empty string never matches, because verifyPassword
+ * only accepts the `pbkdf2$...` format.
+ */
+export const NO_PASSWORD = "";
+
 export async function userCount(db: Database): Promise<number> {
   const row = await db.first<{ c: number }>("SELECT COUNT(*) AS c FROM users");
   return Number(row?.c ?? 0);
 }
 
-export async function signupEnabled(db: Database, disableSignupEnv?: boolean): Promise<boolean> {
-  if ((await userCount(db)) === 0) return true;
-  if (disableSignupEnv) return false;
+/**
+ * Whether sign-up is open. The first account can always sign up, except with PROVISIONING_SECRET: that instance's
+ * first account comes from POST /api/setup/owner, so nobody can claim it first.
+ */
+export async function signupEnabled(db: Database, config: Pick<AppConfig, "disableSignup" | "provisioningSecret">): Promise<boolean> {
+  if ((await userCount(db)) === 0) return !config.provisioningSecret;
+  if (config.disableSignup) return false;
   return (await getInstanceValue(db, "signup_enabled")) === "true";
 }
 
@@ -41,8 +52,8 @@ export async function authenticate(db: Database, email: string, password: string
     "SELECT id, email, name, is_admin, password_hash FROM users WHERE email = ?",
     [email.trim().toLowerCase()],
   );
-  if (!row) {
-    // keep timing similar for unknown emails
+  if (!row || row.password_hash === NO_PASSWORD) {
+    // Takes as long as a wrong password, so the answer doesn't tell which emails have an account (or a password).
     await hashPassword(password);
     return null;
   }

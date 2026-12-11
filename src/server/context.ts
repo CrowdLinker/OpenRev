@@ -42,7 +42,9 @@ export interface AppConfig {
   trustProxy?: boolean | string[];
   /**
    * Optional shared secret (PROVISIONING_SECRET) for an external service, such as a hosting control plane. A caller
-   * sending `Authorization: Bearer <secret>` can read instance usage (`GET /api/usage`). Unset, only admins can.
+   * sending `Authorization: Bearer <secret>` can create the first (admin) account with POST /api/setup/owner and read
+   * instance usage (`GET /api/usage`). While it's set and the instance has no users, sign-up can't create the first
+   * account, so nobody else can claim a fresh instance. Unset, sign-up works as usual and only admins can read usage.
    */
   provisioningSecret?: string;
 }
