@@ -832,8 +832,11 @@ export async function listVisitors(
     extra += " AND EXISTS (SELECT 1 FROM events ge WHERE ge.site_id = v.site_id AND ge.visitor_id = v.id AND ge.type = 'goal' AND ge.name = ?)";
     extraParams.push(opts.goal);
   }
+  // MAX(last_seen_at + 0), not MAX(last_seen_at): the bare column makes SQLite pick sessions_site_last_seen and walk the
+  // whole site's sessions to find this visitor's; "+ 0" keeps it on sessions_visitor.
   const rows = await db.all<Record<string, unknown>>(
     `SELECT v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image,
+            (SELECT MAX(ls.last_seen_at + 0) FROM sessions ls WHERE ls.site_id = v.site_id AND ls.visitor_id = v.id) AS last_active,
             ${
               withRevenue
                 ? `(SELECT SUM(p.revenue) FROM payments p WHERE p.site_id = v.site_id AND p.visitor_id = v.id) AS revenue,
@@ -851,7 +854,12 @@ export async function listVisitors(
      LIMIT ${limit} OFFSET ${offset}`,
     [q.site.id, q.range.from, q.range.to, ...f.params, q.site.id, ...extraParams],
   );
-  return withRevenue ? rows.map((r) => ({ ...r, revenue: n(r.revenue), payments: n(r.payments) })) : rows;
+  return rows.map(({ last_active, ...r }) => ({
+    ...r,
+    // The visitor row's last_seen moves once per session; the session itself knows the latest activity.
+    last_seen: Math.max(n(r.last_seen), n(last_active)),
+    ...(withRevenue ? { revenue: n(r.revenue), payments: n(r.payments) } : {}),
+  }));
 }
 
 /** `revenue: false` leaves the visitor's payments out of the journey. */
@@ -865,7 +873,7 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     ids = [...new Set([visitorId, ...linked.map((l) => l.id)])];
   }
   const ph = ids.map(() => "?").join(",");
-  const [sessions, events, payments] = await Promise.all([
+  const [sessions, events, payments, activity] = await Promise.all([
     db.all<Record<string, unknown>>(
       `SELECT * FROM sessions WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY started_at DESC LIMIT 200`,
       [site.id, ...ids],
@@ -877,10 +885,23 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     opts.revenue === false
       ? Promise.resolve([] as Record<string, unknown>[])
       : db.all<Record<string, unknown>>(`SELECT * FROM payments WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY ts DESC`, [site.id, ...ids]),
+    // Over every linked visitor's row and every session, not just the 200 listed: an older session can still have the
+    // latest activity, and retention may have moved it onto a row. One statement, so a retention run in between can't
+    // hide it ("+ 0" as in listVisitors).
+    db.first<{ last: number | null }>(
+      `SELECT MAX(t) AS last FROM (
+         SELECT last_seen AS t FROM visitors WHERE site_id = ? AND id IN (${ph})
+         UNION ALL
+         SELECT last_seen_at + 0 FROM sessions WHERE site_id = ? AND visitor_id IN (${ph})
+       ) activity`,
+      [site.id, ...ids, site.id, ...ids],
+    ),
   ]);
   const revenue = payments.reduce((acc, p) => acc + n(p.revenue), 0);
+  // The visitor row's last_seen moves once per session; the sessions and linked rows know the last activity.
+  const lastSeen = Math.max(n(visitor.last_seen), n(activity?.last));
   return {
-    visitor: { ...visitor, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
+    visitor: { ...visitor, last_seen: lastSeen, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
     sessions,
     events: events.map((e) => ({ ...e, props: e.props ? JSON.parse(String(e.props)) : null })),
     payments,

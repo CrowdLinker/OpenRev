@@ -823,11 +823,18 @@ export function siteRoutes() {
       sessions: "SELECT * FROM sessions WHERE site_id = ? ORDER BY started_at DESC LIMIT 100000",
       events: "SELECT * FROM events WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
       payments: "SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      visitors: "SELECT * FROM visitors WHERE site_id = ? ORDER BY last_seen DESC LIMIT 100000",
+      // A visitor's row moves last_seen once per session; the latest session has the last activity.
+      visitors: `SELECT v.site_id, v.id, v.first_seen,
+                   CASE WHEN ls.last_active > v.last_seen THEN ls.last_active ELSE v.last_seen END AS last_seen,
+                   v.sessions, v.user_id, v.name, v.email, v.image, v.props
+                 FROM visitors v
+                 LEFT JOIN (SELECT visitor_id, MAX(last_seen_at) AS last_active FROM sessions WHERE site_id = ? GROUP BY visitor_id) ls
+                   ON ls.visitor_id = v.id
+                 WHERE v.site_id = ? ORDER BY v.last_seen DESC LIMIT 100000`,
     };
     const sql = tables[kind];
     if (!sql) fail(404, "Unknown export");
-    const rows = await c.get("rt").db.all<Record<string, unknown>>(sql, [site.id]);
+    const rows = await c.get("rt").db.all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
     const cols = rows.length ? Object.keys(rows[0]) : [];
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
