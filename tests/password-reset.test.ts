@@ -3,7 +3,7 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { createUser } from "../src/server/services/auth";
-import { newPasswordLink, passwordLinkUser, RESET_LINK_TTL } from "../src/server/services/password-reset";
+import { type LinkAccount, newPasswordLink, passwordLinkUser, RESET_LINK_TTL } from "../src/server/services/password-reset";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -171,13 +171,13 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
   });
 
   it("uses a link once when two requests bring it at the same time", async () => {
-    const { email } = await account("both");
+    const { email, id } = await account("both");
     const token = await resetToken(email);
     const results = await Promise.all([confirm(token, "first-password"), confirm(token, "second-password")]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
     const winner = results[0].status === 200 ? "first-password" : "second-password";
     expect(await canLogIn(email, winner)).toBe(true);
-    expect(await rt.db.first("SELECT id FROM password_resets WHERE email = ?", [email])).toBeNull();
+    expect(await rt.db.first("SELECT id FROM password_resets WHERE user_id = ?", [id])).toBeNull();
   });
 
   it("refuses links that are made up", async () => {
@@ -221,9 +221,12 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
     expect(await canLogIn(moved, "changed-password")).toBe(true);
   });
 
-  it("only works for the address the account had when the link was made", async () => {
-    // As if the address changed between making the link and the change's own clean-up: the row is still there.
+  const accountRow = (id: string) => rt.db.first<LinkAccount>("SELECT id, email, password_hash FROM users WHERE id = ?", [id]).then((r) => r!);
+
+  it("only works while the account's address and password are what they were when the link was made", async () => {
+    // As if the change raced the link and its own clean-up missed it: the row is still there.
     const { email, id } = await account("moved");
+    const before = await accountRow(id);
     const token = await resetToken(email);
     await rt.db.run("UPDATE users SET email = ? WHERE id = ?", [mail("moved-new"), id]);
     expect(await rt.db.first("SELECT id FROM password_resets WHERE user_id = ?", [id])).not.toBeNull();
@@ -231,16 +234,22 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
     expect((await confirm(token, "new-password")).status).toBe(400);
     expect(await canLogIn(mail("moved-new"), "old-password")).toBe(true);
 
-    // A link made for the old address after it changed is never written.
-    const stale = await newPasswordLink({ id, email }, RESET_LINK_TTL);
+    // The same for a password change.
+    const second = await resetToken(mail("moved-new"));
+    await rt.db.run("UPDATE users SET password_hash = ? WHERE id = ?", [(await accountRow(id)).password_hash + "x", id]);
+    expect(await passwordLinkUser(rt.db, second)).toBeNull();
+    expect((await confirm(second, "new-password")).status).toBe(400);
+
+    // A link made for the account as it was is never written.
+    const stale = await newPasswordLink(before, RESET_LINK_TTL);
     const [written] = await rt.db.batch(stale.statements);
     expect(written.changes).toBe(0);
     expect(await passwordLinkUser(rt.db, stale.token)).toBeNull();
   });
 
   it("keeps one link per user, also when two are made at once", async () => {
-    const { email, id } = await account("twice");
-    const user = { id, email };
+    const { id } = await account("twice");
+    const user = await accountRow(id);
     const [a, b] = await Promise.all([newPasswordLink(user, RESET_LINK_TTL), newPasswordLink(user, RESET_LINK_TTL)]);
     await Promise.all([rt.db.batch(a.statements), rt.db.batch(b.statements)]);
     expect((await rt.db.all("SELECT id FROM password_resets WHERE user_id = ?", [id])).length).toBe(1);
@@ -248,16 +257,38 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
     expect(working).toEqual([id]);
     // The table itself refuses a second row for the same user.
     await expect(
-      rt.db.run("INSERT INTO password_resets (id, user_id, email, created_at, expires_at) VALUES (?, ?, ?, 0, 0)", ["x".repeat(64), id, email]),
+      rt.db.run("INSERT INTO password_resets (id, user_id, stamp, created_at, expires_at) VALUES (?, ?, 'x', 0, 0)", ["x".repeat(64), id]),
     ).rejects.toThrow();
   });
 
-  it("makes no owner link once the account has a password", async () => {
-    const { email, id } = await account("owner-like");
-    const link = await newPasswordLink({ id, email }, RESET_LINK_TTL, { withoutPassword: true });
+  it("makes no link for an account as it no longer is", async () => {
+    // Owner set-up's re-issue: a link for "no password yet" on an account that has one now.
+    const { id } = await account("owner-like");
+    const link = await newPasswordLink({ ...(await accountRow(id)), password_hash: "" }, RESET_LINK_TTL);
     const [written] = await rt.db.batch(link.statements);
     expect(written.changes).toBe(0);
     expect(await rt.db.first("SELECT id FROM password_resets WHERE user_id = ?", [id])).toBeNull();
+  });
+
+  it.runIf(name === "postgres")("kills a link written while a password change was still committing", async () => {
+    // The interleaving PostgreSQL allows under READ COMMITTED: the change has updated the password and deleted the
+    // links but not committed; a new link reads the old password, waits on the deleted row, and is written once the
+    // change commits. It must not work.
+    const { email, id } = await account("interleave");
+    const before = await accountRow(id);
+    await resetToken(email);
+    const change = rt.db.batch([
+      { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [before.password_hash + "changed", id] },
+      { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
+      { sql: "SELECT pg_sleep(0.5)" },
+    ]);
+    await new Promise((r) => setTimeout(r, 150));
+    const late = await newPasswordLink(before, RESET_LINK_TTL);
+    const [written] = await rt.db.batch(late.statements);
+    await change;
+    expect(written.changes).toBe(1);
+    expect(await passwordLinkUser(rt.db, late.token)).toBeNull();
+    expect((await confirm(late.token, "new-password")).status).toBe(400);
   });
 
   it("limits requests per address and per network peer", async () => {

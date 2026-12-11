@@ -3,7 +3,6 @@ import type { AppEnv, Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
 import { randomToken } from "../lib/ids";
-import { NO_PASSWORD } from "./auth";
 import { escapeHtml, sendEmail } from "./email";
 
 // One-time links to set a password, stored in `password_resets` (migration 11). How long each kind works:
@@ -16,24 +15,37 @@ export const OWNER_LINK_TTL = 7 * 24 * 60 * 60 * 1000;
 
 export const INVALID_LINK = "This link is invalid or has expired. Ask for a new one.";
 
+/** The account as a link sees it: who, at which address, with which password. */
+export interface LinkAccount {
+  id: string;
+  email: string;
+  password_hash: string;
+}
+
 /**
- * A new link for `user` to set their password, valid for `ttl`. Only the token's SHA-256 is stored, with the address
- * the account has now: the link works only while the account keeps that address. Each user has one link, so this
- * replaces any older one, also when two are made at once. Run `statements` in the caller's batch; they write nothing
- * (`changes` 0) when the user doesn't exist, no longer has `user.email`, or, with `withoutPassword`, has a password.
+ * What a link is bound to: the account's address and password hash when it was made. Any change to either (a new
+ * address, a password set by any means) makes every older link stop working, whatever order the writes land in.
  */
-export async function newPasswordLink(user: { id: string; email: string }, ttl: number, opts: { now?: number; withoutPassword?: boolean } = {}) {
-  const now = opts.now ?? Date.now();
+function linkStamp(account: LinkAccount): Promise<string> {
+  return sha256Hex(`${account.email}\n${account.password_hash}`);
+}
+
+/**
+ * A new link for `account` to set their password, valid for `ttl`. Only the token's SHA-256 is stored, with the
+ * account's stamp. Each user has one link, so this replaces any older one, also when two are made at once. Run
+ * `statements` in the caller's batch; they write nothing (`changes` 0) when the account no longer exists with this
+ * address and password hash.
+ */
+export async function newPasswordLink(account: LinkAccount, ttl: number, now = Date.now()) {
   const token = randomToken(32);
   const expiresAt = now + ttl;
   const statements: Statement[] = [
     {
       // The WHERE clause is also what lets SQLite parse ON CONFLICT after INSERT ... SELECT.
-      sql: `INSERT INTO password_resets (id, user_id, email, created_at, expires_at)
-            SELECT ?, id, email, CAST(? AS BIGINT), CAST(? AS BIGINT) FROM users
-            WHERE id = ? AND email = ?${opts.withoutPassword ? " AND password_hash = ?" : ""}
-            ON CONFLICT (user_id) DO UPDATE SET id = excluded.id, email = excluded.email, created_at = excluded.created_at, expires_at = excluded.expires_at`,
-      params: [await sha256Hex(token), now, expiresAt, user.id, user.email, ...(opts.withoutPassword ? [NO_PASSWORD] : [])],
+      sql: `INSERT INTO password_resets (id, user_id, stamp, created_at, expires_at)
+            SELECT ?, id, ?, CAST(? AS BIGINT), CAST(? AS BIGINT) FROM users WHERE id = ? AND email = ? AND password_hash = ?
+            ON CONFLICT (user_id) DO UPDATE SET id = excluded.id, stamp = excluded.stamp, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+      params: [await sha256Hex(token), await linkStamp(account), now, expiresAt, account.id, account.email, account.password_hash],
     },
   ];
   return { token, expiresAt, statements };
@@ -89,7 +101,7 @@ export function passwordEmail(kind: "reset" | "owner", to: string, url: string) 
  */
 export async function emailPasswordReset(rt: Runtime, email: string, base: string) {
   try {
-    const user = await rt.db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE email = ?", [email]);
+    const user = await rt.db.first<LinkAccount>("SELECT id, email, password_hash FROM users WHERE email = ?", [email]);
     if (!user) return;
     const link = await newPasswordLink(user, RESET_LINK_TTL);
     const [written] = await rt.db.batch(link.statements);
@@ -101,34 +113,49 @@ export async function emailPasswordReset(rt: Runtime, email: string, base: strin
   }
 }
 
-/** The user an unexpired, unused link is for, while the account still has the address the link was made for; or null. */
-export async function passwordLinkUser(db: Database, token: unknown): Promise<string | null> {
+/** The unexpired, unused link for `token`, with its account, while the account's address and password are unchanged. */
+async function findLink(db: Database, token: unknown): Promise<{ id: string; account: LinkAccount } | null> {
   if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return null;
-  const row = await db.first<{ user_id: string }>(
-    "SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id AND u.email = r.email WHERE r.id = ? AND r.expires_at > ?",
-    [await sha256Hex(token), Date.now()],
+  const id = await sha256Hex(token);
+  const row = await db.first<LinkAccount & { stamp: string }>(
+    `SELECT u.id, u.email, u.password_hash, r.stamp FROM password_resets r JOIN users u ON u.id = r.user_id
+     WHERE r.id = ? AND r.expires_at > ?`,
+    [id, Date.now()],
   );
-  return row?.user_id ?? null;
+  if (!row) return null;
+  const account = { id: row.id, email: row.email, password_hash: row.password_hash };
+  return row.stamp === (await linkStamp(account)) ? { id, account } : null;
+}
+
+/** The user an unexpired, unused link is for, while the account's address and password are what they were; or null. */
+export async function passwordLinkUser(db: Database, token: unknown): Promise<string | null> {
+  return (await findLink(db, token))?.account.id ?? null;
 }
 
 /**
- * Uses up `userId`'s link: sets their password to `passwordHash` and signs them out everywhere, in one transaction.
- * False when the link was used or expired meanwhile, or the account's address changed since it was made. The claim
- * renames the link's row to a marker only this call knows; on PostgreSQL a second request with the same link waits on
- * that row and then finds nothing to claim. The other statements act only while the marker exists, so nothing changes
- * without the claim, and a failure rolls back the claim too. A password change or reset that commits first deletes the
- * link, so this finds nothing; one that comes after waits for this to commit.
+ * Uses up the link: sets its user's password to `passwordHash` and signs them out everywhere, in one transaction.
+ * False when the link was used or expired meanwhile, or the account's address or password changed since it was made.
+ * The claim renames the link's row to a marker only this call knows, and only while the account is still as the link
+ * was made for; on PostgreSQL a second request with the same link waits on that row and then finds nothing to claim.
+ * The other statements act only with the marker and the unchanged account, so a failure rolls the claim back too, and
+ * a password or address change landing at the same time either kills the link first or comes after this one.
  */
 export async function usePasswordLink(db: Database, token: string, userId: string, passwordHash: string): Promise<boolean> {
+  const link = await findLink(db, token);
+  if (!link || link.account.id !== userId) return false;
+  const { email, password_hash } = link.account;
   const claim = `claimed:${randomToken(16)}`;
+  const unchanged = "SELECT 1 FROM users WHERE id = ? AND email = ? AND password_hash = ?";
   const [claimed, updated] = await db.batch([
     {
-      sql: `UPDATE password_resets SET id = ? WHERE id = ? AND user_id = ? AND expires_at > ?
-            AND email = (SELECT email FROM users WHERE id = ?)`,
-      params: [claim, await sha256Hex(token), userId, Date.now(), userId],
+      sql: `UPDATE password_resets SET id = ? WHERE id = ? AND user_id = ? AND expires_at > ? AND EXISTS (${unchanged})`,
+      params: [claim, link.id, userId, Date.now(), userId, email, password_hash],
     },
-    { sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = (SELECT email FROM password_resets WHERE id = ?)", params: [passwordHash, userId, claim] },
-    { sql: "DELETE FROM auth_sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM password_resets WHERE id = ?)", params: [userId, claim] },
+    {
+      sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = ? AND password_hash = ? AND EXISTS (SELECT 1 FROM password_resets WHERE id = ?)",
+      params: [passwordHash, userId, email, password_hash, claim],
+    },
+    { sql: "DELETE FROM auth_sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)", params: [userId, userId, passwordHash] },
     { sql: "DELETE FROM password_resets WHERE id = ?", params: [claim] },
   ]);
   return claimed.changes > 0 && updated.changes > 0;

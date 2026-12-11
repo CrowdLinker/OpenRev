@@ -344,7 +344,7 @@ export function authRoutes() {
     const user = requireUser(c);
     if (!user.is_admin) fail(403, "Admins only");
     const db = c.get("rt").db;
-    const target = await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE id = ?", [c.req.param("id")]);
+    const target = await db.first<{ id: string; email: string; password_hash: string }>("SELECT id, email, password_hash FROM users WHERE id = ?", [c.req.param("id")]);
     if (!target) fail(404, "User not found");
     const link = await newPasswordLink(target, ADMIN_LINK_TTL);
     const [inserted] = await db.batch(link.statements);
