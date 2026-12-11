@@ -3,11 +3,18 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { ingestEvent } from "../src/server/services/ingest";
+import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
 // D1 bills every row an UPDATE touches, index entries included. A visitor's row is written once per session, not on
 // every pageview and engagement ping; readers take the latest activity from the session.
+
+// The scheduler's FX job would fetch rates from the network.
+vi.mock("../src/server/lib/currency", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/server/lib/currency")>()),
+  getRates: async () => ({}),
+}));
 
 const BASE = "http://openrev.test";
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -93,5 +100,33 @@ describe.each([
     const cols = head.split(",");
     expect(cols).toEqual(["site_id", "id", "first_seen", "last_seen", "sessions", "user_id", "name", "email", "image", "props"]);
     expect(Number(line.split(",")[cols.indexOf("last_seen")])).toBe(T0 + 180_000);
+  });
+
+  it("takes the profile's last activity from every session, not only the 200 it lists", async () => {
+    // 201 sessions; the oldest one is the latest to see activity, so it falls outside the listed 200.
+    await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES (?, 'visitor-many-0001', ?, ?, 201)", [siteId, T0, T0 + 200 * 1000]);
+    for (let i = 0; i < 201; i++) {
+      await rt.db.run(
+        "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'visitor-many-0001', ?, ?, 'Direct')",
+        [`session-many-${String(i).padStart(4, "0")}`, siteId, T0 + i * 1000, i === 0 ? T0 + 999_999 : T0 + i * 1000 + 10],
+      );
+    }
+    const profile = await call(`/api/sites/${siteId}/stats/visitors/visitor-many-0001`);
+    expect(profile.sessions).toHaveLength(200);
+    expect(Number(profile.visitor.last_seen)).toBe(T0 + 999_999);
+  });
+
+  it("keeps the last activity on the visitor's row when old sessions are deleted", async () => {
+    rt.config.retentionDays = 1;
+    try {
+      expect(await runScheduled(rt, T0 + 3 * 86_400_000)).toContain("cleanup");
+    } finally {
+      rt.config.retentionDays = undefined;
+    }
+    expect(await rt.db.first("SELECT id FROM sessions WHERE id = ?", ["session-last-0001"])).toBeNull();
+    const visitor = await rt.db.first<{ last_seen: number }>("SELECT last_seen FROM visitors WHERE site_id = ? AND id = ?", [siteId, "visitor-last-0001"]);
+    expect(Number(visitor?.last_seen)).toBe(T0 + 180_000);
+    const profile = await call(`/api/sites/${siteId}/stats/visitors/visitor-last-0001`);
+    expect(Number(profile.visitor.last_seen)).toBe(T0 + 180_000);
   });
 });

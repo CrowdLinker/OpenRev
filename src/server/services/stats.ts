@@ -871,7 +871,7 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     ids = [...new Set([visitorId, ...linked.map((l) => l.id)])];
   }
   const ph = ids.map(() => "?").join(",");
-  const [sessions, events, payments] = await Promise.all([
+  const [sessions, events, payments, activity] = await Promise.all([
     db.all<Record<string, unknown>>(
       `SELECT * FROM sessions WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY started_at DESC LIMIT 200`,
       [site.id, ...ids],
@@ -883,10 +883,12 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     opts.revenue === false
       ? Promise.resolve([] as Record<string, unknown>[])
       : db.all<Record<string, unknown>>(`SELECT * FROM payments WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY ts DESC`, [site.id, ...ids]),
+    // Over every session, not just the 200 listed: an older session can still be the one with the latest activity.
+    db.first<{ last: number | null }>(`SELECT MAX(last_seen_at) AS last FROM sessions WHERE site_id = ? AND visitor_id IN (${ph})`, [site.id, ...ids]),
   ]);
   const revenue = payments.reduce((acc, p) => acc + n(p.revenue), 0);
   // The visitor row's last_seen moves once per session; the latest session knows the last activity.
-  const lastSeen = sessions.reduce((acc, s) => Math.max(acc, n(s.last_seen_at)), n(visitor.last_seen));
+  const lastSeen = Math.max(n(visitor.last_seen), n(activity?.last));
   return {
     visitor: { ...visitor, last_seen: lastSeen, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
     sessions,
