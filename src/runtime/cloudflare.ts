@@ -7,6 +7,7 @@ import { createApp } from "../server/app";
 import type { Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
+import { safeEqual } from "../server/lib/crypto";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 
@@ -28,6 +29,12 @@ export interface Env {
   DEMO_MODE?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /**
+   * Turns on POST /api/cron, which runs the scheduled jobs for a caller that sends `Authorization: Bearer <secret>`.
+   * For Workers that can't have Cron Triggers, such as user Workers in a Workers for Platforms namespace: the
+   * dispatch Worker's own cron calls each of them. Without it the route doesn't exist and Cron Triggers run the jobs.
+   */
+  CRON_SECRET?: string;
 }
 
 interface ExecutionContextLike {
@@ -74,8 +81,20 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
 
 const app = createApp((c) => buildRuntime(c.env as Env, c.executionCtx));
 
+/** The scheduled jobs, run for a caller holding CRON_SECRET. Each job records its last run, so extra calls repeat nothing. */
+async function cron(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
+  if (request.method !== "POST") return Response.json({ error: "Use POST" }, { status: 405, headers: { Allow: "POST" } });
+  if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${env.CRON_SECRET}`)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const rt = buildRuntime(env, ctx);
+  await ensureMigrated(rt.db, env.DB as object);
+  return Response.json({ ok: true, ran: await runScheduled(rt) });
+}
+
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContextLike) {
+    if (env.CRON_SECRET && new URL(request.url).pathname === "/api/cron") return cron(request, env, ctx);
     return app.fetch(request, env, ctx as never);
   },
   async scheduled(_event: unknown, env: Env, ctx: ExecutionContextLike) {
