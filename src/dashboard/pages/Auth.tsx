@@ -88,10 +88,19 @@ const backToSignIn = (
 
 /** "Forgot password?": emails a reset link. The answer is the same whether or not the account exists. */
 export function ForgotPasswordPage() {
+  const { instance } = useAuth();
   const [email, setEmail] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  if (instance && !instance.passwordReset) {
+    // Opened directly on an instance that can't email links: asking would only look like it worked.
+    return (
+      <AuthCard title="Reset your password" subtitle="This instance can't send emails. Ask an admin for a link to choose a new password.">
+        <p className="text-center">{backToSignIn}</p>
+      </AuthCard>
+    );
+  }
 
   if (sentTo) {
     return (

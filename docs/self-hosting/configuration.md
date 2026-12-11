@@ -156,9 +156,10 @@ curl -X POST https://analytics.example.com/api/setup/owner \
 The owner is an instance admin with no password: nobody can sign in to the account until a password is set with
 `setPasswordUrl`. The link works once, for 7 days (`expiresAt`, in milliseconds since 1970). With `"sendEmail": true`
 and [email](#email) set up, OpenRev also emails it to the owner: `emailed` says whether it did, and `emailError` why
-not. If the link expires, the owner can use **Forgot password?** (with email). Open sign-up is turned off; the owner can
-turn it on in **Account → Instance administration**.
+not. Open sign-up is turned off; the owner can turn it on in **Account → Instance administration**.
 
-It works once: when the instance has an account, the answer is `409`. It's `401` without the right `Authorization`
+Calling it again with the same address returns a new link while that owner is still the only account and hasn't set a
+password, so the script can retry when an answer was lost, or replace a link that expired; the old link stops working.
+Once the owner has a password, or for any other address, the answer is `409`. It's `401` without the right `Authorization`
 header (the secret is compared in constant time), `405` for methods other than POST, and `400` for an invalid email.
 Without `PROVISIONING_SECRET` the route doesn't exist (`404`) and sign-up works as usual.

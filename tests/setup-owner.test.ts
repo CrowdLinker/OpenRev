@@ -189,9 +189,34 @@ describe.each(DATABASES)("owner set-up with PROVISIONING_SECRET (%s)", (_name, m
     expect(quiet).not.toHaveBeenCalled();
   });
 
-  it("creates one owner when set-up is called twice at once", async () => {
+  it("gives the same owner a new link while they have no password, and nobody else one", async () => {
+    const { call, setup, rt } = await instance(makeDb, SECRET);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const first = await setup({ email: "owner@example.com", name: "Olive" });
+    expect(first.status).toBe(200);
+
+    // The first link expired unused: the same call gives a new one for the same account, and the old one stops working.
+    vi.setSystemTime(Date.now() + 8 * 24 * 60 * 60 * 1000);
+    const again = await setup({ email: " Owner@example.com ", name: "Someone else" });
+    expect(again.status).toBe(200);
+    expect(again.json).toMatchObject({ user: { id: first.json.user.id, email: "owner@example.com", name: "Olive", is_admin: 1 } });
+    expect(again.json.expiresAt).toBe(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    expect(again.json.setPasswordUrl).not.toBe(first.json.setPasswordUrl);
+    expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users"))?.n).toBe(1);
+    expect((await setup({ email: "other@example.com" })).status).toBe(409);
+
+    const browser = { value: "" };
+    expect((await call("/api/auth/password-reset/confirm", { body: { token: tokenOf(first.json.setPasswordUrl), password: "owner-password" } })).status).toBe(400);
+    const set = await call("/api/auth/password-reset/confirm", { body: { token: tokenOf(again.json.setPasswordUrl), password: "owner-password" }, cookie: browser });
+    expect(set.status).toBe(200);
+
+    // Once the owner has a password, set-up is done for good.
+    expect((await setup({ email: "owner@example.com" })).status).toBe(409);
+  });
+
+  it("creates one owner when set-up is called several times at once", async () => {
     const { setup, rt } = await instance(makeDb, SECRET);
-    const results = await Promise.all([setup({ email: "a@example.com" }), setup({ email: "b@example.com" }), setup({ email: "a@example.com" })]);
+    const results = await Promise.all([setup({ email: "a@example.com" }), setup({ email: "b@example.com" }), setup({ email: "c@example.com" })]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
     expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users"))?.n).toBe(1);
     expect(await rt.db.first("SELECT value FROM instance WHERE key = 'owner_setup'")).toBeNull();
