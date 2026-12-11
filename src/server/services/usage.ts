@@ -38,9 +38,9 @@ export function monthStart(t: number, offset = 0): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1);
 }
 
-/** Parses the `months` query parameter: a whole number from 1 to USAGE_MONTHS_MAX, or the default when absent. */
+/** Parses the `months` query parameter: a whole number from 1 to USAGE_MONTHS_MAX, or the default when absent. An empty value is not absent. */
 export function parseUsageMonths(value: string | undefined): number | null {
-  if (value === undefined || value === "") return USAGE_MONTHS_DEFAULT;
+  if (value === undefined) return USAGE_MONTHS_DEFAULT;
   if (!/^\d{1,3}$/.test(value)) return null;
   const n = Number(value);
   return n >= 1 && n <= USAGE_MONTHS_MAX ? n : null;
@@ -50,7 +50,8 @@ export function parseUsageMonths(value: string | undefined): number | null {
  * The count behind the report: pageviews per website and month, where `m` is the month's position in `labels`.
  * `site_id IN (SELECT id FROM sites)` lets SQLite seek the (site_id, type, ts) index once per website; without a
  * condition on site_id it would scan the whole index, every event ever recorded. The month bounds are bound values
- * (at most 26 of them), so the same SQL runs on D1, SQLite and PostgreSQL.
+ * (at most 26 of them), so the same SQL runs on D1, SQLite and PostgreSQL. The count stops at `now`, the report's `to`:
+ * a pageview stamped later that's already written by the time the query runs waits for the next report.
  */
 export function usageCountQuery(now: number, previous: number) {
   // The first day of each month in the report, oldest first, then the first day of next month as the end.
@@ -64,7 +65,7 @@ export function usageCountQuery(now: number, previous: number) {
     sql: `SELECT site_id, ${month} AS m, COUNT(*) AS n FROM events
           WHERE site_id IN (SELECT id FROM sites) AND type = 'pageview' AND ts >= ? AND ts < ?
           GROUP BY site_id, m`,
-    params: [...inner, starts[0], starts[starts.length - 1]],
+    params: [...inner, starts[0], now + 1],
   };
 }
 

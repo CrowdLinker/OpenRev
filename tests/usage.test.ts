@@ -122,6 +122,9 @@ describe.each(DATABASES)("instance usage (%s)", (name, makeDb) => {
       event(alpha.id, Date.UTC(2026, 10, 30, 23, 59, 59, 999)),
       event(alpha.id, Date.UTC(2026, 11, 1)),
       event(alpha.id, NOW - 1),
+      event(alpha.id, NOW),
+      // After the report's `to`: the next report counts it.
+      event(alpha.id, NOW + 1),
       // 7pm on 30 November in Los Angeles, but 1 December in UTC.
       event(beta.id, Date.UTC(2026, 11, 1, 3)),
     ]);
@@ -132,7 +135,7 @@ describe.each(DATABASES)("instance usage (%s)", (name, makeDb) => {
     expect(report.months.map((m: Json) => m.month)).toEqual([
       "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12",
     ]);
-    expect(byMonth(report.months)).toEqual({ "2025-12": 2, "2026-01": 1, "2026-02": 1, "2026-03": 1, "2026-11": 1, "2026-12": 3 });
+    expect(byMonth(report.months)).toEqual({ "2025-12": 2, "2026-01": 1, "2026-02": 1, "2026-03": 1, "2026-11": 1, "2026-12": 4 });
     const beta_ = report.sites.find((s: Json) => s.id === beta.id);
     expect(byMonth(beta_.months)).toEqual({ "2026-12": 1 });
   });
@@ -210,7 +213,7 @@ describe.each(DATABASES)("instance usage (%s)", (name, makeDb) => {
     expect(standard.months).toHaveLength(13);
     expect(byMonth(standard.months)).toEqual({ "2026-11": 1, "2026-12": 1 });
 
-    for (const bad of ["0", "25", "-1", "1.5", "abc", "12abc", "1e1"]) {
+    for (const bad of ["", "0", "25", "-1", "1.5", "abc", "12abc", "1e1"]) {
       const res = await admin(`/api/usage?months=${bad}`);
       expect(res.status, bad).toBe(400);
       expect(res.json.error).toBe("`months` must be a whole number from 1 to 24");
