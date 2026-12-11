@@ -11,16 +11,21 @@ export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500
   throw new HTTPException(status, { message });
 }
 
+/** The request's JSON body: an empty body reads as `{}`, and anything but a JSON object is a 400. */
 export async function readJson<T = Record<string, unknown>>(c: Context): Promise<T> {
+  let body: unknown;
   try {
     const text = await c.req.text();
     if (!text) return {} as T;
     if (text.length > 1_000_000) fail(413, "Request body too large");
-    return JSON.parse(text) as T;
+    body = JSON.parse(text);
   } catch (err) {
     if (err instanceof HTTPException) throw err;
     fail(400, "Invalid JSON body");
   }
+  // Routes read fields from the body, so `null` or a bare value would fail as a 500 instead.
+  if (typeof body !== "object" || body === null || Array.isArray(body)) fail(400, "The body must be a JSON object");
+  return body as T;
 }
 
 export function requireUser(c: Context<AppEnv>) {

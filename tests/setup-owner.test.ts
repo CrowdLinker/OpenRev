@@ -146,9 +146,9 @@ describe.each(DATABASES)("owner set-up with PROVISIONING_SECRET (%s)", (_name, m
     expect(late.status).toBe(400);
   });
 
-  it("checks the email address", async () => {
+  it("checks the email address, and that the body is a JSON object", async () => {
     const { setup } = await instance(makeDb, SECRET);
-    for (const body of [{}, { email: "" }, { email: "not-an-email" }, { email: 42 }]) {
+    for (const body of [{}, { email: "" }, { email: "not-an-email" }, { email: 42 }, null, [], "owner@example.com", 42]) {
       expect((await setup(body)).status, JSON.stringify(body)).toBe(400);
     }
   });

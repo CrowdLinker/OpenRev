@@ -139,6 +139,7 @@ export async function passwordLinkUser(db: Database, token: unknown): Promise<st
  * was made for; on PostgreSQL a second request with the same link waits on that row and then finds nothing to claim.
  * The other statements act only with the marker and the unchanged account, so a failure rolls the claim back too, and
  * a password or address change landing at the same time either kills the link first or comes after this one.
+ * It takes the account's row before the link's, as those changes do, so on PostgreSQL they queue instead of deadlocking.
  */
 export async function usePasswordLink(db: Database, token: string, userId: string, passwordHash: string): Promise<boolean> {
   const link = await findLink(db, token);
@@ -146,7 +147,9 @@ export async function usePasswordLink(db: Database, token: string, userId: strin
   const { email, password_hash } = link.account;
   const claim = `claimed:${randomToken(16)}`;
   const unchanged = "SELECT 1 FROM users WHERE id = ? AND email = ? AND password_hash = ?";
-  const [claimed, updated] = await db.batch([
+  const [, claimed, updated] = await db.batch([
+    // Changes nothing: it locks the account's row first.
+    { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [userId] },
     {
       sql: `UPDATE password_resets SET id = ? WHERE id = ? AND user_id = ? AND expires_at > ? AND EXISTS (${unchanged})`,
       params: [claim, link.id, userId, Date.now(), userId, email, password_hash],

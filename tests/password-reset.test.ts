@@ -316,6 +316,33 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
     }
   });
 
+  it.runIf(name === "postgres")("queues a password change and a link confirmation on one account instead of deadlocking", async () => {
+    // Both take the account's row before its link's. A lock holds the change between its two writes while the
+    // confirmation starts, so without that order each would hold the row the other needs.
+    const { email, id } = await account("crossing");
+    const token = await resetToken(email);
+    const key = 1 + Math.floor(Math.random() * 2 ** 30);
+    const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+    try {
+      await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+      const change = rt.db.batch([
+        { sql: "UPDATE users SET password_hash = password_hash || 'changed' WHERE id = ?", params: [id] },
+        { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] },
+        { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
+      ]);
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+      const used = confirm(token, "new-password");
+      // The confirmation waits on the account's row, which the change holds.
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE users%'");
+      await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+      await change;
+      // The change came first, so the link no longer works; neither request failed.
+      expect((await used).status).toBe(400);
+    } finally {
+      await holder.close?.();
+    }
+  });
+
   it("limits requests per address and per network peer", async () => {
     stubEmail();
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
