@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
-import type { Database } from "../src/server/db/types";
+import { postgresDatabase } from "../src/server/db/postgres";
+import type { Database, SqlValue } from "../src/server/db/types";
 import { createUser } from "../src/server/services/auth";
 import { type LinkAccount, newPasswordLink, passwordLinkUser, RESET_LINK_TTL } from "../src/server/services/password-reset";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -19,6 +20,15 @@ const DATABASES: [string, () => Promise<Database>][] = [
 ];
 
 let clients = 0;
+
+/** Polls until the query returns a row (up to 5 seconds). */
+async function waitUntil(db: Database, sql: string, params?: SqlValue[]) {
+  for (let i = 0; i < 250; i++) {
+    if (await db.first(sql, params)) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`Timed out waiting for: ${sql}`);
+}
 
 /** One person: their own session cookie, and their own network address (rate limits count per address). */
 function client(app: ReturnType<typeof createApp>) {
@@ -273,22 +283,37 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
   it.runIf(name === "postgres")("kills a link written while a password change was still committing", async () => {
     // The interleaving PostgreSQL allows under READ COMMITTED: the change has updated the password and deleted the
     // links but not committed; a new link reads the old password, waits on the deleted row, and is written once the
-    // change commits. It must not work.
+    // change commits. It must not work. Locks, not timers, hold each step in place.
     const { email, id } = await account("interleave");
     const before = await accountRow(id);
     await resetToken(email);
-    const change = rt.db.batch([
-      { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [before.password_hash + "changed", id] },
-      { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
-      { sql: "SELECT pg_sleep(0.5)" },
-    ]);
-    await new Promise((r) => setTimeout(r, 150));
-    const late = await newPasswordLink(before, RESET_LINK_TTL);
-    const [written] = await rt.db.batch(late.statements);
-    await change;
-    expect(written.changes).toBe(1);
-    expect(await passwordLinkUser(rt.db, late.token)).toBeNull();
-    expect((await confirm(late.token, "new-password")).status).toBe(400);
+    const key = 1 + Math.floor(Math.random() * 2 ** 30);
+    // One connection, so the session lock is taken and released on the same one.
+    const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+    try {
+      await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+      const change = rt.db.batch([
+        { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [before.password_hash + "changed", id] },
+        { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
+        { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] },
+      ]);
+      // The change has run its update and delete and now waits on the lock, uncommitted.
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+      const late = await newPasswordLink(before, RESET_LINK_TTL);
+      const write = rt.db.batch(late.statements);
+      // The link write read the old password and now waits on the row the change deleted.
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO password_resets%'");
+      await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+      await change;
+      const [written] = await write;
+      expect(written.changes).toBe(1);
+      // The change deleted links before this one was written, so it is still there.
+      expect(await rt.db.first("SELECT 1 AS one FROM password_resets WHERE user_id = ?", [id])).not.toBeNull();
+      expect(await passwordLinkUser(rt.db, late.token)).toBeNull();
+      expect((await confirm(late.token, "new-password")).status).toBe(400);
+    } finally {
+      await holder.close?.();
+    }
   });
 
   it("limits requests per address and per network peer", async () => {
