@@ -346,9 +346,9 @@ export function authRoutes() {
     const db = c.get("rt").db;
     const target = await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE id = ?", [c.req.param("id")]);
     if (!target) fail(404, "User not found");
-    const link = await newPasswordLink(target.id, ADMIN_LINK_TTL);
-    const [, inserted] = await db.batch(link.statements);
-    if (!inserted.changes) fail(404, "User not found");
+    const link = await newPasswordLink(target, ADMIN_LINK_TTL);
+    const [inserted] = await db.batch(link.statements);
+    if (!inserted.changes) fail(409, "This account changed meanwhile. Try again.");
     return c.json({ url: passwordLinkUrl(publicUrl(c), link.token), email: target.email, expiresAt: link.expiresAt });
   });
 

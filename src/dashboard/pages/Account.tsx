@@ -104,6 +104,8 @@ function AdminSection({ signupEnabled, onChange }: { signupEnabled: boolean; onC
   const { data, reload } = useApi<{ users: Row[] }>("/api/admin/users");
   const [link, setLink] = useState<{ url: string; email: string } | null>(null);
   const [linkError, setLinkError] = useState<unknown>(null);
+  // One link request at a time: each new link replaces the last, so a slower earlier answer would show a dead link.
+  const [linkPending, setLinkPending] = useState<string | null>(null);
   return (
     <Section title="Instance administration" description="Only visible to instance admins.">
       <Toggle
@@ -141,12 +143,18 @@ function AdminSection({ signupEnabled, onChange }: { signupEnabled: boolean; onC
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={linkPending !== null}
+                  loading={linkPending === u.id}
                   onClick={async () => {
+                    if (linkPending !== null) return;
+                    setLinkPending(u.id);
                     setLinkError(null);
                     try {
                       setLink(await api<{ url: string; email: string }>(`/api/admin/users/${u.id}/password-link`, { body: {} }));
                     } catch (err) {
                       setLinkError(err);
+                    } finally {
+                      setLinkPending(null);
                     }
                   }}
                 >

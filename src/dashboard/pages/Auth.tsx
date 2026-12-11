@@ -176,12 +176,18 @@ export function ResetPasswordPage() {
           setError(null);
           try {
             await api("/api/auth/password-reset/confirm", { body: { token, password } });
-            await refresh();
-            navigate("/");
           } catch (err) {
             setError(err);
-          } finally {
             setBusy(false);
+            return;
+          }
+          // The password is set and the link used up: never back to this form. If loading the session fails, a full
+          // page load signs them in with the new session cookie.
+          try {
+            await refresh();
+            navigate("/");
+          } catch {
+            window.location.assign("/");
           }
         }}
       >

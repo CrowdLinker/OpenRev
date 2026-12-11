@@ -497,15 +497,16 @@ DELETE FROM invites WHERE email IS NULL OR TRIM(email) = '';
     name: "password reset links",
     // One-time links to set a password: "Forgot password?" emails (1 hour), links admins copy (24 hours) and the owner
     // link from POST /api/setup/owner (7 days). `id` is the SHA-256 of the token in the link; the token isn't stored.
-    // Each user has at most one: a new link replaces the older ones.
+    // Each user has at most one (the unique user_id): a new link replaces the older one. `email` is the account's
+    // address when the link was made; the link works only while it's still the account's address.
     sql: `
 CREATE TABLE IF NOT EXISTS password_resets (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
+  user_id TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   expires_at BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id);
 `,
   },
 ];

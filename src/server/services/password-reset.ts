@@ -3,6 +3,7 @@ import type { AppEnv, Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
 import { randomToken } from "../lib/ids";
+import { NO_PASSWORD } from "./auth";
 import { escapeHtml, sendEmail } from "./email";
 
 // One-time links to set a password, stored in `password_resets` (migration 11). How long each kind works:
@@ -16,19 +17,23 @@ export const OWNER_LINK_TTL = 7 * 24 * 60 * 60 * 1000;
 export const INVALID_LINK = "This link is invalid or has expired. Ask for a new one.";
 
 /**
- * A new link for `userId` to set their password, valid for `ttl`. Only the token's SHA-256 is stored. The user's older
- * links are deleted, so only the newest works. Run `statements` in the caller's batch: they write nothing when the user
- * doesn't exist.
+ * A new link for `user` to set their password, valid for `ttl`. Only the token's SHA-256 is stored, with the address
+ * the account has now: the link works only while the account keeps that address. Each user has one link, so this
+ * replaces any older one, also when two are made at once. Run `statements` in the caller's batch; they write nothing
+ * (`changes` 0) when the user doesn't exist, no longer has `user.email`, or, with `withoutPassword`, has a password.
  */
-export async function newPasswordLink(userId: string, ttl: number, now = Date.now()) {
+export async function newPasswordLink(user: { id: string; email: string }, ttl: number, opts: { now?: number; withoutPassword?: boolean } = {}) {
+  const now = opts.now ?? Date.now();
   const token = randomToken(32);
   const expiresAt = now + ttl;
   const statements: Statement[] = [
-    { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [userId] },
     {
-      sql: `INSERT INTO password_resets (id, user_id, created_at, expires_at)
-            SELECT ?, ?, CAST(? AS BIGINT), CAST(? AS BIGINT) WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)`,
-      params: [await sha256Hex(token), userId, now, expiresAt, userId],
+      // The WHERE clause is also what lets SQLite parse ON CONFLICT after INSERT ... SELECT.
+      sql: `INSERT INTO password_resets (id, user_id, email, created_at, expires_at)
+            SELECT ?, id, email, CAST(? AS BIGINT), CAST(? AS BIGINT) FROM users
+            WHERE id = ? AND email = ?${opts.withoutPassword ? " AND password_hash = ?" : ""}
+            ON CONFLICT (user_id) DO UPDATE SET id = excluded.id, email = excluded.email, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+      params: [await sha256Hex(token), now, expiresAt, user.id, user.email, ...(opts.withoutPassword ? [NO_PASSWORD] : [])],
     },
   ];
   return { token, expiresAt, statements };
@@ -84,32 +89,44 @@ export function passwordEmail(kind: "reset" | "owner", to: string, url: string) 
  */
 export async function emailPasswordReset(rt: Runtime, email: string, base: string) {
   try {
-    const user = await rt.db.first<{ id: string }>("SELECT id FROM users WHERE email = ?", [email]);
+    const user = await rt.db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE email = ?", [email]);
     if (!user) return;
-    const link = await newPasswordLink(user.id, RESET_LINK_TTL);
-    await rt.db.batch(link.statements);
-    await sendEmail(rt, passwordEmail("reset", email, passwordLinkUrl(base, link.token)));
+    const link = await newPasswordLink(user, RESET_LINK_TTL);
+    const [written] = await rt.db.batch(link.statements);
+    // The address changed meanwhile: no link for the old one.
+    if (!written.changes) return;
+    await sendEmail(rt, passwordEmail("reset", user.email, passwordLinkUrl(base, link.token)));
   } catch (err) {
     console.error("[openrev] password reset email failed:", (err as Error).message);
   }
 }
 
-/** The user an unexpired, unused link is for, or null. */
+/** The user an unexpired, unused link is for, while the account still has the address the link was made for; or null. */
 export async function passwordLinkUser(db: Database, token: unknown): Promise<string | null> {
   if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return null;
-  const row = await db.first<{ user_id: string }>("SELECT user_id FROM password_resets WHERE id = ? AND expires_at > ?", [await sha256Hex(token), Date.now()]);
+  const row = await db.first<{ user_id: string }>(
+    "SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id AND u.email = r.email WHERE r.id = ? AND r.expires_at > ?",
+    [await sha256Hex(token), Date.now()],
+  );
   return row?.user_id ?? null;
 }
 
 /**
  * Uses up `userId`'s link: sets their password to `passwordHash` and signs them out everywhere. False when the link
- * was used or expired meanwhile. Deleting the link is the claim, so two requests with the same link can't both use it.
+ * was used or expired meanwhile, or the account's address changed since it was made. Deleting the link is the claim,
+ * so two requests with the same link can't both use it.
  */
 export async function usePasswordLink(db: Database, token: string, userId: string, passwordHash: string): Promise<boolean> {
-  const { changes } = await db.run("DELETE FROM password_resets WHERE id = ? AND user_id = ? AND expires_at > ?", [await sha256Hex(token), userId, Date.now()]);
+  const id = await sha256Hex(token);
+  const link = await db.first<{ email: string }>("SELECT email FROM password_resets WHERE id = ? AND user_id = ?", [id, userId]);
+  if (!link) return false;
+  const { changes } = await db.run(
+    "DELETE FROM password_resets WHERE id = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
+    [id, userId, Date.now(), userId, link.email],
+  );
   if (changes === 0) return false;
   const [updated] = await db.batch([
-    { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [passwordHash, userId] },
+    { sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = ?", params: [passwordHash, userId, link.email] },
     { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [userId] },
     { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [userId] },
   ]);

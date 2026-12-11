@@ -64,16 +64,18 @@ export function setupRoutes() {
     if (existing.length) {
       const [owner] = existing;
       if (existing.length > 1 || owner.email !== email || owner.password_hash !== NO_PASSWORD) fail(409, TAKEN);
-      // The same owner, still without a password: a new link replaces the old one.
-      const link = await newPasswordLink(owner.id, OWNER_LINK_TTL);
-      await rt.db.batch(link.statements);
+      // The same owner, still without a password: a new link replaces the old one. The write checks again, so an
+      // owner who sets a password meanwhile gets no new link.
+      const link = await newPasswordLink(owner, OWNER_LINK_TTL, { withoutPassword: true });
+      const [written] = await rt.db.batch(link.statements);
+      if (!written.changes) fail(409, TAKEN);
       return respond(owner, link);
     }
 
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : null;
     const id = uuid();
     const now = Date.now();
-    const link = await newPasswordLink(id, OWNER_LINK_TTL, now);
+    const link = await newPasswordLink({ id, email }, OWNER_LINK_TTL, { now });
     const [, created] = await rt.db.batch([
       // A claim, so concurrent set-ups take turns: on PostgreSQL the second waits here for the first to finish, then
       // finds its account below and creates nothing. It's removed again before the end.
