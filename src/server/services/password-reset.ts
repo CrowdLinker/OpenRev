@@ -112,23 +112,24 @@ export async function passwordLinkUser(db: Database, token: unknown): Promise<st
 }
 
 /**
- * Uses up `userId`'s link: sets their password to `passwordHash` and signs them out everywhere. False when the link
- * was used or expired meanwhile, or the account's address changed since it was made. Deleting the link is the claim,
- * so two requests with the same link can't both use it.
+ * Uses up `userId`'s link: sets their password to `passwordHash` and signs them out everywhere, in one transaction.
+ * False when the link was used or expired meanwhile, or the account's address changed since it was made. The claim
+ * renames the link's row to a marker only this call knows; on PostgreSQL a second request with the same link waits on
+ * that row and then finds nothing to claim. The other statements act only while the marker exists, so nothing changes
+ * without the claim, and a failure rolls back the claim too. A password change or reset that commits first deletes the
+ * link, so this finds nothing; one that comes after waits for this to commit.
  */
 export async function usePasswordLink(db: Database, token: string, userId: string, passwordHash: string): Promise<boolean> {
-  const id = await sha256Hex(token);
-  const link = await db.first<{ email: string }>("SELECT email FROM password_resets WHERE id = ? AND user_id = ?", [id, userId]);
-  if (!link) return false;
-  const { changes } = await db.run(
-    "DELETE FROM password_resets WHERE id = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
-    [id, userId, Date.now(), userId, link.email],
-  );
-  if (changes === 0) return false;
-  const [updated] = await db.batch([
-    { sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = ?", params: [passwordHash, userId, link.email] },
-    { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [userId] },
-    { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [userId] },
+  const claim = `claimed:${randomToken(16)}`;
+  const [claimed, updated] = await db.batch([
+    {
+      sql: `UPDATE password_resets SET id = ? WHERE id = ? AND user_id = ? AND expires_at > ?
+            AND email = (SELECT email FROM users WHERE id = ?)`,
+      params: [claim, await sha256Hex(token), userId, Date.now(), userId],
+    },
+    { sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = (SELECT email FROM password_resets WHERE id = ?)", params: [passwordHash, userId, claim] },
+    { sql: "DELETE FROM auth_sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM password_resets WHERE id = ?)", params: [userId, claim] },
+    { sql: "DELETE FROM password_resets WHERE id = ?", params: [claim] },
   ]);
-  return updated.changes > 0;
+  return claimed.changes > 0 && updated.changes > 0;
 }

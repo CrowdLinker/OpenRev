@@ -170,6 +170,16 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
     expect(await canLogIn(email, "new-password")).toBe(true);
   });
 
+  it("uses a link once when two requests bring it at the same time", async () => {
+    const { email } = await account("both");
+    const token = await resetToken(email);
+    const results = await Promise.all([confirm(token, "first-password"), confirm(token, "second-password")]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const winner = results[0].status === 200 ? "first-password" : "second-password";
+    expect(await canLogIn(email, winner)).toBe(true);
+    expect(await rt.db.first("SELECT id FROM password_resets WHERE email = ?", [email])).toBeNull();
+  });
+
   it("refuses links that are made up", async () => {
     for (const token of [undefined, "", "abc", "0".repeat(64), { $ne: null }]) {
       const r = await client(app)("/api/auth/password-reset/confirm", { body: { token, password: "new-password" } });
