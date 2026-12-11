@@ -10,6 +10,7 @@ import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
 import { setupRoutes } from "./routes/setup";
 import { siteRoutes } from "./routes/sites";
+import { usageRoutes } from "./routes/usage";
 import { v1Routes } from "./routes/v1";
 import { SESSION_COOKIE, userFromSession } from "./services/auth";
 
@@ -93,6 +94,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/api", authRoutes());
   app.route("/api", siteRoutes());
   app.route("/api", googleRoutes());
+  app.route("/api", usageRoutes());
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
   if (options.staticHandler) app.use("*", options.staticHandler);

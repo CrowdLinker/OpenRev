@@ -35,7 +35,8 @@ export interface Env {
    * dispatch Worker's own cron calls each of them. Without it the route doesn't exist and Cron Triggers run the jobs.
    */
   CRON_SECRET?: string;
-  /** Turns on POST /api/setup/owner, which creates the first account for a caller holding it. See AppConfig. */
+  /** Optional. Turns on POST /api/setup/owner, which creates the first account for a caller holding it, and lets that
+   * caller read instance usage (GET /api/usage) with `Authorization: Bearer <secret>`. See AppConfig. */
   PROVISIONING_SECRET?: string;
 }
 

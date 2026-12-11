@@ -22,7 +22,7 @@
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
-| `PROVISIONING_SECRET` | — | Lets a script create the first account, and stops sign-up from creating it. See [First account from a script](#first-account-from-a-script). |
+| `PROVISIONING_SECRET` | — | For an external service, such as a hosting control plane or a monitoring script. It lets the service create the first account, and stops sign-up from creating it: see [First account from a script](#first-account-from-a-script). It also lets the service read instance usage with `Authorization: Bearer <PROVISIONING_SECRET>` from [`GET /api/usage`](../api/README.md#instance-usage) (pageviews per month, per website). Use a long random value (`openssl rand -hex 32`). Without it, sign-up works as usual and only instance admins can read usage. |
 | `TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Analytics use the first `X-Forwarded-For` address (the visitor, also when a website proxies the tracker). Login rate limits use the connection's address, or the last `X-Forwarded-For` entry (the one your reverse proxy appends) when the connection comes from a trusted proxy: with `true`, any private or loopback address. Set a comma-separated list of proxy addresses (IPs or IPv4 CIDRs, e.g. `127.0.0.1,10.0.0.0/24`) to trust only those; use it when untrusted clients can reach OpenRev from the same private network. Set `false` if OpenRev is exposed without a reverse proxy: analytics and rate limits then use the connection's address. |
 | `GEOIP_DB` | — | Path to a MaxMind GeoLite2 / DB-IP `.mmdb` file. |
 | `GEOIP_AUTO_DOWNLOAD` | `true` | Download the free DB-IP Lite city database into `DATA_DIR` and refresh it monthly. |
@@ -46,7 +46,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
-| `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script) |
+| `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,
 use port 587 or 465.
@@ -120,6 +120,10 @@ Geolocation comes from Vercel's request headers. See [vercel.md](vercel.md).
 | Cookieless mode | No cookies; visitors are identified with a hash of IP + user agent + a salt that rotates daily. |
 | Exclusions | IPs (exact, wildcard `1.2.3.*`, CIDR), paths (`/admin/*`), countries, hostnames. |
 | Public dashboard | Read-only share link without personal data. |
+
+Instance admins also get **Account → Usage**: pageviews on all websites of the instance, per calendar month in UTC.
+It shows this month so far, last month, the last 12 months and this month per website. Only pageviews count, not
+goals, other events or engagement. The same numbers come from [`GET /api/usage`](../api/README.md#instance-usage).
 
 ## Scheduled jobs
 

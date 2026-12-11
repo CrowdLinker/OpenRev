@@ -36,16 +36,17 @@ export interface AppConfig {
    */
   demoMode?: boolean;
   /**
-   * Turns on POST /api/setup/owner, which creates the first (admin) account for a caller that sends
-   * `Authorization: Bearer <secret>`, for instances set up by a script or a hosting control plane. While it's set and
-   * the instance has no users, sign-up can't create the first account, so nobody else can claim a fresh instance.
-   */
-  provisioningSecret?: string;
-  /**
    * Whether to trust X-Forwarded-For style headers. For rate limits, `true` (the default) trusts them from
    * private or loopback peers, and a list trusts them only from those proxy addresses (IPs or IPv4 CIDRs).
    */
   trustProxy?: boolean | string[];
+  /**
+   * Optional shared secret (PROVISIONING_SECRET) for an external service, such as a hosting control plane. A caller
+   * sending `Authorization: Bearer <secret>` can create the first (admin) account with POST /api/setup/owner and read
+   * instance usage (`GET /api/usage`). While it's set and the instance has no users, sign-up can't create the first
+   * account, so nobody else can claim a fresh instance. Unset, sign-up works as usual and only admins can read usage.
+   */
+  provisioningSecret?: string;
 }
 
 export interface Runtime {

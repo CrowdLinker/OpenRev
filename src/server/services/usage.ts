@@ -1,0 +1,100 @@
+import type { Database } from "../db/types";
+
+/**
+ * Instance usage: pageviews per calendar month in UTC, for the whole instance and per website.
+ *
+ * Only pageview events count: goals, outbound clicks and identify/payment calls aren't pageviews, engagement pings
+ * never become events, and imported history and crawler hits live in their own tables. Nothing is counted on ingest:
+ * the report reads the events table, so tracking writes nothing extra for it. The counts walk the
+ * `events_site_type_ts (site_id, type, ts)` index one website at a time, over the requested months only, reading
+ * index entries but no table rows; the cost is one index entry per pageview in that window.
+ */
+
+/** How many whole months before the current one a report covers by default, and at most. */
+export const USAGE_MONTHS_DEFAULT = 12;
+export const USAGE_MONTHS_MAX = 24;
+
+export interface UsageMonth {
+  /** The calendar month in UTC, `YYYY-MM`. */
+  month: string;
+  pageviews: number;
+}
+
+export interface UsageReport {
+  timezone: "UTC";
+  /** Start of the first month. */
+  from: string;
+  /** When the report was made: the current month counts up to here. */
+  to: string;
+  /** The whole instance, oldest month first; the last one is the current month so far. */
+  months: UsageMonth[];
+  /** Every website, in the order they were added, with the same months. */
+  sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
+}
+
+/** Start of the UTC calendar month `offset` months from the one containing `t`. */
+export function monthStart(t: number, offset = 0): number {
+  const d = new Date(t);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1);
+}
+
+/** Parses the `months` query parameter: a whole number from 1 to USAGE_MONTHS_MAX, or the default when absent. An empty value is not absent. */
+export function parseUsageMonths(value: string | undefined): number | null {
+  if (value === undefined) return USAGE_MONTHS_DEFAULT;
+  if (!/^\d{1,3}$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 1 && n <= USAGE_MONTHS_MAX ? n : null;
+}
+
+/**
+ * The count behind the report: pageviews per website and month, where `m` is the month's position in `labels`.
+ * `site_id IN (SELECT id FROM sites)` lets SQLite seek the (site_id, type, ts) index once per website; without a
+ * condition on site_id it would scan the whole index, every event ever recorded. The month bounds are bound values
+ * (at most 26 of them), so the same SQL runs on D1, SQLite and PostgreSQL. The count stops at `now`, the report's `to`:
+ * a pageview stamped later that's already written by the time the query runs waits for the next report.
+ */
+export function usageCountQuery(now: number, previous: number) {
+  // The first day of each month in the report, oldest first, then the first day of next month as the end.
+  const starts = Array.from({ length: previous + 2 }, (_, i) => monthStart(now, i - previous));
+  const labels = starts.slice(0, -1).map((t) => new Date(t).toISOString().slice(0, 7));
+  const inner = starts.slice(1, -1);
+  const month = inner.length ? `CASE ${inner.map((_, i) => `WHEN ts < ? THEN ${i}`).join(" ")} ELSE ${inner.length} END` : "0";
+  return {
+    starts,
+    labels,
+    sql: `SELECT site_id, ${month} AS m, COUNT(*) AS n FROM events
+          WHERE site_id IN (SELECT id FROM sites) AND type = 'pageview' AND ts >= ? AND ts < ?
+          GROUP BY site_id, m`,
+    params: [...inner, starts[0], now + 1],
+  };
+}
+
+/** Pageviews in the current UTC month so far and the `months` whole months before it. */
+export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
+  const now = opts.now ?? Date.now();
+  const { starts, labels, sql, params } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
+  const [sites, counts] = await Promise.all([
+    db.all<{ id: string; name: string; domain: string }>("SELECT id, name, domain FROM sites ORDER BY created_at ASC, id ASC"),
+    db.all<{ site_id: string; m: number; n: number }>(sql, params),
+  ]);
+
+  const perSite = new Map(sites.map((s) => [s.id, labels.map(() => 0)]));
+  const total = labels.map(() => 0);
+  for (const row of counts) {
+    const m = Number(row.m);
+    const n = Number(row.n);
+    const site = perSite.get(row.site_id);
+    // A website deleted between the two queries.
+    if (!site || !(m >= 0 && m < labels.length)) continue;
+    site[m] += n;
+    total[m] += n;
+  }
+  const series = (values: number[]) => labels.map((label, i) => ({ month: label, pageviews: values[i] }));
+  return {
+    timezone: "UTC",
+    from: new Date(starts[0]).toISOString(),
+    to: new Date(now).toISOString(),
+    months: series(total),
+    sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
+  };
+}
