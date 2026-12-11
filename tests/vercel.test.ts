@@ -81,4 +81,16 @@ describe("Vercel runtime", () => {
     expect(await again.json()).toEqual({ ok: true, ran: [] });
     await settle();
   });
+
+  it("lets a caller holding PROVISIONING_SECRET read instance usage", async () => {
+    const { fetch, settle } = await setup({ ...ENV, PROVISIONING_SECRET: "provisioning-secret-for-tests" });
+    const usage = (authorization?: string) =>
+      fetch(new Request("https://openrev.vercel.app/api/usage", authorization ? { headers: { Authorization: authorization } } : {}));
+    expect((await usage()).status).toBe(401);
+    expect((await usage("Bearer wrong")).status).toBe(401);
+    const res = await usage("Bearer provisioning-secret-for-tests");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ timezone: "UTC", sites: [] });
+    await settle();
+  });
 });

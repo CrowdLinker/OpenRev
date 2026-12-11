@@ -9,6 +9,7 @@ Query analytics and revenue, and send payments, goals and identities from your b
 - [Visitors](#visitors)
 - [Payments](#payments) — list, create, delete
 - [Goals](#goals) · [Identify](#identify) · [Funnels](#funnels) · [LTV](#lifetime-value) · [Websites](#websites)
+- [Instance usage](#instance-usage) — pageviews per month on the whole instance, for admins
 - [MCP server for AI agents](#mcp-server)
 
 ## Authentication
@@ -258,6 +259,63 @@ Extra keys are stored as custom properties (shallow-merged). `image` is kept onl
 ## Websites
 
 `GET /websites` — websites accessible with the key (`id`, `domain`, `name`, `timezone`, `currency`).
+
+## Instance usage
+
+`GET https://YOUR-OPENREV/api/usage` returns pageviews per calendar month in UTC, for the whole instance and for each
+website. Unlike the endpoints above, it's outside `/api/v1` and its answer isn't wrapped in `status`/`data`. Instance
+admins see the same numbers in **Account → Usage**.
+
+It answers:
+
+- instance admins, signed in to the dashboard or with one of their account tokens (`Authorization: Bearer ort_…`);
+- when the instance has [`PROVISIONING_SECRET`](../self-hosting/configuration.md) set, any caller that sends
+  `Authorization: Bearer <PROVISIONING_SECRET>`, such as a hosting control plane or a monitoring script.
+
+Other users and their tokens, and website keys (`or_`, even an admin's), get `403`. Requests without credentials get
+`401`.
+
+| Param | Example | Notes |
+|---|---|---|
+| `months` | `24` | How many whole months before the current one to include, from 1 to 24. Default `12`: the current month so far and the 12 before it. Any other value is a `400`. |
+
+```bash
+curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer ort_xxxxxxxxxxxxxxxxxxxxxxxx"
+```
+
+```json
+{
+  "timezone": "UTC",
+  "from": "2026-10-01T00:00:00.000Z",
+  "to": "2026-12-11T09:30:00.000Z",
+  "months": [
+    { "month": "2026-10", "pageviews": 5120 },
+    { "month": "2026-11", "pageviews": 4870 },
+    { "month": "2026-12", "pageviews": 1630 }
+  ],
+  "sites": [
+    {
+      "id": "k3j9x0q2m1ab", "name": "Example", "domain": "example.com",
+      "months": [{ "month": "2026-10", "pageviews": 3900 }, { "month": "2026-11", "pageviews": 3710 }, { "month": "2026-12", "pageviews": 1210 }]
+    },
+    {
+      "id": "p8d2w5r7t4cz", "name": "Docs", "domain": "docs.example.com",
+      "months": [{ "month": "2026-10", "pageviews": 1220 }, { "month": "2026-11", "pageviews": 1160 }, { "month": "2026-12", "pageviews": 420 }]
+    }
+  ]
+}
+```
+
+- Months run oldest first. The last one is the current month, counted up to `to`. They're calendar months in UTC,
+  whatever each website's timezone.
+- `sites` lists every website, in the order they were added, including those without pageviews. The top-level
+  `months` is their sum.
+- Only pageviews count. Goals, outbound link clicks, engagement time, `identify` and payment calls don't, and neither
+  do [imported history](../guides/import-history.md) or crawler requests. With `RETENTION_DAYS`, months older than the
+  retention window count only the events still kept.
+- The counts come from the stored events, through an index, so tracking writes nothing extra for them. Each call reads
+  one index entry per pageview in the months it covers: on Cloudflare D1, which bills rows read, ask only for the
+  months you need.
 
 ## MCP server
 

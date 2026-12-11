@@ -40,6 +40,11 @@ export interface AppConfig {
    * private or loopback peers, and a list trusts them only from those proxy addresses (IPs or IPv4 CIDRs).
    */
   trustProxy?: boolean | string[];
+  /**
+   * Optional shared secret (PROVISIONING_SECRET) for an external service, such as a hosting control plane. A caller
+   * sending `Authorization: Bearer <secret>` can read instance usage (`GET /api/usage`). Unset, only admins can.
+   */
+  provisioningSecret?: string;
 }
 
 export interface Runtime {

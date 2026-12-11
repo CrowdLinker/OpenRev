@@ -76,3 +76,18 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
     await c.settle();
   });
 });
+
+describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
+  it("lets a caller holding the secret read instance usage", async () => {
+    const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", PROVISIONING_SECRET: "provisioning-secret-for-tests" };
+    const c = ctx();
+    const usage = (authorization?: string) =>
+      worker.fetch(new Request("https://t-a1.openrev.si/api/usage", authorization ? { headers: { Authorization: authorization } } : {}), env, c);
+    expect((await usage()).status).toBe(401);
+    expect((await usage("Bearer wrong")).status).toBe(401);
+    const res = await usage("Bearer provisioning-secret-for-tests");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ timezone: "UTC", sites: [] });
+    await c.settle();
+  });
+});
