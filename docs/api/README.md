@@ -264,7 +264,7 @@ Extra keys are stored as custom properties (shallow-merged). `image` is kept onl
 
 `GET https://YOUR-OPENREV/api/usage` returns pageviews per calendar month in UTC, for the whole instance and for each
 website. Unlike the endpoints above, it's outside `/api/v1` and its answer isn't wrapped in `status`/`data`. Instance
-admins see the same numbers in **Settings → Usage**.
+admins see the same numbers in **Account → Usage**.
 
 It answers:
 

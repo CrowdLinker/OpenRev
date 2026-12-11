@@ -10,12 +10,11 @@ import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useAuth, useSite } from "../lib/context";
-import { bucketLabel, dateTime, num, timeAgo } from "../lib/format";
+import { dateTime, timeAgo } from "../lib/format";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 
-/** `admin`: only shown to instance admins. */
-const TABS: { value: string; label: string; admin?: boolean }[] = [
+const TABS = [
   { value: "general", label: "General" },
   { value: "tracking", label: "Tracking code" },
   { value: "revenue", label: "Revenue" },
@@ -24,17 +23,15 @@ const TABS: { value: string; label: string; admin?: boolean }[] = [
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
   { value: "data", label: "Data" },
-  { value: "usage", label: "Usage", admin: true },
 ];
 
 export function SettingsPage({ tab = "general" }: { tab?: string }) {
   const { site } = useSite();
-  const { user } = useAuth();
   if (!site) return <Loading />;
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[200px_1fr]">
       <nav className="flex gap-1 overflow-x-auto lg:flex-col">
-        {TABS.filter((t) => !t.admin || user?.is_admin).map((t) => (
+        {TABS.map((t) => (
           <Link
             key={t.value}
             href={`/settings/${t.value}`}
@@ -56,7 +53,6 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
         {tab === "data" && <DataSettings site={site} />}
-        {tab === "usage" && (user?.is_admin ? <UsageSettings /> : <Empty title="Only instance admins can see usage" />)}
       </div>
     </div>
   );
@@ -1452,106 +1448,5 @@ function DataSettings({ site }: { site: Site }) {
         </Card>
       )}
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Usage (instance admins): pageviews across the whole instance, from GET /api/usage
-// ---------------------------------------------------------------------------
-
-const USAGE_DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/api/README.md#instance-usage";
-
-interface UsageMonth {
-  month: string;
-  pageviews: number;
-}
-
-interface UsageReport {
-  months: UsageMonth[];
-  sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
-}
-
-/** "2026-12" → "Dec 2026" */
-const monthLabel = (month: string) => bucketLabel(`${month}-01`, "month", true);
-
-function UsageTile({ label, month }: { label: string; month: UsageMonth }) {
-  return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <div className="text-xs font-medium text-zinc-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular">{num(month.pageviews, false)}</div>
-      <div className="text-xs text-zinc-500">{monthLabel(month.month)}</div>
-    </div>
-  );
-}
-
-function UsageBar({ label, note, value, max }: { label: ReactNode; note?: string; value: number; max: number }) {
-  return (
-    <div className="relative flex items-center justify-between gap-3 px-2 py-1.5 text-sm">
-      <span className="absolute inset-y-0.5 left-0 rounded-md bg-brand-100/70 dark:bg-brand-500/15" style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
-      <span className="relative min-w-0 truncate">
-        {label}
-        {note && <span className="ml-1.5 text-xs text-zinc-500">{note}</span>}
-      </span>
-      <span className="relative shrink-0 font-medium tabular">{num(value, false)}</span>
-    </div>
-  );
-}
-
-function UsageSettings() {
-  // The current month and the 11 before it.
-  const { data, error } = useApi<UsageReport>("/api/usage?months=11");
-  const months = data?.months ?? [];
-  const current = months[months.length - 1];
-  const previous = months[months.length - 2];
-  const max = Math.max(0, ...months.map((m) => m.pageviews));
-  const sites = (data?.sites ?? [])
-    .map((s) => ({ ...s, pageviews: s.months[s.months.length - 1]?.pageviews ?? 0 }))
-    .sort((a, b) => b.pageviews - a.pageviews || a.name.localeCompare(b.name));
-  const siteMax = Math.max(0, ...sites.map((s) => s.pageviews));
-  return (
-    <Section
-      title="Usage"
-      description="Pageviews on all websites of this instance, per calendar month in UTC. Goals, other events and engagement aren't counted. Only instance admins see this."
-    >
-      {error ? (
-        <ErrorBox error={error} />
-      ) : !current || !previous ? (
-        <Loading />
-      ) : (
-        <div className="space-y-6">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <UsageTile label="This month so far" month={current} />
-            <UsageTile label="Last month" month={previous} />
-          </div>
-          <div>
-            <h4 className="mb-2 text-sm font-medium">Last 12 months</h4>
-            <div className="space-y-0.5">
-              {[...months].reverse().map((m, i) => (
-                <UsageBar key={m.month} label={monthLabel(m.month)} note={i === 0 ? "so far" : undefined} value={m.pageviews} max={max} />
-              ))}
-            </div>
-          </div>
-          <div>
-            <h4 className="mb-2 text-sm font-medium">This month by website</h4>
-            {sites.length ? (
-              <div className="space-y-0.5">
-                {sites.map((s) => (
-                  <UsageBar key={s.id} label={s.name} note={s.name !== s.domain ? s.domain : undefined} value={s.pageviews} max={siteMax} />
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-zinc-500">No websites yet.</p>
-            )}
-          </div>
-          <p className="text-xs text-zinc-500">
-            Also available from the API:{" "}
-            <a className="text-brand-600 hover:underline" href={USAGE_DOCS} target="_blank" rel="noreferrer">
-              GET /api/usage
-            </a>
-            .
-          </p>
-        </div>
-      )}
-    </Section>
   );
 }

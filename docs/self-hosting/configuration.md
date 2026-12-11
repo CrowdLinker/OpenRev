@@ -112,7 +112,7 @@ Geolocation comes from Vercel's request headers. See [vercel.md](vercel.md).
 | Exclusions | IPs (exact, wildcard `1.2.3.*`, CIDR), paths (`/admin/*`), countries, hostnames. |
 | Public dashboard | Read-only share link without personal data. |
 
-Instance admins also get **Settings → Usage**: pageviews on all websites of the instance, per calendar month in UTC.
+Instance admins also get **Account → Usage**: pageviews on all websites of the instance, per calendar month in UTC.
 It shows this month so far, last month, the last 12 months and this month per website. Only pageviews count, not
 goals, other events or engagement. The same numbers come from [`GET /api/usage`](../api/README.md#instance-usage).
 
