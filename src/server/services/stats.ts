@@ -834,6 +834,7 @@ export async function listVisitors(
   }
   const rows = await db.all<Record<string, unknown>>(
     `SELECT v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image,
+            (SELECT MAX(ls.last_seen_at) FROM sessions ls WHERE ls.site_id = v.site_id AND ls.visitor_id = v.id) AS last_active,
             ${
               withRevenue
                 ? `(SELECT SUM(p.revenue) FROM payments p WHERE p.site_id = v.site_id AND p.visitor_id = v.id) AS revenue,
@@ -851,7 +852,12 @@ export async function listVisitors(
      LIMIT ${limit} OFFSET ${offset}`,
     [q.site.id, q.range.from, q.range.to, ...f.params, q.site.id, ...extraParams],
   );
-  return withRevenue ? rows.map((r) => ({ ...r, revenue: n(r.revenue), payments: n(r.payments) })) : rows;
+  return rows.map(({ last_active, ...r }) => ({
+    ...r,
+    // The visitor row's last_seen moves once per session; the session itself knows the latest activity.
+    last_seen: Math.max(n(r.last_seen), n(last_active)),
+    ...(withRevenue ? { revenue: n(r.revenue), payments: n(r.payments) } : {}),
+  }));
 }
 
 /** `revenue: false` leaves the visitor's payments out of the journey. */
@@ -879,8 +885,10 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
       : db.all<Record<string, unknown>>(`SELECT * FROM payments WHERE site_id = ? AND visitor_id IN (${ph}) ORDER BY ts DESC`, [site.id, ...ids]),
   ]);
   const revenue = payments.reduce((acc, p) => acc + n(p.revenue), 0);
+  // The visitor row's last_seen moves once per session; the latest session knows the last activity.
+  const lastSeen = sessions.reduce((acc, s) => Math.max(acc, n(s.last_seen_at)), n(visitor.last_seen));
   return {
-    visitor: { ...visitor, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
+    visitor: { ...visitor, last_seen: lastSeen, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
     sessions,
     events: events.map((e) => ({ ...e, props: e.props ? JSON.parse(String(e.props)) : null })),
     payments,
