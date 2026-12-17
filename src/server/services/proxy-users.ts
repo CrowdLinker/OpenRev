@@ -58,7 +58,9 @@ function warnEmailTaken() {
  * provisioning endpoint. The differences:
  * - A token never brings back someone the proxy removed: only a sync with a role does. A proxy may cache tokens for
  *   a few seconds, so a token signed just before the removal can still arrive after it. That holds for people removed
- *   before they had an account here too (proxy_removals), and for a removal that lands while the token is applied.
+ *   before they had an account here too (proxy_removals), and for a removal that lands while the token is applied:
+ *   after a token links or creates an account it looks for a removal again (removedMeanwhile), and a removal looks for
+ *   an account after noting itself (rememberRemoval), so one of the two always sees the other, on PostgreSQL too.
  * - A token whose new email belongs to another account keeps the old email; a sync answers `conflict`.
  */
 export async function applyProxyUser(db: Database, input: ProxyUserInput, source: "token" | "sync"): Promise<ProxyUserResult> {
@@ -85,10 +87,11 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
     if (byEmail && byEmail.external_id === null) {
       // The account the person had before proxy sign-in, or one an admin made for them: it's theirs from now on. A
       // token doesn't link it if the removal was noted meanwhile.
-      await db.batch([
+      const results = await db.batch([
         ...forgetRemoval,
         { sql: `UPDATE users SET external_id = ? WHERE id = ? AND external_id IS NULL${token ? ` AND ${NOT_REMOVED}` : ""}`, params: [input.sub, byEmail.id, ...(token ? [input.sub] : [])] },
       ]);
+      if (token && results[results.length - 1].changes && (await removedMeanwhile(db, input.sub))) return { ok: false, reason: "removed" };
       continue;
     }
     if (input.role === "removed") return rememberRemoval(db, input.sub);
@@ -113,7 +116,10 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
         params: [user.id, user.email, user.name, NO_PASSWORD, user.is_admin, Date.now(), user.external_id, user.proxy_role, user.proxy_revenue, input.sub],
       },
     ]);
-    if (results[results.length - 1].changes) return { ok: true, user, changed: true };
+    if (results[results.length - 1].changes) {
+      if (token && (await removedMeanwhile(db, input.sub))) return { ok: false, reason: "removed" };
+      return { ok: true, user, changed: true };
+    }
   }
   throw new Error("The account kept changing while proxy sign-in updated it");
 }
@@ -202,6 +208,18 @@ async function rememberRemoval(db: Database, sub: string): Promise<ProxyUserResu
   const linked = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
   if (linked) return removeUser(db, normalize(linked));
   return { ok: true, user: null, changed: true };
+}
+
+/**
+ * After a token linked or created the account for `sub`: whether the proxy's removal of them was noted meanwhile (on
+ * PostgreSQL, a removal can commit while that write is under way, and miss it). Then the account is removed, as
+ * rememberRemoval would have done.
+ */
+async function removedMeanwhile(db: Database, sub: string): Promise<boolean> {
+  if (!(await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [sub]))) return false;
+  const linked = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
+  if (linked) await removeUser(db, normalize(linked));
+  return true;
 }
 
 /** The signed-in user for a verified token, or null (the proxy removed them, or their email is another person's). */

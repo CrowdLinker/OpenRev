@@ -23,7 +23,6 @@ import {
   effectiveAccess,
   findInvite,
   getMemberRole,
-  getMembership,
   getSite,
   INVALID_INVITE,
   invalidateSite,
@@ -526,20 +525,25 @@ export function siteRoutes() {
     if (proxy) {
       const who = await db.first<ProxyProfile>("SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id = ?", [target]);
       if (who && isProxyAdmin(who)) fail(400, PROXY_ADMIN);
-      // That default can come with revenue the row hides: only those who see revenue can hand it out (as with PATCH),
-      // on their own row too.
-      if (!canSeeRevenue && who?.proxy_role === "member" && Number(who.proxy_revenue) === 1) {
-        const row = await getMembership(db, site.id, target);
-        if (row && !row.canSeeRevenue) fail(403, REVENUE_GRANT);
-      }
     }
     const owners = await db.all<{ user_id: string }>("SELECT user_id FROM site_members WHERE site_id = ? AND role = 'owner'", [site.id]);
     if (target !== user.id && myRole !== "owner" && owners.some((o) => o.user_id === target)) fail(403, "Only owners can remove an owner");
     if (owners.length === 1 && owners[0].user_id === target && !(proxy && (await hasInstanceAdmin(db)))) fail(400, "A website needs at least one owner");
-    await db.batch([
-      { sql: "DELETE FROM site_members WHERE site_id = ? AND user_id = ?", params: [site.id, target] },
-      { sql: "DELETE FROM invites WHERE site_id = ? AND created_by = ?", params: [site.id, target] },
+    // That default can come with revenue the row hides: only those who see revenue can hand it out (as with PATCH), on
+    // their own row too. Checked by the delete itself, so a sync that turns the default's revenue on meanwhile can't
+    // slip through. Their invitations go only with the row.
+    const guard = proxy && !canSeeRevenue;
+    const [removed] = await db.batch([
+      {
+        sql: `DELETE FROM site_members WHERE site_id = ? AND user_id = ?${guard ? " AND (role = 'owner' OR can_see_revenue = 1 OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role = 'member' AND proxy_revenue = 1))" : ""}`,
+        params: [site.id, target, ...(guard ? [target] : [])],
+      },
+      {
+        sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
+        params: [site.id, target, ...(guard ? [site.id, target] : [])],
+      },
     ]);
+    if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     return c.json({ ok: true });
   });
 

@@ -286,6 +286,32 @@ function interleave(db: Database, prefix: string, during: () => Promise<unknown>
   };
 }
 
+/**
+ * Replays an order PostgreSQL allows: `during` runs right after the first batch with a statement whose SQL starts with
+ * `prefix`, and can't see the account that batch wrote, as if it hadn't committed yet. Returns a function that puts
+ * the database back.
+ */
+function overlap(db: Database, prefix: string, during: () => Promise<unknown>) {
+  const { batch, first } = db;
+  let pending = true;
+  db.batch = async (statements) => {
+    const results = await batch(statements);
+    if (pending && statements.some((s) => s.sql.trimStart().startsWith(prefix))) {
+      pending = false;
+      db.first = (async (sql: string, params?: SqlValue[]) => (sql.includes("FROM users WHERE external_id = ?") ? null : first(sql, params))) as Database["first"];
+      try {
+        await during();
+      } finally {
+        db.first = first;
+      }
+    }
+    return results;
+  };
+  return () => {
+    db.batch = batch;
+  };
+}
+
 async function instance(makeDb: () => Promise<Database>, opts: { proxy?: ProxyAuthConfig | null; provisioning?: boolean; basePath?: string } = {}) {
   const { wrapped, counter } = countingDb(await makeDb());
   const rt: Runtime = await testRuntime(wrapped);
@@ -567,6 +593,26 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).toBeNull();
   });
 
+  it("removes an account a token wrote while a removal landed, when the removal couldn't see it yet", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    // First sign-in: the removal notes itself and looks for an account while the token's insert isn't visible to it.
+    let restore = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+
+    // Linking an existing account by email, the same way.
+    const local = await createUser(rt.db, { email: "lee@example.com", password: "supersecret", isAdmin: true });
+    const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "admin" };
+    restore = overlap(rt.db, "UPDATE users SET external_id", () => sync({ sub: LEE.sub, role: "removed" }));
+    expect((await as(LEE)("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(LEE.sub)).toMatchObject({ id: local.id, proxy_role: "removed", is_admin: 0 });
+    expect((await as(LEE)("/api/sites")).status).toBe(401);
+  });
+
   it("refuses a Reset that would show revenue to someone who can't see it", async () => {
     const { as } = await instance(makeDb);
     const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
@@ -588,6 +634,24 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect((await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(200);
     expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(true);
     expect((await as(SAM)(`/api/sites/${site.id}/members/${samId}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("refuses a Reset when a sync turns the default's revenue on during it", async () => {
+    const { rt, as, sync } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const SAM = { sub: "member-2", email: "sam@example.com", name: "Sam", role: "member", revenue: false };
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    const samId = (await as(SAM)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${samId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "viewer" } });
+    // Sam, who can't see revenue, resets Mia while the proxy starts giving her revenue.
+    const restore = interleave(rt.db, "SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id", () =>
+      sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: true }),
+    );
+    expect(await as(SAM)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).toMatchObject({ status: 403, json: { error: REVENUE_GRANT } });
+    restore();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "viewer" });
+    expect((await as({ ...MEMBER, revenue: true })(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
   });
 
   it("doesn't keep a row from a Team change when a removal lands first", async () => {
