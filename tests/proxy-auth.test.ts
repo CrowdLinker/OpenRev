@@ -565,7 +565,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     const { rt, as, sync, user } = await instance(makeDb);
     await as(MEMBER)("/api/auth/me");
     // The removal commits after the request read the account, before it saves the new name.
-    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", () =>
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
       sync({ sub: MEMBER.sub, role: "removed" }),
     );
     expect((await as({ ...MEMBER, name: "Mia M." })("/api/auth/me")).json.user).toBeNull();
@@ -611,6 +611,33 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     restore();
     expect(await user(LEE.sub)).toMatchObject({ id: local.id, proxy_role: "removed", is_admin: 0 });
     expect((await as(LEE)("/api/sites")).status).toBe(401);
+  });
+
+  it("finishes the removal when a token's request stopped before it looked again", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const note = (sub: string) => rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [sub, Date.now()]);
+    // What that request leaves: a linked account with its role, and a removal note for its sub.
+    const ownerId = (await as(OWNER)("/api/auth/me")).json.user.id;
+    await as(OWNER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, ownerId);
+    await note(OWNER.sub);
+    expect((await as(OWNER)("/api/sites")).status).toBe(401);
+    expect(await user(OWNER.sub)).toMatchObject({ id: ownerId, proxy_role: "removed", is_admin: 0 });
+    expect(await rt.db.first("SELECT id FROM api_keys WHERE user_id = ?", [ownerId])).toBeNull();
+    expect(await rt.db.first("SELECT id FROM auth_sessions WHERE user_id = ?", [ownerId])).toBeNull();
+    expect((await as(OWNER)("/api/auth/me")).json.user).toBeNull();
+
+    // A sync with a role lets them in again and deletes the note.
+    expect((await sync({ sub: OWNER.sub, email: OWNER.email, role: "owner" })).json).toMatchObject({ ok: true, changed: true, user: { role: "owner" } });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [OWNER.sub])).toBeNull();
+    expect((await as(OWNER)("/api/auth/me")).json.user).toMatchObject({ id: ownerId, is_admin: 1 });
+
+    // Also when that sync arrives first and changes nothing else.
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await note(MEMBER.sub);
+    expect((await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false })).json).toMatchObject({ ok: true, user: { role: "member" } });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ id: memberId });
   });
 
   it("refuses a Reset that would show revenue to someone who can't see it", async () => {

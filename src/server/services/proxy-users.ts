@@ -41,6 +41,8 @@ const COLUMNS = "id, email, name, is_admin, external_id, proxy_role, proxy_reven
 const HAS_LESSER_ROWS = "CASE WHEN EXISTS (SELECT 1 FROM site_members m WHERE m.user_id = users.id AND m.role <> 'owner') THEN 1 ELSE 0 END AS lesser";
 /** True unless the proxy removed `sub` before they had an account here (the one parameter is `sub`). */
 const NOT_REMOVED = "NOT EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)";
+/** 1 when proxy_removals has a note for `sub` (the one parameter is `sub`). */
+const NOTED = "CASE WHEN EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?) THEN 1 ELSE 0 END AS noted";
 
 function normalize(row: ProxyUserRow): ProxyUserRow {
   return { ...row, is_admin: Number(row.is_admin), proxy_revenue: Number(row.proxy_revenue) };
@@ -60,7 +62,9 @@ function warnEmailTaken() {
  *   a few seconds, so a token signed just before the removal can still arrive after it. That holds for people removed
  *   before they had an account here too (proxy_removals), and for a removal that lands while the token is applied:
  *   after a token links or creates an account it looks for a removal again (removedMeanwhile), and a removal looks for
- *   an account after noting itself (rememberRemoval), so one of the two always sees the other, on PostgreSQL too.
+ *   an account after noting itself (rememberRemoval), so one of the two always sees the other, on PostgreSQL too. A
+ *   linked account with a removal note is one whose request stopped before it looked again: a token removes it and is
+ *   refused, and a sync with a role deletes the note (the proxy is letting them in again).
  * - A token whose new email belongs to another account keeps the old email; a sync answers `conflict`.
  */
 export async function applyProxyUser(db: Database, input: ProxyUserInput, source: "token" | "sync"): Promise<ProxyUserResult> {
@@ -71,11 +75,23 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
   // Owners and admins of the proxy: whether rows give them less on some website (updateUser removes them).
   const lesser = input.role === "owner" || input.role === "admin" ? `, ${HAS_LESSER_ROWS}` : "";
   for (let attempt = 0; attempt < 4; attempt++) {
-    const linked = await db.first<ProxyUserRow & { lesser?: unknown }>(`SELECT ${COLUMNS}${lesser} FROM users WHERE external_id = ?`, [input.sub]);
+    const linked = await db.first<ProxyUserRow & { noted: unknown; lesser?: unknown }>(
+      `SELECT ${COLUMNS}, ${NOTED}${lesser} FROM users WHERE external_id = ?`,
+      [input.sub, input.sub],
+    );
     if (linked) {
-      const { lesser: lesserRows, ...row } = linked;
+      const { noted, lesser: lesserRows, ...row } = linked;
       const user = normalize(row);
       if (input.role === "removed") return removeUser(db, user);
+      if (Number(noted) === 1) {
+        // The removal was noted while a token linked or created this account, and that request stopped before it
+        // looked again (removedMeanwhile). A token finishes the removal; a sync with a role lets them in again.
+        if (token) {
+          await removeUser(db, user);
+          return { ok: false, reason: "removed" };
+        }
+        await db.run("DELETE FROM proxy_removals WHERE sub = ?", [input.sub]);
+      }
       if (token && user.proxy_role === "removed") return { ok: false, reason: "removed" };
       const updated = await updateUser(db, user, { ...input, email: input.email!, role: input.role }, source, Number(lesserRows) === 1);
       if (updated) return updated;
