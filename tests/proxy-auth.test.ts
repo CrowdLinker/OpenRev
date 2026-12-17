@@ -640,6 +640,53 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ id: memberId });
   });
 
+  it("doesn't finish a removal that a sync with a role took back meanwhile", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, memberId);
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [MEMBER.sub, Date.now()]);
+    // A token reads the account and its note, then a sync with a role takes the note back before the token removes it.
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
+      sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false }),
+    );
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ id: memberId });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM api_keys WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM auth_sessions WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "admin" });
+
+    // The same after a token created the account: the sync lands between its look for the note and the removal.
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    const restoreRead = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", () =>
+      sync({ sub: GHOST.sub, email: GHOST.email, role: "owner" }),
+    );
+    const restoreWrite = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email, is_admin: 1 });
+    restoreWrite();
+    restoreRead();
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "owner", is_admin: 1 });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).toBeNull();
+    expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email });
+
+    // And when the token removes them after the sync read the account: the sync still writes its values.
+    const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "member", revenue: false };
+    const leeId = (await as(LEE)("/api/auth/me")).json.user.id;
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [LEE.sub, Date.now()]);
+    const restoreSync = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
+      as(LEE)("/api/auth/me"),
+    );
+    expect((await sync({ sub: LEE.sub, email: LEE.email, name: LEE.name, role: "member", revenue: false })).json).toMatchObject({ ok: true, user: { role: "member" } });
+    restoreSync();
+    expect(await user(LEE.sub)).toMatchObject({ id: leeId, proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [LEE.sub])).toBeNull();
+    expect((await as(LEE)("/api/auth/me")).json.user).toMatchObject({ id: leeId });
+  });
+
   it("refuses a Reset that would show revenue to someone who can't see it", async () => {
     const { as } = await instance(makeDb);
     const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;

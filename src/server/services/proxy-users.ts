@@ -63,8 +63,9 @@ function warnEmailTaken() {
  *   before they had an account here too (proxy_removals), and for a removal that lands while the token is applied:
  *   after a token links or creates an account it looks for a removal again (removedMeanwhile), and a removal looks for
  *   an account after noting itself (rememberRemoval), so one of the two always sees the other, on PostgreSQL too. A
- *   linked account with a removal note is one whose request stopped before it looked again: a token removes it and is
- *   refused, and a sync with a role deletes the note (the proxy is letting them in again).
+ *   linked account with a removal note is one whose request stopped before it looked again: a token removes it (only
+ *   while the note is still there) and is refused, and a sync with a role deletes the note (the proxy is letting them
+ *   in again).
  * - A token whose new email belongs to another account keeps the old email; a sync answers `conflict`.
  */
 export async function applyProxyUser(db: Database, input: ProxyUserInput, source: "token" | "sync"): Promise<ProxyUserResult> {
@@ -83,17 +84,16 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
       const { noted, lesser: lesserRows, ...row } = linked;
       const user = normalize(row);
       if (input.role === "removed") return removeUser(db, user);
-      if (Number(noted) === 1) {
-        // The removal was noted while a token linked or created this account, and that request stopped before it
-        // looked again (removedMeanwhile). A token finishes the removal; a sync with a role lets them in again.
-        if (token) {
-          await removeUser(db, user);
-          return { ok: false, reason: "removed" };
-        }
-        await db.run("DELETE FROM proxy_removals WHERE sub = ?", [input.sub]);
+      // A note here: the removal was noted while a token linked or created this account, and that request stopped
+      // before it looked again (removedMeanwhile). A token finishes the removal, unless a sync with a role took the
+      // note back since the read: then it reads the account again. A sync with a role takes it back (updateUser).
+      if (token && Number(noted) === 1) {
+        const removed = await removeUser(db, user, input.sub);
+        if (removed.ok && removed.user?.proxy_role === "removed") return { ok: false, reason: "removed" };
+        continue;
       }
       if (token && user.proxy_role === "removed") return { ok: false, reason: "removed" };
-      const updated = await updateUser(db, user, { ...input, email: input.email!, role: input.role }, source, Number(lesserRows) === 1);
+      const updated = await updateUser(db, user, { ...input, email: input.email!, role: input.role }, source, Number(lesserRows) === 1, Number(noted) === 1);
       if (updated) return updated;
       continue;
     }
@@ -147,6 +147,7 @@ async function updateUser(
   input: ProxyUserInput & { email: string; role: ProxyRole },
   source: "token" | "sync",
   lesserRows: boolean,
+  noted: boolean,
 ): Promise<ProxyUserResult | null> {
   const isAdmin = input.role === "member" ? 0 : 1;
   const next = {
@@ -174,9 +175,13 @@ async function updateUser(
   // Owners and admins of the proxy own every website. Rows that gave them less would win over that, so they go, also
   // rows from before the proxy made them admins. Only when there are some: a request that changes nothing writes nothing.
   const cleanup = next.is_admin === 1 && lesserRows;
-  if (!same || cleanup) {
+  // A sync that finds a removal note deletes it in the same batch as the values, written even when they match: a token
+  // may have finished that removal since the account was read.
+  const write = !same || noted;
+  if (write || cleanup) {
     const results = await db.batch([
-      ...(same
+      ...(noted ? [{ sql: "DELETE FROM proxy_removals WHERE sub = ?", params: [input.sub] }] : []),
+      ...(!write
         ? []
         : [
             {
@@ -188,7 +193,7 @@ async function updateUser(
       ...(cleanup ? [{ sql: "DELETE FROM site_members WHERE user_id = ? AND role <> 'owner'", params: [user.id] }] : []),
     ]);
     // Removed meanwhile: read it again, which refuses the token.
-    if (!same && !results[0].changes) return null;
+    if (write && !results[noted ? 1 : 0].changes) return null;
     changed = true;
   }
   return { ok: true, user: { ...user, ...next }, changed };
@@ -198,10 +203,13 @@ async function updateUser(
  * The proxy removed the person: their account stays (so names on notes and history still read), but it loses every
  * way in. Its API keys, sessions, memberships, password links, pending invitations and Google sign-in states are
  * deleted, and it's no longer an admin. A second removal changes nothing.
+ *
+ * `onlyIfNoted` (a token finishing a removal, with the sub): only while the removal note is still there when the batch
+ * runs, since a sync with a role may have taken it back since the account was read. Otherwise nothing changes.
  */
-async function removeUser(db: Database, user: ProxyUserRow): Promise<ProxyUserResult> {
+async function removeUser(db: Database, user: ProxyUserRow, onlyIfNoted?: string): Promise<ProxyUserResult> {
   if (user.proxy_role === "removed" && !user.is_admin && !user.proxy_revenue) return { ok: true, user, changed: false };
-  await db.batch([
+  const statements: Statement[] = [
     { sql: "UPDATE users SET proxy_role = 'removed', is_admin = 0, proxy_revenue = 0 WHERE id = ?", params: [user.id] },
     { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [user.id] },
     { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [user.id] },
@@ -209,7 +217,18 @@ async function removeUser(db: Database, user: ProxyUserRow): Promise<ProxyUserRe
     { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [user.id] },
     { sql: "DELETE FROM invites WHERE created_by = ?", params: [user.id] },
     { sql: "DELETE FROM google_oauth_states WHERE user_id = ?", params: [user.id] },
-  ]);
+  ];
+  // The first statement checks the note; the others follow it.
+  const results = await db.batch(
+    onlyIfNoted
+      ? statements.map((st, i) =>
+          i === 0
+            ? { sql: `${st.sql} AND EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)`, params: [...st.params!, onlyIfNoted] }
+            : { sql: `${st.sql} AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.proxy_role = 'removed')`, params: [...st.params!, user.id] },
+        )
+      : statements,
+  );
+  if (onlyIfNoted && !results[0].changes) return { ok: true, user, changed: false };
   return { ok: true, user: { ...user, proxy_role: "removed", is_admin: 0, proxy_revenue: 0 }, changed: true };
 }
 
@@ -229,13 +248,14 @@ async function rememberRemoval(db: Database, sub: string): Promise<ProxyUserResu
 /**
  * After a token linked or created the account for `sub`: whether the proxy's removal of them was noted meanwhile (on
  * PostgreSQL, a removal can commit while that write is under way, and miss it). Then the account is removed, as
- * rememberRemoval would have done.
+ * rememberRemoval would have done, unless a sync with a role took the note back first.
  */
 async function removedMeanwhile(db: Database, sub: string): Promise<boolean> {
   if (!(await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [sub]))) return false;
   const linked = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
-  if (linked) await removeUser(db, normalize(linked));
-  return true;
+  if (!linked) return true;
+  const removed = await removeUser(db, normalize(linked), sub);
+  return removed.ok && removed.user?.proxy_role === "removed";
 }
 
 /** The signed-in user for a verified token, or null (the proxy removed them, or their email is another person's). */
