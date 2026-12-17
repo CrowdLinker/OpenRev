@@ -5,6 +5,7 @@ import { StackedBars, type StackedSeries } from "../components/Chart";
 import { PeriodPicker } from "../components/Filters";
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
+import { publicBase } from "../lib/base";
 import { canEdit, useSite } from "../lib/context";
 import { money, num, timeAgo } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
@@ -220,7 +221,7 @@ type Platform = "nextjs" | "worker" | "express" | "curl";
 /** How to report crawler requests from the website's server. */
 export function CrawlerSetup({ pattern, open }: { pattern: string; open?: boolean }) {
   const [platform, setPlatform] = useState<Platform>("nextjs");
-  const endpoint = `${window.location.origin}/api/v1/crawls`;
+  const endpoint = `${publicBase()}/api/v1/crawls`;
   const regex = `/${pattern}/i`;
   // The fetch call, with its continuation lines indented to match where it's placed.
   const report = (path: string, indent: string) =>

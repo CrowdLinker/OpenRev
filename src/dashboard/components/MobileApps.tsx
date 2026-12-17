@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useSite } from "../lib/context";
+import { useTrackerBase } from "./InstallGuide";
 import type { Site } from "../lib/types";
 import { Button, CodeBlock, ErrorBox, Field, Section, Tabs } from "./ui";
 
@@ -32,6 +33,7 @@ export function MobileAppsSettings({ site }: { site: Site }) {
   const [step, setStep] = useState<Step>("install");
   useEffect(() => setIds((site.settings.appIds ?? []).join("\n")), [site.settings.appIds]);
   const appId = site.settings.appIds?.[0] ?? "com.example.app";
+  const trackerBase = useTrackerBase();
 
   const code: Record<Step, string> = {
     install: `npx expo install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
@@ -41,7 +43,7 @@ export function MobileAppsSettings({ site }: { site: Site }) {
 import OpenRev from "openrev-react-native";
 
 OpenRev.init({
-  host: "${window.location.origin}",
+  host: "${trackerBase}",
   websiteId: "${site.id}",
   appId: "${appId}",
   appVersion: "1.0.0",

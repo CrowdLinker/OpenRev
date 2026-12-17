@@ -1,6 +1,7 @@
 import { Check, Copy, Globe2, Loader2, Monitor, Smartphone, Tablet, X } from "lucide-react";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { url } from "../lib/base";
 import { colorFor, flag, initials } from "../lib/format";
 
 export function cx(...classes: (string | false | null | undefined)[]) {
@@ -274,7 +275,7 @@ export function Avatar({ name, image, size = 32 }: { name: string; image?: strin
 export function Favicon({ domain, size = 16 }: { domain?: string | null; size?: number }) {
   const [failed, setFailed] = useState(false);
   if (!domain || failed) return <Globe2 className="shrink-0 text-zinc-400" style={{ width: size, height: size }} />;
-  return <img src={`/api/favicon/${domain}`} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm" loading="lazy" />;
+  return <img src={url(`/api/favicon/${domain}`)} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm" loading="lazy" />;
 }
 
 export function Flag({ country, className }: { country?: string | null; className?: string }) {

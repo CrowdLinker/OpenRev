@@ -1,8 +1,9 @@
-// Writes the Vercel deployment to .vercel/output (Vercel's Build Output API, version 3): the dashboard and the
-// tracking script as static files, and src/runtime/vercel.ts bundled into one Node.js function for /api/* and /mcp.
+// Writes the Vercel deployment to .vercel/output (Vercel's Build Output API, version 3): the dashboard's assets and the
+// tracking script as static files, and src/runtime/vercel.ts bundled into one Node.js function for /api/*, /mcp and the
+// dashboard's HTML (which gets the <base href> of the path OpenRev is served under, so it can't be a static file).
 // Run after `npm run build:client`; `npm run build:vercel` does both, and vercel.json makes it Vercel's build command.
 import { build } from "esbuild";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const OUT = ".vercel/output";
 const FUNCTION = `${OUT}/functions/api.func`;
@@ -13,8 +14,8 @@ if (!existsSync("dist/public/index.html")) {
 }
 rmSync(OUT, { recursive: true, force: true });
 
-// _headers is Cloudflare's header file; the routes below set the same headers.
-cpSync("dist/public", `${OUT}/static`, { recursive: true, filter: (src) => !src.endsWith("_headers") });
+// _headers is Cloudflare's header file; the routes below set the same headers. index.html goes into the function.
+cpSync("dist/public", `${OUT}/static`, { recursive: true, filter: (src) => !src.endsWith("_headers") && !/[\\/]public[\\/]index\.html$/.test(src) });
 
 mkdirSync(FUNCTION, { recursive: true });
 await build({
@@ -27,6 +28,7 @@ await build({
   sourcemap: true,
   // Dependencies are bundled too; this lets any CommonJS among them require Node built-ins.
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  define: { __OPENREV_INDEX_HTML__: JSON.stringify(readFileSync("dist/public/index.html", "utf8")) },
 });
 writeFileSync(
   `${FUNCTION}/.vc-config.json`,
@@ -44,8 +46,9 @@ const config = {
     // The API and the MCP server go to the function, before any static file.
     { src: "^/(api|mcp)(/.*)?$", dest: "/api" },
     { handle: "filesystem" },
-    // Dashboard routes: anything without a file extension is the single-page app.
-    { src: "^/(?!.*\\.[a-zA-Z0-9]{2,5}$).*$", dest: "/index.html" },
+    // Dashboard routes: anything without a file extension is the single-page app, whose HTML the function serves.
+    { src: "^/(?!.*\\.[a-zA-Z0-9]{2,5}$).*$", dest: "/api" },
+    { src: "^/index\\.html$", dest: "/api" },
   ],
   // Scheduled jobs: once a day by default, the most the Hobby plan allows; requests start runs too
   // (src/runtime/vercel.ts). On Pro, set the project's CRON_SCHEDULE variable (e.g. "*/10 * * * *") and redeploy.

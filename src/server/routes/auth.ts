@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, publicUrl, VERSION, type AppEnv, type AuthUser } from "../context";
 import type { Database, Statement } from "../db/types";
+import { cleanBaseUrl, cookiePath } from "../lib/base-path";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
 import { uuid } from "../lib/ids";
 import { oauthClient } from "../lib/google";
@@ -105,7 +106,8 @@ export function authRoutes() {
       httpOnly: true,
       secure,
       sameSite: "Lax",
-      path: "/",
+      // Under a prefix the session stays with it, so two instances on one hostname don't get each other's cookie.
+      path: cookiePath(c.get("basePath")),
       maxAge: Math.floor(SESSION_TTL / 1000),
     });
   };
@@ -125,6 +127,8 @@ export function authRoutes() {
       googleOAuth: !!oauthClient(rt.config),
       /** A demo instance (`DEMO_MODE`): its share links can also show the Visitors tab. */
       demoMode: !!rt.config.demoMode,
+      /** TRACKER_URL: the base of the tracking script in the snippet. Null: the dashboard's own address. */
+      trackerUrl: cleanBaseUrl(rt.config.trackerUrl),
     });
   });
 
@@ -185,7 +189,7 @@ export function authRoutes() {
   app.post("/auth/logout", async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await deleteSession(c.get("rt").db, token);
-    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    deleteCookie(c, SESSION_COOKIE, { path: cookiePath(c.get("basePath")) });
     return c.json({ ok: true });
   });
 

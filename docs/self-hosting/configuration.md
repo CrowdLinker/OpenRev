@@ -4,7 +4,7 @@
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
+| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
 | `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials (AES-GCM). Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered in **Settings → Revenue**. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
@@ -26,6 +26,9 @@
 | `TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Analytics use the first `X-Forwarded-For` address (the visitor, also when a website proxies the tracker). Login rate limits use the connection's address, or the last `X-Forwarded-For` entry (the one your reverse proxy appends) when the connection comes from a trusted proxy: with `true`, any private or loopback address. Set a comma-separated list of proxy addresses (IPs or IPv4 CIDRs, e.g. `127.0.0.1,10.0.0.0/24`) to trust only those; use it when untrusted clients can reach OpenRev from the same private network. Set `false` if OpenRev is exposed without a reverse proxy: analytics and rate limits then use the connection's address. |
 | `GEOIP_DB` | — | Path to a MaxMind GeoLite2 / DB-IP `.mmdb` file. |
 | `GEOIP_AUTO_DOWNLOAD` | `true` | Download the free DB-IP Lite city database into `DATA_DIR` and refresh it monthly. |
+| `BASE_PATH` | — | The path OpenRev is served under behind a reverse proxy that removes it, such as `/analytics`. See [Serve OpenRev under a path](sub-path.md). |
+| `TRUST_FORWARDED_PREFIX` | `false` | `true`: take that path from each request's `X-Forwarded-Prefix` header, which wins over `BASE_PATH`. Only for a proxy that sets the header and replaces the client's value. |
+| `TRACKER_URL` | the instance's address | Where websites load the tracking script from, when it isn't the dashboard's address. Used in the dashboard's snippets. |
 | `PUBLIC_DIR` | `dist/public` | Location of the built dashboard (advanced). |
 
 ## Cloudflare Workers
@@ -47,6 +50,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `DEMO_MODE` | var (see above: made-up data only) |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
+| `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL` | var, optional: see [Serve OpenRev under a path](sub-path.md) |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,
 use port 587 or 465.

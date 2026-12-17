@@ -2,12 +2,15 @@
  * OpenRev live badge: <openrev-badge share="TOKEN"></openrev-badge>
  *
  * Shows "● 3 online · 1,297 visitors today · stats →" and links to the site's public dashboard. Loads from the
- * OpenRev instance that serves this script, refreshes every minute, and stays hidden if the numbers can't be
- * loaded. Styles live in a shadow root, so the host page's CSS can't break the badge and vice versa.
+ * OpenRev address that serves this script (everything before /js/badge.js), refreshes every minute, and stays
+ * hidden if the numbers can't be loaded. Styles live in a shadow root, so the host page's CSS can't break the badge
+ * and vice versa.
  *
  * Attributes: share (required, the share link token), theme ("light" | "dark" | "auto", default "light"),
- * host (optional, the OpenRev URL when this script is served from somewhere else, such as a proxy).
+ * host (optional, the OpenRev URL, path included, when this script is served from somewhere else, such as a proxy).
  */
+import { baseOf } from "./base";
+
 ((w: Window, d: Document) => {
   if (!w.customElements || w.customElements.get("openrev-badge")) return;
 
@@ -18,17 +21,18 @@
   const current = Object.getOwnPropertyDescriptor(proto, "currentScript")?.get?.call(d) as unknown;
   const found = proto.querySelector.call(d, "script[src*='/js/badge']") as unknown;
   const script = isScript(current) ? current : isScript(found) ? found : null;
-  // An empty value must stay empty: resolved against the page it would become the page's own origin.
-  const httpOrigin = (url: string | null | undefined) => {
+  // The OpenRev address in the host attribute, path included. An empty value must stay empty: resolved against
+  // the page it would become the page's own address.
+  const hostBase = (url: string | null) => {
     if (!url) return null;
     try {
       const u = new URL(url, w.location.href);
-      return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+      return u.protocol === "https:" || u.protocol === "http:" ? u.origin + u.pathname.replace(/\/+$/, "") : null;
     } catch {
       return null;
     }
   };
-  const scriptOrigin = httpOrigin(script && script.src);
+  const scriptBase = baseOf(script && script.src);
 
   const CSS = `
 :host{display:none;font:500 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;vertical-align:middle}
@@ -47,6 +51,7 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .online{color:var(--strong);font-weight:600}
 .stats{color:var(--link)}`;
 
+  type BadgeData = { online: number; today: number; url?: string };
   let sheet: CSSStyleSheet | null = null;
   const fmt = new Intl.NumberFormat();
 
@@ -56,13 +61,13 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 
     connectedCallback() {
       const token = this.getAttribute("share") || "";
-      const origin = httpOrigin(this.getAttribute("host")) || scriptOrigin;
-      if (!/^[a-z0-9]{10,40}$/.test(token) || !origin) return;
-      if (!this.link) this.build(origin, token);
+      const base = hostBase(this.getAttribute("host")) || scriptBase;
+      if (!/^[a-z0-9]{10,40}$/.test(token) || !base) return;
+      if (!this.link) this.build(base, token);
       const load = () => {
-        fetch(`${origin}/api/badge/${token}`, { credentials: "omit" })
+        fetch(`${base}/api/badge/${token}`, { credentials: "omit" })
           .then((r) => (r.ok ? r.json() : null))
-          .then((data: { online: number; today: number } | null) => (data ? this.show(data) : this.removeAttribute("data-ready")))
+          .then((data: BadgeData | null) => (data ? this.show(data) : this.removeAttribute("data-ready")))
           .catch(() => {});
       };
       load();
@@ -73,7 +78,7 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
       w.clearInterval(this.timer);
     }
 
-    private build(origin: string, token: string) {
+    private build(base: string, token: string) {
       const root = this.attachShadow({ mode: "open" });
       // Constructable stylesheets aren't subject to the host page's style-src CSP; <style> is the fallback.
       if ("adoptedStyleSheets" in root && typeof CSSStyleSheet === "function" && "replaceSync" in CSSStyleSheet.prototype) {
@@ -88,7 +93,7 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
         root.appendChild(style);
       }
       const a = d.createElement("a");
-      a.href = `${origin}/share/${token}?period=today`;
+      a.href = `${base}/share/${token}?period=today`;
       a.target = "_blank";
       a.rel = "noopener";
       a.setAttribute("part", "badge");
@@ -104,9 +109,11 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
       this.link = a;
     }
 
-    private show(data: { online: number; today: number }) {
+    private show(data: BadgeData) {
       const a = this.link;
       if (!a) return;
+      // The instance says where its public dashboard lives, which can differ from where this script is served.
+      if (typeof data.url === "string" && baseOf(data.url)) a.href = `${data.url}?period=today`;
       const online = `${fmt.format(Number(data.online) || 0)} online`;
       const today = `${fmt.format(Number(data.today) || 0)} ${Number(data.today) === 1 ? "visitor" : "visitors"} today`;
       (a.querySelector(".online") as HTMLElement).textContent = online;

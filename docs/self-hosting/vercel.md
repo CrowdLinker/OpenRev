@@ -1,14 +1,14 @@
 # Deploy OpenRev on Vercel
 
-On Vercel, OpenRev's API runs as a Node.js Vercel Function and the dashboard and tracking script are served as static files from Vercel's CDN. The data lives in PostgreSQL: the Deploy button adds a [Neon](https://vercel.com/marketplace/neon) database from the Vercel Marketplace.
+On Vercel, OpenRev's API runs as a Node.js Vercel Function and the dashboard's files and tracking script are served as static files from Vercel's CDN. The function also serves the dashboard's page, so it can work under a [path](sub-path.md). The data lives in PostgreSQL: the Deploy button adds a [Neon](https://vercel.com/marketplace/neon) database from the Vercel Marketplace.
 
 What gets deployed to **your** Vercel account:
 
 | Resource | Purpose |
 |---|---|
 | Project `openrev`, built from your copy of the repository | Redeploys on every push |
-| Static files | The dashboard and the tracking script (`/js/script.js`) |
-| Vercel Function `/api` | API, event collection, webhooks, MCP server |
+| Static files | The dashboard's scripts and styles, and the tracking script (`/js/script.js`) |
+| Vercel Function `/api` | API, event collection, webhooks, MCP server, the dashboard's page |
 | Neon Postgres | All analytics, payments and settings. Sets `DATABASE_URL` |
 | Cron Job (`/api/cron`, daily) | Runs the [scheduled jobs](#scheduled-jobs) when no requests arrive |
 

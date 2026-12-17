@@ -202,8 +202,8 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     const meta = (await share(`${base}/meta`)).json;
     expect(meta.canSeeRevenue).toBe(false);
     expect((await share(`${base}/realtime`)).json).not.toHaveProperty("payments");
-    // The live badge is unchanged: visitor counts only.
-    expect((await share(`/api/badge/${token}`)).json).toEqual({ online: 3, today: 3 });
+    // The live badge is unchanged: visitor counts and the public dashboard's address only.
+    expect((await share(`/api/badge/${token}`)).json).toEqual({ online: 3, today: 3, url: `http://openrev.test/share/${token}` });
   });
 
   it("keeps revenue on share links when the website doesn't hide it", async () => {

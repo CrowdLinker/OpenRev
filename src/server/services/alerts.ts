@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { fromMinor } from "../lib/currency";
 import { publicHttpsUrl } from "../lib/net";
 import { uuid } from "../lib/ids";
@@ -250,7 +251,8 @@ export function invalidateAlerts(siteId: string) {
 }
 
 function dashboardUrl(rt: Runtime, site: Site, path = "") {
-  const base = rt.config.publicUrl?.replace(/\/$/, "");
+  // No request here: PUBLIC_URL, with BASE_PATH when PUBLIC_URL has no path of its own.
+  const base = configuredPublicUrl(rt.config.publicUrl, configBasePath(rt.config));
   return base ? `${base}/sites/${site.id}${path}` : undefined;
 }
 

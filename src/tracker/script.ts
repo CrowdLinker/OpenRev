@@ -7,6 +7,8 @@
  * and the `datafast_visitor_id` cookie are all understood, so switching is a one-line change.
  */
 
+import { baseOf } from "./base";
+
 declare const __HASH_MODE__: boolean;
 declare const __COOKIELESS__: boolean;
 /** The consent build (script.consent.js): cookieless until the visitor consents. */
@@ -78,11 +80,9 @@ interface Payload {
         /* fall through */
       }
     }
-    try {
-      return new URL(src).origin + "/api/events";
-    } catch {
-      return "/api/events";
-    }
+    // Events go to the address the script came from: /analytics/js/script.js posts to /analytics/api/events.
+    const base = baseOf(src);
+    return base ? base + "/api/events" : "/api/events";
   }
   const api = resolveApi();
 

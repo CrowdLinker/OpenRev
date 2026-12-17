@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { Database } from "./db/types";
+import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { GeoResolver } from "./lib/geo";
 import { isPublicIp } from "./lib/net";
 import type { SmtpConnect } from "./lib/smtp";
@@ -9,10 +10,13 @@ import type { Site } from "./services/sites";
 
 export const VERSION = "0.2.0";
 
-export interface AppConfig {
+export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
   secret?: string;
-  /** Public base URL of this OpenRev instance (e.g. https://analytics.example.com). Derived from requests when unset. */
+  /**
+   * Public base URL of this OpenRev instance, path included (e.g. https://analytics.example.com or
+   * https://example.com/analytics). Derived from requests when unset.
+   */
   publicUrl?: string;
   /** Disable public sign-ups after the first (admin) account is created. Invites still work. */
   disableSignup?: boolean;
@@ -84,6 +88,8 @@ export type AppEnv = {
     isPublic: boolean;
     /** False on share links with "Hide revenue on share links" and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
+    /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
+    basePath: string;
   };
 };
 
@@ -147,11 +153,13 @@ export function getPeerIp(c: Context<AppEnv>): string | null {
   return chain[chain.length - 1] ?? socket;
 }
 
+/** The public base URL for links: PUBLIC_URL (path included), or the address of the request with its prefix. */
 export function publicUrl(c: Context<AppEnv>): string {
-  const configured = c.get("rt").config.publicUrl;
-  if (configured) return configured.replace(/\/$/, "");
+  const basePath = c.get("basePath") ?? "";
+  const configured = configuredPublicUrl(c.get("rt").config.publicUrl, basePath);
+  if (configured) return configured;
   const url = new URL(c.req.url);
   const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
   const host = c.req.header("x-forwarded-host") || url.host;
-  return `${proto}://${host}`;
+  return `${proto}://${host}${basePath}`;
 }

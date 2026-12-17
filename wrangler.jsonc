@@ -5,12 +5,14 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  // The dashboard (SPA) and the tracking script are served as static assets.
+  // The dashboard (SPA) and the tracking script are served as static assets. Everything but the asset folders runs
+  // the Worker first: the API, the MCP server, and the dashboard's HTML, which gets the <base href> for the path
+  // OpenRev is served under (docs/self-hosting/sub-path.md).
   "assets": {
     "directory": "./dist/public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/*"]
+    "run_worker_first": ["/*", "!/assets/*", "!/js/*", "!/favicon.svg"]
   },
   // Created automatically on first deploy (no database_id needed).
   "d1_databases": [

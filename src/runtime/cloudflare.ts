@@ -3,10 +3,12 @@
  * Deploy with `npm run deploy` or the "Deploy to Cloudflare" button.
  */
 import { connect } from "cloudflare:sockets";
+import type { MiddlewareHandler } from "hono";
 import { createApp } from "../server/app";
-import type { Runtime } from "../server/context";
+import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
+import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import { safeEqual } from "../server/lib/crypto";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
@@ -38,6 +40,10 @@ export interface Env {
   /** Optional. Turns on POST /api/setup/owner, which creates the first account for a caller holding it, and lets that
    * caller read instance usage (GET /api/usage) with `Authorization: Bearer <secret>`. See AppConfig. */
   PROVISIONING_SECRET?: string;
+  /** Optional, for serving OpenRev under a path: see docs/self-hosting/sub-path.md. */
+  TRUST_FORWARDED_PREFIX?: string;
+  BASE_PATH?: string;
+  TRACKER_URL?: string;
 }
 
 interface ExecutionContextLike {
@@ -64,6 +70,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
+      ...basePathConfigFromEnv(env as unknown as Record<string, string | undefined>),
     },
     geo: (_ip, request, proxied) => {
       const cf = (request as CfRequest).cf;
@@ -83,7 +90,17 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
   };
 }
 
-const app = createApp((c) => buildRuntime(c.env as Env, c.executionCtx));
+/**
+ * The dashboard and the tracking scripts, from Workers Static Assets. wrangler.jsonc sends the dashboard's routes here
+ * (not /assets/* or /js/*), so its HTML gets the <base href> of the request's prefix.
+ */
+const staticAssets: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const assets = (c.env as Env).ASSETS;
+  if (!assets || (c.req.method !== "GET" && c.req.method !== "HEAD")) return next();
+  return serveAsset(assets, c.req.raw, c.get("basePath"));
+};
+
+const app = createApp((c) => buildRuntime(c.env as Env, c.executionCtx), { staticHandler: staticAssets });
 
 /** The scheduled jobs, run for a caller holding CRON_SECRET. Each job records its last run, so extra calls repeat nothing. */
 async function cron(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {

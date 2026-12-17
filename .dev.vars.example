@@ -3,3 +3,7 @@ OPENREV_SECRET=
 # Optional: "Connect with Google" (GA4 imports, Search Console). Redirect URI: http://localhost:8787/api/google/callback
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
+# Optional: serve OpenRev under a path behind a proxy. See docs/self-hosting/sub-path.md
+# BASE_PATH=/analytics
+# TRUST_FORWARDED_PREFIX=false
+# TRACKER_URL=

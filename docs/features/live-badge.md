@@ -29,7 +29,7 @@ The badge appears once its numbers have loaded, refreshes every minute, and stay
 | --- | --- | --- |
 | `share` | Your public dashboard's token (the part after `/share/`) | required |
 | `theme` | `light`, `dark`, or `auto` to follow the visitor's light or dark system setting | `light` |
-| `host` | Your OpenRev URL, only needed when `badge.js` is served from somewhere else, such as a [proxy](../tracking/proxy.md) | the script's own origin |
+| `host` | Your OpenRev URL, path included, only needed when `badge.js` is served from somewhere else, such as a [proxy](../tracking/proxy.md) | the script's address up to `/js/` |
 
 The badge's styles live inside its own shadow root, so your CSS won't change it. To adjust it anyway, style its
 `::part(badge)`:

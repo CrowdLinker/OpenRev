@@ -20,7 +20,7 @@ Boolean attributes are only on when the value is exactly `"true"`.
 | `data-website-id` | (required) | Your website id from **Settings → Tracking code**. Without it the script does nothing. |
 | `data-domain` | none | Your root domain (`www.` is stripped). Visitor and session cookies are set on `.example.com` so they're shared across subdomains. Links to this domain and its subdomains are never counted as outbound. It does not change which hostnames the server accepts; that's the domain in **Settings → General**. |
 | `data-allowed-hostnames` | none | Comma-separated list of other domains you own, for [cross-domain tracking](cross-domain.md). Links to them get `_or_vid`/`_or_sid` appended and are not counted as outbound. Example: `"example.io,myshop.com"`. |
-| `data-api-url` | script origin + `/api/events` | Where events are sent. Absolute or relative URL. Use it when you [proxy](proxy.md) the events endpoint under a different path. |
+| `data-api-url` | the script's address up to `/js/`, + `/api/events` | Where events are sent. Absolute or relative URL. Use it when you [proxy](proxy.md) the events endpoint under a different path. `https://example.com/analytics/js/script.js` sends to `https://example.com/analytics/api/events` without it. |
 | `data-api` | | Alias of `data-api-url`. |
 | `data-allow-localhost` | `false` | Track on `localhost`, `127.x.x.x`, `[::1]` and `*.localhost`. The server also needs **Settings → General → Accept events from localhost**. |
 | `data-allow-file-protocol` | `false` | Track pages opened from `file://`. The server records them as `localhost`, so **Accept events from localhost** must be on too. |

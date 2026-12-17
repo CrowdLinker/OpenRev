@@ -5,10 +5,11 @@ import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
-import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, VerifyInstall } from "../components/InstallGuide";
+import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
+import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
@@ -271,9 +272,9 @@ function GeneralSettings({ site }: { site: Site }) {
         {site.share_token ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <code className="code flex-1 truncate">{`${window.location.origin}/share/${site.share_token}`}</code>
-              <CopyButton text={`${window.location.origin}/share/${site.share_token}`} />
-              <a href={`/share/${site.share_token}`} target="_blank" rel="noreferrer">
+              <code className="code flex-1 truncate">{`${publicBase()}/share/${site.share_token}`}</code>
+              <CopyButton text={`${publicBase()}/share/${site.share_token}`} />
+              <a href={url(`/share/${site.share_token}`)} target="_blank" rel="noreferrer">
                 <Button size="sm">
                   <ExternalLink className="h-3.5 w-3.5" /> Open
                 </Button>
@@ -364,6 +365,7 @@ function NotesSection({ site }: { site: Site }) {
 // ---------------------------------------------------------------------------
 
 function TrackingSettings({ site }: { site: Site }) {
+  const trackerBase = useTrackerBase();
   return (
     <>
       <Section title="Install the tracking script" description="Add this snippet to every page of your website. It's ~4 kB, loads asynchronously and never slows your site down.">
@@ -387,7 +389,7 @@ function TrackingSettings({ site }: { site: Site }) {
           title="Cookie consent"
           description="Showing a cookie banner? Use the consent build instead: it tracks without cookies until the visitor accepts, then switches to cookies and keeps the same visit."
         >
-          <CodeBlock code={snippet(site, "consent")} />
+          <CodeBlock code={snippet(site, trackerBase, "consent")} />
           <p className="mt-4 mb-2 text-sm text-zinc-600 dark:text-zinc-400">Then tell OpenRev what the visitor chose, from your banner's buttons (with the queue snippet above):</p>
           <CodeBlock
             code={`// When the visitor accepts analytics cookies:
@@ -419,7 +421,7 @@ openrev("consent", false);`}
                 ["data-website-id", "Required. Your website id: " + site.id],
                 ["data-domain", "Your root domain, used for cookies across subdomains."],
                 ["data-allowed-hostnames", "Comma-separated extra domains for cross-domain tracking."],
-                ["data-api-url", "Custom events endpoint, for proxies (default: the script's origin + /api/events). Alias: data-api."],
+                ["data-api-url", "Custom events endpoint, for proxies (default: the script's address up to /js/, + /api/events). Alias: data-api."],
                 ["data-allow-localhost", "Set to true to track localhost."],
                 ["data-allow-file-protocol", "Set to true to track pages opened from file://."],
                 ["data-hash", "Set to true for hash-based routing (or use script.hash.js)."],
@@ -445,7 +447,7 @@ openrev("consent", false);`}
           <a className="text-brand-600 hover:underline" href="https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/proxy.md" target="_blank" rel="noreferrer">
             proxy guides
           </a>
-          . Script URL: <code className="code">{scriptUrl()}</code>
+          . Script URL: <code className="code">{scriptUrl(trackerBase)}</code>
         </p>
       </Section>
     </>
@@ -511,7 +513,7 @@ function RevenueSettings({ site }: { site: Site }) {
       </Section>
       <Section title="Any other payment system: Payments API" description="Send payments from your backend after a successful charge.">
         <CodeBlock
-          code={`curl -X POST ${window.location.origin}/api/v1/payments \\
+          code={`curl -X POST ${publicBase()}/api/v1/payments \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -676,7 +678,7 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
           {providers.map((p) => (
             <button key={p.id} onClick={() => setProviderId(p.id)} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
               <div className="flex items-center gap-2 font-medium">
-                <img src={`/api/favicon/${new URL(p.website).hostname}`} alt="" className="h-4 w-4 rounded-sm" />
+                <img src={url(`/api/favicon/${new URL(p.website).hostname}`)} alt="" className="h-4 w-4 rounded-sm" />
                 {p.name}
               </div>
               <p className="mt-1 line-clamp-3 text-xs text-zinc-500">{p.description}</p>
@@ -860,6 +862,11 @@ function TeamSettings({ site }: { site: Site }) {
       reloadMeta();
     }
   };
+  // A plain "#members" link would resolve against the page's <base href> and leave this page.
+  const toMembers = (e: { preventDefault(): void }) => {
+    e.preventDefault();
+    document.getElementById("members")?.scrollIntoView({ behavior: "smooth" });
+  };
   return (
     <>
       {data?.revenue_notice && (
@@ -868,7 +875,7 @@ function TeamSettings({ site }: { site: Site }) {
           <div className="flex-1">
             <div className="font-medium text-amber-900 dark:text-amber-200">Revenue is now hidden from team members until you allow it</div>
             <p className="mt-0.5 text-amber-800/90 dark:text-amber-300/90">
-              Since this update, only owners see revenue by default. Turn on <a href="#members" className="font-medium underline">“Can see revenue”</a> for the members who
+              Since this update, only owners see revenue by default. Turn on <a href="#members" onClick={toMembers} className="font-medium underline">“Can see revenue”</a> for the members who
               should keep seeing it. Payment alerts and digests keep sending where they point, so check them under Alerts. “Hide revenue” now
               only applies to public share links.
             </p>
@@ -1087,7 +1094,7 @@ export function KeysList({ listPath, createPath, deletePath, label }: { listPath
 }
 
 function ApiSettings({ site }: { site: Site }) {
-  const origin = window.location.origin;
+  const origin = publicBase();
   return (
     <>
       <Section
@@ -1096,7 +1103,7 @@ function ApiSettings({ site }: { site: Site }) {
       >
         <KeysList label="API key" listPath={`/api/sites/${site.id}/keys`} createPath={`/api/sites/${site.id}/keys`} deletePath={(id) => `/api/sites/${site.id}/keys/${id}`} />
       </Section>
-      <Section title="REST API" description={<>OpenAPI spec: <a className="text-brand-600 hover:underline" href="/api/v1/openapi.json" target="_blank">/api/v1/openapi.json</a></>}>
+      <Section title="REST API" description={<>OpenAPI spec: <a className="text-brand-600 hover:underline" href={url("/api/v1/openapi.json")} target="_blank">/api/v1/openapi.json</a></>}>
         <CodeBlock code={`curl "${origin}/api/v1/analytics/overview?period=30d" \\\n  -H "Authorization: Bearer YOUR_API_KEY"\n\ncurl "${origin}/api/v1/analytics/breakdowns/source?period=30d&sort=revenue" \\\n  -H "Authorization: Bearer YOUR_API_KEY"`} />
       </Section>
       <Section title="MCP server (AI agents)" description="Ask Claude, Cursor or any MCP client about your traffic and revenue.">
@@ -1403,7 +1410,7 @@ function DataSettings({ site }: { site: Site }) {
       <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
         <div className="flex flex-wrap gap-2">
           {["sessions", "events", ...(canSeeRevenue ? ["payments"] : []), "visitors"].map((k) => (
-            <a key={k} href={`/api/sites/${site.id}/export/${k}`} download>
+            <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
               <Button>
                 <Download className="h-4 w-4" /> {k}.csv
               </Button>

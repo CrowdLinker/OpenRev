@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AppEnv, Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
+import { configuredPublicUrl } from "../lib/base-path";
 import { sha256Hex } from "../lib/crypto";
 import { randomToken } from "../lib/ids";
 import { escapeHtml, sendEmail } from "./email";
@@ -64,12 +65,15 @@ export function passwordLinkUrl(base: string, token: string): string {
  * to any account, so the address can't come from headers the sender picks: with a forged Host or X-Forwarded-Host, the
  * account's owner would get a working link to the sender's site. PUBLIC_URL is used when set. Otherwise Cloudflare and
  * Vercel give the hostname they routed the request to, but on Node that's the Host header, so Node needs PUBLIC_URL.
+ * The prefix (BASE_PATH, or a trusted X-Forwarded-Prefix) is only ever a path on that host.
  */
 export function resetEmailBase(c: Context<AppEnv>): string | null {
   const rt = c.get("rt");
-  if (rt.config.publicUrl) return rt.config.publicUrl.replace(/\/$/, "");
+  const basePath = c.get("basePath") ?? "";
+  const configured = configuredPublicUrl(rt.config.publicUrl, basePath);
+  if (configured) return configured;
   if (rt.platform === "node") return null;
-  return new URL(c.req.url).origin;
+  return new URL(c.req.url).origin + basePath;
 }
 
 /** The email with a set-password link: after "Forgot password?" (`reset`), or for a new owner account (`owner`). */

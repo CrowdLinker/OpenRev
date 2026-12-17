@@ -17,6 +17,8 @@ export interface Instance {
   googleOAuth: boolean;
   /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */
   demoMode?: boolean;
+  /** TRACKER_URL: where the tracking script is loaded from in snippets. Null: this instance's own address. */
+  trackerUrl?: string | null;
 }
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";

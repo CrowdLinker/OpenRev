@@ -36,8 +36,8 @@ class FakeElement {
 class HTMLScriptElement extends FakeElement {}
 class HTMLImageElement extends FakeElement {}
 
-function run(injected: Record<string, string> | null) {
-  const realScript = new HTMLScriptElement("SCRIPT", { src: TRACKER_SRC, "data-website-id": "site-real", "data-domain": "customer.example" });
+function run(injected: Record<string, string> | null, script: Record<string, string> = {}) {
+  const realScript = new HTMLScriptElement("SCRIPT", { src: TRACKER_SRC, "data-website-id": "site-real", "data-domain": "customer.example", ...script });
   const jar = new Map<string, string>();
   class Document {
     get currentScript() {
@@ -126,5 +126,24 @@ describe("tracker configuration element", () => {
       expect(s.url).toBe("https://openrev.example/api/events");
       expect(s.body.websiteId).toBe("site-real");
     }
+  });
+});
+
+describe("tracker address", () => {
+  const urls = (script: Record<string, string>) => [...new Set(run(null, script).map((s) => s.url))];
+
+  it("sends events to the address the script was loaded from: everything before /js/", () => {
+    expect(urls({ src: "https://app.openrev.example/t/or_x/js/script.js" })).toEqual(["https://app.openrev.example/t/or_x/api/events"]);
+    expect(urls({ src: "https://example.com/analytics/js/script.hash.js" })).toEqual(["https://example.com/analytics/api/events"]);
+    expect(urls({ src: "/analytics/js/script.js" })).toEqual(["https://customer.example/analytics/api/events"]);
+  });
+
+  it("sends to the origin for a script at the root, or at a path without /js/", () => {
+    expect(urls({ src: "https://openrev.example/js/script.js" })).toEqual(["https://openrev.example/api/events"]);
+    expect(urls({ src: "https://customer.example/stats.js" })).toEqual(["https://customer.example/api/events"]);
+  });
+
+  it("still takes data-api-url first", () => {
+    expect(urls({ src: "https://app.openrev.example/t/or_x/js/script.js", "data-api-url": "/collect" })).toEqual(["https://customer.example/collect"]);
   });
 });
