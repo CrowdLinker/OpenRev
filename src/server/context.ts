@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { GeoResolver } from "./lib/geo";
+import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
@@ -51,6 +52,11 @@ export interface AppConfig extends BasePathConfig {
    * account, so nobody else can claim a fresh instance. Unset, sign-up works as usual and only admins can read usage.
    */
   provisioningSecret?: string;
+  /**
+   * Seconds a public share link's stats stay cached, on runtimes with a response cache (Cloudflare). Default 60; the
+   * visitors-online counter and realtime feed at most 10. 0 turns the cache off.
+   */
+  shareCacheSeconds?: number;
 }
 
 export interface Runtime {
@@ -75,6 +81,8 @@ export interface Runtime {
    * settings are ignored.
    */
   smtpConnect?: SmtpConnect;
+  /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
+  responseCache?: ResponseCache;
 }
 
 export type AppEnv = {

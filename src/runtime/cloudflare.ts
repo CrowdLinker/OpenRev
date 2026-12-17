@@ -9,6 +9,7 @@ import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
+import type { ResponseCache } from "../server/lib/share-cache";
 import { safeEqual } from "../server/lib/crypto";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
@@ -29,6 +30,8 @@ export interface Env {
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   DEMO_MODE?: string;
+  /** Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md. */
+  SHARE_CACHE_SECONDS?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   /**
@@ -52,6 +55,19 @@ interface ExecutionContextLike {
 
 type CfRequest = Request & { cf?: Record<string, unknown> };
 
+/**
+ * The Workers Cache API (`caches.default`), for public share links. It caches per data center, and does nothing on
+ * *.workers.dev hostnames: give the Worker a custom domain to use it.
+ */
+function workersCache(): ResponseCache | undefined {
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+  if (!cache) return undefined;
+  return {
+    match: (key) => cache.match(key),
+    put: (key, response) => cache.put(key, response),
+  };
+}
+
 function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
   return {
     platform: "cloudflare",
@@ -66,6 +82,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
+      shareCacheSeconds: env.SHARE_CACHE_SECONDS ? Number(env.SHARE_CACHE_SECONDS) : undefined,
       trustProxy: true,
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
@@ -85,6 +102,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    responseCache: workersCache(),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };

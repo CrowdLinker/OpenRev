@@ -23,6 +23,19 @@ export interface Database {
   close?(): Promise<void>;
 }
 
+/**
+ * The database refused a query because it's overloaded right now (D1 does this when a database uses too much CPU
+ * within 10 seconds). The API answers 503 with Retry-After, so clients try again shortly instead of failing.
+ */
+export class DatabaseBusyError extends Error {
+  /** Seconds a client should wait before trying again. */
+  readonly retryAfter = 5;
+  constructor(cause?: unknown) {
+    super(`The database is busy: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = "DatabaseBusyError";
+  }
+}
+
 export function normalizeParams(params: SqlValue[] = []): (string | number | bigint | null)[] {
   return params.map((p) => {
     if (p === undefined || p === null) return null;

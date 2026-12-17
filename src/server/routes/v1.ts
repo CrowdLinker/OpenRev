@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { publicUrl, type AppEnv } from "../context";
+import { DatabaseBusyError } from "../db/types";
 import { parseInterval } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
@@ -113,6 +114,10 @@ export function v1Routes() {
   });
 
   app.onError((err, c) => {
+    if (err instanceof DatabaseBusyError) {
+      const message = "The database is busy. Try again in a few seconds.";
+      return c.json({ status: "error", error: { code: 503, message } }, 503, { "Retry-After": String(err.retryAfter) });
+    }
     const status = err instanceof HTTPException ? err.status : 500;
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });

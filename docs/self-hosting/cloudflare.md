@@ -88,6 +88,7 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
 | `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
+| `SHARE_CACHE_SECONDS` | var | How long public dashboard links keep their numbers in the Cloudflare cache. Default `60`; realtime is kept at most 10 seconds; `0` turns it off. See [Busy database](#busy-database). |
 
 See [configuration.md](configuration.md) for details.
 
@@ -104,6 +105,24 @@ If you used the Deploy button, pull upstream changes into your copy of the repos
 - D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. Use `RETENTION_DAYS` to cap raw data.
 - The free Workers plan allows 100k requests/day. Sites with more traffic should use the Workers Paid plan ($5/month for 10M requests).
 - Queries run directly on D1; dashboards stay fast up to several million events per month. For very large sites, consider [PostgreSQL on Node/Docker](docker.md).
+
+### Busy database
+
+D1 runs one query at a time per database and stops a database that uses too much CPU within 10 seconds, with the
+error `D1 DB is overloaded`. A dashboard page sends about ten reports at once, so on a site with a lot of traffic a page
+load can reach that limit. OpenRev handles it like this:
+
+- Reads that fail with that error are tried again twice, after 0.3–0.6 and 1–2 seconds. Writes are not repeated.
+- If the database is still busy, the request answers `503` with `Retry-After: 5` instead of `500`, and the dashboard
+  waits and tries again (twice).
+- The dashboard runs at most four reports at a time.
+- Public dashboard links (`/share/<token>`) are cached for `SHARE_CACHE_SECONDS` (default 60 seconds) through the
+  [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/), so many visitors opening the same link
+  query D1 once a minute. The cache is per Cloudflare data center and only works on a custom domain, not on
+  `*.workers.dev`. Changing the link's settings or disabling it takes effect at once.
+
+If you still see `503`s, look in the Worker's logs for which requests were busy, and consider `RETENTION_DAYS` or
+[PostgreSQL on Node/Docker](docker.md) for very large sites.
 
 ## Backups
 

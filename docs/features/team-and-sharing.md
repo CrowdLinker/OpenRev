@@ -50,7 +50,7 @@ keywords, social posts and AI visits.
 
 ## Public dashboards
 
-**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time.
+**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
 
 ### What the link shows
 

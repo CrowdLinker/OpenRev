@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
+import { DatabaseBusyError } from "./db/types";
 import { prefixLocation, requestBasePath } from "./lib/base-path";
 import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
@@ -39,6 +40,11 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    if (err instanceof DatabaseBusyError) {
+      // Temporary: the dashboard waits Retry-After and asks again.
+      console.warn("[openrev]", c.req.method, c.req.path, err.message);
+      return c.json({ error: "The database is busy. Try again in a few seconds." }, 503, { "Retry-After": String(err.retryAfter) });
+    }
     console.error("[openrev]", err);
     return c.json({ error: "Internal server error" }, 500);
   });
