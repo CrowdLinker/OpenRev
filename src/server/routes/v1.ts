@@ -133,7 +133,7 @@ export function v1Routes() {
     return c.json(c.get("canSeeRevenue") ? body : withoutRevenue(body, opts));
   };
 
-  app.get("/openapi.json", (c) => c.json(openApiSpec(new URL(c.req.url).origin)));
+  app.get("/openapi.json", (c) => c.json(openApiSpec(new URL(c.req.url).origin + c.get("basePath"))));
 
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;

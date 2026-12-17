@@ -17,7 +17,7 @@ const rangeParams = [
 
 const ok = (description: string) => ({ 200: { description, content: { "application/json": { schema: { $ref: "#/components/schemas/Envelope" } } } } });
 
-export function openApiSpec(origin: string) {
+export function openApiSpec(base: string) {
   return {
     openapi: "3.1.0",
     info: {
@@ -26,7 +26,7 @@ export function openApiSpec(origin: string) {
       description:
         "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, LTV and MRR endpoints answer 403.",
     },
-    servers: [{ url: `${origin}/api/v1` }],
+    servers: [{ url: `${base}/api/v1` }],
     security: [{ bearer: [] }],
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer" } },

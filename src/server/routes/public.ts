@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getClientIpInfo, type AppEnv } from "../context";
+import { getClientIpInfo, publicUrl, type AppEnv } from "../context";
 import { geoFromHeaders } from "../lib/geo";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
@@ -89,7 +89,8 @@ export function publicRoutes() {
     const token = c.req.param("token");
     const data = isShareToken(token) ? await badgeData(c.get("rt").db, token) : null;
     if (!data) return c.json({ error: "Badge not found" }, 404, badgeHeaders);
-    return c.json(data, 200, badgeHeaders);
+    // The public dashboard the badge links to. The badge's script can be served from another base (TRACKER_URL).
+    return c.json({ ...data, url: `${publicUrl(c)}/share/${token}` }, 200, badgeHeaders);
   });
 
   app.get("/api/badge/:token/badge.svg", async (c) => {

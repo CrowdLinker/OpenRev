@@ -50,7 +50,7 @@ describe.each([
   it("returns visitors online and today, readable from any site", async () => {
     const res = await call(`/api/badge/${token}`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ online: 2, today: 2 });
+    expect(await res.json()).toEqual({ online: 2, today: 2, url: `http://openrev.test/share/${token}` });
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
     expect(res.headers.get("cache-control")).toBe(`public, max-age=${BADGE_TTL_MS / 1000}`);
   });

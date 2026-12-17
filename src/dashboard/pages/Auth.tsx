@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import { Logo } from "../components/Shell";
 import { Button, ErrorBox, Field, Loading } from "../components/ui";
 import { api, useApi } from "../lib/api";
+import { url } from "../lib/base";
 import { useAuth } from "../lib/context";
 
 function AuthCard({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
@@ -187,7 +188,7 @@ export function ResetPasswordPage() {
             await refresh();
             navigate("/");
           } catch {
-            window.location.assign("/");
+            window.location.assign(url("/"));
           }
         }}
       >

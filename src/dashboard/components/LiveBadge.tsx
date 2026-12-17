@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { publicBase, url } from "../lib/base";
+import { useTrackerBase } from "./InstallGuide";
 import { CodeBlock, cx } from "./ui";
 
 type Theme = "light" | "dark" | "auto";
@@ -8,7 +10,7 @@ function useBadgeScript() {
   useEffect(() => {
     if (document.querySelector("script[data-openrev-badge-script]")) return;
     const s = document.createElement("script");
-    s.src = "/js/badge.js";
+    s.src = url("/js/badge.js");
     s.async = true;
     s.dataset.openrevBadgeScript = "";
     document.head.appendChild(s);
@@ -19,7 +21,7 @@ function useBadgeScript() {
 export function LiveBadge({ token }: { token: string }) {
   const [theme, setTheme] = useState<Theme>("light");
   const preview = useRef<HTMLDivElement>(null);
-  const origin = window.location.origin;
+  const trackerBase = useTrackerBase();
   useBadgeScript();
 
   useEffect(() => {
@@ -31,8 +33,8 @@ export function LiveBadge({ token }: { token: string }) {
     el.replaceChildren(badge);
   }, [token, theme]);
 
-  const html = `<script async src="${origin}/js/badge.js"></script>\n<openrev-badge share="${token}"${theme === "light" ? "" : ` theme="${theme}"`}></openrev-badge>`;
-  const markdown = `[![Live visitors](${origin}/api/badge/${token}/badge.svg${theme === "dark" ? "?theme=dark" : ""})](${origin}/share/${token}?period=today)`;
+  const html = `<script async src="${trackerBase}/js/badge.js"></script>\n<openrev-badge share="${token}"${theme === "light" ? "" : ` theme="${theme}"`}></openrev-badge>`;
+  const markdown = `[![Live visitors](${trackerBase}/api/badge/${token}/badge.svg${theme === "dark" ? "?theme=dark" : ""})](${publicBase()}/share/${token}?period=today)`;
 
   return (
     <div className="space-y-3 border-t border-zinc-100 pt-4 dark:border-zinc-800">

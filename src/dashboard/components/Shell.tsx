@@ -2,6 +2,7 @@ import { BookOpen, ChevronDown, LogOut, Moon, Plus, Sun, UserCircle } from "luci
 import { useId, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { api, useApi } from "../lib/api";
+import { url } from "../lib/base";
 import { useAuth } from "../lib/context";
 import type { SiteSummary } from "../lib/types";
 import { Dropdown, Favicon, MenuItem } from "./ui";
@@ -157,7 +158,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       await refresh();
                     } catch {
                       // The session is gone either way; a full page load re-reads it.
-                      window.location.assign("/login");
+                      window.location.assign(url("/login"));
                       return;
                     }
                     navigate("/login");

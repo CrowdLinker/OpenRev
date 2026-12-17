@@ -20,7 +20,7 @@ Then load the script from your own domain:
 ></script>
 ```
 
-The script sends events to `<origin of the script>/api/events`, which is now your own domain, so no extra attribute is needed.
+The script sends events to its own address up to `/js/`, plus `/api/events`. Here that's `https://example.com/api/events`, on your own domain, so no extra attribute is needed. A script at `/_or/js/script.js` sends to `/_or/api/events`.
 
 If you use another script variant (`script.hash.js`, `script.cookieless.js`…), proxy that file instead.
 

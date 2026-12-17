@@ -6,8 +6,8 @@ What gets deployed to **your** Cloudflare account:
 
 | Resource | Purpose |
 |---|---|
-| Worker `openrev` | API, event collection, webhooks, MCP server |
-| Workers Static Assets | The dashboard and the tracking script (`/js/script.js`) |
+| Worker `openrev` | API, event collection, webhooks, MCP server, and the dashboard's page, so it can work under a [path](sub-path.md) |
+| Workers Static Assets | The dashboard's scripts and styles, and the tracking script (`/js/script.js`) |
 | D1 database `openrev` | All analytics, payments and settings (created automatically) |
 | Cron Trigger (every 10 min) | Alerts, traffic-spike checks, daily/weekly digests, FX rates, cleanup |
 

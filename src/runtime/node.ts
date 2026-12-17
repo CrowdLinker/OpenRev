@@ -7,7 +7,6 @@
  * See docs/self-hosting/configuration.md for every option.
  */
 import { serve } from "@hono/node-server";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { createWriteStream, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -15,17 +14,18 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createGunzip } from "node:zlib";
-import type { MiddlewareHandler } from "hono";
 import { createApp } from "../server/app";
-import { VERSION, type AppEnv, type Runtime } from "../server/context";
+import { VERSION, type Runtime } from "../server/context";
 import { migrate } from "../server/db/migrations";
 import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
+import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
+import { staticFiles } from "./node-static";
 import { postPublic } from "./public-post";
 
 const env = process.env;
@@ -127,36 +127,6 @@ function lookupGeo(ip: string | null): GeoInfo | null {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Static files (dashboard SPA + tracking script)
-// ---------------------------------------------------------------------------
-
-function staticFiles(root: string): MiddlewareHandler<AppEnv> {
-  const assets = serveStatic({
-    root,
-    onFound: (path, c) => {
-      if (/\/assets\//.test(path)) c.header("Cache-Control", "public, max-age=31536000, immutable");
-      else if (/\/js\/(script|badge)/.test(path)) {
-        c.header("Cache-Control", "public, max-age=3600");
-        c.header("Access-Control-Allow-Origin", "*");
-      }
-    },
-  });
-  const indexPath = join(root, "index.html");
-  return async (c, next) => {
-    if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
-    // Cloudflare's header rules for the same files, not something to serve.
-    if (c.req.path === "/_headers") return c.text("Not found", 404);
-    const res = await assets(c, async () => {});
-    if (res) return res;
-    // SPA fallback
-    if (existsSync(indexPath) && !/\.[a-z0-9]{2,5}$/i.test(c.req.path)) {
-      return c.html(readFileSync(indexPath, "utf8"));
-    }
-    return c.text("Not found", 404);
-  };
-}
-
 /** TRUST_PROXY: "false" ignores forwarded headers; a comma-separated list trusts only those proxy addresses (IPs or IPv4 CIDRs). */
 function parseTrustProxy(value: string | undefined): boolean | string[] {
   const v = value?.trim();
@@ -187,6 +157,7 @@ async function main() {
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
+      ...basePathConfigFromEnv(env),
     },
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,
@@ -199,6 +170,9 @@ async function main() {
       return incoming?.socket?.remoteAddress ?? null;
     },
   };
+
+  const prefixProblem = basePathProblem(rt.config);
+  if (prefixProblem) log(prefixProblem);
 
   const smtp = rt.config.smtp;
   if (smtp && rt.config.resendApiKey) log("RESEND_API_KEY and SMTP_HOST are both set: emails are sent with Resend. Unset RESEND_API_KEY to use SMTP.");

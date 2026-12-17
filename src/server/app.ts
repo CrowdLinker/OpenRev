@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
+import { prefixLocation, requestBasePath } from "./lib/base-path";
 import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
@@ -48,12 +49,17 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
-    if (!c.req.path.startsWith("/share/")) c.header("X-Frame-Options", "DENY");
+    c.header("X-Frame-Options", c.req.path.startsWith("/share/") ? undefined : "DENY");
+    // Redirects to a path on this server keep the prefix the request came in under (lib/base-path.ts).
+    const location = c.res.headers.get("location");
+    const basePath = c.get("basePath");
+    if (location && basePath) c.header("Location", prefixLocation(location, basePath));
   });
 
   app.use("*", async (c, next) => {
     const rt = await resolveRuntime(c);
     c.set("rt", rt);
+    c.set("basePath", requestBasePath(c.req.header("x-forwarded-prefix"), rt.config));
     c.set("user", null);
     c.set("apiKey", null);
     c.set("isPublic", false);

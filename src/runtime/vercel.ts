@@ -1,7 +1,7 @@
 /**
- * Vercel entry point: one Node.js Vercel Function answers /api/* and /mcp, and Vercel serves the dashboard and the
- * tracking script as static files. `npm run build:vercel` bundles this file into .vercel/output with them
- * (scripts/build-vercel.mjs).
+ * Vercel entry point: one Node.js Vercel Function answers /api/*, /mcp and the dashboard's HTML, and Vercel serves the
+ * dashboard's assets and the tracking script as static files. `npm run build:vercel` bundles this file into
+ * .vercel/output with them, and the dashboard's HTML into this file (scripts/build-vercel.mjs).
  *
  *   DATABASE_URL=postgres://...   set by the Neon integration (POSTGRES_URL works too)
  *   CRON_SECRET=...               optional: Vercel Cron sends it, and /api/cron then requires it
@@ -14,6 +14,7 @@ import { createApp } from "../server/app";
 import type { Runtime } from "../server/context";
 import { ensureMigrated } from "../server/db/migrations";
 import { postgresDatabase } from "../server/db/postgres";
+import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import type { Database } from "../server/db/types";
 import { safeEqual } from "../server/lib/crypto";
 import { smtpConfigFromEnv } from "../server/services/email";
@@ -22,6 +23,10 @@ import { connectNodeSocket } from "./node-socket";
 import { postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
+
+/** The dashboard's index.html, put here by scripts/build-vercel.mjs. */
+declare const __OPENREV_INDEX_HTML__: string | undefined;
+const BUILT_INDEX_HTML = typeof __OPENREV_INDEX_HTML__ === "string" ? __OPENREV_INDEX_HTML__ : null;
 
 /** Each function instance starts the scheduler from requests at most once a minute. */
 const SCHEDULE_EVERY_MS = 60_000;
@@ -51,12 +56,16 @@ export interface VercelHandlerOptions {
   openDatabase?: (url: string) => Promise<Database>;
   waitUntil?: (p: Promise<unknown>) => void;
   now?: () => number;
+  /** The dashboard's index.html (tests pass their own; the build embeds the real one). */
+  indexHtml?: string | null;
 }
 
 export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   const env = opts.env ?? process.env;
   const keepAlive = opts.waitUntil ?? vercelWaitUntil;
   const now = opts.now ?? Date.now;
+  const indexHtml = opts.indexHtml !== undefined ? opts.indexHtml : BUILT_INDEX_HTML;
+  const prefixConfig = basePathConfigFromEnv(env);
   // A small pool per instance; idle connections close so Neon's compute can scale to zero.
   const open = opts.openDatabase ?? ((url: string) => postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30 }));
 
@@ -80,6 +89,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
+          ...prefixConfig,
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
@@ -115,7 +125,25 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
 
   const app = createApp(() => getRuntime(databaseUrl(env)!));
 
+  /** The dashboard's HTML, with the <base href> of the request's prefix. It needs no database. */
+  function dashboard(request: Request): Response | null {
+    const path = new URL(request.url).pathname;
+    if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
+    if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
+    const basePath = requestBasePath(request.headers.get("x-forwarded-prefix"), prefixConfig);
+    const headers: Record<string, string> = {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    };
+    // Public share pages may be embedded in other sites.
+    if (!path.startsWith("/share/")) headers["X-Frame-Options"] = "DENY";
+    return new Response(request.method === "HEAD" ? null : withBaseHref(indexHtml, basePath), { headers });
+  }
+
   async function fetch(request: Request): Promise<Response> {
+    const page = dashboard(request);
+    if (page) return page;
     const url = databaseUrl(env);
     if (!url) {
       return Response.json(

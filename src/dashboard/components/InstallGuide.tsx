@@ -1,22 +1,30 @@
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useApi } from "../lib/api";
+import { trackerBase } from "../lib/base";
+import { useAuth } from "../lib/context";
 import { timeAgo } from "../lib/format";
 import { Badge, CodeBlock, Tabs } from "./ui";
 
 type Variant = "default" | "hash" | "cookieless" | "consent";
 
-export function scriptUrl(variant: Variant = "default") {
-  const file = variant === "default" ? "script.js" : `script.${variant}.js`;
-  return `${window.location.origin}/js/${file}`;
+/** Where websites load the tracking script from: TRACKER_URL, or this instance's address (prefix included). */
+export function useTrackerBase() {
+  return trackerBase(useAuth().instance);
 }
 
-export function snippet(site: { id: string; domain: string }, variant: Variant = "default") {
+/** The tracking script's URL. The script sends events to the same base: everything before /js/. */
+export function scriptUrl(base: string, variant: Variant = "default") {
+  const file = variant === "default" ? "script.js" : `script.${variant}.js`;
+  return `${base}/js/${file}`;
+}
+
+export function snippet(site: { id: string; domain: string }, base: string, variant: Variant = "default") {
   return `<script
   defer
   data-website-id="${site.id}"
   data-domain="${site.domain}"
-  src="${scriptUrl(variant)}"
+  src="${scriptUrl(base, variant)}"
 ></script>`;
 }
 
@@ -41,8 +49,9 @@ const PLATFORMS: { value: Platform; label: string }[] = [
 export function InstallGuide({ site, cookieless }: { site: { id: string; domain: string }; cookieless?: boolean }) {
   const [platform, setPlatform] = useState<Platform>("html");
   const variant = cookieless ? "cookieless" : "default";
-  const tag = snippet(site, variant);
-  const src = scriptUrl(variant);
+  const base = useTrackerBase();
+  const tag = snippet(site, base, variant);
+  const src = scriptUrl(base, variant);
 
   const guides: Record<Platform, { steps: string[]; code: string }> = {
     html: { steps: ["Paste this snippet in the <head> of every page of your website."], code: tag },
