@@ -316,6 +316,11 @@ describe("Node app under a prefix", () => {
     beforeEach(() => setConfig({ publicUrl: "https://example.com/analytics/" }));
     afterEach(() => vi.unstubAllGlobals());
 
+    it("puts it in the OpenAPI spec's server URL", async () => {
+      const spec = (await (await call("/api/v1/openapi.json")).json()) as { servers: { url: string }[] };
+      expect(spec.servers[0].url).toBe("https://example.com/analytics/api/v1");
+    });
+
     it("uses it, path included, for links, emails and OAuth", async () => {
       const share = (await (await call(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json()) as { url: string };
       expect(share.url).toMatch(/^https:\/\/example\.com\/analytics\/share\/[a-z0-9]+$/);

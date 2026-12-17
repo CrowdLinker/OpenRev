@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { AppEnv } from "../context";
+import { publicUrl, type AppEnv } from "../context";
 import { parseInterval } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
@@ -133,7 +133,7 @@ export function v1Routes() {
     return c.json(c.get("canSeeRevenue") ? body : withoutRevenue(body, opts));
   };
 
-  app.get("/openapi.json", (c) => c.json(openApiSpec(new URL(c.req.url).origin + c.get("basePath"))));
+  app.get("/openapi.json", (c) => c.json(openApiSpec(publicUrl(c))));
 
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;
