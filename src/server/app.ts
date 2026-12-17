@@ -2,9 +2,18 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { VERSION, type AppEnv, type Runtime } from "./context";
+import { publicUrl, VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
 import { prefixLocation, requestBasePath } from "./lib/base-path";
+import {
+  isProxyOffRoute,
+  logInvalidProxyIdentity,
+  proxyAuthEnabled,
+  proxyHeaderName,
+  proxyOffPageTarget,
+  reportProxyAuthProblems,
+  verifyProxyToken,
+} from "./lib/proxy-auth";
 import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
@@ -14,6 +23,7 @@ import { siteRoutes } from "./routes/sites";
 import { usageRoutes } from "./routes/usage";
 import { v1Routes } from "./routes/v1";
 import { SESSION_COOKIE, userFromSession } from "./services/auth";
+import { userFromProxyIdentity } from "./services/proxy-users";
 
 /** Host of an Origin header, or null for opaque origins ("null", sandboxed frames) and junk. */
 function originHost(origin: string): string | null {
@@ -64,9 +74,21 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     c.set("apiKey", null);
     c.set("isPublic", false);
     c.set("canSeeRevenue", false);
+    if (rt.config.proxyAuth) reportProxyAuthProblems(rt.config);
     const path = c.req.path;
     if (path.startsWith("/api") || path.startsWith("/mcp")) {
       await ensureMigrated(rt.db, rt.dbKey ?? rt.db);
+    }
+    await next();
+  });
+
+  // With proxy sign-in, loading one of OpenRev's own sign-in pages (/login, /signup...) goes to the proxy's login page.
+  app.use("*", async (c, next) => {
+    const config = c.get("rt").config;
+    if (proxyAuthEnabled(config) && (c.req.method === "GET" || c.req.method === "HEAD")) {
+      const target = proxyOffPageTarget(c.req.path, config, publicUrl(c));
+      if (target === "not-found") return c.text("Not found", 404);
+      if (target) return c.redirect(target, 302);
     }
     await next();
   });
@@ -83,9 +105,25 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   // Dashboard session auth + CSRF protection for cookie-authenticated requests.
   app.use("/api/*", async (c, next) => {
     const path = c.req.path;
+    const rt = c.get("rt");
+    const proxyAuth = proxyAuthEnabled(rt.config);
+    // With proxy sign-in, OpenRev's own sign-in, password and invitation routes don't exist.
+    if (proxyAuth && isProxyOffRoute(path)) return c.json({ error: "Not found" }, 404);
     if (UNAUTHENTICATED_PREFIXES.some((p) => path.startsWith(p))) return next();
-    const token = getCookie(c, SESSION_COOKIE);
-    if (token) c.set("user", await userFromSession(c.get("rt").db, token));
+    if (proxyAuth) {
+      // The signed identity from the proxy is the only sign-in: the session cookie is ignored. A token that fails any
+      // check counts as no token, and nothing from it is logged or sent back.
+      const cfg = rt.config.proxyAuth!;
+      const token = c.req.header(proxyHeaderName(cfg));
+      if (token) {
+        const identity = await verifyProxyToken(token, cfg);
+        if (identity) c.set("user", await userFromProxyIdentity(rt.db, identity));
+        else logInvalidProxyIdentity();
+      }
+    } else {
+      const token = getCookie(c, SESSION_COOKIE);
+      if (token) c.set("user", await userFromSession(rt.db, token));
+    }
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       const origin = c.req.header("origin");
       if (origin) {

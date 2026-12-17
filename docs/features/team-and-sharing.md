@@ -10,6 +10,10 @@
 
 Owners always see revenue. Admins and viewers see it when they have **Can see revenue** (below).
 
+When a proxy signs people in ([Sign in through a proxy](../self-hosting/proxy-sign-in.md)), people join and leave in
+the proxy, and there are no invitations. Everyone it signs in sees every website as a viewer, and you can change their
+role on one website in **Settings → Team**.
+
 Invite people by email from **Settings → Team**. You get an invitation link (valid 14 days, single-use), also emailed
 when the instance has [email](../self-hosting/configuration.md#email) set up. You can always copy the link and send it
 yourself, for example when a strict mail policy blocks the email; when the email fails, the reason shows next to the

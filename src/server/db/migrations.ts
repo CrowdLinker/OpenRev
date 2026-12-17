@@ -509,6 +509,20 @@ CREATE TABLE IF NOT EXISTS password_resets (
 );
 `,
   },
+  {
+    id: 12,
+    name: "proxy sign-in",
+    // Trusted proxy sign-in (PROXY_AUTH_SECRET). `external_id` is the proxy's id for the person (the token's `sub`):
+    // it links a token to one local user, and stays NULL for everyone else. `proxy_role` is their role in the proxy
+    // (owner, admin, member, or removed once the proxy says they left), and `proxy_revenue` whether a member sees
+    // revenue on sites where no site_members row says otherwise. Unused when proxy sign-in is off.
+    sql: `
+ALTER TABLE users ADD COLUMN external_id TEXT;
+ALTER TABLE users ADD COLUMN proxy_role TEXT;
+ALTER TABLE users ADD COLUMN proxy_revenue INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS users_external_id ON users (external_id);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

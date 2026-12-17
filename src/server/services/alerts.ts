@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { fromMinor } from "../lib/currency";
 import { publicHttpsUrl } from "../lib/net";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
 import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange } from "../lib/time";
@@ -184,12 +185,19 @@ async function trigger(
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
   // after, never an old recipient next to the new member address, which would make it an outsider that gets revenue.
+  // With proxy sign-in, members of the proxy without a row are viewers of every website, who see revenue when the
+  // proxy says so: they're matched too.
+  const proxyMembers = proxyAuthEnabled(rt.config)
+    ? ` UNION ALL SELECT a.config, u.email, 'viewer' AS role, u.proxy_revenue AS can_see_revenue FROM alerts a
+       JOIN users u ON u.proxy_role = 'member' AND u.is_admin = 0
+       WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = a.site_id AND m.user_id = u.id)`
+    : "";
   const audience =
     alert.channel === "email"
       ? await rt.db.all<Member & { config: string }>(
           `SELECT a.config, u.email, m.role, m.can_see_revenue FROM alerts a
-           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?`,
-          [alert.id],
+           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?${proxyMembers}`,
+          proxyMembers ? [alert.id, alert.id] : [alert.id],
         )
       : [];
   if (alert.channel === "email" && !audience.length) {

@@ -3,6 +3,7 @@ import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { GeoResolver } from "./lib/geo";
 import { isPublicIp } from "./lib/net";
+import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
@@ -51,6 +52,12 @@ export interface AppConfig extends BasePathConfig {
    * account, so nobody else can claim a fresh instance. Unset, sign-up works as usual and only admins can read usage.
    */
   provisioningSecret?: string;
+  /**
+   * Trusted proxy sign-in (PROXY_AUTH_* settings, lib/proxy-auth.ts). With a secret of at least 32 characters, a
+   * signed token from the proxy in front of OpenRev is the only way into the dashboard, and OpenRev's own sign-in is
+   * off. Unset, nothing changes.
+   */
+  proxyAuth?: ProxyAuthConfig;
 }
 
 export interface Runtime {

@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
 import { uuid } from "../lib/ids";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
-import { getMembership, getSite, roleAtLeast, type Role, type Site } from "../services/sites";
+import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
@@ -118,8 +119,14 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
   if (key.siteId && key.siteId !== id) throw new Error("This API key belongs to another website");
   const site = await getSite(rt.db, id);
   if (!site) throw new Error("Website not found");
-  const user = await rt.db.first<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [key.userId]);
-  const member = (await getMembership(rt.db, id, key.userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+  let member: Access | null;
+  if (proxyAuthEnabled(rt.config)) {
+    // With proxy sign-in, members of the proxy see every website (effectiveAccess).
+    member = await proxySiteAccess(rt.db, id, key.userId);
+  } else {
+    const user = await rt.db.first<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [key.userId]);
+    member = (await getMembership(rt.db, id, key.userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+  }
   if (!member) throw new Error("Website not found");
   return { site, ...member };
 }
@@ -139,9 +146,9 @@ function queryArgs(args: Args): Record<string, string | undefined> {
 
 async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args): Promise<unknown> {
   if (name === "list_websites") {
-    return key.siteId
-      ? rt.db.all("SELECT id, domain, name, timezone, currency FROM sites WHERE id = ?", [key.siteId])
-      : rt.db.all("SELECT s.id, s.domain, s.name, s.timezone, s.currency FROM sites s JOIN site_members m ON m.site_id = s.id WHERE m.user_id = ?", [key.userId]);
+    if (key.siteId) return rt.db.all("SELECT id, domain, name, timezone, currency FROM sites WHERE id = ?", [key.siteId]);
+    if (proxyAuthEnabled(rt.config)) return (await proxySitesFor(rt.db, key.userId, "s.id, s.domain, s.name, s.timezone, s.currency")).map((s) => s.row);
+    return rt.db.all("SELECT s.id, s.domain, s.name, s.timezone, s.currency FROM sites s JOIN site_members m ON m.site_id = s.id WHERE m.user_id = ?", [key.userId]);
   }
   const { site, role, canSeeRevenue } = await resolveSite(rt, key, args);
   if (!canSeeRevenue && (REVENUE_TOOLS.has(name) || (name === "list_visitors" && args.customers_only))) throw new Error(REVENUE_HIDDEN);

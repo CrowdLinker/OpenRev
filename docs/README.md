@@ -6,6 +6,7 @@
 - [Configuration reference](self-hosting/configuration.md) · [Upgrading & backups](self-hosting/upgrading.md)
 - [Serve OpenRev under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
+- [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of OpenRev sign people in
 
 ## Tracking
 - [Install the script](tracking/install.md) (HTML, Next.js, WordPress, Shopify, Webflow, Framer, GTM…)
