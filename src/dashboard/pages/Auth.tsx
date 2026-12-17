@@ -409,10 +409,11 @@ export function InvitePage({ token }: { token: string }) {
  * again right away would loop (the proxy signed them in but OpenRev didn't accept it) or there's no login page.
  */
 export function ProxySignInPage({ proxy }: { proxy: ProxyAuth }) {
-  // Decided once, on the first render, so the redirect started below isn't undone by a re-render.
-  const [redirecting] = useState(() => !!proxyLoginHref(proxy) && mayRedirectToLogin());
+  // Decided once, on the first render, so the redirect started below isn't undone by a re-render. When the tab can't
+  // note the time of the trip, it doesn't go on its own and shows the button instead.
+  const [redirecting, setRedirecting] = useState(() => !!proxyLoginHref(proxy) && mayRedirectToLogin());
   useEffect(() => {
-    if (redirecting) redirectToProxyLogin(proxy, { auto: false });
+    if (redirecting && !redirectToProxyLogin(proxy, { auto: true })) setRedirecting(false);
   }, [redirecting, proxy]);
   if (redirecting) return <Loading className="min-h-screen" />;
   const href = proxyLoginHref(proxy);

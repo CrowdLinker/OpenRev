@@ -22,24 +22,31 @@ export function proxyLoginHref(proxy: ProxyAuth): string | null {
   }
 }
 
-/** Whether to go to the login page on our own: not if this tab went there less than a minute ago. */
+/**
+ * Whether to go to the login page on our own: not if this tab went there less than a minute ago, and not when this tab
+ * can't read when it last went (storage blocked), since nothing would then stop a loop. The Sign in button still works.
+ */
 export function mayRedirectToLogin(): boolean {
   try {
     const last = Number(sessionStorage.getItem(LAST_REDIRECT) || 0);
     return !(Date.now() - last < LOOP_WINDOW);
   } catch {
-    return true;
+    return false;
   }
 }
 
-/** Goes to the login page. `auto`: only when that wouldn't loop. Returns false when it didn't go. */
+/**
+ * Goes to the login page, noting the time for mayRedirectToLogin. `auto`: on our own rather than from a click (the
+ * caller has checked mayRedirectToLogin), so only if the time could be noted: without it, the next page load would go
+ * again. Returns false when it didn't go.
+ */
 export function redirectToProxyLogin(proxy: ProxyAuth, opts: { auto: boolean }): boolean {
   const href = proxyLoginHref(proxy);
-  if (!href || (opts.auto && !mayRedirectToLogin())) return false;
+  if (!href) return false;
   try {
     sessionStorage.setItem(LAST_REDIRECT, String(Date.now()));
   } catch {
-    // Storage blocked: the loop guard is off, nothing else changes.
+    if (opts.auto) return false;
   }
   window.location.assign(href);
   return true;

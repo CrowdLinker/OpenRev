@@ -65,8 +65,9 @@ a minute. It never logs or sends back what a token contains.
 - **member** is a viewer of every website. They see revenue when the token has `revenue: true`.
 
 To give a member more or less on one website, change their role or **Can see revenue** in **Settings → Team**. That
-setting wins over the default for that website. **Reset** puts them back to the default. Owners and admins of the proxy
-can't be changed there: change their role in your proxy.
+setting wins over the default for that website. **Reset** puts them back to the default. When that default would show
+them revenue the setting hides, only people who see revenue can reset it. Owners and admins of the proxy can't be
+changed there: change their role in your proxy.
 
 Roles and names follow the token. OpenRev saves a change the first time it sees it. A request whose token matches what
 OpenRev already has writes nothing to the database.
@@ -81,7 +82,8 @@ With `PROXY_AUTH_SECRET` set:
 - Loading `/login`, `/signup`, `/forgot-password`, `/reset-password` or an invitation link goes to `PROXY_LOGIN_URL`
   (404 without it).
 - When the login page sends someone back still signed out, the dashboard shows a **Sign in** button instead of
-  sending them to it again within the same minute. Check the proxy's header and secret if that happens.
+  sending them to it again within the same minute. Check the proxy's header and secret if that happens. A browser
+  that blocks session storage always gets the button, since the dashboard can't tell it was just there.
 - Admins can't make someone an admin or remove it, for people the proxy signed in.
 
 These work as before: API keys and account tokens, the MCP server, public share links, the tracking script, events,
@@ -109,7 +111,8 @@ curl -X POST https://analytics.example.com/api/setup/proxy-users \
 
 Their account stays, so names in history still read. Calling the endpoint again with the same values changes nothing.
 The answer is `{ "ok": true, "user": { ... }, "changed": true }`. `user` is null when you remove someone OpenRev
-never knew. An email that belongs to another person's account answers 409.
+never knew. OpenRev still keeps a note of that removal, so a token signed before it can't create their account. An
+email that belongs to another person's account answers 409.
 
 The endpoint only exists when both `PROVISIONING_SECRET` and `PROXY_AUTH_SECRET` are set.
 

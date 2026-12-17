@@ -523,6 +523,19 @@ ALTER TABLE users ADD COLUMN proxy_revenue INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS users_external_id ON users (external_id);
 `,
   },
+  {
+    id: 13,
+    name: "proxy removals",
+    // People the sign-in proxy removed before OpenRev had an account for them (`sub` is the proxy's id for them), so a
+    // token signed before the removal can't create one. A later sync with a role deletes the row. Removed people who
+    // have an account are marked in users.proxy_role instead.
+    sql: `
+CREATE TABLE IF NOT EXISTS proxy_removals (
+  sub TEXT PRIMARY KEY,
+  removed_at BIGINT NOT NULL
+);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

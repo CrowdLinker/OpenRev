@@ -5,7 +5,7 @@
  * site_members row says otherwise. A request whose claims match the stored user writes nothing.
  */
 import type { AuthUser } from "../context";
-import type { Database } from "../db/types";
+import type { Database, Statement } from "../db/types";
 import { uuid } from "../lib/ids";
 import type { ProxyIdentity, ProxyRole } from "../lib/proxy-auth";
 import { allAlertScope, moveAccountEmail } from "./account-email";
@@ -37,6 +37,10 @@ export type ProxyUserResult =
   | { ok: false; reason: "conflict" | "removed" };
 
 const COLUMNS = "id, email, name, is_admin, external_id, proxy_role, proxy_revenue";
+/** For a `users` row: 1 when a site_members row gives them less than owner somewhere. */
+const HAS_LESSER_ROWS = "CASE WHEN EXISTS (SELECT 1 FROM site_members m WHERE m.user_id = users.id AND m.role <> 'owner') THEN 1 ELSE 0 END AS lesser";
+/** True unless the proxy removed `sub` before they had an account here (the one parameter is `sub`). */
+const NOT_REMOVED = "NOT EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)";
 
 function normalize(row: ProxyUserRow): ProxyUserRow {
   return { ...row, is_admin: Number(row.is_admin), proxy_revenue: Number(row.proxy_revenue) };
@@ -53,48 +57,63 @@ function warnEmailTaken() {
  * Brings the local user for `input.sub` in line with the proxy. `source` is "token" for a sign-in and "sync" for the
  * provisioning endpoint. The differences:
  * - A token never brings back someone the proxy removed: only a sync with a role does. A proxy may cache tokens for
- *   a few seconds, so a token signed just before the removal can still arrive after it.
+ *   a few seconds, so a token signed just before the removal can still arrive after it. That holds for people removed
+ *   before they had an account here too (proxy_removals), and for a removal that lands while the token is applied.
  * - A token whose new email belongs to another account keeps the old email; a sync answers `conflict`.
  */
 export async function applyProxyUser(db: Database, input: ProxyUserInput, source: "token" | "sync"): Promise<ProxyUserResult> {
   const revenue = input.revenue ? 1 : 0;
+  const token = source === "token";
+  // A sync with a role takes back a removal noted before they had an account (rememberRemoval).
+  const forgetRemoval: Statement[] = source === "sync" && input.role !== "removed" ? [{ sql: "DELETE FROM proxy_removals WHERE sub = ?", params: [input.sub] }] : [];
+  // Owners and admins of the proxy: whether rows give them less on some website (updateUser removes them).
+  const lesser = input.role === "owner" || input.role === "admin" ? `, ${HAS_LESSER_ROWS}` : "";
   for (let attempt = 0; attempt < 4; attempt++) {
-    const linked = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [input.sub]);
+    const linked = await db.first<ProxyUserRow & { lesser?: unknown }>(`SELECT ${COLUMNS}${lesser} FROM users WHERE external_id = ?`, [input.sub]);
     if (linked) {
-      const user = normalize(linked);
+      const { lesser: lesserRows, ...row } = linked;
+      const user = normalize(row);
       if (input.role === "removed") return removeUser(db, user);
-      if (source === "token" && user.proxy_role === "removed") return { ok: false, reason: "removed" };
-      const updated = await updateUser(db, user, { ...input, email: input.email!, role: input.role }, source);
+      if (token && user.proxy_role === "removed") return { ok: false, reason: "removed" };
+      const updated = await updateUser(db, user, { ...input, email: input.email!, role: input.role }, source, Number(lesserRows) === 1);
       if (updated) return updated;
       continue;
     }
-    if (!input.email) return { ok: true, user: null, changed: false };
-    const byEmail = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE email = ?`, [input.email]);
-    if (byEmail) {
-      // Linked to someone else in the proxy: the address can't be theirs too (and a removal leaves that account alone).
-      if (byEmail.external_id !== null) return input.role === "removed" ? { ok: true, user: null, changed: false } : { ok: false, reason: "conflict" };
-      // The account the person had before proxy sign-in, or one an admin made for them: it's theirs from now on.
-      await db.run("UPDATE users SET external_id = ? WHERE id = ? AND external_id IS NULL", [input.sub, byEmail.id]);
+    // Nobody is linked yet. A token for someone the proxy removed before they had an account here gets nothing.
+    if (token && (await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [input.sub]))) return { ok: false, reason: "removed" };
+    const byEmail = input.email ? await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE email = ?`, [input.email]) : null;
+    if (byEmail && byEmail.external_id === null) {
+      // The account the person had before proxy sign-in, or one an admin made for them: it's theirs from now on. A
+      // token doesn't link it if the removal was noted meanwhile.
+      await db.batch([
+        ...forgetRemoval,
+        { sql: `UPDATE users SET external_id = ? WHERE id = ? AND external_id IS NULL${token ? ` AND ${NOT_REMOVED}` : ""}`, params: [input.sub, byEmail.id, ...(token ? [input.sub] : [])] },
+      ]);
       continue;
     }
-    // Nobody yet. A person the proxy removed before they ever signed in has nothing here to remove.
-    if (input.role === "removed") return { ok: true, user: null, changed: false };
+    if (input.role === "removed") return rememberRemoval(db, input.sub);
+    // Linked to someone else in the proxy: the address can't be theirs too.
+    if (byEmail) return { ok: false, reason: "conflict" };
     const user: ProxyUserRow = {
       id: uuid(),
-      email: input.email,
+      email: input.email!,
       name: input.name ?? null,
       is_admin: input.role === "member" ? 0 : 1,
       external_id: input.sub,
       proxy_role: input.role,
       proxy_revenue: revenue,
     };
-    // No password: they sign in through the proxy only. Another request may create them at the same moment.
-    const { changes } = await db.run(
-      `INSERT INTO users (id, email, name, password_hash, is_admin, created_at, external_id, proxy_role, proxy_revenue)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-      [user.id, user.email, user.name, NO_PASSWORD, user.is_admin, Date.now(), user.external_id, user.proxy_role, user.proxy_revenue],
-    );
-    if (changes) return { ok: true, user, changed: true };
+    // No password: they sign in through the proxy only. Another request may create them at the same moment, and a
+    // removal noted meanwhile stops a token from creating them. (The WHERE clause also lets SQLite parse ON CONFLICT.)
+    const results = await db.batch([
+      ...forgetRemoval,
+      {
+        sql: `INSERT INTO users (id, email, name, password_hash, is_admin, created_at, external_id, proxy_role, proxy_revenue)
+              SELECT ?, ?, ?, ?, CAST(? AS INTEGER), CAST(? AS BIGINT), ?, ?, CAST(? AS INTEGER) WHERE ${NOT_REMOVED} ON CONFLICT DO NOTHING`,
+        params: [user.id, user.email, user.name, NO_PASSWORD, user.is_admin, Date.now(), user.external_id, user.proxy_role, user.proxy_revenue, input.sub],
+      },
+    ]);
+    if (results[results.length - 1].changes) return { ok: true, user, changed: true };
   }
   throw new Error("The account kept changing while proxy sign-in updated it");
 }
@@ -105,6 +124,7 @@ async function updateUser(
   user: ProxyUserRow,
   input: ProxyUserInput & { email: string; role: ProxyRole },
   source: "token" | "sync",
+  lesserRows: boolean,
 ): Promise<ProxyUserResult | null> {
   const isAdmin = input.role === "member" ? 0 : 1;
   const next = {
@@ -129,12 +149,24 @@ async function updateUser(
     }
   }
   const same = next.name === user.name && next.is_admin === user.is_admin && next.proxy_role === user.proxy_role && next.proxy_revenue === user.proxy_revenue;
-  if (!same) {
-    await db.batch([
-      { sql: "UPDATE users SET name = ?, is_admin = ?, proxy_role = ?, proxy_revenue = ? WHERE id = ?", params: [next.name, next.is_admin, next.proxy_role, next.proxy_revenue, user.id] },
-      // Owners and admins of the proxy own every website. Rows that gave them less would win over that, so they go.
-      ...(next.is_admin && !user.is_admin ? [{ sql: "DELETE FROM site_members WHERE user_id = ? AND role <> 'owner'", params: [user.id] }] : []),
+  // Owners and admins of the proxy own every website. Rows that gave them less would win over that, so they go, also
+  // rows from before the proxy made them admins. Only when there are some: a request that changes nothing writes nothing.
+  const cleanup = next.is_admin === 1 && lesserRows;
+  if (!same || cleanup) {
+    const results = await db.batch([
+      ...(same
+        ? []
+        : [
+            {
+              // A token never brings back someone the proxy removed, even when the removal lands while it's applied.
+              sql: `UPDATE users SET name = ?, is_admin = ?, proxy_role = ?, proxy_revenue = ? WHERE id = ?${source === "token" ? " AND (proxy_role IS NULL OR proxy_role <> 'removed')" : ""}`,
+              params: [next.name, next.is_admin, next.proxy_role, next.proxy_revenue, user.id],
+            },
+          ]),
+      ...(cleanup ? [{ sql: "DELETE FROM site_members WHERE user_id = ? AND role <> 'owner'", params: [user.id] }] : []),
     ]);
+    // Removed meanwhile: read it again, which refuses the token.
+    if (!same && !results[0].changes) return null;
     changed = true;
   }
   return { ok: true, user: { ...user, ...next }, changed };
@@ -157,6 +189,19 @@ async function removeUser(db: Database, user: ProxyUserRow): Promise<ProxyUserRe
     { sql: "DELETE FROM google_oauth_states WHERE user_id = ?", params: [user.id] },
   ]);
   return { ok: true, user: { ...user, proxy_role: "removed", is_admin: 0, proxy_revenue: 0 }, changed: true };
+}
+
+/**
+ * The proxy removed someone OpenRev has no account for. Noted in proxy_removals, so a token signed before the removal
+ * can't create or link their account; a later sync with a role deletes the note. Answers `user: null`.
+ */
+async function rememberRemoval(db: Database, sub: string): Promise<ProxyUserResult> {
+  if (await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [sub])) return { ok: true, user: null, changed: false };
+  await db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT)) ON CONFLICT (sub) DO NOTHING", [sub, Date.now()]);
+  // A token may have created their account just before the note: then it's removed like any other.
+  const linked = await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
+  if (linked) return removeUser(db, normalize(linked));
+  return { ok: true, user: null, changed: true };
 }
 
 /** The signed-in user for a verified token, or null (the proxy removed them, or their email is another person's). */

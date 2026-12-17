@@ -2,7 +2,8 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
-import type { Database } from "../src/server/db/types";
+import { mayRedirectToLogin, redirectToProxyLogin } from "../src/dashboard/lib/proxy-auth";
+import type { Database, SqlValue } from "../src/server/db/types";
 import {
   isProxyOffPage,
   isProxyOffRoute,
@@ -13,6 +14,7 @@ import {
   verifyProxyToken,
   type ProxyAuthConfig,
 } from "../src/server/lib/proxy-auth";
+import { REVENUE_GRANT } from "../src/server/lib/revenue";
 import { notifyPayment } from "../src/server/services/alerts";
 import { createApiKey, createSession, createUser, NO_PASSWORD } from "../src/server/services/auth";
 import { recordPayment } from "../src/server/services/payments";
@@ -197,6 +199,44 @@ describe("proxy sign-in settings", () => {
   });
 });
 
+describe("dashboard trips to the proxy's login page", () => {
+  const proxy = { loginUrl: "https://login.example.com/login", logoutUrl: null, accountUrl: null };
+  const blocked = () => {
+    throw new Error("storage is blocked");
+  };
+  /** A tab on the dashboard, with `storage` as its session storage. Returns the spy for navigation. */
+  const tab = (storage: Pick<Storage, "getItem" | "setItem">) => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { href: "https://analytics.example.com/sites/x", assign } });
+    vi.stubGlobal("sessionStorage", storage);
+    return assign;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes on its own at most once a minute", () => {
+    const store = new Map<string, string>();
+    const assign = tab({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) });
+    expect(mayRedirectToLogin()).toBe(true);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(true);
+    expect(assign).toHaveBeenCalledWith("https://login.example.com/login?next=https%3A%2F%2Fanalytics.example.com%2Fsites%2Fx");
+    expect(mayRedirectToLogin()).toBe(false);
+  });
+
+  it("doesn't go on its own when it can't note the trip, but the Sign in button still goes", () => {
+    let assign = tab({ getItem: blocked, setItem: blocked });
+    expect(mayRedirectToLogin()).toBe(false);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+    expect(redirectToProxyLogin(proxy, { auto: false })).toBe(true);
+    expect(assign).toHaveBeenCalledOnce();
+    // Readable, but the time can't be written.
+    assign = tab({ getItem: () => null, setItem: blocked });
+    expect(mayRedirectToLogin()).toBe(true);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
 const DATABASES: [string, () => Promise<Database>][] = [
   ["sqlite", testDb],
   ["pglite", pgliteDb],
@@ -224,6 +264,26 @@ function countingDb(db: Database) {
     exec: (sql) => db.exec(sql),
   };
   return { wrapped, counter };
+}
+
+/**
+ * Runs `during` once, right after the first read whose SQL starts with `prefix`: a request that lands between another
+ * request's read and its write. Returns a function that puts the database back.
+ */
+function interleave(db: Database, prefix: string, during: () => Promise<unknown>) {
+  const first = db.first;
+  let pending = true;
+  db.first = (async (sql: string, params?: SqlValue[]) => {
+    const row = await first(sql, params);
+    if (pending && sql.trimStart().startsWith(prefix)) {
+      pending = false;
+      await during();
+    }
+    return row;
+  }) as Database["first"];
+  return () => {
+    db.first = first;
+  };
 }
 
 async function instance(makeDb: () => Promise<Database>, opts: { proxy?: ProxyAuthConfig | null; provisioning?: boolean; basePath?: string } = {}) {
@@ -475,6 +535,96 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect((await as(MEMBER)(`/api/sites/${site.id}`)).json.role).toBe("viewer");
   });
 
+  it("doesn't let a token applied while a removal lands bring the person back", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    await as(MEMBER)("/api/auth/me");
+    // The removal commits after the request read the account, before it saves the new name.
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", () =>
+      sync({ sub: MEMBER.sub, role: "removed" }),
+    );
+    expect((await as({ ...MEMBER, name: "Mia M." })("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ name: "Mia Member", proxy_role: "removed", is_admin: 0 });
+    expect((await as(MEMBER)("/api/sites")).status).toBe(401);
+  });
+
+  it("keeps the removal of someone who never signed in, so an older token can't create their account", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    expect((await sync({ sub: GHOST.sub, role: "removed" })).json).toEqual({ ok: true, user: null, changed: true });
+    // A token signed before the removal neither creates an account nor links the one with their email.
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+    expect(await user(GHOST.sub)).toBeNull();
+    const local = await createUser(rt.db, { email: GHOST.email, password: "supersecret" });
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    expect(await rt.db.first("SELECT external_id FROM users WHERE id = ?", [local.id])).toEqual({ external_id: null });
+    // Someone never removed still signs in the first time.
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ email: MEMBER.email });
+    // A sync with a role takes the removal back.
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, role: "member" })).json).toMatchObject({ ok: true, changed: true, user: { id: local.id, role: "member" } });
+    expect((await as({ ...GHOST, role: "member" })("/api/auth/me")).json.user).toMatchObject({ id: local.id });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).toBeNull();
+  });
+
+  it("refuses a Reset that would show revenue to someone who can't see it", async () => {
+    const { as } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const RICH = { ...MEMBER, revenue: true };
+    const SAM = { sub: "member-2", email: "sam@example.com", name: "Sam", role: "member", revenue: false };
+    const memberId = (await as(RICH)("/api/auth/me")).json.user.id;
+    const samId = (await as(SAM)("/api/auth/me")).json.user.id;
+    // Sam administers this website without revenue. Mia's row hides the revenue the proxy gives her.
+    await as(OWNER)(`/api/sites/${site.id}/members/${samId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { can_see_revenue: false } });
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
+
+    const reset = await as(SAM)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" });
+    expect(reset).toMatchObject({ status: 403, json: { error: REVENUE_GRANT } });
+    // Not on her own row either.
+    expect((await as(RICH)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(403);
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
+    // Someone who sees revenue can, and a Reset that shows no revenue needs nothing.
+    expect((await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(true);
+    expect((await as(SAM)(`/api/sites/${site.id}/members/${samId}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("doesn't keep a row from a Team change when a removal lands first", async () => {
+    const { rt, as, sync } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    // The removal commits after the change read the person's profile, before it writes the row.
+    const restore = interleave(rt.db, "SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id", () => sync({ sub: MEMBER.sub, role: "removed" }));
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    restore();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [memberId])).toBeNull();
+    // Brought back, they have the default.
+    await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member" });
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "viewer", canSeeRevenue: false });
+  });
+
+  it("removes rows that give an owner or admin of the proxy less, also when they were an admin already", async () => {
+    const { rt, as, counter } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const viewerRow = (userId: string, role: string) =>
+      rt.db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, ?, 0, ?)", [site.id, userId, role, Date.now()]);
+    // An instance admin from before proxy sign-in, a viewer on this website, signs in as an admin of the proxy.
+    const local = await createUser(rt.db, { email: ADMIN.email, password: "supersecret", isAdmin: true });
+    await viewerRow(local.id, "viewer");
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "owner", canSeeRevenue: true });
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [local.id])).toBeNull();
+
+    // A row that turns up later (made while proxy sign-in was off, say) goes on their next request, with nothing else
+    // changed. Then requests write nothing again.
+    await viewerRow(local.id, "admin");
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json.role).toBe("owner");
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [local.id])).toBeNull();
+    const before = counter.writes;
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json.role).toBe("owner");
+    expect(counter.writes).toBe(before);
+  });
+
   it("syncs people with POST /api/setup/proxy-users", async () => {
     const { sync, call, as, user } = await instance(makeDb);
     // Guarded like owner set-up.
@@ -506,7 +656,8 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect((await sync({ sub: "new-1", email: MEMBER.email, role: "admin" })).status).toBe(409);
     expect((await sync({ sub: "other", email: MEMBER.email, role: "member" })).status).toBe(409);
     expect((await user("new-1"))?.email).toBe("new@example.com");
-    // Removing someone OpenRev never knew changes nothing.
+    // Removing someone OpenRev never knew is noted once (see the test for tokens after such a removal).
+    expect((await sync({ sub: "ghost", role: "removed" })).json).toEqual({ ok: true, user: null, changed: true });
     expect((await sync({ sub: "ghost", role: "removed" })).json).toEqual({ ok: true, user: null, changed: false });
   });
 

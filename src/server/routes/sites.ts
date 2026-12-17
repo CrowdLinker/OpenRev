@@ -23,6 +23,7 @@ import {
   effectiveAccess,
   findInvite,
   getMemberRole,
+  getMembership,
   getSite,
   INVALID_INVITE,
   invalidateSite,
@@ -483,9 +484,12 @@ export function siteRoutes() {
       if (who && isProxyAdmin(who)) fail(400, PROXY_ADMIN);
       if (!current && who?.external_id && who.proxy_role === "member") {
         current = "viewer";
+        // Only while they're still a member: a removal that lands after the read above leaves no row behind.
         addRow.push({
-          sql: "INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'viewer', ?, ?) ON CONFLICT (site_id, user_id) DO NOTHING",
-          params: [site.id, target, Number(who.proxy_revenue) === 1 ? 1 : 0, Date.now()],
+          sql: `INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at)
+                SELECT ?, id, 'viewer', proxy_revenue, CAST(? AS BIGINT) FROM users WHERE id = ? AND external_id IS NOT NULL AND proxy_role = 'member'
+                ON CONFLICT (site_id, user_id) DO NOTHING`,
+          params: [site.id, Date.now(), target],
         });
       }
     }
@@ -514,7 +518,7 @@ export function siteRoutes() {
   app.delete("/sites/:siteId/members/:userId", async (c) => {
     const user = requireUser(c);
     const target = c.req.param("userId");
-    const { site, role: myRole } = await siteForUser(c, c.req.param("siteId"), target === user.id ? "viewer" : "admin");
+    const { site, role: myRole, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), target === user.id ? "viewer" : "admin");
     const rt = c.get("rt");
     const db = rt.db;
     // With proxy sign-in, removing a member of the proxy puts them back to the default: a viewer, revenue as the proxy says.
@@ -522,6 +526,12 @@ export function siteRoutes() {
     if (proxy) {
       const who = await db.first<ProxyProfile>("SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id = ?", [target]);
       if (who && isProxyAdmin(who)) fail(400, PROXY_ADMIN);
+      // That default can come with revenue the row hides: only those who see revenue can hand it out (as with PATCH),
+      // on their own row too.
+      if (!canSeeRevenue && who?.proxy_role === "member" && Number(who.proxy_revenue) === 1) {
+        const row = await getMembership(db, site.id, target);
+        if (row && !row.canSeeRevenue) fail(403, REVENUE_GRANT);
+      }
     }
     const owners = await db.all<{ user_id: string }>("SELECT user_id FROM site_members WHERE site_id = ? AND role = 'owner'", [site.id]);
     if (target !== user.id && myRole !== "owner" && owners.some((o) => o.user_id === target)) fail(403, "Only owners can remove an owner");
