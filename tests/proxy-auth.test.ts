@@ -1395,6 +1395,27 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect(await rt.db.first("SELECT external_id, email FROM users WHERE id = ?", [local.id])).toEqual({ external_id: null, email: "gus.new@example.com" });
   });
 
+  it.each([
+    ["with versions", true],
+    ["without versions", false],
+  ])("answers a committed address move as applied when a newer call moves the address on right after it, %s", async (_, versioned) => {
+    const { rt, sync, user, stored } = await setup();
+    const mia = (email: string, version: number) =>
+      sync({ sub: MEMBER.sub, email, name: MEMBER.name, role: "member", revenue: false, ...(versioned ? { version } : {}) });
+    await mia(MEMBER.email, 1);
+    // Right after the move to the second address commits, before it reads the address again, a newer call moves it on.
+    const restore = afterBatch(rt.db, "UPDATE users SET email = ?, name = COALESCE", () => mia("mia.3@example.com", 3));
+    const moved = await mia("mia.2@example.com", 2);
+    restore();
+    expect(moved.json).toMatchObject({ ok: true, changed: true, user: { email: "mia.2@example.com" } });
+    if (versioned) {
+      expect(moved.json).toMatchObject({ stale: false, version: 2 });
+      expect(await stored(MEMBER.sub)).toBe(3);
+    }
+    // The newer address stays: the first call doesn't move it back.
+    expect(await user(MEMBER.sub)).toMatchObject({ email: "mia.3@example.com" });
+  });
+
   it("keeps the name the account has when a sync without one writes", async () => {
     const { rt, sync, v, user, stored } = await setup();
     await v(1);

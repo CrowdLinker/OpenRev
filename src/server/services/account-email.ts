@@ -94,7 +94,7 @@ export async function moveAccountEmail(
   for (let attempt = 0; ; attempt++) {
     const marker = `changing:${uuid()}`;
     const moves = await emailAlertMoves(db, scope, user.id, user.email, to, marker);
-    const results = await db.batch([
+    const statements: Statement[] = [
       ...(guard ? [guard.first] : []),
       ...before,
       ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
@@ -108,14 +108,16 @@ export async function moveAccountEmail(
         params: [user.email, user.id, marker, ...scope.params, ...part.flatMap((r) => [r.id, r.config]), part.length],
       })),
       ...moves.statements,
-      { sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [to, opts.name ?? null, user.id, marker] },
-      // Reset links emailed to the old address stop working once the address changes.
-      { sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, to] },
-      ...after,
-    ]);
+    ];
+    const moved = statements.push({ sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [to, opts.name ?? null, user.id, marker] }) - 1;
+    // Reset links emailed to the old address stop working once the address changes.
+    statements.push({ sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, to] }, ...after);
+    const results = await db.batch(statements);
     // The guard refused the move: nothing changed, and trying again wouldn't help.
     if (guard && !results[0].changes) return null;
-    const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
+    // The address moved when this transaction's last address write changed the row, even if another request has
+    // changed it again since. Only when it didn't is the address read again.
+    const now = results[moved].changes ? { email: to } : await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
     if (now?.email === to) {
       for (const siteId of moves.sites) invalidateAlerts(siteId);
       const changes = results.map((r) => r.changes);
