@@ -67,10 +67,25 @@ describe("referrer favicons", () => {
     expect(fetched).toEqual([]);
   });
 
+  // A temporary failure isn't a missing icon: caching it would hide the icon for a day after the service recovers.
+  it("answers a 204 that isn't cached when the icon service fails for now", async () => {
+    for (const status of [500, 503, 429, 408]) {
+      upstream(() => new Response(null, { status }));
+      const res = await app.request(`${BASE}/api/favicon/example.net`);
+      expect(res.status, `upstream ${status}`).toBe(204);
+      expect(res.headers.get("cache-control"), `upstream ${status}`).toBe("no-store");
+    }
+    for (const status of [404, 410]) {
+      upstream(() => new Response(null, { status }));
+      const res = await app.request(`${BASE}/api/favicon/example.net`);
+      expect(res.headers.get("cache-control"), `upstream ${status}`).toBe("public, max-age=86400");
+    }
+  });
+
   it("answers a 204 that isn't cached when the icon service can't be reached", async () => {
     upstream(() => Promise.reject(new TypeError("fetch failed")));
     const res = await app.request(`${BASE}/api/favicon/example.net`);
     expect(res.status).toBe(204);
-    expect(res.headers.get("cache-control")).toBeNull();
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });
