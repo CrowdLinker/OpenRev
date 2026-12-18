@@ -1416,6 +1416,17 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect(await user(MEMBER.sub)).toMatchObject({ email: "mia.3@example.com" });
   });
 
+  it("answers stale when a newer removal lands before a resent removal finds the note", async () => {
+    const { rt, sync, stored } = await setup();
+    await sync({ sub: GHOST.sub, role: "removed", version: 5 });
+    // The resend reads the stored version (5, its own), then a newer removal lands before it looks for the note.
+    const restore = interleave(rt.db, LINKED_READ, () => sync({ sub: GHOST.sub, role: "removed", version: 6 }));
+    const resend = await sync({ sub: GHOST.sub, role: "removed", version: 5 });
+    restore();
+    expect(resend.json).toMatchObject({ ok: true, user: null, changed: false, stale: true, version: 6 });
+    expect(await stored(GHOST.sub)).toBe(6);
+  });
+
   it("keeps the name the account has when a sync without one writes", async () => {
     const { rt, sync, v, user, stored } = await setup();
     await v(1);

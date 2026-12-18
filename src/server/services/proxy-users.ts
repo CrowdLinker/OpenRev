@@ -519,7 +519,15 @@ async function removeUser(
  * version is stored. Otherwise the answer is null: the sync reads again, removes the account and stores its version.
  */
 async function rememberRemoval(db: Database, sub: string, fence: Fence | null, force: boolean): Promise<ProxyUserResult | null> {
-  if (!force && (await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [sub]))) return { ok: true, user: null, changed: false };
+  if (!force) {
+    // The note and the stored version, read together: a newer version may have been applied since the first read.
+    const now = await db.first<{ noted: unknown; stored_version?: unknown }>(`SELECT ${NOTED}${fence ? `, ${STORED}` : ""}`, [sub, ...(fence ? [sub] : [])]);
+    if (Number(now?.noted) === 1) {
+      // Then reading again answers stale.
+      if (fence && (storedVersion(now?.stored_version) ?? 0) > fence.version) return null;
+      return { ok: true, user: null, changed: false };
+    }
+  }
   // The note is there and no account for them is left with a role.
   const done = "EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE external_id = ? AND (proxy_role IS NULL OR proxy_role <> 'removed'))";
   const writes: Statement[] = [
