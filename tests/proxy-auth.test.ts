@@ -300,22 +300,44 @@ function interleave(db: Database, prefix: string, during: () => Promise<unknown>
 }
 
 /**
- * Replays an order PostgreSQL allows: `during` runs right after the first batch with a statement whose SQL starts with
- * `prefix`, and can't see the account that batch wrote, as if it hadn't committed yet. Returns a function that puts
+ * Runs `during` once, right after the first batch with a statement whose SQL starts with `prefix` has committed: a
+ * request that lands between another request's write and what that request does next. Returns a function that puts
  * the database back.
  */
-function overlap(db: Database, prefix: string, during: () => Promise<unknown>) {
-  const { batch, first } = db;
+function afterBatch(db: Database, prefix: string, during: () => Promise<unknown>) {
+  const { batch } = db;
   let pending = true;
   db.batch = async (statements) => {
     const results = await batch(statements);
     if (pending && statements.some((s) => s.sql.trimStart().startsWith(prefix))) {
       pending = false;
-      db.first = (async (sql: string, params?: SqlValue[]) => (sql.includes("FROM users WHERE external_id = ?") ? null : first(sql, params))) as Database["first"];
+      await during();
+    }
+    return results;
+  };
+  return () => {
+    db.batch = batch;
+  };
+}
+
+/**
+ * Replays an order PostgreSQL allows: `during` runs right after the first batch with a statement whose SQL starts with
+ * `prefix`, and can't see the account that batch linked to `sub` or wrote, as if it hadn't committed yet (the account
+ * is unlinked while `during` runs). Returns a function that puts the database back.
+ */
+function overlap(db: Database, prefix: string, sub: string, during: () => Promise<unknown>) {
+  const { batch } = db;
+  let pending = true;
+  db.batch = async (statements) => {
+    const results = await batch(statements);
+    if (pending && statements.some((s) => s.sql.trimStart().startsWith(prefix))) {
+      pending = false;
+      const hidden = await db.first<{ id: string }>("SELECT id FROM users WHERE external_id = ?", [sub]);
+      if (hidden) await db.run("UPDATE users SET external_id = NULL WHERE id = ?", [hidden.id]);
       try {
         await during();
       } finally {
-        db.first = first;
+        if (hidden) await db.run("UPDATE users SET external_id = ? WHERE id = ?", [sub, hidden.id]);
       }
     }
     return results;
@@ -619,7 +641,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const { rt, as, sync, user } = await instance(makeDb);
     const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
     // First sign-in: the removal notes itself and looks for an account while the token's insert isn't visible to it.
-    let restore = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    let restore = overlap(rt.db, "INSERT INTO users", GHOST.sub, () => sync({ sub: GHOST.sub, role: "removed" }));
     expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
     restore();
     expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
@@ -628,7 +650,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     // Linking an existing account by email, the same way.
     const local = await createUser(rt.db, { email: "lee@example.com", password: "supersecret", isAdmin: true });
     const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "admin" };
-    restore = overlap(rt.db, "UPDATE users SET external_id", () => sync({ sub: LEE.sub, role: "removed" }));
+    restore = overlap(rt.db, "UPDATE users SET external_id", LEE.sub, () => sync({ sub: LEE.sub, role: "removed" }));
     expect((await as(LEE)("/api/auth/me")).json.user).toBeNull();
     restore();
     expect(await user(LEE.sub)).toMatchObject({ id: local.id, proxy_role: "removed", is_admin: 0 });
@@ -687,7 +709,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const restoreRead = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", () =>
       sync({ sub: GHOST.sub, email: GHOST.email, role: "owner" }),
     );
-    const restoreWrite = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    const restoreWrite = overlap(rt.db, "INSERT INTO users", GHOST.sub, () => sync({ sub: GHOST.sub, role: "removed" }));
     expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email, is_admin: 1 });
     restoreWrite();
     restoreRead();
@@ -724,7 +746,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     // The sync's own batch (note and values) ends on a lock this connection holds, so it stays uncommitted.
     const { batch } = rt.db;
     rt.db.batch = async (statements) => {
-      if (!statements[0]?.sql.startsWith("DELETE FROM proxy_removals")) return batch(statements);
+      if (!statements.some((s) => s.sql.startsWith("DELETE FROM proxy_removals"))) return batch(statements);
       rt.db.batch = batch;
       return (await batch([...statements, { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] }])).slice(0, statements.length);
     };
@@ -1133,6 +1155,7 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
 
     // With nothing in between, a newer sync that matches the account writes it but says nothing changed.
     expect((await v(10, { name: "Mia M." })).json).toMatchObject({ changed: false, stale: false, version: 10 });
+    expect(await stored(MEMBER.sub)).toBe(10);
     expect((await sync({ sub: MEMBER.sub, role: "removed", version: 11 })).json).toMatchObject({ changed: true, version: 11 });
     expect((await sync({ sub: MEMBER.sub, role: "removed", version: 12 })).json).toMatchObject({ changed: false, version: 12 });
     expect(await stored(MEMBER.sub)).toBe(12);
@@ -1166,6 +1189,167 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect(await stored(GHOST.sub)).toBe(0);
     expect((await sync({ sub: GHOST.sub, email: "gus@example.com", role: "owner", version: 3 })).json).toMatchObject({ changed: true, stale: false, version: 3 });
     expect(await stored(GHOST.sub)).toBe(3);
+  });
+
+  it("answers stale, not 409, when a newer version lands and another account takes the address while it runs", async () => {
+    const { rt, sync, v, user, stored } = await setup();
+    await v(1);
+    // Version 2 reads Mia while the address it moves her to is free. Version 3 lands, then someone else takes it.
+    let restore = interleave(rt.db, LINKED_READ, async () => {
+      await v(3, { name: "Mia Three" });
+      await sync({ sub: "other-1", email: "mia.two@example.com", role: "member" });
+    });
+    expect((await v(2, { email: "mia.two@example.com" })).json).toMatchObject({ ok: true, changed: false, stale: true, version: 3, user: { email: MEMBER.email } });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ email: MEMBER.email, name: "Mia Three" });
+    expect(await stored(MEMBER.sub)).toBe(3);
+
+    // Someone with no account: a newer removal lands after the re-add's first read, then someone else takes the address.
+    restore = interleave(rt.db, LINKED_READ, async () => {
+      await sync({ sub: GHOST.sub, role: "removed", version: 3 });
+      await sync({ sub: "other-2", email: GHOST.email, role: "member" });
+    });
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 2 })).json).toEqual({ ok: true, user: null, changed: false, stale: true, version: 3 });
+    restore();
+    // A send that isn't stale still gets the conflict.
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, role: "owner", version: 4 })).status).toBe(409);
+    expect(await stored(GHOST.sub)).toBe(3);
+  });
+
+  it("links an account in the same write as the rest of a sync", async () => {
+    const { rt, sync, as, user, stored } = await setup();
+    // Version 3 links Gus's account and makes him an owner. A version-4 removal lands right after that write.
+    const local = await createUser(rt.db, { email: GHOST.email, password: "supersecret" });
+    let restore = afterBatch(rt.db, "UPDATE users SET external_id", () => sync({ sub: GHOST.sub, role: "removed", version: 4 }));
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 3 })).json).toMatchObject({
+      ok: true,
+      changed: true,
+      stale: false,
+      version: 3,
+      user: { id: local.id, role: "owner" },
+    });
+    restore();
+    expect(await user(GHOST.sub)).toMatchObject({ id: local.id, proxy_role: "removed", is_admin: 0 });
+    expect(await stored(GHOST.sub)).toBe(4);
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+
+    // A removal that links an account removes it in the same write. A version-6 re-add lands right after it.
+    const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "admin" };
+    const lee = await createUser(rt.db, { email: LEE.email, password: "supersecret" });
+    restore = afterBatch(rt.db, "UPDATE users SET external_id", () => sync({ ...LEE, version: 6 }));
+    expect((await sync({ sub: LEE.sub, email: LEE.email, role: "removed", version: 5 })).json).toMatchObject({ changed: true, stale: false, version: 5, user: { id: lee.id, role: "removed" } });
+    restore();
+    expect(await user(LEE.sub)).toMatchObject({ id: lee.id, proxy_role: "admin", is_admin: 1 });
+    expect(await stored(LEE.sub)).toBe(6);
+  });
+
+  it("keeps a removal note when a re-add's write doesn't create or link the account", async () => {
+    const { rt, sync, as, user, stored } = await setup();
+    const note = () => rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub]);
+    await sync({ sub: GHOST.sub, role: "removed", version: 3 });
+    // Someone else takes the address after the re-add looked for an account with it: the insert writes nothing.
+    let restore = interleave(rt.db, EMAIL_READ, () => sync({ sub: "other-1", email: GHOST.email, role: "member" }));
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 5 })).status).toBe(409);
+    restore();
+    expect(await note()).not.toBeNull();
+    expect(await stored(GHOST.sub)).toBe(3);
+    // So a token signed before the removal still can't create their account, at another address.
+    expect((await as({ ...GHOST, email: "gus@example.com" })("/api/sites")).status).toBe(401);
+    expect(await user(GHOST.sub)).toBeNull();
+
+    // The same without a version, when the account the re-add would link is linked to someone else meanwhile.
+    await createUser(rt.db, { email: "gus.local@example.com", password: "supersecret" });
+    restore = interleave(rt.db, EMAIL_READ, () => sync({ sub: "other-2", email: "gus.local@example.com", role: "member" }));
+    expect((await sync({ sub: GHOST.sub, email: "gus.local@example.com", role: "owner" })).status).toBe(409);
+    restore();
+    expect(await note()).not.toBeNull();
+    expect((await as({ ...GHOST, email: "gus@example.com" })("/api/sites")).status).toBe(401);
+
+    // A re-add that creates the account takes the note back.
+    expect((await sync({ sub: GHOST.sub, email: "gus@example.com", role: "owner", version: 6 })).json).toMatchObject({ changed: true, stale: false, version: 6 });
+    expect(await note()).toBeNull();
+    expect(await stored(GHOST.sub)).toBe(6);
+  });
+
+  it("moves the address in the same write as the rest of a sync", async () => {
+    const { rt, sync, v, user, stored } = await setup();
+    await v(1);
+    // Version 3 moves Mia's address and makes her an admin. A version-4 removal lands right after that write.
+    const restore = afterBatch(rt.db, "UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*)", () =>
+      sync({ sub: MEMBER.sub, role: "removed", version: 4 }),
+    );
+    expect((await v(3, { email: "mia.new@example.com", role: "admin" })).json).toMatchObject({
+      ok: true,
+      changed: true,
+      stale: false,
+      version: 3,
+      user: { email: "mia.new@example.com", role: "admin" },
+    });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ email: "mia.new@example.com", proxy_role: "removed", is_admin: 0 });
+    expect(await stored(MEMBER.sub)).toBe(4);
+  });
+
+  it("stores a removal's version when a token finishes removing an account it made meanwhile", async () => {
+    const { rt, sync, as, user, stored } = await setup();
+    // The removal reads no account. A token creates one, and stops before it looks for a removal. The removal writes;
+    // then the token looks, finds the removal and removes the account; then the removal goes on.
+    const { batch } = rt.db;
+    let inserted!: () => void;
+    const tokenInserted = new Promise<void>((resolve) => (inserted = resolve));
+    let resume!: () => void;
+    const removalWrote = new Promise<void>((resolve) => (resume = resolve));
+    let signIn: Promise<{ status: number }> | undefined;
+    rt.db.batch = async (statements) => {
+      const results = await batch(statements);
+      const starts = (prefix: string) => statements.some((s) => s.sql.trimStart().startsWith(prefix));
+      if (starts("INSERT INTO users")) {
+        inserted();
+        await removalWrote;
+      } else if (starts("INSERT INTO proxy_removals")) {
+        resume();
+        await signIn;
+      }
+      return results;
+    };
+    const restore = interleave(rt.db, LINKED_READ, async () => {
+      signIn = as(GHOST)("/api/sites");
+      await tokenInserted;
+    });
+    try {
+      expect((await sync({ sub: GHOST.sub, role: "removed", version: 7 })).json).toMatchObject({ ok: true, stale: false, version: 7 });
+    } finally {
+      restore();
+      rt.db.batch = batch;
+    }
+    expect((await signIn!).status).toBe(401);
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect(await stored(GHOST.sub)).toBe(7);
+    // So an older re-add is stale.
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 6 })).json).toMatchObject({ stale: true, version: 7 });
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed" });
+  });
+
+  it("drops an admin's lesser rows only in the write that leaves the account as the sync says", async () => {
+    const { rt, sync, v, as, user } = await setup();
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const miaId = (await v(1, { role: "admin" })).json.user.id as string;
+    // A row from before the proxy made her an admin.
+    await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, ?, CAST(? AS BIGINT))", [site.id, miaId, "admin", Date.now()]);
+    const row = () => rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, miaId]);
+    // Version 5 reads Mia as the admin it says she is. Before it writes, her address changes, and someone else takes the
+    // old one: version 5 answers 409.
+    const restore = interleave(rt.db, LINKED_READ, async () => {
+      await rt.db.run("UPDATE users SET email = ? WHERE id = ?", ["mia.new@example.com", miaId]);
+      await sync({ sub: "other-1", email: MEMBER.email, role: "member" });
+    });
+    expect((await v(5, { role: "admin" })).status).toBe(409);
+    restore();
+    expect(await row()).toEqual({ role: "admin" });
+    // A sync without a version then makes her a member: the row still gives her that website.
+    expect((await sync({ sub: MEMBER.sub, email: "mia.new@example.com", role: "member" })).json).toMatchObject({ user: { role: "member" } });
+    expect(await user(MEMBER.sub)).toMatchObject({ is_admin: 0 });
+    expect(await row()).toEqual({ role: "admin" });
   });
 
   it("keeps the name the account has when a sync without one writes", async () => {
