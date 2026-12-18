@@ -108,12 +108,19 @@ export function publicRoutes() {
 
   // ---- favicons for referrers (proxied so visitors' browsers don't call third parties) ----------
 
+  // No icon is a normal answer, not an error: 204 keeps the dashboard's network tab and console clean (a 404 shows in
+  // red on every load, e.g. for the made-up domains of a demo instance), and an empty body still fires the <img>'s
+  // error event, so the dashboard shows its globe instead. A definitive miss is cached a day so it isn't asked for
+  // again; a temporary failure of the icon service isn't cached at all, so the icon shows once the service recovers.
+  const noIcon = (c: Context<AppEnv>, temporary = false) =>
+    c.body(null, 204, { "Cache-Control": temporary ? "no-store" : "public, max-age=86400" });
+
   app.get("/api/favicon/:domain", async (c) => {
     const domain = c.req.param("domain").toLowerCase();
-    if (!/^[a-z0-9.-]{3,253}$/.test(domain)) return c.body(null, 404);
+    if (!/^[a-z0-9.-]{3,253}$/.test(domain)) return noIcon(c);
     try {
       const res = await fetch(`https://icons.duckduckgo.com/ip3/${domain}.ico`, { headers: { "User-Agent": "OpenRev" } });
-      if (!res.ok || !res.body) return c.body(null, 404, { "Cache-Control": "public, max-age=86400" });
+      if (!res.ok || !res.body) return noIcon(c, res.status >= 500 || res.status === 408 || res.status === 429);
       // Served from our origin, so never trust the upstream type: raster images only, no sniffing, no scripts.
       const type = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
       return new Response(res.body, {
@@ -125,7 +132,8 @@ export function publicRoutes() {
         },
       });
     } catch {
-      return c.body(null, 404);
+      // The icon service couldn't be reached: tried again on the next load.
+      return noIcon(c, true);
     }
   });
 
