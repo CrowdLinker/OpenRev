@@ -19,6 +19,11 @@ export interface Instance {
   demoMode?: boolean;
   /** TRACKER_URL: where the tracking script is loaded from in snippets. Null: this instance's own address. */
   trackerUrl?: string | null;
+  /**
+   * Set when a trusted proxy signs people in (PROXY_AUTH_SECRET): OpenRev's own sign-in, sign-up, password and
+   * invitation pages are off. The proxy's login, logout and account pages, null when not configured.
+   */
+  proxyAuth?: { loginUrl: string | null; logoutUrl: string | null; accountUrl: string | null };
 }
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";

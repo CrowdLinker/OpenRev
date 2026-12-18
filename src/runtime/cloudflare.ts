@@ -11,6 +11,7 @@ import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import type { ResponseCache } from "../server/lib/share-cache";
 import { safeEqual } from "../server/lib/crypto";
+import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 
@@ -50,6 +51,14 @@ export interface Env {
   TRUST_FORWARDED_PREFIX?: string;
   BASE_PATH?: string;
   TRACKER_URL?: string;
+  /** Optional, for signing in through a trusted proxy: see docs/self-hosting/proxy-sign-in.md. */
+  PROXY_AUTH_SECRET?: string;
+  PROXY_AUTH_HEADER?: string;
+  PROXY_AUTH_ISSUER?: string;
+  PROXY_AUTH_AUDIENCE?: string;
+  PROXY_LOGIN_URL?: string;
+  PROXY_LOGOUT_URL?: string;
+  PROXY_ACCOUNT_URL?: string;
 }
 
 interface ExecutionContextLike {
@@ -92,6 +101,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env as unknown as Record<string, string | undefined>),
+      proxyAuth: proxyAuthConfigFromEnv(env as unknown as Record<string, string | undefined>),
     },
     geo: (_ip, request, proxied) => {
       const cf = (request as CfRequest).cf;

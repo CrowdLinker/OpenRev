@@ -104,11 +104,12 @@ export async function createApiKey(db: Database, input: { userId: string; siteId
 
 export async function verifyApiKey(db: Database, key: string) {
   if (!/^ort?_[a-f0-9]{48}$/.test(key)) return null;
-  const row = await db.first<{ id: string; user_id: string; site_id: string | null; last_used_at: number | null }>(
-    "SELECT id, user_id, site_id, last_used_at FROM api_keys WHERE key_hash = ?",
+  const row = await db.first<{ id: string; user_id: string; site_id: string | null; last_used_at: number | null; proxy_role: string | null }>(
+    "SELECT k.id, k.user_id, k.site_id, k.last_used_at, u.proxy_role FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?",
     [await sha256Hex(key)],
   );
-  if (!row) return null;
+  // Keys of someone a sign-in proxy removed stop working, even one created in the moment before the removal.
+  if (!row || row.proxy_role === "removed") return null;
   const now = Date.now();
   if (!row.last_used_at || now - Number(row.last_used_at) > 60_000) {
     await db.run("UPDATE api_keys SET last_used_at = ? WHERE id = ?", [now, row.id]).catch(() => {});

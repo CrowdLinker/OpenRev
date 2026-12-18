@@ -1,10 +1,11 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { Logo } from "../components/Shell";
 import { Button, ErrorBox, Field, Loading } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { url } from "../lib/base";
 import { useAuth } from "../lib/context";
+import { mayRedirectToLogin, proxyLoginHref, redirectToProxyLogin, type ProxyAuth } from "../lib/proxy-auth";
 
 function AuthCard({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
   return (
@@ -399,6 +400,37 @@ export function InvitePage({ token }: { token: string }) {
         </Link>{" "}
         to accept.
       </p>
+    </AuthCard>
+  );
+}
+
+/**
+ * With proxy sign-in, for people who aren't signed in: the login page of the proxy, or this page when going there
+ * again right away would loop (the proxy signed them in but OpenRev didn't accept it) or there's no login page.
+ */
+export function ProxySignInPage({ proxy }: { proxy: ProxyAuth }) {
+  // Decided once, on the first render, so the redirect started below isn't undone by a re-render. When the tab can't
+  // note the time of the trip, it doesn't go on its own and shows the button instead.
+  const [redirecting, setRedirecting] = useState(() => !!proxyLoginHref(proxy) && mayRedirectToLogin());
+  useEffect(() => {
+    if (redirecting && !redirectToProxyLogin(proxy, { auto: true })) setRedirecting(false);
+  }, [redirecting, proxy]);
+  if (redirecting) return <Loading className="min-h-screen" />;
+  const href = proxyLoginHref(proxy);
+  return (
+    <AuthCard
+      title="Sign in to continue"
+      subtitle={
+        href
+          ? "This OpenRev dashboard signs people in through your organization's sign-in page."
+          : "This OpenRev dashboard signs people in through your organization's sign-in page. Ask your administrator for its address."
+      }
+    >
+      {href && (
+        <Button variant="primary" className="w-full" onClick={() => redirectToProxyLogin(proxy, { auto: false })}>
+          Sign in
+        </Button>
+      )}
     </AuthCard>
   );
 }

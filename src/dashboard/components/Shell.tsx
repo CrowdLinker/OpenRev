@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, LogOut, Moon, Plus, Sun, UserCircle } from "lucide-react";
+import { BookOpen, ChevronDown, LogOut, Moon, Plus, Sun, UserCircle, Users } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { api, useApi } from "../lib/api";
@@ -111,7 +111,8 @@ function SiteSwitcher() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { user, refresh } = useAuth();
+  const { user, refresh, instance } = useAuth();
+  const proxy = instance?.proxyAuth;
   const [dark, toggleTheme] = useTheme();
   const [, navigate] = useLocation();
   return (
@@ -150,22 +151,45 @@ export function Shell({ children }: { children: ReactNode }) {
                 >
                   <UserCircle className="h-4 w-4" /> Account
                 </MenuItem>
-                <MenuItem
-                  onClick={async () => {
-                    close();
-                    await api("/api/auth/logout", { method: "POST", body: {} });
-                    try {
-                      await refresh();
-                    } catch {
-                      // The session is gone either way; a full page load re-reads it.
-                      window.location.assign(url("/login"));
-                      return;
-                    }
-                    navigate("/login");
-                  }}
-                >
-                  <LogOut className="h-4 w-4" /> Sign out
-                </MenuItem>
+                {proxy?.accountUrl && (
+                  <a
+                    href={proxy.accountUrl}
+                    onClick={close}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Users className="h-4 w-4" /> Account and workspaces
+                  </a>
+                )}
+                {/* With proxy sign-in, signing out is the proxy's: its logout page ends the session there. */}
+                {proxy ? (
+                  proxy.logoutUrl && (
+                    <MenuItem
+                      onClick={() => {
+                        close();
+                        window.location.assign(proxy.logoutUrl!);
+                      }}
+                    >
+                      <LogOut className="h-4 w-4" /> Sign out
+                    </MenuItem>
+                  )
+                ) : (
+                  <MenuItem
+                    onClick={async () => {
+                      close();
+                      await api("/api/auth/logout", { method: "POST", body: {} });
+                      try {
+                        await refresh();
+                      } catch {
+                        // The session is gone either way; a full page load re-reads it.
+                        window.location.assign(url("/login"));
+                        return;
+                      }
+                      navigate("/login");
+                    }}
+                  >
+                    <LogOut className="h-4 w-4" /> Sign out
+                  </MenuItem>
+                )}
               </>
             )}
           </Dropdown>

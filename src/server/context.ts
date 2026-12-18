@@ -4,6 +4,7 @@ import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { GeoResolver } from "./lib/geo";
 import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
+import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
@@ -57,6 +58,12 @@ export interface AppConfig extends BasePathConfig {
    * visitors-online counter and realtime feed at most 10. 0 turns the cache off.
    */
   shareCacheSeconds?: number;
+  /**
+   * Trusted proxy sign-in (PROXY_AUTH_* settings, lib/proxy-auth.ts). With a secret of at least 32 characters, a
+   * signed token from the proxy in front of OpenRev is the only way into the dashboard, and OpenRev's own sign-in is
+   * off. Unset, nothing changes.
+   */
+  proxyAuth?: ProxyAuthConfig;
 }
 
 export interface Runtime {
