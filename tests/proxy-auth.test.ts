@@ -963,7 +963,9 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
 
 describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
   /** The account read a sync or token starts with (applyProxyUser), for `interleave`. */
-  const LINKED_READ = "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals";
+  const LINKED_READ = "SELECT u.id, u.email, u.name, u.is_admin, u.external_id, u.proxy_role, u.proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals";
+  /** The look for an account with the person's email (applyProxyUser), for `interleave`. */
+  const EMAIL_READ = "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE email";
   const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
 
   async function setup() {
@@ -1095,20 +1097,20 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
 
     // An older sync that would create an account, while a newer removal of that person lands.
     const readd = { sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner" };
-    restore = interleave(rt.db, "SELECT version FROM proxy_versions", () => sync({ sub: GHOST.sub, role: "removed", version: 7 }));
+    restore = interleave(rt.db, LINKED_READ, () => sync({ sub: GHOST.sub, role: "removed", version: 7 }));
     expect((await sync({ ...readd, version: 6 })).json).toEqual({ ok: true, user: null, changed: false, stale: true, version: 7 });
     restore();
     expect(await user(GHOST.sub)).toBeNull();
     expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).not.toBeNull();
   });
 
-  it("writes all of a newer sync's values when an older one landed after the newer one read the account", async () => {
+  it("writes all of a newer sync's values when an older one landed after the newer one read the account, and says it changed them", async () => {
     const { rt, sync, v, as, user, stored } = await setup();
     const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
     await v(1);
     // The newer sync reads Mia as the member it says she is. An older one makes her an admin before the newer one writes.
     let restore = interleave(rt.db, LINKED_READ, () => v(2, { role: "admin" }));
-    expect((await v(3)).json).toMatchObject({ ok: true, stale: false, version: 3, user: { role: "member" } });
+    expect((await v(3)).json).toMatchObject({ ok: true, changed: true, stale: false, version: 3, user: { role: "member" } });
     restore();
     expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "member", is_admin: 0 });
     expect((await as(MEMBER)(`/api/sites/${site.id}`)).json.role).toBe("viewer");
@@ -1116,7 +1118,7 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     // A newer removal reads her removed already. An older re-add lands before the removal writes.
     await sync({ sub: MEMBER.sub, role: "removed", version: 4 });
     restore = interleave(rt.db, LINKED_READ, () => v(5));
-    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 6 })).json).toMatchObject({ ok: true, stale: false, version: 6, user: { role: "removed" } });
+    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 6 })).json).toMatchObject({ ok: true, changed: true, stale: false, version: 6, user: { role: "removed" } });
     restore();
     expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
     expect((await as(MEMBER)("/api/sites")).status).toBe(401);
@@ -1124,10 +1126,59 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     // The newer sync's address is the one she has. An older one moves it before the newer one writes.
     await v(7, { name: "Mia" });
     restore = interleave(rt.db, LINKED_READ, () => v(8, { email: "old@example.com" }));
-    expect((await v(9, { name: "Mia M." })).json).toMatchObject({ stale: false, version: 9, user: { email: MEMBER.email, name: "Mia M." } });
+    expect((await v(9, { name: "Mia M." })).json).toMatchObject({ changed: true, stale: false, version: 9, user: { email: MEMBER.email, name: "Mia M." } });
     restore();
     expect(await user(MEMBER.sub)).toMatchObject({ email: MEMBER.email, name: "Mia M.", proxy_role: "member" });
     expect(await stored(MEMBER.sub)).toBe(9);
+
+    // With nothing in between, a newer sync that matches the account writes it but says nothing changed.
+    expect((await v(10, { name: "Mia M." })).json).toMatchObject({ changed: false, stale: false, version: 10 });
+    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 11 })).json).toMatchObject({ changed: true, version: 11 });
+    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 12 })).json).toMatchObject({ changed: false, version: 12 });
+    expect(await stored(MEMBER.sub)).toBe(12);
+  });
+
+  it("doesn't store a sync's version, or drop rows, when another request beats its write", async () => {
+    const { rt, sync, v, as, user, stored } = await setup();
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const miaId = (await v(1)).json.user.id as string;
+    await as(OWNER)(`/api/sites/${site.id}/members/${miaId}`, { method: "PATCH", body: { role: "admin" } });
+    // The newer sync reads Mia at her address and makes her an admin. Before it writes, an older one moves her to
+    // another address, and someone else takes hers.
+    let restore = interleave(rt.db, LINKED_READ, async () => {
+      await v(2, { email: "mia.new@example.com" });
+      await sync({ sub: "other-1", email: MEMBER.email, role: "member" });
+    });
+    expect((await v(5, { role: "admin" })).status).toBe(409);
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ email: "mia.new@example.com", proxy_role: "member", is_admin: 0 });
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, miaId])).toEqual({ role: "admin" });
+    expect(await stored(MEMBER.sub)).toBe(2);
+    // So a later change with a version between the two still applies.
+    expect((await v(4, { email: "mia.new@example.com", role: "admin" })).json).toMatchObject({ changed: true, stale: false, version: 4, user: { role: "admin" } });
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, miaId])).toBeNull();
+
+    // Someone with no account yet: another account takes the address after the sync looked for one.
+    restore = interleave(rt.db, EMAIL_READ, () => sync({ sub: "other-2", email: GHOST.email, role: "member" }));
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 5 })).status).toBe(409);
+    restore();
+    expect(await user(GHOST.sub)).toBeNull();
+    expect(await stored(GHOST.sub)).toBe(0);
+    expect((await sync({ sub: GHOST.sub, email: "gus@example.com", role: "owner", version: 3 })).json).toMatchObject({ changed: true, stale: false, version: 3 });
+    expect(await stored(GHOST.sub)).toBe(3);
+  });
+
+  it("keeps the name the account has when a sync without one writes", async () => {
+    const { rt, sync, v, user, stored } = await setup();
+    await v(1);
+    // The newer sync sends no name. An older one renames Mia after the newer one read her, before it writes.
+    const restore = interleave(rt.db, LINKED_READ, () => v(2, { name: "Sam" }));
+    expect((await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", version: 3 })).json).toMatchObject({ stale: false, version: 3, user: { name: "Sam" } });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ name: "Sam" });
+    expect(await stored(MEMBER.sub)).toBe(3);
+    // A name sent with the call still replaces it.
+    expect((await v(4, { name: "Mia" })).json).toMatchObject({ changed: true, user: { name: "Mia" } });
   });
 
   it("signs a token older than the stored version in as the account as it is, and writes nothing", async () => {
@@ -1182,6 +1233,22 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect((await as({ ...GHOST, version: 40 })("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email });
     expect(await stored(GHOST.sub)).toBe(0);
     expect((await sync({ sub: GHOST.sub, email: GHOST.email, role: "member", version: 1 })).json).toMatchObject({ stale: false, version: 1, user: { role: "member" } });
+  });
+
+  it("signs in a token older than a sync that made the account while the token looked for it", async () => {
+    const { rt, v, as, user } = await setup();
+    // The sync gives the account another address than the token's.
+    let restore = interleave(rt.db, LINKED_READ, () => v(2, { email: "mia.new@example.com", name: "Mia New" }));
+    expect((await as({ ...MEMBER, name: "Mia Old", version: 1 })("/api/auth/me")).json.user).toMatchObject({ email: "mia.new@example.com", name: "Mia New" });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ email: "mia.new@example.com", name: "Mia New" });
+
+    // The same address: the token finds the account by email, linked to them now.
+    const GUS = { ...GHOST, role: "member" };
+    restore = interleave(rt.db, LINKED_READ, () => v(2, { sub: GUS.sub, email: GUS.email, name: "Gus New" }));
+    expect((await as({ ...GUS, name: "Gus Old", version: 1 })("/api/auth/me")).json.user).toMatchObject({ email: GUS.email, name: "Gus New" });
+    restore();
+    expect(await user(GUS.sub)).toMatchObject({ name: "Gus New" });
   });
 
   it("doesn't let a token whose read came before a newer sync write its older claims", async () => {

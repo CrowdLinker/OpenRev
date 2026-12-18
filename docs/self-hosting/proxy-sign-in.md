@@ -146,7 +146,8 @@ OpenRev keeps the highest version it applied for each `sub`. That includes remov
   `version` with every call for a person, or with none.
 
 With `version`, the answer also has `stale` (`false` when the call applied) and `version`. A `version` outside that
-range, or not a number, answers 400. `null` counts as no version.
+range, or not a number, answers 400. `null` counts as no version. A call that answers 409 (its email belongs to another
+account) changes nothing, and OpenRev doesn't keep its version.
 
 This holds when calls for one person arrive at the same moment too, on SQLite, D1 and PostgreSQL: the higher version
 wins, whichever call finishes first.

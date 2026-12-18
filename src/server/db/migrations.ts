@@ -542,7 +542,7 @@ CREATE TABLE IF NOT EXISTS proxy_removals (
     // The highest `version` the sign-in proxy's sync has applied for each person (`sub`), whatever their account's
     // state: linked, removed, or never known. A sync with a lower version changes nothing. Every write for a sync or
     // token with a version takes this row first, so writes for one person happen one at a time. 0 means no sync with a
-    // version has been applied yet (a token with a version made the row to take it).
+    // version has been applied yet (the row was made to take it).
     sql: `
 CREATE TABLE IF NOT EXISTS proxy_versions (
   sub TEXT PRIMARY KEY,

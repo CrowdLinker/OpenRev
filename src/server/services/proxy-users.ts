@@ -7,7 +7,8 @@
  * Order: the proxy may send the person's `version` with a sync or in a token, a number it raises on every change to
  * them. proxy_versions keeps the highest version a sync applied for each `sub`. A sync or token with a lower version
  * is stale: it changes nothing. One with the same version applies again (for a resend of the same change, nothing
- * differs). Only syncs raise the stored version. Sends without a version work as before and leave it alone.
+ * differs). Only syncs raise the stored version, and only once what they say is in place: a sync refused for a
+ * conflict leaves it alone. Sends without a version work as before and leave it alone.
  */
 import type { AuthUser } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
@@ -51,20 +52,25 @@ export type ProxyUserResult =
   | { ok: false; reason: "conflict" | "removed" | "stale" };
 
 const COLUMNS = "id, email, name, is_admin, external_id, proxy_role, proxy_revenue";
-/** For a `users` row: 1 when a site_members row gives them less than owner somewhere. */
-const HAS_LESSER_ROWS = "CASE WHEN EXISTS (SELECT 1 FROM site_members m WHERE m.user_id = users.id AND m.role <> 'owner') THEN 1 ELSE 0 END AS lesser";
+/** For the `users` row named `alias`: 1 when a site_members row gives them less than owner somewhere. */
+const hasLesserRows = (alias: string) =>
+  `CASE WHEN EXISTS (SELECT 1 FROM site_members m WHERE m.user_id = ${alias}.id AND m.role <> 'owner') THEN 1 ELSE 0 END AS lesser`;
 /** True unless the proxy removed `sub` before they had an account here (the one parameter is `sub`). */
 const NOT_REMOVED = "NOT EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)";
 /** 1 when proxy_removals has a note for `sub` (the one parameter is `sub`). */
 const NOTED = "CASE WHEN EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?) THEN 1 ELSE 0 END AS noted";
 /** The version a sync applied for `sub`, or null (the one parameter is `sub`). */
 const STORED = "(SELECT version FROM proxy_versions WHERE sub = ?) AS stored_version";
+/** An account the proxy removed, as removeUser leaves it. */
+const REMOVED = "proxy_role = 'removed' AND is_admin = 0 AND proxy_revenue = 0";
 
 /**
  * How a sync or token with a version takes part in the order. `first` starts each of its write batches: it takes the
- * person's row in proxy_versions (making it when there's none) and changes no row when a sync applied a newer version
- * meanwhile. A sync's `first` also raises the stored version to its own. Every other write in the batch adds `check`
- * (with `params`), which holds unless a newer version was applied.
+ * person's row in proxy_versions (making it with 0 when there's none) without changing the version, and changes no row
+ * when a sync applied a newer version meanwhile. Every other write in the batch adds `check` (with `params`), which
+ * holds unless a newer version was applied. A sync's batch ends with `raise`, which stores its version only when a
+ * condition shows that what the sync says is in place now. So a write that another request beat (an email claimed
+ * meanwhile, say) doesn't store a version that wasn't applied.
  *
  * On PostgreSQL at READ COMMITTED, `first` keeps the row taken until the batch commits, also when it changes nothing
  * (ON CONFLICT DO UPDATE takes the row before it checks the WHERE clause). A send that `first` made wait reads the
@@ -76,24 +82,27 @@ interface Fence {
   first: Statement;
   check: string;
   params: SqlValue[];
+  /** A sync's last statement: stores its version when `cond` (with `condParams`) holds. Null for a token. */
+  raise: ((cond: string, condParams: SqlValue[]) => Statement) | null;
 }
 
 function versionFence(sub: string, version: number, source: "token" | "sync"): Fence {
   return {
-    first:
-      source === "sync"
-        ? {
-            sql: "INSERT INTO proxy_versions (sub, version) VALUES (?, CAST(? AS BIGINT)) ON CONFLICT (sub) DO UPDATE SET version = excluded.version WHERE proxy_versions.version <= excluded.version",
-            params: [sub, version],
-          }
-        : {
-            // A token doesn't raise the version. Without a row it makes one with 0, which no version is older than, so a
-            // sync that makes the row at the same moment waits for it (and the token waits for the sync).
-            sql: "INSERT INTO proxy_versions (sub, version) VALUES (?, 0) ON CONFLICT (sub) DO UPDATE SET version = proxy_versions.version WHERE proxy_versions.version <= CAST(? AS BIGINT)",
-            params: [sub, version],
-          },
+    // 0 is older than every version, so a send that makes the row at the same moment as another waits for it.
+    first: {
+      sql: "INSERT INTO proxy_versions (sub, version) VALUES (?, 0) ON CONFLICT (sub) DO UPDATE SET version = proxy_versions.version WHERE proxy_versions.version <= CAST(? AS BIGINT)",
+      params: [sub, version],
+    },
     check: "EXISTS (SELECT 1 FROM proxy_versions WHERE sub = ? AND version <= CAST(? AS BIGINT))",
     params: [sub, version],
+    // A token never raises the version.
+    raise:
+      source === "sync"
+        ? (cond, condParams) => ({
+            sql: `UPDATE proxy_versions SET version = CAST(? AS BIGINT) WHERE sub = ? AND version < CAST(? AS BIGINT) AND ${cond}`,
+            params: [version, sub, version, ...condParams],
+          })
+        : null,
   };
 }
 
@@ -102,9 +111,13 @@ function guard(fence: Fence | null, st: Statement): Statement {
   return fence ? { sql: `${st.sql} AND ${fence.check}`, params: [...(st.params ?? []), ...fence.params] } : st;
 }
 
-/** `statements` (each ends in a WHERE clause) after the fence's `first`, each with its `check`. Unchanged without a fence. */
-function fenced(fence: Fence | null, statements: Statement[]): Statement[] {
-  return fence ? [fence.first, ...statements.map((st) => guard(fence, st))] : statements;
+/**
+ * `statements` (each ends in a WHERE clause) after the fence's `first`, each with its `check`, then a sync's `raise`
+ * when `done` (a condition and its parameters) holds. Unchanged without a fence. Statement `i` answers at `i + 1`.
+ */
+function fenced(fence: Fence | null, statements: Statement[], done?: { cond: string; params: SqlValue[] }): Statement[] {
+  if (!fence) return statements;
+  return [fence.first, ...statements.map((st) => guard(fence, st)), ...(done && fence.raise ? [fence.raise(done.cond, done.params)] : [])];
 }
 
 /**
@@ -154,17 +167,20 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
   // A sync with a role takes back a removal noted before they had an account (rememberRemoval).
   const forgetRemoval: Statement[] = source === "sync" && input.role !== "removed" ? [{ sql: "DELETE FROM proxy_removals WHERE sub = ?", params: [input.sub] }] : [];
   // Owners and admins of the proxy: whether rows give them less on some website (updateUser removes them).
-  const lesser = input.role === "owner" || input.role === "admin" ? `, ${HAS_LESSER_ROWS}` : "";
+  const admin = input.role === "owner" || input.role === "admin";
+  // With a version, the stored version is read in the same statement as the account, and comes back without one too:
+  // a stale token is refused only when that same read shows no account.
+  const read = fence
+    ? `SELECT u.id, u.email, u.name, u.is_admin, u.external_id, u.proxy_role, u.proxy_revenue, ${NOTED}${admin ? `, ${hasLesserRows("u")}` : ""}, ${STORED}
+       FROM (SELECT 1 AS here) one LEFT JOIN users u ON u.external_id = ?`
+    : `SELECT ${COLUMNS}, ${NOTED}${admin ? `, ${hasLesserRows("users")}` : ""} FROM users WHERE external_id = ?`;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const linked = await db.first<ProxyUserRow & { noted: unknown; lesser?: unknown; stored_version?: unknown }>(
-      `SELECT ${COLUMNS}, ${NOTED}${lesser}${fence ? `, ${STORED}` : ""} FROM users WHERE external_id = ?`,
-      [input.sub, ...(fence ? [input.sub] : []), input.sub],
-    );
-    if (linked) {
-      const { noted, lesser: lesserRows, stored_version, ...row } = linked;
+    const found = await db.first<ProxyUserRow & { noted: unknown; lesser?: unknown; stored_version?: unknown }>(read, [input.sub, ...(fence ? [input.sub] : []), input.sub]);
+    const stored = storedVersion(found?.stored_version);
+    const when = order(input.version, stored);
+    if (found && found.id !== null) {
+      const { noted, lesser: lesserRows, stored_version: _, ...row } = found;
       const user = normalize(row);
-      const stored = storedVersion(stored_version);
-      const when = order(input.version, stored);
       if (input.role === "removed") {
         if (when === "stale") return { ok: true, user, changed: false, stale: true, stored: stored! };
         const removed = await removeUser(db, user, { fence, force: when === "newer" });
@@ -197,8 +213,6 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
     }
     // Nobody is linked yet. A token for someone the proxy removed before they had an account here gets nothing.
     if (token && (await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [input.sub]))) return { ok: false, reason: "removed" };
-    const stored = fence ? storedVersion((await db.first<{ version: unknown }>("SELECT version FROM proxy_versions WHERE sub = ?", [input.sub]))?.version) : null;
-    const when = order(input.version, stored);
     if (when === "stale") return token ? { ok: false, reason: "stale" } : { ok: true, user: null, changed: false, stale: true, stored: stored! };
     const byEmail = input.email ? await db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE email = ?`, [input.email]) : null;
     if (byEmail && byEmail.external_id === null) {
@@ -220,7 +234,9 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
       if (removed) return removed;
       continue;
     }
-    // Linked to someone else in the proxy: the address can't be theirs too.
+    // Linked to them since the first read: read it again. Linked to someone else in the proxy: the address can't be
+    // theirs too.
+    if (byEmail?.external_id === input.sub) continue;
     if (byEmail) return { ok: false, reason: "conflict" };
     const user: ProxyUserRow = {
       id: uuid(),
@@ -233,6 +249,7 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
     };
     // No password: they sign in through the proxy only. Another request may create them at the same moment, and a
     // removal noted meanwhile stops a token from creating them. (The WHERE clause also lets SQLite parse ON CONFLICT.)
+    // A sync's version is stored only when this account was created.
     const results = await db.batch([
       ...(fence ? [fence.first] : []),
       ...forgetRemoval.map((st) => guard(fence, st)),
@@ -241,9 +258,10 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
               SELECT ?, ?, ?, ?, CAST(? AS INTEGER), CAST(? AS BIGINT), ?, ?, CAST(? AS INTEGER) WHERE ${NOT_REMOVED}${fence ? ` AND ${fence.check}` : ""} ON CONFLICT DO NOTHING`,
         params: [user.id, user.email, user.name, NO_PASSWORD, user.is_admin, Date.now(), user.external_id, user.proxy_role, user.proxy_revenue, input.sub, ...(fence?.params ?? [])],
       },
+      ...(fence?.raise ? [fence.raise("EXISTS (SELECT 1 FROM users WHERE id = ?)", [user.id])] : []),
     ]);
     if (fence && !results[0].changes) continue;
-    if (results[results.length - 1].changes) {
+    if (results[(fence ? 1 : 0) + forgetRemoval.length].changes) {
       if (token && (await removedMeanwhile(db, input.sub))) return { ok: false, reason: "removed" };
       return { ok: true, user, changed: true };
     }
@@ -299,25 +317,53 @@ async function updateUser(
   const cleanup = next.is_admin === 1 && (lesserRows || force);
   const write = !same || dropNote;
   if (write || cleanup) {
+    // A call without a name keeps the name the account has when the batch runs, not the one read before it.
+    const name = input.name ?? null;
+    // The account as this call leaves it. With a version, the address must still be the one this call left: an older
+    // send may have moved it since the read.
+    const target = `id = ? AND is_admin = ? AND proxy_role = ? AND proxy_revenue = ? AND (CAST(? AS TEXT) IS NULL OR name = ?)${fence ? " AND email = ?" : ""}`;
+    const targetParams: SqlValue[] = [user.id, next.is_admin, next.proxy_role, next.proxy_revenue, name, name, ...(fence ? [next.email] : [])];
     const statements: Statement[] = [];
-    if (dropNote) statements.push({ sql: "DELETE FROM proxy_removals WHERE sub = ?", params: [input.sub] });
-    const at = statements.length + (fence ? 1 : 0);
-    if (write) {
-      statements.push({
-        // A token never brings back someone the proxy removed, even when the removal lands while it's applied. With a
-        // version, the address must still be the one this call left: an older send may have moved it since the read.
-        sql: `UPDATE users SET name = ?, is_admin = ?, proxy_role = ?, proxy_revenue = ? WHERE id = ?${source === "token" ? " AND (proxy_role IS NULL OR proxy_role <> 'removed')" : ""}${fence ? " AND email = ?" : ""}`,
-        params: [next.name, next.is_admin, next.proxy_role, next.proxy_revenue, user.id, ...(fence ? [next.email] : [])],
-      });
+    const at: { note?: number; update?: number; applied?: number; rows?: number } = {};
+    if (dropNote) {
+      // With a version, only while the address is the one the values need (they are written right after).
+      at.note =
+        statements.push({
+          sql: `DELETE FROM proxy_removals WHERE sub = ?${fence ? " AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)" : ""}`,
+          params: [input.sub, ...(fence ? [user.id, next.email] : [])],
+        }) - 1;
     }
-    if (cleanup) statements.push({ sql: "DELETE FROM site_members WHERE user_id = ? AND role <> 'owner'", params: [user.id] });
-    const results = await db.batch(fenced(fence, statements));
+    if (write) {
+      // A token never brings back someone the proxy removed, even when the removal lands while it's applied. The row is
+      // written only when it differs, so the answer's `changed` says what this batch changed.
+      at.update =
+        statements.push({
+          sql: `UPDATE users SET name = COALESCE(?, name), is_admin = ?, proxy_role = ?, proxy_revenue = ?
+                WHERE id = ?${source === "token" ? " AND (proxy_role IS NULL OR proxy_role <> 'removed')" : ""}${fence ? " AND email = ?" : ""}
+                AND (is_admin <> ? OR proxy_role IS NULL OR proxy_role <> ? OR proxy_revenue <> ? OR (CAST(? AS TEXT) IS NOT NULL AND (name IS NULL OR name <> ?)))`,
+          params: [name, next.is_admin, next.proxy_role, next.proxy_revenue, user.id, ...(fence ? [next.email] : []), next.is_admin, next.proxy_role, next.proxy_revenue, name, name],
+        }) - 1;
+      // Changes nothing: matches when the account is as this call leaves it, written now or before.
+      at.applied = statements.push({ sql: `UPDATE users SET email = email WHERE ${target}`, params: targetParams }) - 1;
+    }
+    // Only while the account is an admin: not when the values above didn't apply.
+    if (cleanup) {
+      at.rows =
+        statements.push({
+          sql: "DELETE FROM site_members WHERE user_id = ? AND role <> 'owner' AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin = 1)",
+          params: [user.id, user.id],
+        }) - 1;
+    }
+    const results = await db.batch(fenced(fence, statements, { cond: `EXISTS (SELECT 1 FROM users WHERE ${target})`, params: targetParams }));
+    const changes = (i: number | undefined) => (i === undefined ? 0 : results[i + (fence ? 1 : 0)].changes);
     // A newer version was applied meanwhile, or the account was removed or changed: read it again (a token is refused).
     if (fence && !results[0].changes) return null;
-    if (write && !results[at].changes) return null;
-    const notesGone = dropNote && results[fence ? 1 : 0].changes > 0;
-    const rowsGone = cleanup && results[results.length - 1].changes > 0;
-    if (!same || noted || (cleanup && lesserRows) || notesGone || rowsGone) changed = true;
+    if (write && !changes(at.applied)) return null;
+    if (changes(at.update) || changes(at.note) || changes(at.rows)) changed = true;
+    if (write && name === null) {
+      const row = await db.first<{ name: string | null }>("SELECT name FROM users WHERE id = ?", [user.id]);
+      if (row) next.name = row.name;
+    }
   }
   return { ok: true, user: { ...user, ...next }, changed };
 }
@@ -330,9 +376,10 @@ async function updateUser(
  * `onlyIfNoted` (a token finishing a removal, with the sub): only while the removal note is still there when the batch
  * runs, since a sync with a role may have taken it back since the account was read. Otherwise nothing changes.
  *
- * `fence` (a sync with a version): only unless a newer version was applied; then nothing changes and the answer is null,
- * to read again. `force`: the sync is newer than the stored version, so the removal is written even when the account
- * as read was removed already (an older send may have brought them back since).
+ * `fence` (a sync with a version): only unless a newer version was applied, and only while the account is there; else
+ * nothing changes and the answer is null, to read again. `force`: the sync is newer than the stored version, so the
+ * removal is written even when the account as read was removed already (an older send may have brought them back
+ * since). With a fence, `changed` says what the batch changed, not what the read showed.
  */
 async function removeUser(
   db: Database,
@@ -364,11 +411,27 @@ async function removeUser(
               : { sql: `${st.sql} AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.proxy_role = 'removed')`, params: [...st.params!, user.id] },
           ),
         ]
-      : fenced(fence, statements),
+      : fence
+        ? fenced(
+            fence,
+            [
+              // Written only when it differs, so `changed` counts it only then.
+              { sql: `${statements[0].sql} AND (proxy_role IS NULL OR proxy_role <> 'removed' OR is_admin <> 0 OR proxy_revenue <> 0)`, params: statements[0].params },
+              ...statements.slice(1),
+              // Changes nothing: matches when the account is there, removed.
+              { sql: `UPDATE users SET proxy_role = proxy_role WHERE id = ? AND ${REMOVED}`, params: [user.id] },
+            ],
+            { cond: `EXISTS (SELECT 1 FROM users WHERE id = ? AND ${REMOVED})`, params: [user.id] },
+          )
+        : statements,
   );
-  if (fence && !results[0].changes) return null;
+  const removed = { ...user, proxy_role: "removed", is_admin: 0, proxy_revenue: 0 };
+  if (fence) {
+    if (!results[0].changes || !results[statements.length + 1].changes) return null;
+    return { ok: true, user: removed, changed: results.slice(1, statements.length + 1).some((r) => r.changes > 0) };
+  }
   if (onlyIfNoted && !results[1].changes) return { ok: true, user, changed: false };
-  return { ok: true, user: { ...user, proxy_role: "removed", is_admin: 0, proxy_revenue: 0 }, changed: !already };
+  return { ok: true, user: removed, changed: !already };
 }
 
 /**
@@ -376,8 +439,9 @@ async function removeUser(
  * can't create or link their account; a later sync with a role deletes the note. Answers `user: null`.
  *
  * With a `fence` (a sync with a version), the note is written only unless a newer version was applied (then the answer
- * is null, to read again). `force`: the sync is newer than the stored version, so it raises the version even when the
- * note is there already.
+ * is null, to read again). The version is stored once the note is there and no account for `sub` is left with a role:
+ * removeUser stores it for an account a token made meanwhile. `force`: the sync is newer than the stored version, so
+ * it stores the version even when the note is there already.
  */
 async function rememberRemoval(db: Database, sub: string, fence: Fence | null, force: boolean): Promise<ProxyUserResult | null> {
   if (!force && (await db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [sub]))) return { ok: true, user: null, changed: false };
@@ -386,6 +450,14 @@ async function rememberRemoval(db: Database, sub: string, fence: Fence | null, f
     const results = await db.batch([
       fence.first,
       { sql: `INSERT INTO proxy_removals (sub, removed_at) SELECT ?, CAST(? AS BIGINT) WHERE ${fence.check} ON CONFLICT (sub) DO NOTHING`, params: [sub, Date.now(), ...fence.params] },
+      ...(fence.raise
+        ? [
+            fence.raise(
+              "EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE external_id = ? AND (proxy_role IS NULL OR proxy_role <> 'removed'))",
+              [sub, sub],
+            ),
+          ]
+        : []),
     ]);
     if (!results[0].changes) return null;
     changed = results[1].changes > 0;
