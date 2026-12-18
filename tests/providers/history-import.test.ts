@@ -56,6 +56,28 @@ describe("polar.importHistory", () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  it("imports only the listed products when Products to count is set", async () => {
+    const A = "0a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d";
+    const A2 = "1b7c6d5e-4f3a-4b2c-9d0e-1f2a3b4c5d6e";
+    const B = "2c8d7e6f-5a4b-4c3d-8e1f-2a3b4c5d6e7f";
+    const calls = fakeApi([
+      [
+        /page=1&/,
+        {
+          // Polar already filters by product; an order of another product that came back anyway is still left out.
+          items: [order("o1", { product_id: A }), order("o2", { product_id: B, status: "refunded", refunded_amount: 2900 }), order("o3", { product_id: A2, status: "partially_refunded", refunded_amount: 500 })],
+          pagination: { total_count: 3, max_page: 1 },
+        },
+      ],
+    ]);
+    const page = await polar.importHistory!({ accessToken: "polar_oat_x", productIds: `${A}\n${A2}` }, null);
+    expect(calls[0].url).toBe(
+      `https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded&product_id=${A}&product_id=${A2}`,
+    );
+    expect(page.payments.map((p) => p.transactionId)).toEqual(["o1", "o3", "refund_o3"]);
+    expect(page.nextCursor).toBeNull();
+  });
+
   it("needs an access token", async () => {
     await expect(polar.importHistory!({}, null)).rejects.toThrow(/access token/);
   });

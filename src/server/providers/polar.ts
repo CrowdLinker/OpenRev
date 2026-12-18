@@ -1,6 +1,6 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
-import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
+import type { ImportPage, PaymentProvider, ProviderConfig, ProviderResult, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -18,9 +18,50 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  * - Checkout `metadata` is copied to the order and subscription; `customer_metadata` to the customer.
  * - History import lists orders (GET /v1/orders, oldest first, 100 per page) with an organization access token; a
  *   refunded order also yields its cumulative refund.
+ * - "Products to count" (`productIds`) limits a website to some of the organization's products, for an organization
+ *   that sells several apps. Empty counts every product.
  */
 
 const RENEWAL_REASONS = new Set(["subscription_cycle", "subscription_update", "subscription_meter_cycle"]);
+const SUBSCRIPTION_EVENTS = new Set(["subscription.created", "subscription.canceled", "subscription.revoked"]);
+
+/** Most products one integration can count: every product of an app, with room for old versions of them. */
+export const MAX_POLAR_PRODUCTS = 50;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const splitIds = (value: string) => value.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+const idsOf = (...values: unknown[]) => values.map(str).filter((id): id is string => !!id);
+
+/** Cleans "Products to count" before it is saved: product ids, one per line or comma-separated, kept one per line. */
+export function normalizeProductIds(value: string): string {
+  const ids = [...new Set(splitIds(value))];
+  const bad = ids.find((id) => !UUID.test(id));
+  if (bad) throw new Error(`"${bad.slice(0, 40)}" is not a Polar product id. Ids look like 3f1c2a9e-1b2c-4d5e-8f90-123456789abc.`);
+  if (ids.length > MAX_POLAR_PRODUCTS) throw new Error(`At most ${MAX_POLAR_PRODUCTS} products (${ids.length} given).`);
+  return ids.join("\n");
+}
+
+/** The products a website counts, or null when it counts all of them. */
+export function productFilter(config: ProviderConfig): Set<string> | null {
+  const ids = splitIds(config.productIds ?? "");
+  return ids.length ? new Set(ids) : null;
+}
+
+/**
+ * The products of an order. A Polar order is for one product: a checkout that offers several lets the buyer pick one,
+ * and the line items (base price, seats, metered usage, prorations) are prices of that product. Items carry a price id
+ * but no product id today; one that names its product is matched too.
+ */
+function orderProducts(o: Obj): string[] {
+  const items: Obj[] = Array.isArray(o.items) ? o.items : [];
+  return idsOf(o.product_id, o.product?.id, ...items.map((i) => i?.product_id));
+}
+
+/** Why an order or subscription isn't counted under "Products to count", or null when it is. */
+function outsideFilter(products: Set<string> | null, what: string, ids: string[]): string | null {
+  if (!products || ids.some((id) => products.has(id.toLowerCase()))) return null;
+  if (!ids.length) return `${what} has no product, and Products to count is set`;
+  return `${what} for product ${[...new Set(ids)].join(", ")}, which isn't in Products to count`;
+}
 
 function orderBags(o: Obj): Obj[] {
   return [o.metadata, o.subscription?.metadata, o.customer?.metadata, o.custom_field_data].filter(Boolean);
@@ -74,11 +115,19 @@ function orderRefund(o: Obj, eventTime?: unknown): NormalizedPayment | null {
   };
 }
 
-export function parsePolarEvent(event: Obj): ProviderResult {
+export function parsePolarEvent(event: Obj, products: Set<string> | null = null): ProviderResult {
   const type = String(event.type || "");
   const data: Obj = event.data ?? {};
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  // A refund is the order's own event (order.refunded carries the order), so it follows the order's product.
+  const skip =
+    type === "order.paid" || type === "order.refunded"
+      ? outsideFilter(products, "order", orderProducts(data))
+      : SUBSCRIPTION_EVENTS.has(type)
+        ? outsideFilter(products, "subscription", idsOf(data.product_id, data.product?.id))
+        : null;
+  if (skip) return { payments, ignored: skip };
   const subBags = [data.metadata, data.customer?.metadata].filter(Boolean);
   const subGoal = (name: string): NormalizedGoal => ({
     name,
@@ -142,6 +191,14 @@ export const polar: PaymentProvider = {
       help: "Polar → Settings → Webhooks → your endpoint → Secret. Paste it exactly as shown.",
     },
     {
+      key: "productIds",
+      label: "Products to count",
+      type: "textarea",
+      placeholder: "3f1c2a9e-1b2c-4d5e-8f90-123456789abc",
+      normalize: normalizeProductIds,
+      help: `For an organization that sells several products (two apps, say): this website's product ids, one per line or comma-separated (up to ${MAX_POLAR_PRODUCTS}). Orders, renewals, refunds and goals of other products are ignored. Leave empty to count every product. To copy an id: Polar → Products → the product's ⋯ menu → Copy Product ID.`,
+    },
+    {
       key: "accessToken",
       label: "Organization access token for importing past orders",
       type: "password",
@@ -167,10 +224,10 @@ export const polar: PaymentProvider = {
     return verifyStandardWebhook(req, config.webhookSecret, 600, "auto");
   },
 
-  async parse(req: WebhookRequest) {
+  async parse(req: WebhookRequest, config) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parsePolarEvent(event);
+    return parsePolarEvent(event, productFilter(config));
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -179,9 +236,13 @@ export const polar: PaymentProvider = {
     const base = config.environment === "sandbox" ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
     const page = Math.max(1, Number(cursor) || 1);
     const statuses = ["paid", "refunded", "partially_refunded"].map((s) => `&status=${s}`).join("");
-    const list = await apiGet<Obj>("Polar", `${base}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}`, token);
+    // Polar filters by the order's product; the same check runs on each order below, as it does for webhooks.
+    const products = productFilter(config);
+    const productQuery = products ? [...products].map((id) => `&product_id=${encodeURIComponent(id)}`).join("") : "";
+    const list = await apiGet<Obj>("Polar", `${base}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}${productQuery}`, token);
     const payments: NormalizedPayment[] = [];
     for (const o of (list.items ?? []) as Obj[]) {
+      if (outsideFilter(products, "order", orderProducts(o))) continue;
       const p = orderPayment(o);
       if (p) payments.push(p);
       const r = orderRefund(o, o.modified_at);
