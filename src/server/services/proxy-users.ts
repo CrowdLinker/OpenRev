@@ -235,9 +235,15 @@ export async function applyProxyUser(db: Database, input: ProxyUserInput, source
         if (done) return done;
         continue;
       }
-      // A token links it, and doesn't if the removal was noted meanwhile. Reading again applies its claims.
+      // A token links it, and doesn't if the removal was noted meanwhile, or if the account no longer has the address
+      // the token found it by. Reading again applies its claims, or finds no account and makes one.
       const results = await db.batch(
-        fenced(fence, [{ sql: `UPDATE users SET external_id = ? WHERE id = ? AND external_id IS NULL AND ${NOT_REMOVED}`, params: [input.sub, user.id, input.sub] }]),
+        fenced(fence, [
+          {
+            sql: `UPDATE users SET external_id = ? WHERE id = ? AND external_id IS NULL AND email = ? AND ${NOT_REMOVED}`,
+            params: [input.sub, user.id, user.email, input.sub],
+          },
+        ]),
       );
       // A newer version was applied meanwhile: reading again answers stale.
       if (fence && !results[0].changes) continue;

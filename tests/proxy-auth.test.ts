@@ -1378,6 +1378,23 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect(await stored(LEE.sub)).toBe(2);
   });
 
+  it.each([
+    ["without a version", {}],
+    ["with a version", { version: 4 }],
+  ])("links an account to a token only while it has the address the token found it by, %s", async (_, extra) => {
+    const { rt, as, user } = await setup();
+    // The account's owner changes its address after the token found it by the old one.
+    const local = await createUser(rt.db, { email: GHOST.email, password: "supersecret" });
+    const restore = interleave(rt.db, EMAIL_READ, () => rt.db.run("UPDATE users SET email = ? WHERE id = ?", ["gus.new@example.com", local.id]));
+    const me = await as({ ...GHOST, ...extra })("/api/auth/me");
+    restore();
+    // Nobody has the address now: the token signs in to a new account with it, and leaves the other one alone.
+    expect(me.json.user).toMatchObject({ email: GHOST.email, is_admin: 1 });
+    expect(me.json.user.id).not.toBe(local.id);
+    expect(await user(GHOST.sub)).toMatchObject({ id: me.json.user.id, email: GHOST.email, proxy_role: "owner" });
+    expect(await rt.db.first("SELECT external_id, email FROM users WHERE id = ?", [local.id])).toEqual({ external_id: null, email: "gus.new@example.com" });
+  });
+
   it("keeps the name the account has when a sync without one writes", async () => {
     const { rt, sync, v, user, stored } = await setup();
     await v(1);
