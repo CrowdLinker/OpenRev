@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fromBase64 } from "../../src/server/lib/crypto";
-import { polar } from "../../src/server/providers/polar";
+import { MAX_POLAR_PRODUCTS, normalizeProductIds, polar } from "../../src/server/providers/polar";
 import { SESSION, VISITOR, json, makeRequest, standardWebhookHeaders } from "./_helpers";
 
 // Polar secrets look like `whsec_…` but legacy ones are signed with the UTF-8 bytes of the whole string.
@@ -116,5 +116,118 @@ describe("polar.parse", () => {
     expect((await polar.parse(sub("subscription.created", { status: "trialing" }), {})).goals?.[0].name).toBe("trial_started");
     expect((await polar.parse(sub("subscription.canceled", { cancel_at_period_end: true }), {})).goals?.[0].name).toBe("subscription_cancel_scheduled");
     expect((await polar.parse(sub("subscription.revoked", {}), {})).goals?.[0].name).toBe("subscription_ended");
+  });
+});
+
+describe("polar product filter (Products to count)", () => {
+  const APP_A = "0a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d";
+  const APP_A_YEARLY = "1b7c6d5e-4f3a-4b2c-9d0e-1f2a3b4c5d6e";
+  const APP_B = "2c8d7e6f-5a4b-4c3d-8e1f-2a3b4c5d6e7f";
+  const onlyA = { productIds: `${APP_A}\n${APP_A_YEARLY}` };
+
+  const orderFor = (productId: string | null, type = "order.paid", overrides: Record<string, unknown> = {}) => ({
+    ...order({ product_id: productId, product: productId ? { id: productId, name: "Pro" } : null, ...overrides }),
+    type,
+  });
+  const subscriptionFor = (productId: string, type: string, data: Record<string, unknown> = {}) => ({
+    type,
+    data: { id: "sub_1", customer_id: "cus_polar_1", product_id: productId, product: { id: productId }, metadata: { openrev_visitor_id: VISITOR }, ...data },
+  });
+  const parse = (event: unknown, config: Record<string, string> = onlyA) => polar.parse(makeRequest(json(event)), config);
+
+  it("cleans the setting: one per line or comma-separated, trimmed, lowercased, without duplicates", () => {
+    expect(normalizeProductIds(` ${APP_A.toUpperCase()} , ${APP_B}\n\n${APP_A}\r\n`)).toBe(`${APP_A}\n${APP_B}`);
+    expect(normalizeProductIds(" , \n")).toBe("");
+  });
+
+  it("rejects values that aren't product ids, and more than the maximum", () => {
+    expect(() => normalizeProductIds(`${APP_A}, Pro plan`)).toThrow(/"pro" is not a Polar product id/);
+    expect(() => normalizeProductIds("prod_123")).toThrow(/not a Polar product id/);
+    const many = Array.from({ length: MAX_POLAR_PRODUCTS + 1 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(() => normalizeProductIds(many.join("\n"))).toThrow(`At most ${MAX_POLAR_PRODUCTS} products`);
+    expect(normalizeProductIds(many.slice(1).join(","))).toBe(many.slice(1).join("\n"));
+  });
+
+  it("counts every product when the setting is empty, as before", async () => {
+    for (const config of [{}, { productIds: "" }] as Record<string, string>[]) {
+      expect((await parse(orderFor(APP_B), config)).payments).toHaveLength(1);
+      expect((await parse(orderFor(null), config)).payments).toHaveLength(1);
+      expect((await parse(subscriptionFor(APP_B, "subscription.revoked"), config)).goals?.[0].name).toBe("subscription_ended");
+    }
+  });
+
+  it("counts orders of the listed products: purchases, first subscription payments and renewals", async () => {
+    for (const [productId, reason, type] of [
+      [APP_A, "purchase", "new"],
+      [APP_A_YEARLY, "subscription_create", "new"],
+      [APP_A, "subscription_cycle", "renewal"],
+      [APP_A_YEARLY, "subscription_update", "renewal"],
+    ] as const) {
+      const r = await parse(orderFor(productId, "order.paid", { billing_reason: reason, subscription_id: "sub_1" }));
+      expect(r.ignored).toBeUndefined();
+      expect(r.payments[0]).toMatchObject({ type, amount: 2400 });
+    }
+  });
+
+  it("ignores orders and renewals of other products, with the reason", async () => {
+    for (const reason of ["purchase", "subscription_create", "subscription_cycle"]) {
+      const r = await parse(orderFor(APP_B, "order.paid", { billing_reason: reason }));
+      expect(r.payments).toHaveLength(0);
+      expect(r.ignored).toBe(`order for product ${APP_B}, which isn't in Products to count`);
+    }
+  });
+
+  it("matches a refund to its order's product", async () => {
+    const refunded = { status: "partially_refunded", refunded_amount: 1000, refunded_tax_amount: 200 };
+    const counted = await parse(orderFor(APP_A, "order.refunded", refunded));
+    expect(counted.payments[0]).toMatchObject({ type: "refund", amount: 1200 });
+    const other = await parse(orderFor(APP_B, "order.refunded", refunded));
+    expect(other.payments).toHaveLength(0);
+    expect(other.ignored).toMatch(/^order for product .*, which isn't in Products to count$/);
+  });
+
+  it("filters the free_trial goal of zero-amount orders and the subscription goals", async () => {
+    const trial = { billing_reason: "subscription_create", total_amount: 0, net_amount: 0, tax_amount: 0 };
+    expect((await parse(orderFor(APP_A, "order.paid", trial))).goals?.[0].name).toBe("free_trial");
+    const otherTrial = await parse(orderFor(APP_B, "order.paid", trial));
+    expect(otherTrial.goals ?? []).toHaveLength(0);
+    expect(otherTrial.ignored).toMatch(/isn't in Products to count/);
+
+    for (const [type, data, goal] of [
+      ["subscription.created", { status: "trialing" }, "trial_started"],
+      ["subscription.canceled", { cancel_at_period_end: true }, "subscription_cancel_scheduled"],
+      ["subscription.revoked", {}, "subscription_ended"],
+    ] as const) {
+      expect((await parse(subscriptionFor(APP_A, type, data))).goals?.[0].name).toBe(goal);
+      const other = await parse(subscriptionFor(APP_B, type, data));
+      expect(other.goals ?? []).toHaveLength(0);
+      expect(other.ignored).toBe(`subscription for product ${APP_B}, which isn't in Products to count`);
+    }
+  });
+
+  it("counts the whole order when it has several items and one of them is a listed product", async () => {
+    // A subscription change: a proration credit for the old price and a charge for the new one, plus metered usage.
+    const items = [
+      { id: "i1", label: "Unused time on Pro monthly", amount: -1000, tax_amount: -200, proration: true, product_price_id: "price_old" },
+      { id: "i2", label: "Pro yearly", amount: 2500, tax_amount: 500, proration: true, product_price_id: "price_new" },
+      { id: "i3", label: "API calls", amount: 500, tax_amount: 100, proration: false, product_price_id: "price_metered" },
+    ];
+    const r = await parse(orderFor(APP_A_YEARLY, "order.paid", { billing_reason: "subscription_update", items }));
+    expect(r.payments[0]).toMatchObject({ transactionId: "b6c3a5c4-6f37-4a1e-9b3e-6a0d3f4b7a11", amount: 2400 });
+
+    // Items only carry price ids today; an item that names a listed product counts the order too.
+    const named = items.map((i, n) => ({ ...i, product_id: n === 1 ? APP_A : APP_B }));
+    expect((await parse(orderFor(APP_B, "order.paid", { items: named }))).payments[0]).toMatchObject({ amount: 2400 });
+    expect((await parse(orderFor(APP_B, "order.paid", { items }))).payments).toHaveLength(0);
+  });
+
+  it("ignores an order without a product while the setting is set", async () => {
+    const r = await parse(orderFor(null));
+    expect(r.payments).toHaveLength(0);
+    expect(r.ignored).toBe("order has no product, and Products to count is set");
+  });
+
+  it("reads ids saved comma-separated or in capitals", async () => {
+    expect((await parse(orderFor(APP_A), { productIds: `${APP_B}, ${APP_A.toUpperCase()}` })).payments).toHaveLength(1);
   });
 });
