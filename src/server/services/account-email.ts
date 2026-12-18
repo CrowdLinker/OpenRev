@@ -50,6 +50,17 @@ async function emailAlertMoves(db: Database, scope: AlertScope, userId: string, 
   return { seen, statements, sites: [...sites] };
 }
 
+/**
+ * A condition for moving the address (proxy sign-in uses it for the person's version, see services/proxy-users.ts).
+ * `first` runs first in the move's transaction and changes no row when the move must not happen. `check`, with
+ * `params`, is added to the statement the rest of the move depends on.
+ */
+export interface MoveGuard {
+  first: Statement;
+  check: string;
+  params: SqlValue[];
+}
+
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -58,7 +69,13 @@ function chunks<T>(items: T[], size: number): T[][] {
 
 /**
  * Changes an account's address from `user.email` to `to` (lowercase), and its name when `name` is given, moving the
- * address in the email alerts of `scope` too. Returns false when the account changed meanwhile and nothing was saved.
+ * address in the email alerts of `scope` too. Returns null when the account changed meanwhile and nothing was saved, or
+ * the guard refused the move.
+ *
+ * `before` and `after` are the caller's own writes, in the same transaction: `before` right after the guard's `first`,
+ * before any row of the move is taken, and `after` at the end. Each attempt runs them, also when the address doesn't
+ * move, so they need their own conditions (on the new address, say). The answer has their changes, from the attempt
+ * that moved the address.
  *
  * One transaction changes the address and the alerts that follow it, and only if the account still has the address
  * this call started with and the email alerts in scope are the ones read, unchanged (their rows are locked first).
@@ -71,17 +88,19 @@ export async function moveAccountEmail(
   db: Database,
   user: { id: string; email: string },
   to: string,
-  opts: { name?: string | null; scope: AlertScope },
-): Promise<boolean> {
-  const { scope } = opts;
+  opts: { name?: string | null; scope: AlertScope; guard?: MoveGuard; before?: Statement[]; after?: Statement[] },
+): Promise<{ before: number[]; after: number[] } | null> {
+  const { scope, guard, before = [], after = [] } = opts;
   for (let attempt = 0; ; attempt++) {
     const marker = `changing:${uuid()}`;
     const moves = await emailAlertMoves(db, scope, user.id, user.email, to, marker);
-    await db.batch([
+    const statements: Statement[] = [
+      ...(guard ? [guard.first] : []),
+      ...before,
       ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
       {
-        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?`,
-        params: [marker, user.id, user.email, ...scope.params, moves.seen.length],
+        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?${guard ? ` AND ${guard.check}` : ""}`,
+        params: [marker, user.id, user.email, ...scope.params, moves.seen.length, ...(guard?.params ?? [])],
       },
       ...chunks(moves.seen, 40).map((part) => ({
         sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
@@ -89,15 +108,22 @@ export async function moveAccountEmail(
         params: [user.email, user.id, marker, ...scope.params, ...part.flatMap((r) => [r.id, r.config]), part.length],
       })),
       ...moves.statements,
-      { sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [to, opts.name ?? null, user.id, marker] },
-      // Reset links emailed to the old address stop working once the address changes.
-      { sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, to] },
-    ]);
-    const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
+    ];
+    const moved = statements.push({ sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [to, opts.name ?? null, user.id, marker] }) - 1;
+    // Reset links emailed to the old address stop working once the address changes.
+    statements.push({ sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, to] }, ...after);
+    const results = await db.batch(statements);
+    // The guard refused the move: nothing changed, and trying again wouldn't help.
+    if (guard && !results[0].changes) return null;
+    // The address moved when this transaction's last address write changed the row, even if another request has
+    // changed it again since. Only when it didn't is the address read again.
+    const now = results[moved].changes ? { email: to } : await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
     if (now?.email === to) {
       for (const siteId of moves.sites) invalidateAlerts(siteId);
-      return true;
+      const changes = results.map((r) => r.changes);
+      const start = guard ? 1 : 0;
+      return { before: changes.slice(start, start + before.length), after: changes.slice(changes.length - after.length) };
     }
-    if (now?.email !== user.email || attempt === 2) return false;
+    if (now?.email !== user.email || attempt === 2) return null;
   }
 }

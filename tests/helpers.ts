@@ -11,7 +11,8 @@ export async function realPostgresDb(): Promise<Database> {
   const admin = await postgresDatabase(TEST_DATABASE_URL!);
   await admin.exec(`CREATE SCHEMA ${schema}`);
   await admin.close?.();
-  const db = await postgresDatabase(TEST_DATABASE_URL!, { schema });
+  // At least two connections: the PostgreSQL lock tests hold one batch open while another request runs.
+  const db = await postgresDatabase(TEST_DATABASE_URL!, { schema, max: Math.max(2, Number(process.env.DATABASE_POOL_SIZE || 10)) });
   await migrate(db);
   return db;
 }

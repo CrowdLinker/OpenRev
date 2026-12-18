@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { publicUrl, type AppEnv } from "../context";
 import { safeEqual } from "../lib/crypto";
 import { uuid } from "../lib/ids";
-import { PROXY_ROLES, proxyAuthEnabled, type ProxyRole } from "../lib/proxy-auth";
+import { isProxyVersion, PROXY_ROLES, proxyAuthEnabled, type ProxyRole } from "../lib/proxy-auth";
 import { isEmail } from "../lib/validate";
 import { NO_PASSWORD } from "../services/auth";
 import { applyProxyUser } from "../services/proxy-users";
@@ -97,12 +97,22 @@ export function setupRoutes() {
   });
 
   /**
-   * POST /api/setup/proxy-users `{ sub, email, name?, role, revenue? }` with `Authorization: Bearer
+   * POST /api/setup/proxy-users `{ sub, email, name?, role, revenue?, version? }` with `Authorization: Bearer
    * <PROVISIONING_SECRET>`: tells OpenRev about a person of the sign-in proxy before or after they sign in (proxy
    * sign-in, lib/proxy-auth.ts). `role` is owner, admin, member, or "removed" when they left: then their account loses
    * its API keys, sessions and memberships, and only a later call with a role lets them in again (`email` can be left
    * out). Calling it again with the same values changes nothing. Exists only with both PROVISIONING_SECRET and proxy
    * sign-in. Answers `{ ok, user, changed }`; `user` is null for a removal of someone OpenRev never knew.
+   *
+   * `version` (optional) puts calls for one person in order when they arrive late or out of order: a whole number from
+   * 1 to 2^53 - 1 that the proxy raises every time it changes the person (a counter on the person, or a timestamp of
+   * the change only if it strictly increases for each person). OpenRev keeps the highest version it applied for each
+   * `sub`, removals included. A call with a lower version is stale: it changes nothing and answers 200 with
+   * `stale: true`, and `user` as the account is now. A call with the same version applies again, so a resend of the
+   * same change changes nothing, and a resend puts back values that a call without a version changed since. Calls
+   * without `version` work as before and leave the stored version alone. With `version`, the answer also has `stale`
+   * and `version` (the highest version OpenRev has now). See services/proxy-users.ts for how it stays in order when
+   * calls run at the same time.
    */
   app.all("/setup/proxy-users", async (c) => {
     const rt = c.get("rt");
@@ -111,7 +121,7 @@ export function setupRoutes() {
     if (c.req.method !== "POST") return c.json({ error: "Use POST" }, 405, { Allow: "POST" });
     if (!safeEqual(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "Unauthorized" }, 401);
 
-    const body = await readJson<{ sub?: unknown; email?: unknown; name?: unknown; role?: unknown; revenue?: unknown }>(c);
+    const body = await readJson<{ sub?: unknown; email?: unknown; name?: unknown; role?: unknown; revenue?: unknown; version?: unknown }>(c);
     const sub = typeof body.sub === "string" ? body.sub : "";
     if (!sub || sub.length > 255 || /[\u0000-\u001f\u007f]/.test(sub)) fail(400, "`sub` must be the person's id in the proxy");
     const role = body.role;
@@ -123,10 +133,12 @@ export function setupRoutes() {
     if (body.revenue !== undefined && typeof body.revenue !== "boolean") fail(400, "`revenue` must be true or false");
     if (body.name !== undefined && body.name !== null && typeof body.name !== "string") fail(400, "`name` must be a string");
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 200) : null;
+    const version = body.version ?? undefined;
+    if (version !== undefined && !isProxyVersion(version)) fail(400, "`version` must be a whole number from 1 to 9007199254740991");
 
     const result = await applyProxyUser(
       rt.db,
-      { sub, email: email || undefined, name, role: role as ProxyRole | "removed", revenue: body.revenue === true },
+      { sub, email: email || undefined, name, role: role as ProxyRole | "removed", revenue: body.revenue === true, ...(version !== undefined ? { version } : {}) },
       "sync",
     );
     if (!result.ok) fail(409, "This email belongs to another account in OpenRev");
@@ -138,7 +150,9 @@ export function setupRoutes() {
       role: result.user.proxy_role,
       revenue: result.user.proxy_revenue === 1,
     };
-    return c.json({ ok: true, user, changed: result.changed });
+    // A stale call answers the version OpenRev has; any other call, once applied, leaves its own version stored.
+    const order = version === undefined ? {} : { stale: result.stale === true, version: result.stale ? result.stored : version };
+    return c.json({ ok: true, user, changed: result.changed, ...order });
   });
 
   return app;
