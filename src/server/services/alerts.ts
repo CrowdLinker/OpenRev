@@ -127,8 +127,11 @@ export async function sealAlertConfig(rt: Runtime, cfg: Record<string, unknown>)
   return out;
 }
 
-/** The keys a stored secret may be encrypted with. The generated one is read from the database once, if needed. */
-function alertKeys(rt: Runtime) {
+/**
+ * The keys a stored secret may be encrypted with. The generated one is read from the database once, if needed: share
+ * one across the alerts of a listing or a sweep.
+ */
+export function alertKeys(rt: Runtime) {
   let generated: Promise<string | null> | undefined;
   return { current: () => getSecret(rt), generated: () => (generated ??= getInstanceValue(rt.db, "secret")) };
 }
@@ -199,9 +202,12 @@ function maskSecret(field: string, value: string | null): string {
 }
 
 /** The alert's config as the dashboard gets it: destination secrets masked. */
-export async function maskAlertConfig(rt: Runtime, cfg: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function maskAlertConfig(
+  rt: Runtime,
+  cfg: Record<string, unknown>,
+  keys: ReturnType<typeof alertKeys> = alertKeys(rt),
+): Promise<Record<string, unknown>> {
   const out = { ...cfg };
-  const keys = alertKeys(rt);
   for (const k of ALERT_SECRET_FIELDS) {
     const v = out[k];
     if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(keys, v))?.value ?? null);

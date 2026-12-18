@@ -1,7 +1,9 @@
 import { createServer, type Socket } from "node:net";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PoolTracker, StatementTimeoutError, withStatementTimeout, type CancellableQuery } from "../src/server/db/postgres";
+import { postgresDatabase, PoolTracker, StatementTimeoutError, withStatementTimeout, type CancellableQuery } from "../src/server/db/postgres";
+import { unlimitedReads } from "../src/server/db/types";
+import { TEST_DATABASE_URL } from "./helpers";
 
 // The read timeout against the real PostgreSQL driver, talking to a tiny stand-in server (enough of the wire protocol
 // for simple queries and cancel requests), so the driver's cancel paths run without a database.
@@ -174,7 +176,7 @@ describe("PostgreSQL read timeout with the driver", () => {
     const queued = withStatementTimeout(sql.unsafe("SELECT 2 AS queued") as never, 0.1, tracker);
     const error = (await queued.catch((err: unknown) => err)) as StatementTimeoutError;
     expect(error).toBeInstanceOf(StatementTimeoutError);
-    expect(error.sent).toBe(false);
+    expect(error.ran).toBe(false);
     expect(error.message).toMatch(/waited longer than 0.1s for a free connection/);
     await expect(busy).rejects.toThrow(/ran longer than 0.4s/);
     // The connection serves the next read, and the one that timed out in the queue was never sent.
@@ -273,7 +275,7 @@ describe("PostgreSQL read timeout with the driver", () => {
       const query = Object.assign(new Promise<string[]>(() => {}), { state: null as unknown, canceller, cancel: vi.fn() });
       const result = withStatementTimeout(query, 1).catch((err) => err);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect((await result).sent).toBe(false);
+      expect((await result).ran).toBe(false);
       expect(canceller).not.toHaveBeenCalled();
       query.state = { pid: 1, secret: 2 }; // what the driver does as it sends it
       await Promise.resolve();
@@ -282,5 +284,87 @@ describe("PostgreSQL read timeout with the driver", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("doesn't cancel a read sent behind another query, and gives it the limit again once it runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const pipelined = () => {
+        const canceller = vi.fn(async () => {});
+        let finish!: (rows: string[]) => void;
+        const promise = new Promise<string[]>((resolve) => (finish = resolve));
+        // Sent on a busy connection: `state` is set, but it isn't the query the connection runs yet.
+        const query = Object.assign(promise, { state: { pid: 1, secret: 2 } as unknown, active: false, canceller, cancel: vi.fn() });
+        return { query, canceller, finish, result: withStatementTimeout(query, 1).catch((err) => err) };
+      };
+      const slow = pipelined();
+      const quick = pipelined();
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (const read of [slow, quick]) {
+        expect(await read.result).toBeInstanceOf(StatementTimeoutError);
+        expect((await read.result).ran).toBe(false);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(slow.canceller).not.toHaveBeenCalled();
+      // The query before them is done: each one runs now.
+      slow.query.active = true;
+      quick.query.active = true;
+      quick.finish(["quick"]);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(slow.canceller).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(slow.canceller).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(quick.canceller).not.toHaveBeenCalled();
+      expect(slow.query.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe.skipIf(!TEST_DATABASE_URL)("PostgreSQL read timeout on a real server, with reads sent behind a busy one", () => {
+  /** Lets the reads issued so far go out first. */
+  const sendFirst = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  /** One connection, open, with reads limited to `seconds`. */
+  async function onePool(seconds: number) {
+    const db = await postgresDatabase(TEST_DATABASE_URL!, { max: 1, statementTimeout: seconds });
+    cleanup.push(async () => db.close?.());
+    expect(await db.first("SELECT 1 AS n")).toEqual({ n: 1 });
+    return db;
+  }
+
+  it("keeps each read's response for that read when one of them times out", async () => {
+    const db = await onePool(0.3);
+    // A holds the one connection longer than B's limit; B, then C, are sent behind it without waiting for it.
+    const a = unlimitedReads(db).all("SELECT pg_sleep(1), 'a' AS v");
+    await sendFirst();
+    const b = db.all<{ v: string }>("SELECT 'b' AS v");
+    await sendFirst();
+    const c = unlimitedReads(db).all<{ v: string }>("SELECT 'c' AS v");
+    await expect(b).rejects.toBeInstanceOf(StatementTimeoutError);
+    expect((await c)[0].v).toBe("c");
+    expect((await a)[0]).toMatchObject({ v: "a" });
+    expect((await db.first<{ v: string }>("SELECT 'd' AS v"))!.v).toBe("d");
+  });
+
+  it("cancels a slow read sent behind another one its limit after it starts running", async () => {
+    const db = await onePool(0.5);
+    const started = Date.now();
+    const a = unlimitedReads(db).all("SELECT pg_sleep(1), 'a' AS v");
+    await sendFirst();
+    const b = db.all("SELECT pg_sleep(10), 'b' AS v");
+    await sendFirst();
+    const c = unlimitedReads(db).all<{ v: string }>("SELECT 'c' AS v");
+    await expect(b).rejects.toBeInstanceOf(StatementTimeoutError);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    // A ends after 1s; B then runs for its own 0.5s, and is cancelled: C, behind it, gets its own row.
+    expect((await c)[0].v).toBe("c");
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(1_400);
+    expect(elapsed).toBeLessThan(5_000);
+    expect((await a)[0]).toMatchObject({ v: "a" });
+    expect((await db.first<{ v: string }>("SELECT 'd' AS v"))!.v).toBe("d");
   });
 });

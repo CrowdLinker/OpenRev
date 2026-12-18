@@ -32,32 +32,35 @@ export function statementTimeoutFromEnv(env: Record<string, string | undefined>)
 }
 
 /**
- * A read reached the statement timeout and was cancelled. `sent` is false when it was still waiting for a connection
- * then: all of them were busy (or the database slow to accept a new one), so the read itself wasn't what was slow.
+ * A read reached the statement timeout. `ran` is false when it hadn't started yet: it was waiting for a connection,
+ * because every connection was busy or the database was slow to accept a new one. The read itself wasn't slow then.
  */
 export class StatementTimeoutError extends Error {
-  readonly sent: boolean;
-  constructor(seconds: number, sent = true) {
+  readonly ran: boolean;
+  constructor(seconds: number, ran = true) {
     super(
-      sent
+      ran
         ? `A database query ran longer than ${seconds}s and was cancelled (DATABASE_STATEMENT_TIMEOUT)`
-        : `A database query waited longer than ${seconds}s for a free connection and was cancelled (DATABASE_STATEMENT_TIMEOUT): the connection pool may be saturated`,
+        : `A database query waited longer than ${seconds}s for a free connection (DATABASE_STATEMENT_TIMEOUT): every connection was busy, or the database was slow to accept a new one`,
     );
     this.name = "StatementTimeoutError";
-    this.sent = sent;
+    this.ran = ran;
   }
 }
 
 /**
  * What the timeout needs of a postgres.js query (3.4.9). `state` is null until the query is sent on a connection: the
- * driver sets it as it sends. `canceller` is the pool's cancel function: it returns the cancellation's promise, which
- * `cancel()` drops, so a failed cancellation would be an unhandled rejection, which stops a Node process. `handler` is
- * the pool function that places the query when it's first awaited: it returns the connection when it gives it one to
- * open, nothing otherwise; a query it didn't send then (no `state`) went into the pool's queue.
+ * driver sets it as it sends. `active` is true while it's the query its connection runs: a query sent behind another
+ * one on a busy connection isn't active until that one is done. `canceller` is the pool's cancel function: it returns
+ * the cancellation's promise, which `cancel()` drops, so a failed cancellation would be an unhandled rejection, which
+ * stops a Node process. `handler` is the pool function that places the query when it's first awaited: it returns the
+ * connection when it gives it one to open, nothing otherwise; a query it didn't send then (no `state`) went into the
+ * pool's queue.
  */
 export type CancellableQuery<T> = PromiseLike<T> & {
   cancel(): unknown;
   state?: unknown;
+  active?: boolean;
   canceller?: ((query: never) => unknown) | null;
   handler?: (query: never) => unknown;
 };
@@ -116,36 +119,46 @@ function cancelQuery(query: CancellableQuery<unknown>) {
   }
 }
 
-/** Cancels `query` as soon as it's sent (the driver sets `state` as it sends, then marks it active). */
-function cancelWhenSent(query: CancellableQuery<unknown>, settled: () => boolean) {
-  let state = query.state;
+/**
+ * Whether `query` is the statement its connection runs now, so a cancel request reaches it. Objects that aren't driver
+ * queries count as running.
+ */
+function running(query: CancellableQuery<unknown>): boolean {
+  return query.state !== null && query.active !== false;
+}
+
+/** Calls `fn` once the driver sets `query[key]` to a value that passes `ready`. */
+function whenSet(query: CancellableQuery<unknown>, key: "state" | "active", ready: (value: unknown) => boolean, fn: () => void) {
+  let current: unknown = query[key];
   try {
-    Object.defineProperty(query, "state", {
+    Object.defineProperty(query, key, {
       configurable: true,
       enumerable: true,
-      get: () => state,
+      get: () => current,
       set: (value: unknown) => {
-        state = value;
-        if (value === null) return;
-        Object.defineProperty(query, "state", { value, writable: true, configurable: true, enumerable: true });
-        queueMicrotask(() => {
-          if (!settled()) cancelQuery(query);
-        });
+        current = value;
+        if (!ready(value)) return;
+        Object.defineProperty(query, key, { value, writable: true, configurable: true, enumerable: true });
+        fn();
       },
     });
   } catch {
-    /* not a driver query: nothing to cancel */
+    /* not a driver query: nothing to watch */
   }
 }
 
 /**
- * Waits for `query`, or rejects with StatementTimeoutError after `seconds` and cancels it, which frees its connection,
- * or its place in the queue, for other requests:
- * - a read that's running is cancelled on the server;
- * - a read still in the pool's queue is taken off it (when `pool` tracks that pool's queue);
- * - the first read of a connection that's still starting is cancelled as soon as it's sent, not before: in postgres.js
- *   3.4.9, cancelling it earlier leaves the connection stuck, unable to serve the reads queued behind it. So is a read
- *   that may have become one (it was at the head of the queue when a connection closed). Its result is never used.
+ * Waits for `query`, or rejects with StatementTimeoutError after `seconds`. The read is then cancelled, which frees
+ * its connection, or its place in the queue, for other requests:
+ * - A read that's running is cancelled on the server.
+ * - A read still in the pool's queue is taken off it (when `pool` tracks that pool's queue).
+ * - A read sent behind another one on a busy connection isn't cancelled while it waits. In postgres.js 3.4.9, that
+ *   would give its response to the read after it. Once it runs, it gets `seconds` of its own, and is cancelled if it's
+ *   still running then. Waiting a little longer is safer than cancelling the query that runs after it.
+ * - The first read of a connection that's still starting isn't cancelled before it's sent. In postgres.js 3.4.9, that
+ *   leaves the connection stuck, unable to serve the reads queued behind it. The same goes for a read that may have
+ *   become one (it was at the head of the queue when a connection closed). It's cancelled once it runs.
+ * The caller gets the error on time in every case, and the result of a read that timed out is never used.
  */
 export async function withStatementTimeout<T>(query: CancellableQuery<T>, seconds: number, pool?: PoolTracker): Promise<T> {
   if (!(seconds > 0)) return await query;
@@ -153,21 +166,37 @@ export async function withStatementTimeout<T>(query: CancellableQuery<T>, second
   const ms = Math.min(seconds * 1000, 2_147_483_647);
   const q = query as CancellableQuery<unknown>;
   let settled = false;
+  let late: ReturnType<typeof setTimeout> | undefined;
   const done = () => {
     settled = true;
+    clearTimeout(late);
     pool?.take(q);
   };
   pool?.watch(q, () => settled);
   query.then(done, done);
+  // Cancels the read if it's running. If it waits behind another query on its connection, it gets `ms` once it runs.
+  const cancelOnceRunning = () => {
+    if (settled) return;
+    if (running(q)) return cancelQuery(q);
+    whenSet(q, "active", (value) => value === true, () => {
+      if (settled) return;
+      late = setTimeout(() => {
+        if (!settled) cancelQuery(q);
+      }, ms);
+      // Only cleanup is left: the caller already has its error.
+      (late as { unref?: () => void }).unref?.();
+    });
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       // Rejected first, so the race settles with this error and not the query's own (57014) from the cancellation.
-      reject(new StatementTimeoutError(seconds, query.state !== null));
+      reject(new StatementTimeoutError(seconds, running(q)));
       if (settled) return;
-      const queued = pool?.take(q) ?? false;
-      if (query.state !== null || queued) cancelQuery(q);
-      else cancelWhenSent(q, () => settled);
+      if (query.state !== null) return cancelOnceRunning();
+      if (pool?.take(q)) return cancelQuery(q);
+      // The driver sets `state`, then `active` if nothing runs before it: look once it's done.
+      whenSet(q, "state", (value) => value !== null, () => queueMicrotask(cancelOnceRunning));
     }, ms);
   });
   try {

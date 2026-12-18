@@ -18,9 +18,12 @@ On PostgreSQL, a read query now has `DATABASE_STATEMENT_TIMEOUT` seconds to fini
 off), so one slow query can't hold a pooled connection while other requests wait. Before, reads had no limit. A read
 that takes longer is cancelled and its request fails with "ran longer than 30s". Writes, imports, migrations, CSV
 exports, revenue recomputes and backfills aren't limited. If dashboard or API requests on a very large website start
-failing this way, raise `DATABASE_STATEMENT_TIMEOUT` (see [configuration](configuration.md)). "Waited longer than 30s
-for a free connection" means every connection in the pool was busy for that long: raise `DATABASE_POOL_SIZE`, or look
-for what keeps them busy.
+failing this way, raise `DATABASE_STATEMENT_TIMEOUT` (see [configuration](configuration.md)).
+
+"Waited longer than 30s for a free connection" has two causes. Either every connection in the pool was busy for that
+long: raise `DATABASE_POOL_SIZE`, or look for what keeps them busy. Or PostgreSQL was slow to accept a new connection:
+check that the database is reachable from OpenRev, and how long it takes to open a connection (network, TLS, a
+connection pooler or a database that was asleep).
 
 ### After 0.2.0: invitations are for one email address
 

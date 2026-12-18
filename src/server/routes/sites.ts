@@ -11,7 +11,7 @@ import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRev
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -804,7 +804,12 @@ export function siteRoutes() {
 
   // Destination URLs and bot tokens are write-only: every admin of the website sees the alerts, and anyone who has a
   // webhook URL or bot token can post to that channel as OpenRev.
-  const publicAlert = async (rt: Runtime, a: AlertRow) => ({ ...a, enabled: !!a.enabled, config: await maskAlertConfig(rt, JSON.parse(a.config || "{}")) });
+  // A listing passes one `keys` for all its alerts, so the generated key is read at most once.
+  const publicAlert = async (rt: Runtime, a: AlertRow, keys = alertKeys(rt)) => ({
+    ...a,
+    enabled: !!a.enabled,
+    config: await maskAlertConfig(rt, JSON.parse(a.config || "{}"), keys),
+  });
 
   app.get("/sites/:siteId/alerts", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
@@ -815,8 +820,9 @@ export function siteRoutes() {
     ]);
     // Payment alerts are logged with their amount: without revenue, the history only keeps the other alerts.
     const others = new Set(alerts.filter((a) => a.type !== "payment").map((a) => a.id));
+    const keys = alertKeys(c.get("rt"));
     return c.json({
-      alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a))),
+      alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),
       history: canSeeRevenue ? history : history.filter((h) => others.has(String(h.alert_id))),
       emailEnabled: emailEnabled(c.get("rt")),
     });

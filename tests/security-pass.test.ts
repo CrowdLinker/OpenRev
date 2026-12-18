@@ -7,6 +7,7 @@ import { decryptString, encryptString } from "../src/server/lib/crypto";
 import { statementTimeoutFromEnv, StatementTimeoutError, withStatementTimeout } from "../src/server/db/postgres";
 import { createApiKey } from "../src/server/services/auth";
 import { notifyGoal, sealAlertSecrets, UNREADABLE_ALERT_ERROR } from "../src/server/services/alerts";
+import { setInstanceValue } from "../src/server/services/instance";
 import { recomputeRevenue, relinkCheckoutHints } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -193,6 +194,47 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     expect(failed.status).toBe(400);
     expect(failed.json.error).toBe(UNREADABLE_ALERT_ERROR);
     expect((await own.owner(`/api/sites/${own.siteId}/alerts`)).json.alerts[0].config.url).toBe("••••");
+  });
+
+  it("reads the generated key once to list alerts, however many it's needed for", async () => {
+    const own = await setup();
+    own.rt.config.secret = "operator-secret";
+    await setInstanceValue(own.rt.db, "secret", "generated-secret");
+    // Saved with the current key, in plain text, with the generated key (twice), and five with a previous key.
+    const unreadable = await encryptString("previous-secret", SLACK);
+    const configs = [
+      { url: await encryptString("operator-secret", `${SLACK}1`) },
+      { url: `${SLACK}2` },
+      { url: await encryptString("generated-secret", `${SLACK}3`) },
+      { url: await encryptString("generated-secret", `${SLACK}4`) },
+      ...Array.from({ length: 5 }, () => ({ url: unreadable })),
+    ];
+    await own.rt.db.batch(
+      configs.map((config, i) => ({
+        sql: "INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', 'slack', ?, 1, ?)",
+        params: [`k-${i}`, own.siteId, JSON.stringify(config), i],
+      })),
+    );
+    const db = own.rt.db;
+    let keyReads = 0;
+    const note = (sql: string, params?: SqlValue[]) => {
+      if (sql.includes("FROM instance") && params?.[0] === "secret") keyReads++;
+    };
+    own.rt.db = {
+      dialect: db.dialect,
+      all: (sql, params) => (note(sql, params), db.all(sql, params)),
+      first: (sql, params) => (note(sql, params), db.first(sql, params)),
+      run: (sql, params) => db.run(sql, params),
+      batch: (list) => db.batch(list),
+      exec: (sql) => db.exec(sql),
+    };
+    try {
+      const listed = (await own.owner(`/api/sites/${own.siteId}/alerts`)).json.alerts.map((a: { config: { url: string } }) => a.config.url);
+      expect(listed).toEqual([...["vwx1", "vwx2", "vwx3", "vwx4"].map((tail) => `https://hooks.slack.com/••••${tail}`), ...Array(5).fill("••••")]);
+      expect(keyReads).toBe(1);
+    } finally {
+      own.rt.db = db;
+    }
   });
 
   it("encrypts old destinations a bounded batch at a time, whatever it can't read", async () => {
