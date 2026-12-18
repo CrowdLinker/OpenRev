@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { GeoResolver } from "./lib/geo";
+import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
 import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
@@ -53,6 +54,11 @@ export interface AppConfig extends BasePathConfig {
    */
   provisioningSecret?: string;
   /**
+   * Seconds a public share link's stats stay cached, on runtimes with a response cache (Cloudflare). Default 60; the
+   * visitors-online counter and realtime feed at most 10. 0 turns the cache off.
+   */
+  shareCacheSeconds?: number;
+  /**
    * Trusted proxy sign-in (PROXY_AUTH_* settings, lib/proxy-auth.ts). With a secret of at least 32 characters, a
    * signed token from the proxy in front of OpenRev is the only way into the dashboard, and OpenRev's own sign-in is
    * off. Unset, nothing changes.
@@ -82,6 +88,8 @@ export interface Runtime {
    * settings are ignored.
    */
   smtpConnect?: SmtpConnect;
+  /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
+  responseCache?: ResponseCache;
 }
 
 export type AppEnv = {

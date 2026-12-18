@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { url } from "./base";
+import { BUSY_RETRIES, createLimiter, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
 
 export class ApiError extends Error {
   constructor(
@@ -14,16 +15,32 @@ export class ApiError extends Error {
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
-/** Calls the API. `path` is a path on this instance ("/api/..."); the prefix it's served under is added here. */
+const statsRequests = createLimiter(MAX_STATS_REQUESTS);
+
+/**
+ * Calls the API. `path` is a path on this instance ("/api/..."); the prefix it's served under is added here.
+ * Reports run a few at a time (lib/requests.ts), and a GET the server answers with 503 (its database is busy for a
+ * moment) is tried again after the Retry-After it sends.
+ */
 export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  const res = await fetch(url(path), {
-    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    credentials: "same-origin",
-    signal: opts.signal,
-  });
-  const text = await res.text();
+  const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
+  const send = async () => {
+    const res = await fetch(url(path), {
+      method,
+      headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      credentials: "same-origin",
+      signal: opts.signal,
+    });
+    return { res, text: await res.text() };
+  };
+  let res: Response;
+  let text: string;
+  for (let attempt = 0; ; attempt++) {
+    ({ res, text } = isStatsRequest(method, path) ? await statsRequests.run(send, opts.signal) : await send());
+    if (res.status !== 503 || method !== "GET" || attempt >= BUSY_RETRIES) break;
+    await sleep(retryDelayMs(res.headers.get("Retry-After")), opts.signal);
+  }
   let data: unknown = {};
   try {
     data = text ? JSON.parse(text) : {};

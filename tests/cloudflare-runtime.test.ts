@@ -122,3 +122,74 @@ describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
     await c.settle();
   });
 });
+
+describe("Cloudflare runtime: share links use the Cache API", () => {
+  /** caches.default for the test: a Map of responses, as the Workers runtime provides. */
+  function installCaches() {
+    const store = new Map<string, Response>();
+    const cache = {
+      match: async (key: string) => store.get(key)?.clone(),
+      put: async (key: string, res: Response) => void store.set(key, res),
+    };
+    (globalThis as unknown as { caches?: unknown }).caches = { default: cache };
+    return store;
+  }
+
+  async function withSharedSite(env: { DB: D1DatabaseBinding }, c: ReturnType<typeof ctx>) {
+    // The first request runs the migrations.
+    await worker.fetch(new Request("https://t-a1.openrev.si/api/health"), env as never, c);
+    await env.DB.prepare("INSERT INTO sites (id, domain, name, timezone, currency, settings, share_token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind("site_cf", "example.com", "Example", "UTC", "USD", "{}", "cfsharetoken123456", Date.now())
+      .run();
+  }
+
+  it("caches share-link stats in caches.default, for SHARE_CACHE_SECONDS", async () => {
+    const store = installCaches();
+    try {
+      const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", SHARE_CACHE_SECONDS: "30" };
+      const c = ctx();
+      await withSharedSite(env, c);
+      const url = "https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d";
+      const first = await worker.fetch(new Request(url), env, c);
+      expect(first.status).toBe(200);
+      expect(first.headers.get("X-OpenRev-Cache")).toBe("MISS");
+      await c.settle();
+      expect(store.size).toBe(1);
+      expect([...store.values()][0].headers.get("Cache-Control")).toBe("public, max-age=30");
+      const second = await worker.fetch(new Request(url), env, c);
+      expect(second.headers.get("X-OpenRev-Cache")).toBe("HIT");
+      expect(await second.json()).toEqual(await first.json());
+      await c.settle();
+    } finally {
+      delete (globalThis as unknown as { caches?: unknown }).caches;
+    }
+  });
+
+  it("turns the cache off with SHARE_CACHE_SECONDS 0, as a number or a string", async () => {
+    const store = installCaches();
+    try {
+      for (const off of [0, "0"]) {
+        const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", SHARE_CACHE_SECONDS: off };
+        const c = ctx();
+        await withSharedSite(env, c);
+        const res = await worker.fetch(new Request("https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("X-OpenRev-Cache")).toBeNull();
+        await c.settle();
+      }
+      expect(store.size).toBe(0);
+    } finally {
+      delete (globalThis as unknown as { caches?: unknown }).caches;
+    }
+  });
+
+  it("works without the Cache API", async () => {
+    const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret" };
+    const c = ctx();
+    await withSharedSite(env, c);
+    const res = await worker.fetch(new Request("https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-OpenRev-Cache")).toBeNull();
+    await c.settle();
+  });
+});

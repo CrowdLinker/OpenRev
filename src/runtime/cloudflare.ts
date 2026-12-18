@@ -9,6 +9,7 @@ import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
+import type { ResponseCache } from "../server/lib/share-cache";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
@@ -30,6 +31,11 @@ export interface Env {
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   DEMO_MODE?: string;
+  /**
+   * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
+   * A number when set as a JSON value in wrangler's `vars`, a string from the dashboard.
+   */
+  SHARE_CACHE_SECONDS?: string | number;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   /**
@@ -61,6 +67,19 @@ interface ExecutionContextLike {
 
 type CfRequest = Request & { cf?: Record<string, unknown> };
 
+/**
+ * The Workers Cache API (`caches.default`), for public share links. It caches per data center, and does nothing on
+ * *.workers.dev hostnames: give the Worker a custom domain to use it.
+ */
+function workersCache(): ResponseCache | undefined {
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+  if (!cache) return undefined;
+  return {
+    match: (key) => cache.match(key),
+    put: (key, response) => cache.put(key, response),
+  };
+}
+
 function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
   return {
     platform: "cloudflare",
@@ -75,6 +94,8 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
+      // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
+      shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
@@ -95,6 +116,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    responseCache: workersCache(),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };

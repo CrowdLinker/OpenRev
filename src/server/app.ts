@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { publicUrl, VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
+import { DatabaseBusyError } from "./db/types";
 import { prefixLocation, requestBasePath } from "./lib/base-path";
 import {
   isProxyOffRoute,
@@ -21,7 +22,7 @@ import { publicRoutes } from "./routes/public";
 import { setupRoutes } from "./routes/setup";
 import { siteRoutes } from "./routes/sites";
 import { usageRoutes } from "./routes/usage";
-import { v1Routes } from "./routes/v1";
+import { isV1Path, v1BusyResponse, v1Routes } from "./routes/v1";
 import { SESSION_COOKIE, userFromSession } from "./services/auth";
 import { userFromProxyIdentity } from "./services/proxy-users";
 
@@ -49,6 +50,13 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    if (err instanceof DatabaseBusyError) {
+      // Temporary: the dashboard waits Retry-After and asks again.
+      console.warn("[openrev]", c.req.method, c.req.path, err.message);
+      // The migration check runs here, before /api/v1's own routes: answer in that API's error format.
+      if (isV1Path(c.req.path)) return v1BusyResponse(c, err);
+      return c.json({ error: "The database is busy. Try again in a few seconds." }, 503, { "Retry-After": String(err.retryAfter) });
+    }
     console.error("[openrev]", err);
     return c.json({ error: "Internal server error" }, 500);
   });

@@ -52,6 +52,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
 | `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL` | var, optional: see [Serve OpenRev under a path](sub-path.md) |
+| `SHARE_CACHE_SECONDS` | var, optional: how long public dashboard links are cached, default `60`, `0` turns it off (see [Busy database](cloudflare.md#busy-database)) |
 | `PROXY_AUTH_SECRET` | secret, optional: see [Sign in through a proxy](proxy-sign-in.md) |
 | `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL`, `PROXY_ACCOUNT_URL` | var, optional: see [Sign in through a proxy](proxy-sign-in.md) |
 
