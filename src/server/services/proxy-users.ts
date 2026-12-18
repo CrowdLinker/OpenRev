@@ -218,17 +218,22 @@ async function removeUser(db: Database, user: ProxyUserRow, onlyIfNoted?: string
     { sql: "DELETE FROM invites WHERE created_by = ?", params: [user.id] },
     { sql: "DELETE FROM google_oauth_states WHERE user_id = ?", params: [user.id] },
   ];
-  // The first statement checks the note; the others follow it.
+  // The first statement takes the note's row, or waits for a sync deleting it to commit (then it matches nothing), so
+  // on PostgreSQL the next one sees whether the note is there now; the others follow that one. A sync with a role also
+  // takes the note before the account (updateUser), so the two can't deadlock.
   const results = await db.batch(
     onlyIfNoted
-      ? statements.map((st, i) =>
-          i === 0
-            ? { sql: `${st.sql} AND EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)`, params: [...st.params!, onlyIfNoted] }
-            : { sql: `${st.sql} AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.proxy_role = 'removed')`, params: [...st.params!, user.id] },
-        )
+      ? [
+          { sql: "UPDATE proxy_removals SET removed_at = removed_at WHERE sub = ?", params: [onlyIfNoted] },
+          ...statements.map((st, i) =>
+            i === 0
+              ? { sql: `${st.sql} AND EXISTS (SELECT 1 FROM proxy_removals WHERE sub = ?)`, params: [...st.params!, onlyIfNoted] }
+              : { sql: `${st.sql} AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.proxy_role = 'removed')`, params: [...st.params!, user.id] },
+          ),
+        ]
       : statements,
   );
-  if (onlyIfNoted && !results[0].changes) return { ok: true, user, changed: false };
+  if (onlyIfNoted && !results[1].changes) return { ok: true, user, changed: false };
   return { ok: true, user: { ...user, proxy_role: "removed", is_admin: 0, proxy_revenue: 0 }, changed: true };
 }
 

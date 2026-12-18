@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { mayRedirectToLogin, redirectToProxyLogin } from "../src/dashboard/lib/proxy-auth";
+import { postgresDatabase } from "../src/server/db/postgres";
 import type { Database, SqlValue } from "../src/server/db/types";
 import {
   isProxyOffPage,
@@ -312,6 +313,15 @@ function overlap(db: Database, prefix: string, during: () => Promise<unknown>) {
   };
 }
 
+/** Polls `sql` until it returns a row (PostgreSQL tests: waits for another connection to reach a lock). */
+async function waitUntil(db: Database, sql: string, params?: SqlValue[]) {
+  for (let i = 0; i < 250; i++) {
+    if (await db.first(sql, params)) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`Timed out waiting for: ${sql}`);
+}
+
 async function instance(makeDb: () => Promise<Database>, opts: { proxy?: ProxyAuthConfig | null; provisioning?: boolean; basePath?: string } = {}) {
   const { wrapped, counter } = countingDb(await makeDb());
   const rt: Runtime = await testRuntime(wrapped);
@@ -361,7 +371,7 @@ const OWNER = { sub: "owner-1", email: "owner@example.com", name: "Olivia Owner"
 const ADMIN = { sub: "admin-1", email: "admin@example.com", name: "Adam Admin", role: "admin" };
 const MEMBER = { sub: "member-1", email: "member@example.com", name: "Mia Member", role: "member", revenue: false };
 
-describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
+describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -685,6 +695,47 @@ describe.each(DATABASES)("proxy sign-in (%s)", (_name, makeDb) => {
     expect(await user(LEE.sub)).toMatchObject({ id: leeId, proxy_role: "member" });
     expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [LEE.sub])).toBeNull();
     expect((await as(LEE)("/api/auth/me")).json.user).toMatchObject({ id: leeId });
+  });
+
+  it.runIf(name === "postgres")("doesn't finish a removal when a role sync commits while the token waits for the account", async () => {
+    // The order PostgreSQL allows under READ COMMITTED: the sync has deleted the note and restored the role but not
+    // committed; a token reads the note, starts its removal and waits on the sync's locks; then the sync commits. The
+    // removal must not apply. Locks, not timers, hold each step in place.
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, memberId);
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [MEMBER.sub, Date.now()]);
+    const key = 1 + Math.floor(Math.random() * 2 ** 30);
+    // The sync's own batch (note and values) ends on a lock this connection holds, so it stays uncommitted.
+    const { batch } = rt.db;
+    rt.db.batch = async (statements) => {
+      if (!statements[0]?.sql.startsWith("DELETE FROM proxy_removals")) return batch(statements);
+      rt.db.batch = batch;
+      return (await batch([...statements, { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] }])).slice(0, statements.length);
+    };
+    const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+    try {
+      await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+      const restored = sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false });
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+      const signIn = as(MEMBER)("/api/auth/me");
+      // The token still sees the note and waits on a row the sync holds.
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND (query LIKE 'UPDATE users SET proxy_role%' OR query LIKE 'UPDATE proxy_removals%')");
+      await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+      expect((await restored).json).toMatchObject({ ok: true, user: { role: "member" } });
+      expect((await signIn).json.user).toMatchObject({ id: memberId });
+    } finally {
+      rt.db.batch = batch;
+      await holder.close?.();
+    }
+    expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM api_keys WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM auth_sessions WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "admin" });
   });
 
   it("refuses a Reset that would show revenue to someone who can't see it", async () => {
