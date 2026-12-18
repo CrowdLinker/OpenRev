@@ -12,7 +12,7 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
-### After 0.2.0: PostgreSQL reads time out
+### Upgrading to 0.2.1: PostgreSQL reads time out
 
 On PostgreSQL, a read query now has `DATABASE_STATEMENT_TIMEOUT` seconds to finish (default `30`; `0` turns the limit
 off), so one slow query can't hold a pooled connection while other requests wait. Before, reads had no limit. A read
@@ -29,7 +29,7 @@ OpenRev cancels a read with a cancel request on a new connection. If that reques
 pooler may not pass it on), OpenRev logs "Couldn't cancel a database read", and the read keeps its connection until it
 ends. Set `statement_timeout` on the database role to end such reads on the server (see [configuration](configuration.md)).
 
-### After 0.2.0: invitations are for one email address
+### Upgrading to 0.2.0: invitations are for one email address
 
 Invitations now need an email, and only that address can use the link. Pending invitations created without an email
 are deleted when you update, since they can't be tied to anyone: invite those people again by email from
