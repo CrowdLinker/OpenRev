@@ -105,13 +105,14 @@ export function setupRoutes() {
    * sign-in. Answers `{ ok, user, changed }`; `user` is null for a removal of someone OpenRev never knew.
    *
    * `version` (optional) puts calls for one person in order when they arrive late or out of order: a whole number from
-   * 1 to 2^53 - 1 that the proxy raises every time it changes the person (a count, or the time of the change in
-   * milliseconds). OpenRev keeps the highest version it applied for each `sub`, removals included. A call with a lower
-   * version is stale: it changes nothing and answers 200 with `stale: true`, and `user` as the account is now. A call
-   * with the same version applies again, so a resend of the same change changes nothing, and a resend puts back values
-   * that a call without a version changed since. Calls without `version` work as before and leave the stored version
-   * alone. With `version`, the answer also has `stale` and `version` (the highest version OpenRev has now). See
-   * services/proxy-users.ts for how it stays in order when calls run at the same time.
+   * 1 to 2^53 - 1 that the proxy raises every time it changes the person (a counter on the person, or a timestamp of
+   * the change only if it strictly increases for each person). OpenRev keeps the highest version it applied for each
+   * `sub`, removals included. A call with a lower version is stale: it changes nothing and answers 200 with
+   * `stale: true`, and `user` as the account is now. A call with the same version applies again, so a resend of the
+   * same change changes nothing, and a resend puts back values that a call without a version changed since. Calls
+   * without `version` work as before and leave the stored version alone. With `version`, the answer also has `stale`
+   * and `version` (the highest version OpenRev has now). See services/proxy-users.ts for how it stays in order when
+   * calls run at the same time.
    */
   app.all("/setup/proxy-users", async (c) => {
     const rt = c.get("rt");

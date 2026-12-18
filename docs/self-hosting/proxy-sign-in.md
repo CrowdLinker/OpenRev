@@ -130,9 +130,10 @@ curl -X POST https://analytics.example.com/api/setup/proxy-users \
 ```
 
 `version` is a whole number from 1 to 9007199254740991 (2^53 - 1). Raise it every time you change the person in your
-proxy. A counter on the person works. So does the time of the change in milliseconds, if one person never gets two
-changes in the same millisecond. Don't use the time you send the call: a retry of an old change would look new.
-Nanoseconds don't fit.
+proxy. Use a counter on the person. A timestamp of the change works only if it strictly increases for each person,
+across every process that changes them: two changes in the same millisecond, or a clock that moves back, make a later
+change look stale. Don't use the time you send the call: a retry of an old change would look new. Nanoseconds don't
+fit.
 
 OpenRev keeps the highest version it applied for each `sub`. That includes removals, also of people it never knew.
 

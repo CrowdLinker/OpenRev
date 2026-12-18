@@ -1352,6 +1352,32 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     expect(await row()).toEqual({ role: "admin" });
   });
 
+  it("links an account only while it has the address the sync found it by", async () => {
+    const { rt, sync, stored } = await setup();
+    // The account's owner changes its address after the sync found it by the old one.
+    const local = await createUser(rt.db, { email: GHOST.email, password: "supersecret" });
+    let restore = interleave(rt.db, EMAIL_READ, () => rt.db.run("UPDATE users SET email = ? WHERE id = ?", ["gus.new@example.com", local.id]));
+    const made = await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 3 });
+    restore();
+    // Nobody has the address now: the sync makes a new account with it, and leaves the other one alone.
+    expect(made.json).toMatchObject({ changed: true, stale: false, version: 3, user: { email: GHOST.email, role: "owner" } });
+    expect(made.json.user.id).not.toBe(local.id);
+    expect(await rt.db.first("SELECT external_id, email FROM users WHERE id = ?", [local.id])).toEqual({ external_id: null, email: "gus.new@example.com" });
+    expect(await stored(GHOST.sub)).toBe(3);
+
+    // A removal that would link an account: the account at its new address keeps its way in.
+    const LEE = { sub: "lee-1", email: "lee@example.com" };
+    const lee = await createUser(rt.db, { email: LEE.email, password: "supersecret" });
+    await createSession(rt.db, lee.id);
+    restore = interleave(rt.db, EMAIL_READ, () => rt.db.run("UPDATE users SET email = ? WHERE id = ?", ["lee.new@example.com", lee.id]));
+    expect((await sync({ sub: LEE.sub, email: LEE.email, role: "removed", version: 2 })).json).toMatchObject({ ok: true, user: null, stale: false, version: 2 });
+    restore();
+    expect(await rt.db.first("SELECT external_id, proxy_role FROM users WHERE id = ?", [lee.id])).toEqual({ external_id: null, proxy_role: null });
+    expect(await rt.db.first("SELECT user_id FROM auth_sessions WHERE user_id = ?", [lee.id])).not.toBeNull();
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [LEE.sub])).not.toBeNull();
+    expect(await stored(LEE.sub)).toBe(2);
+  });
+
   it("keeps the name the account has when a sync without one writes", async () => {
     const { rt, sync, v, user, stored } = await setup();
     await v(1);
@@ -1445,16 +1471,18 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
   });
 
   /**
-   * PostgreSQL: the first batch that `match` picks ends on a lock another connection holds, so it stays uncommitted
-   * until `release`. Locks, not timers, hold each step in place.
+   * PostgreSQL: the first batch that `match` picks stops on a lock another connection holds, so it stays uncommitted
+   * until `release`. It stops at its end, or before the statement `at` picks. Locks, not timers, hold each step in place.
    */
-  async function holdBatch(db: Database, match: (statements: Statement[]) => boolean) {
+  async function holdBatch(db: Database, match: (statements: Statement[]) => boolean, at: (statements: Statement[]) => number = (s) => s.length) {
     const key = 1 + Math.floor(Math.random() * 2 ** 30);
     const { batch } = db;
     db.batch = async (statements) => {
       if (!match(statements)) return batch(statements);
       db.batch = batch;
-      return (await batch([...statements, { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] }])).slice(0, statements.length);
+      const i = at(statements);
+      const results = await batch([...statements.slice(0, i), { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] }, ...statements.slice(i)]);
+      return [...results.slice(0, i), ...results.slice(i + 1)];
     };
     const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
     await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
@@ -1530,5 +1558,93 @@ describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
     }
     expect(await user(MEMBER.sub)).toMatchObject({ name: "Mia New" });
     expect(await stored(MEMBER.sub)).toBe(2);
+  });
+
+  it.runIf(name === "postgres").each([
+    ["before it writes its version", (s: Statement[]) => s.length - 1],
+    ["after it writes its version", (s: Statement[]) => s.length],
+  ])("removes an account a token commits while a removal's batch runs, %s, and stores the version", async (_, at) => {
+    // The removal's batch finds no account and stays uncommitted. A token creates the account meanwhile, can't see the
+    // note yet, and signs in. Once the removal commits, it must still remove that account and store its version.
+    const { rt, sync, as, user, stored } = await setup();
+    const hold = await holdBatch(rt.db, (s) => s.some((st) => st.sql.startsWith("INSERT INTO proxy_removals")), at);
+    try {
+      const removal = sync({ sub: GHOST.sub, role: "removed", version: 7 });
+      await hold.reached();
+      expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email });
+      await hold.release();
+      expect((await removal).json).toMatchObject({ ok: true, stale: false, version: 7, user: { role: "removed" } });
+    } finally {
+      await hold.done();
+    }
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect(await stored(GHOST.sub)).toBe(7);
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 6 })).json).toMatchObject({ stale: true, version: 7 });
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+  });
+
+  it.runIf(name === "postgres")("stores a removal's version when a token finished the removal before the removal looked again", async () => {
+    // The removal's batch stops before it writes its version. A token creates the account meanwhile, so the version
+    // write changes nothing. After the commit, a token sees the note and removes the account. The removal is done
+    // then, but its version isn't stored: it must read again and store it.
+    const { rt, sync, as, user, stored } = await setup();
+    const hold = await holdBatch(rt.db, (s) => s.some((st) => st.sql.startsWith("INSERT INTO proxy_removals")), (s) => s.length - 1);
+    const { first } = rt.db;
+    try {
+      const removal = sync({ sub: GHOST.sub, role: "removed", version: 7 });
+      await hold.reached();
+      expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email });
+      let pending = true;
+      rt.db.first = (async (sql: string, params?: SqlValue[]) => {
+        if (pending && sql.startsWith("SELECT CASE WHEN EXISTS (SELECT 1 FROM proxy_removals")) {
+          pending = false;
+          expect((await as(GHOST)("/api/sites")).status).toBe(401);
+        }
+        return first(sql, params);
+      }) as Database["first"];
+      await hold.release();
+      expect((await removal).json).toMatchObject({ ok: true, stale: false, version: 7 });
+      expect(pending).toBe(false);
+    } finally {
+      rt.db.first = first;
+      await hold.done();
+    }
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect(await stored(GHOST.sub)).toBe(7);
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, name: GHOST.name, role: "owner", version: 6 })).json).toMatchObject({ stale: true, version: 7 });
+  });
+
+  it.runIf(name === "postgres")("takes the removal note before the account, like a token finishing a removal", async () => {
+    // The note is there already. A token made an account after the removal read none. The removal's batch has removed
+    // that account and stays uncommitted; then a token finishes the removal. Both take the note first, so the token
+    // waits, and neither request fails on a deadlock.
+    const { rt, sync, as, user, stored } = await setup();
+    await sync({ sub: GHOST.sub, role: "removed", version: 1 });
+    const restore = interleave(rt.db, LINKED_READ, () =>
+      rt.db.run(
+        "INSERT INTO users (id, email, name, password_hash, is_admin, created_at, external_id, proxy_role, proxy_revenue) VALUES (?, ?, ?, ?, 1, CAST(? AS BIGINT), ?, 'owner', 0)",
+        ["ghost-account", GHOST.email, GHOST.name, NO_PASSWORD, Date.now(), GHOST.sub],
+      ),
+    );
+    const hold = await holdBatch(
+      rt.db,
+      (s) => s.some((st) => st.sql.startsWith("INSERT INTO proxy_removals")),
+      (s) => s.findIndex((st) => st.sql.startsWith("UPDATE users SET proxy_role = 'removed'")) + 1,
+    );
+    try {
+      const removal = sync({ sub: GHOST.sub, role: "removed", version: 2 });
+      await hold.reached();
+      restore();
+      const signIn = as(GHOST)("/api/sites");
+      await hold.waiting("UPDATE ");
+      await hold.release();
+      expect((await removal).json).toMatchObject({ ok: true, stale: false, version: 2 });
+      expect((await signIn).status).toBe(401);
+    } finally {
+      restore();
+      await hold.done();
+    }
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect(await stored(GHOST.sub)).toBe(2);
   });
 });

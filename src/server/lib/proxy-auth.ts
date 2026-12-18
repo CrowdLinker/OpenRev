@@ -52,8 +52,8 @@ export interface ProxyIdentity {
 
 /**
  * Whether `value` is a valid person version: a whole number from 1 to 2^53 - 1 (the largest that JSON parsers keep
- * exactly). The proxy raises it every time it changes the person. A count works, and so does the time of the change in
- * milliseconds or microseconds.
+ * exactly). The proxy raises it every time it changes the person. A counter on the person works. A timestamp of the
+ * change, in milliseconds or microseconds, works only if it strictly increases for each person.
  */
 export function isProxyVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
