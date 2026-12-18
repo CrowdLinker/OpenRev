@@ -11,6 +11,7 @@ import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
+import type { ProviderField } from "../providers/types";
 import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
@@ -590,6 +591,16 @@ export function siteRoutes() {
 
   // ---- revenue integrations ------------------------------------------------------------
 
+  /** A submitted setting, trimmed and cleaned by its field ("" when empty). An invalid value is a 400 naming the field. */
+  const settingValue = (f: ProviderField, v: unknown): string => {
+    if (typeof v !== "string" || !v.trim()) return "";
+    try {
+      return f.normalize ? f.normalize(v.trim()) : v.trim();
+    } catch (err) {
+      fail(400, `${f.label}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   app.get("/sites/:siteId/integrations", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
@@ -606,8 +617,8 @@ export function siteRoutes() {
     if (!provider) fail(400, "Unknown provider");
     const config: Record<string, string> = {};
     for (const f of provider.fields) {
-      const v = body.config?.[f.key];
-      if (typeof v === "string" && v.trim()) config[f.key] = v.trim();
+      const v = settingValue(f, body.config?.[f.key]);
+      if (v) config[f.key] = v;
       // URL tokens are generated for the user; signing secrets can be added after the webhook is registered
       // (most providers only reveal the secret once the endpoint URL exists).
       else if (f.key === "token") config[f.key] = randomToken(24);
@@ -642,7 +653,8 @@ export function siteRoutes() {
         if (v === undefined) continue;
         // masked values coming back from the UI are left unchanged
         if (typeof v === "string" && v.startsWith("••••")) continue;
-        if (typeof v === "string" && v.trim()) config[f.key] = v.trim();
+        const clean = settingValue(f, v);
+        if (clean) config[f.key] = clean;
         else delete config[f.key];
       }
     }
