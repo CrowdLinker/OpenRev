@@ -157,10 +157,17 @@ describe("API: a busy database answers 503 with Retry-After", () => {
     expect(v1.status).toBe(503);
     expect(v1.headers.get("Retry-After")).toBe("5");
     expect(await v1.json()).toEqual({ status: "error", error: { code: 503, message: "The database is busy. Try again in a few seconds." } });
+    // The API's CORS headers, even though its own middleware never ran: browsers on other sites can read the 503.
+    expect(v1.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(v1.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After");
+    const spec = await app.request("http://openrev.test/api/v1/openapi.json", { headers: { Origin: "https://elsewhere.example" } });
+    expect(spec.status).toBe(503);
+    expect(spec.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
     // The dashboard's API keeps its own format, and a failed check is tried again on the next request.
     const instance = await app.request("http://openrev.test/api/instance");
     expect(instance.status).toBe(503);
+    expect(instance.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect(await instance.json()).toEqual({ error: "The database is busy. Try again in a few seconds." });
   });
 });

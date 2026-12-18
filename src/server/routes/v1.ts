@@ -100,19 +100,32 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
 /** Whether a request is for the public API, which answers errors as `{ status: "error", error: { code, message } }`. */
 export const isV1Path = (path: string) => path === "/api/v1" || path.startsWith("/api/v1/");
 
-/** The public API's answer while the database is busy: 503 with Retry-After, in its own error format. */
+/** The public API can be called from any website. */
+const V1_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+};
+
+/**
+ * The public API's answer while the database is busy: 503 with Retry-After, in its own error format. It carries the
+ * API's CORS headers itself, because the migration check can be busy before the API's own middleware has run, and
+ * exposes Retry-After so that scripts on other websites can read it.
+ */
 export function v1BusyResponse(c: Context, err: DatabaseBusyError): Response {
   const message = "The database is busy. Try again in a few seconds.";
-  return c.json({ status: "error", error: { code: 503, message } }, 503, { "Retry-After": String(err.retryAfter) });
+  return c.json({ status: "error", error: { code: 503, message } }, 503, {
+    ...V1_CORS,
+    "Access-Control-Expose-Headers": "Retry-After",
+    "Retry-After": String(err.retryAfter),
+  });
 }
 
 export function v1Routes() {
   const app = new Hono<AppEnv>();
 
   app.use("*", async (c, next) => {
-    c.header("Access-Control-Allow-Origin", "*");
-    c.header("Access-Control-Allow-Headers", "Authorization, Content-Type");
-    c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    for (const [name, value] of Object.entries(V1_CORS)) c.header(name, value);
     if (c.req.method === "OPTIONS") return c.body(null, 204);
     if (c.req.method === "GET" && c.req.path === "/api/v1/openapi.json") return next();
     const auth = c.req.header("authorization") ?? "";
