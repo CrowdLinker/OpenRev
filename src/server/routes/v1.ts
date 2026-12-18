@@ -96,6 +96,15 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
   return { payment, created };
 }
 
+/** Whether a request is for the public API, which answers errors as `{ status: "error", error: { code, message } }`. */
+export const isV1Path = (path: string) => path === "/api/v1" || path.startsWith("/api/v1/");
+
+/** The public API's answer while the database is busy: 503 with Retry-After, in its own error format. */
+export function v1BusyResponse(c: Context, err: DatabaseBusyError): Response {
+  const message = "The database is busy. Try again in a few seconds.";
+  return c.json({ status: "error", error: { code: 503, message } }, 503, { "Retry-After": String(err.retryAfter) });
+}
+
 export function v1Routes() {
   const app = new Hono<AppEnv>();
 
@@ -114,10 +123,7 @@ export function v1Routes() {
   });
 
   app.onError((err, c) => {
-    if (err instanceof DatabaseBusyError) {
-      const message = "The database is busy. Try again in a few seconds.";
-      return c.json({ status: "error", error: { code: 503, message } }, 503, { "Retry-After": String(err.retryAfter) });
-    }
+    if (err instanceof DatabaseBusyError) return v1BusyResponse(c, err);
     const status = err instanceof HTTPException ? err.status : 500;
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });

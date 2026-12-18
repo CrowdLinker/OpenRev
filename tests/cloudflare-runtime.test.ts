@@ -165,6 +165,24 @@ describe("Cloudflare runtime: share links use the Cache API", () => {
     }
   });
 
+  it("turns the cache off with SHARE_CACHE_SECONDS 0, as a number or a string", async () => {
+    const store = installCaches();
+    try {
+      for (const off of [0, "0"]) {
+        const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", SHARE_CACHE_SECONDS: off };
+        const c = ctx();
+        await withSharedSite(env, c);
+        const res = await worker.fetch(new Request("https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("X-OpenRev-Cache")).toBeNull();
+        await c.settle();
+      }
+      expect(store.size).toBe(0);
+    } finally {
+      delete (globalThis as unknown as { caches?: unknown }).caches;
+    }
+  });
+
   it("works without the Cache API", async () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret" };
     const c = ctx();

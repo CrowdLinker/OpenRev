@@ -30,8 +30,11 @@ export interface Env {
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   DEMO_MODE?: string;
-  /** Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md. */
-  SHARE_CACHE_SECONDS?: string;
+  /**
+   * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
+   * A number when set as a JSON value in wrangler's `vars`, a string from the dashboard.
+   */
+  SHARE_CACHE_SECONDS?: string | number;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   /**
@@ -82,7 +85,8 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
-      shareCacheSeconds: env.SHARE_CACHE_SECONDS ? Number(env.SHARE_CACHE_SECONDS) : undefined,
+      // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
+      shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
       googleClientId: env.GOOGLE_CLIENT_ID || undefined,
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,

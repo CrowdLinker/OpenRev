@@ -146,4 +146,21 @@ describe("API: a busy database answers 503 with Retry-After", () => {
     expect(v1.headers.get("Retry-After")).toBe("5");
     expect(await v1.json()).toMatchObject({ status: "error", error: { code: 503 } });
   });
+
+  it("answers /api/v1 in its own format when the migration check is busy", async () => {
+    const rt = await testRuntime();
+    rt.db = busyWhen(rt.db, "FROM _migrations");
+    rt.dbKey = {}; // a database the migration check hasn't seen yet, so it runs on this request
+    const app = createApp(() => rt);
+
+    const v1 = await app.request("http://openrev.test/api/v1/stats/overview", { headers: { Authorization: `Bearer or_${"a".repeat(48)}` } });
+    expect(v1.status).toBe(503);
+    expect(v1.headers.get("Retry-After")).toBe("5");
+    expect(await v1.json()).toEqual({ status: "error", error: { code: 503, message: "The database is busy. Try again in a few seconds." } });
+
+    // The dashboard's API keeps its own format, and a failed check is tried again on the next request.
+    const instance = await app.request("http://openrev.test/api/instance");
+    expect(instance.status).toBe(503);
+    expect(await instance.json()).toEqual({ error: "The database is busy. Try again in a few seconds." });
+  });
 });
