@@ -10,6 +10,11 @@
 
 Owners always see revenue. Admins and viewers see it when they have **Can see revenue** (below).
 
+When a proxy signs people in ([Sign in through a proxy](../self-hosting/proxy-sign-in.md)), people join and leave in
+the proxy, and there are no invitations. Members of the proxy see every website as viewers by default. A role or
+**Can see revenue** set for them on one website in **Settings → Team** overrides that default there. Owners and admins
+of the proxy are instance admins: they own every website.
+
 Invite people by email from **Settings → Team**. You get an invitation link (valid 14 days, single-use), also emailed
 when the instance has [email](../self-hosting/configuration.md#email) set up. You can always copy the link and send it
 yourself, for example when a strict mail policy blocks the email; when the email fails, the reason shows next to the
@@ -50,7 +55,7 @@ keywords, social posts and AI visits.
 
 ## Public dashboards
 
-**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time.
+**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
 
 ### What the link shows
 

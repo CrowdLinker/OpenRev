@@ -1,9 +1,11 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { publicUrl, type AppEnv } from "../context";
+import { DatabaseBusyError } from "../db/types";
 import { parseInterval } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { withoutRevenue } from "../lib/revenue";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { verifyApiKey } from "../services/auth";
@@ -14,7 +16,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { deletePayment, recordPayment } from "../services/payments";
 import { notifyPayment } from "../services/notify";
-import type { Site } from "../services/sites";
+import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { openApiSpec } from "./openapi";
@@ -95,13 +97,35 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
   return { payment, created };
 }
 
+/** Whether a request is for the public API, which answers errors as `{ status: "error", error: { code, message } }`. */
+export const isV1Path = (path: string) => path === "/api/v1" || path.startsWith("/api/v1/");
+
+/** The public API can be called from any website. */
+const V1_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+};
+
+/**
+ * The public API's answer while the database is busy: 503 with Retry-After, in its own error format. It carries the
+ * API's CORS headers itself, because the migration check can be busy before the API's own middleware has run, and
+ * exposes Retry-After so that scripts on other websites can read it.
+ */
+export function v1BusyResponse(c: Context, err: DatabaseBusyError): Response {
+  const message = "The database is busy. Try again in a few seconds.";
+  return c.json({ status: "error", error: { code: 503, message } }, 503, {
+    ...V1_CORS,
+    "Access-Control-Expose-Headers": "Retry-After",
+    "Retry-After": String(err.retryAfter),
+  });
+}
+
 export function v1Routes() {
   const app = new Hono<AppEnv>();
 
   app.use("*", async (c, next) => {
-    c.header("Access-Control-Allow-Origin", "*");
-    c.header("Access-Control-Allow-Headers", "Authorization, Content-Type");
-    c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    for (const [name, value] of Object.entries(V1_CORS)) c.header(name, value);
     if (c.req.method === "OPTIONS") return c.body(null, 204);
     if (c.req.method === "GET" && c.req.path === "/api/v1/openapi.json") return next();
     const auth = c.req.header("authorization") ?? "";
@@ -113,6 +137,7 @@ export function v1Routes() {
   });
 
   app.onError((err, c) => {
+    if (err instanceof DatabaseBusyError) return v1BusyResponse(c, err);
     const status = err instanceof HTTPException ? err.status : 500;
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });
@@ -138,6 +163,11 @@ export function v1Routes() {
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;
     const db = c.get("rt").db;
+    // With proxy sign-in, members of the proxy see every website (effectiveAccess).
+    if (!apiKey.siteId && proxyAuthEnabled(c.get("rt").config)) {
+      const sites = await proxySitesFor(db, apiKey.userId, "s.id, s.domain, s.name, s.timezone, s.currency, s.created_at");
+      return ok(c, sites.map(({ row, access }) => ({ ...row, role: access.role })));
+    }
     const rows = apiKey.siteId
       ? await db.all("SELECT id, domain, name, timezone, currency, created_at FROM sites WHERE id = ?", [apiKey.siteId])
       : await db.all(

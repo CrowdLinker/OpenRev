@@ -2,10 +2,11 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../context";
 import type { Database } from "../db/types";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, REVENUE_HIDDEN_PUBLIC } from "../lib/revenue";
 import { resolveRange } from "../lib/time";
 import { FilterError, firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
-import { getMembership, getSite, roleAtLeast, type Role, type Site } from "../services/sites";
+import { getMembership, getSite, proxySiteAccess, roleAtLeast, type Role, type Site } from "../services/sites";
 
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500, message: string): never {
   throw new HTTPException(status, { message });
@@ -47,7 +48,10 @@ export async function siteForUser(c: Context<AppEnv>, siteId: string, min: Role 
   const userId = user?.id ?? apiKey?.userId;
   if (!userId) fail(401, "Not signed in");
   if (apiKey?.siteId && apiKey.siteId !== site.id) fail(403, "This API key belongs to another website");
-  const member = (await getMembership(rt.db, site.id, userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+  // With proxy sign-in, members of the proxy see every website (effectiveAccess), with an API key too.
+  const member = proxyAuthEnabled(rt.config)
+    ? await proxySiteAccess(rt.db, site.id, userId)
+    : ((await getMembership(rt.db, site.id, userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null));
   if (!member) fail(404, "Website not found");
   if (!roleAtLeast(member.role, min)) fail(403, `This action requires the ${min} role`);
   return { site, role: member.role, canSeeRevenue: member.canSeeRevenue };

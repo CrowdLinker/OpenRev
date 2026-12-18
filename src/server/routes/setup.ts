@@ -2,8 +2,10 @@ import { Hono } from "hono";
 import { publicUrl, type AppEnv } from "../context";
 import { safeEqual } from "../lib/crypto";
 import { uuid } from "../lib/ids";
+import { PROXY_ROLES, proxyAuthEnabled, type ProxyRole } from "../lib/proxy-auth";
 import { isEmail } from "../lib/validate";
 import { NO_PASSWORD } from "../services/auth";
+import { applyProxyUser } from "../services/proxy-users";
 import { emailEnabled, sendEmail } from "../services/email";
 import { newPasswordLink, OWNER_LINK_TTL, passwordEmail, passwordLinkUrl } from "../services/password-reset";
 import { fail, readJson } from "./helpers";
@@ -92,6 +94,51 @@ export function setupRoutes() {
     ]);
     if (!created.changes) fail(409, TAKEN);
     return respond({ id, email, name }, link);
+  });
+
+  /**
+   * POST /api/setup/proxy-users `{ sub, email, name?, role, revenue? }` with `Authorization: Bearer
+   * <PROVISIONING_SECRET>`: tells OpenRev about a person of the sign-in proxy before or after they sign in (proxy
+   * sign-in, lib/proxy-auth.ts). `role` is owner, admin, member, or "removed" when they left: then their account loses
+   * its API keys, sessions and memberships, and only a later call with a role lets them in again (`email` can be left
+   * out). Calling it again with the same values changes nothing. Exists only with both PROVISIONING_SECRET and proxy
+   * sign-in. Answers `{ ok, user, changed }`; `user` is null for a removal of someone OpenRev never knew.
+   */
+  app.all("/setup/proxy-users", async (c) => {
+    const rt = c.get("rt");
+    const secret = rt.config.provisioningSecret;
+    if (!secret || !proxyAuthEnabled(rt.config)) return c.json({ error: "Not found" }, 404);
+    if (c.req.method !== "POST") return c.json({ error: "Use POST" }, 405, { Allow: "POST" });
+    if (!safeEqual(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = await readJson<{ sub?: unknown; email?: unknown; name?: unknown; role?: unknown; revenue?: unknown }>(c);
+    const sub = typeof body.sub === "string" ? body.sub : "";
+    if (!sub || sub.length > 255 || /[\u0000-\u001f\u007f]/.test(sub)) fail(400, "`sub` must be the person's id in the proxy");
+    const role = body.role;
+    if (role !== "removed" && !(typeof role === "string" && (PROXY_ROLES as readonly string[]).includes(role))) {
+      fail(400, "`role` must be owner, admin, member or removed");
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (email ? !isEmail(email) : role !== "removed") fail(400, "`email` must be the person's email address");
+    if (body.revenue !== undefined && typeof body.revenue !== "boolean") fail(400, "`revenue` must be true or false");
+    if (body.name !== undefined && body.name !== null && typeof body.name !== "string") fail(400, "`name` must be a string");
+    const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 200) : null;
+
+    const result = await applyProxyUser(
+      rt.db,
+      { sub, email: email || undefined, name, role: role as ProxyRole | "removed", revenue: body.revenue === true },
+      "sync",
+    );
+    if (!result.ok) fail(409, "This email belongs to another account in OpenRev");
+    const user = result.user && {
+      id: result.user.id,
+      email: result.user.email,
+      name: result.user.name,
+      is_admin: result.user.is_admin,
+      role: result.user.proxy_role,
+      revenue: result.user.proxy_revenue === 1,
+    };
+    return c.json({ ok: true, user, changed: result.changed });
   });
 
   return app;

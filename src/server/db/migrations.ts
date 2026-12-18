@@ -509,6 +509,33 @@ CREATE TABLE IF NOT EXISTS password_resets (
 );
 `,
   },
+  {
+    id: 12,
+    name: "proxy sign-in",
+    // Trusted proxy sign-in (PROXY_AUTH_SECRET). `external_id` is the proxy's id for the person (the token's `sub`):
+    // it links a token to one local user, and stays NULL for everyone else. `proxy_role` is their role in the proxy
+    // (owner, admin, member, or removed once the proxy says they left), and `proxy_revenue` whether a member sees
+    // revenue on sites where no site_members row says otherwise. Unused when proxy sign-in is off.
+    sql: `
+ALTER TABLE users ADD COLUMN external_id TEXT;
+ALTER TABLE users ADD COLUMN proxy_role TEXT;
+ALTER TABLE users ADD COLUMN proxy_revenue INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS users_external_id ON users (external_id);
+`,
+  },
+  {
+    id: 13,
+    name: "proxy removals",
+    // People the sign-in proxy removed before OpenRev had an account for them (`sub` is the proxy's id for them), so a
+    // token signed before the removal can't create one. A later sync with a role deletes the row. Removed people who
+    // have an account are marked in users.proxy_role instead.
+    sql: `
+CREATE TABLE IF NOT EXISTS proxy_removals (
+  sub TEXT PRIMARY KEY,
+  removed_at BIGINT NOT NULL
+);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

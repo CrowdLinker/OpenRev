@@ -21,6 +21,7 @@ import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
+import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
@@ -158,6 +159,7 @@ async function main() {
       googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env),
+      proxyAuth: proxyAuthConfigFromEnv(env),
     },
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,
@@ -173,6 +175,8 @@ async function main() {
 
   const prefixProblem = basePathProblem(rt.config);
   if (prefixProblem) log(prefixProblem);
+  reportProxyAuthProblems(rt.config, log);
+  if (proxyAuthEnabled(rt.config)) log(`Proxy sign-in is on: the dashboard trusts signed identities in ${proxyHeaderName(rt.config.proxyAuth)}`);
 
   const smtp = rt.config.smtp;
   if (smtp && rt.config.resendApiKey) log("RESEND_API_KEY and SMTP_HOST are both set: emails are sent with Resend. Unset RESEND_API_KEY to use SMTP.");

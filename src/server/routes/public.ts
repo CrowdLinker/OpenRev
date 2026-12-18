@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getClientIpInfo, publicUrl, type AppEnv } from "../context";
 import { geoFromHeaders } from "../lib/geo";
+import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
@@ -77,7 +78,8 @@ export function publicRoutes() {
     c.set("isPublic", true);
     // "Hide revenue on share links" only applies here: members follow their own "Can see revenue".
     c.set("canSeeRevenue", !site.settings.hideRevenue);
-    await next();
+    // Share links are public and read-only: viewers of the same link share a briefly cached response (lib/share-cache.ts).
+    return cachedShareStats(c, next, row);
   });
   app.route("/api/share/:token/stats", statsRoutes());
 

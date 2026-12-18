@@ -280,7 +280,7 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
     const [k, ki] = await Promise.all([
       db.first<{ conversions: number; visitors: number }>(
         `SELECT COUNT(*) AS conversions, COUNT(DISTINCT e.visitor_id) AS visitors
-         FROM events e JOIN sessions s ON s.id = e.session_id
+         FROM events e ${hasFilters ? "JOIN sessions s ON s.id = e.session_id" : ""}
          WHERE e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ? AND e.ts < ?${f.sql}`,
         [q.site.id, q.site.settings.kpiGoal, from, to, ...f.params],
       ),
@@ -378,7 +378,7 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
     q.site.settings.kpiGoal
       ? db.all<Record<string, number>>(
           `SELECT ${plan.sql("e.ts")} AS b, COUNT(DISTINCT e.visitor_id) AS conversions
-           FROM events e JOIN sessions s ON s.id = e.session_id
+           FROM events e ${hasFilters ? "JOIN sessions s ON s.id = e.session_id" : ""}
            WHERE e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ? AND e.ts < ?${f.sql}
            GROUP BY b`,
           [q.site.id, q.site.settings.kpiGoal, q.range.from, q.range.to, ...f.params],
@@ -619,14 +619,23 @@ export async function breakdown(
       r.completions = (r.completions ?? 0) + n(v.events);
     }
     if (dim === "goal" && withRevenue) {
+      // Payments by visitors who completed each goal in the range, each payment once per goal. Starting from the
+      // range's payments and looking up each payer's goals (events_visitor) keeps this cheap: joining a subquery of
+      // distinct (goal, visitor) pairs instead made SQLite read every payment in the range once per pair, which on
+      // D1 is enough to overload the database.
       const revenue = await db.all<Record<string, unknown>>(
-        `SELECT g.name AS value, SUM(p.revenue) AS revenue, SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
-                COUNT(DISTINCT ${PAYING}) AS customers
-         FROM (SELECT DISTINCT e.name, e.visitor_id FROM events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
-               WHERE e.site_id = ? AND e.type = 'goal' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}) g
-         JOIN payments p ON p.site_id = ? AND p.visitor_id = g.visitor_id AND p.ts >= ? AND p.ts < ?
-         GROUP BY g.name`,
-        [...base, ...(needsJoin ? f.params : []), ...base],
+        `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, COUNT(DISTINCT x.paying) AS customers
+         FROM (
+           SELECT DISTINCT p.id, e.name, p.revenue,
+                  CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment,
+                  ${PAYING} AS paying
+           FROM payments p
+           JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'goal' AND e.ts >= ? AND e.ts < ?
+           ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
+           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL${needsJoin ? f.sql : ""}
+         ) x
+         GROUP BY x.name`,
+        [q.range.from, q.range.to, ...base, ...(needsJoin ? f.params : [])],
       );
       for (const v of revenue) {
         const r = get(String(v.value ?? ""));
@@ -958,11 +967,14 @@ export async function funnelResults(db: Database, q: StatsQuery, steps: FunnelSt
     }
     const cond = stepCondition(step, "e");
     const prev = i > 0 ? `JOIN s${i - 1} ON s${i - 1}.visitor_id = e.visitor_id AND e.ts >= s${i - 1}.t` : "";
+    // Later steps group by the previous step's visitor (the same value): grouping by e.visitor_id made SQLite walk
+    // every event of the website in visitor order instead of the step's events in the range.
+    const who = i > 0 ? `s${i - 1}.visitor_id` : "e.visitor_id";
     ctes.push(
-      `${name} AS (SELECT e.visitor_id, MIN(e.ts) AS t FROM events e ${prev}
+      `${name} AS (SELECT ${who} AS visitor_id, MIN(e.ts) AS t FROM events e ${prev}
         ${q.filters.length ? "JOIN sessions s ON s.id = e.session_id" : ""}
         WHERE e.site_id = ? AND e.ts >= ? AND e.ts < ? AND ${cond.sql}${q.filters.length ? f.sql : ""}
-        GROUP BY e.visitor_id)`,
+        GROUP BY ${who})`,
     );
     params.push(q.site.id, q.range.from, q.range.to, ...cond.params, ...(q.filters.length ? f.params : []));
   });

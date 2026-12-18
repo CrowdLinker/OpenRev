@@ -1,0 +1,950 @@
+import { createHmac } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import { mayRedirectToLogin, redirectToProxyLogin } from "../src/dashboard/lib/proxy-auth";
+import { postgresDatabase } from "../src/server/db/postgres";
+import type { Database, SqlValue } from "../src/server/db/types";
+import {
+  isProxyOffPage,
+  isProxyOffRoute,
+  proxyAuthConfigFromEnv,
+  proxyAuthEnabled,
+  proxyAuthProblems,
+  proxyLoginUrl,
+  verifyProxyToken,
+  type ProxyAuthConfig,
+} from "../src/server/lib/proxy-auth";
+import { REVENUE_GRANT } from "../src/server/lib/revenue";
+import { notifyPayment } from "../src/server/services/alerts";
+import { createApiKey, createSession, createUser, NO_PASSWORD } from "../src/server/services/auth";
+import { recordPayment } from "../src/server/services/payments";
+import { getSite } from "../src/server/services/sites";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+// Trusted proxy sign-in (PROXY_AUTH_SECRET): a proxy in front of OpenRev signs people in and adds a short-lived HS256
+// token to each request. See docs/self-hosting/proxy-sign-in.md.
+
+const BASE = "http://openrev.test";
+const SECRET = "a-proxy-secret-that-is-long-enough-0123456789";
+const PROVISIONING = "provisioning-secret-for-tests";
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const b64url = (v: string | Buffer) => Buffer.from(v).toString("base64url");
+
+/** Signs a token the way a proxy would. `header` and `secret` can be changed to make bad ones. */
+function mint(claims: Record<string, unknown>, opts: { header?: Record<string, unknown>; secret?: string } = {}): string {
+  const head = b64url(JSON.stringify(opts.header ?? { alg: "HS256", typ: "JWT" }));
+  const body = b64url(JSON.stringify(claims));
+  const sig = createHmac("sha256", opts.secret ?? SECRET).update(`${head}.${body}`).digest("base64url");
+  return `${head}.${body}.${sig}`;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+/** Claims for a person, valid for 60 seconds from now. */
+const claims = (extra: Record<string, unknown> = {}) => ({
+  sub: "user-1",
+  email: "Person@Example.com",
+  name: "  Pat Person ",
+  role: "member",
+  revenue: false,
+  iat: now(),
+  exp: now() + 60,
+  ...extra,
+});
+
+describe("proxy token verification", () => {
+  const cfg: ProxyAuthConfig = { secret: SECRET };
+  const verify = (token: string | null, c: ProxyAuthConfig = cfg, at?: number) => verifyProxyToken(token, c, at);
+
+  it("accepts a valid token and returns who it signs in", async () => {
+    expect(await verify(mint(claims({ revenue: true })))).toEqual({ sub: "user-1", email: "person@example.com", name: "Pat Person", role: "member", revenue: true });
+    // Only `true` turns revenue on.
+    expect((await verify(mint(claims({ revenue: "true" }))))?.revenue).toBe(false);
+    expect((await verify(mint(claims({ role: "owner" }))))?.role).toBe("owner");
+    expect((await verify(mint(claims({ name: undefined }))))?.name).toBeNull();
+  });
+
+  it("refuses a bad signature", async () => {
+    expect(await verify(mint(claims(), { secret: SECRET + "x" }))).toBeNull();
+    const [head, body, sig] = mint(claims()).split(".");
+    const other = b64url(JSON.stringify({ ...claims(), role: "owner" }));
+    expect(await verify(`${head}.${other}.${sig}`)).toBeNull();
+    const otherHead = b64url(JSON.stringify({ alg: "HS256", typ: "JWT", kid: "x" }));
+    expect(await verify(`${otherHead}.${body}.${sig}`)).toBeNull();
+    expect(await verify(`${head}.${body}.`)).toBeNull();
+    // Another spelling of the same signature bytes (padding, or a changed unused bit) is refused too.
+    expect(await verify(`${head}.${body}.${sig}=`)).toBeNull();
+    const last = sig[sig.length - 1];
+    const sibling = "AEIMQUYcgkosw048".includes(last) ? String.fromCharCode(last.charCodeAt(0) + 1) : last;
+    if (sibling !== last) expect(await verify(`${head}.${body}.${sig.slice(0, -1)}${sibling}`)).toBeNull();
+  });
+
+  it("refuses every algorithm but HS256, and headers it doesn't understand", async () => {
+    for (const alg of ["HS512", "HS384", "RS256", "ES256", "none", "hs256", ""]) {
+      expect(await verify(mint(claims(), { header: { alg, typ: "JWT" } })), alg).toBeNull();
+    }
+    expect(await verify(mint(claims(), { header: { typ: "JWT" } }))).toBeNull();
+    // "none" with no signature at all.
+    const unsigned = `${b64url(JSON.stringify({ alg: "none" }))}.${b64url(JSON.stringify(claims()))}.`;
+    expect(await verify(unsigned)).toBeNull();
+    expect(await verify(mint(claims(), { header: { alg: "HS256", crit: ["exp"] } }))).toBeNull();
+  });
+
+  it("checks iat, exp and nbf, with 30 seconds of clock skew and at most 300 seconds of lifetime", async () => {
+    const t = now();
+    const at = (s: number) => s * 1000;
+    // Expired, and still accepted within the skew.
+    expect(await verify(mint(claims({ iat: t - 100, exp: t - 31 })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ iat: t - 100, exp: t - 29 })), cfg, at(t))).not.toBeNull();
+    // Issued in the future.
+    expect(await verify(mint(claims({ iat: t + 31, exp: t + 60 })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ iat: t + 29, exp: t + 60 })), cfg, at(t))).not.toBeNull();
+    // Too long a lifetime, or none.
+    expect(await verify(mint(claims({ iat: t, exp: t + 301 })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ iat: t, exp: t + 300 })), cfg, at(t))).not.toBeNull();
+    expect(await verify(mint(claims({ iat: t, exp: t })), cfg, at(t))).toBeNull();
+    // Missing or not numbers.
+    expect(await verify(mint(claims({ iat: undefined })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ exp: undefined })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ exp: String(t + 60) })), cfg, at(t))).toBeNull();
+    // Not before.
+    expect(await verify(mint(claims({ nbf: t + 31 })), cfg, at(t))).toBeNull();
+    expect(await verify(mint(claims({ nbf: t })), cfg, at(t))).not.toBeNull();
+  });
+
+  it("requires sub, email and role", async () => {
+    for (const extra of [
+      { sub: undefined },
+      { sub: "" },
+      { sub: 42 },
+      { sub: "a\nb" },
+      { sub: "x".repeat(256) },
+      { email: undefined },
+      { email: "not-an-email" },
+      { role: undefined },
+      { role: "superuser" },
+      { role: "removed" },
+    ]) {
+      expect(await verify(mint(claims(extra))), JSON.stringify(extra)).toBeNull();
+    }
+  });
+
+  it("checks iss and aud only when they're configured", async () => {
+    const strict: ProxyAuthConfig = { secret: SECRET, issuer: "https://login.example.com", audience: "analytics" };
+    expect(await verify(mint(claims({ iss: "https://evil.example.com", aud: "analytics" })), strict)).toBeNull();
+    expect(await verify(mint(claims({ iss: "https://login.example.com", aud: "other" })), strict)).toBeNull();
+    expect(await verify(mint(claims({ aud: "analytics" })), strict)).toBeNull();
+    expect(await verify(mint(claims({ iss: "https://login.example.com", aud: "analytics" })), strict)).not.toBeNull();
+    expect(await verify(mint(claims({ iss: "https://login.example.com", aud: ["x", "analytics"] })), strict)).not.toBeNull();
+    expect(await verify(mint(claims({ iss: "anything", aud: "anything" })))).not.toBeNull();
+  });
+
+  it("refuses malformed tokens and short secrets", async () => {
+    for (const token of [null, "", "abc", "a.b", "a.b.c.d", "a b.c.d", "x".repeat(9000)]) expect(await verify(token)).toBeNull();
+    const notJson = `${b64url("{")}.${b64url(JSON.stringify(claims()))}`;
+    expect(await verify(`${notJson}.${createHmac("sha256", SECRET).update(notJson).digest("base64url")}`)).toBeNull();
+    expect(await verify(mint(claims(), { secret: "short" }), { secret: "short" })).toBeNull();
+  });
+});
+
+describe("proxy sign-in settings", () => {
+  it("reads the environment, and is off without a long enough secret", () => {
+    expect(proxyAuthConfigFromEnv({})).toBeUndefined();
+    const cfg = proxyAuthConfigFromEnv({ PROXY_AUTH_SECRET: SECRET, PROXY_LOGIN_URL: " https://login.example.com/login ", PROXY_AUTH_AUDIENCE: "" });
+    expect(cfg).toMatchObject({ secret: SECRET, loginUrl: "https://login.example.com/login", audience: undefined });
+    expect(proxyAuthEnabled({ proxyAuth: cfg })).toBe(true);
+    expect(proxyAuthEnabled({ proxyAuth: { secret: "x".repeat(31) } })).toBe(false);
+    expect(proxyAuthEnabled({})).toBe(false);
+  });
+
+  it("explains settings it can't use", () => {
+    expect(proxyAuthProblems({})).toEqual([]);
+    expect(proxyAuthProblems({ proxyAuth: { secret: "short" } })).toEqual([expect.stringContaining("at least 32 characters")]);
+    const problems = proxyAuthProblems({ proxyAuth: { secret: SECRET, header: "Bad Header", loginUrl: "/login", logoutUrl: "javascript:alert(1)" } });
+    expect(problems.join("\n")).toMatch(/PROXY_AUTH_HEADER/);
+    expect(problems.join("\n")).toMatch(/PROXY_LOGIN_URL must be a full/);
+    expect(problems.join("\n")).toMatch(/PROXY_LOGOUT_URL must be a full/);
+  });
+
+  it("adds `next` to the login URL, keeping its own query", () => {
+    expect(proxyLoginUrl("https://login.example.com/login?team=7", "https://example.com/analytics/sites/x?period=7d")).toBe(
+      "https://login.example.com/login?team=7&next=https%3A%2F%2Fexample.com%2Fanalytics%2Fsites%2Fx%3Fperiod%3D7d",
+    );
+  });
+
+  it("knows which routes and pages are off", () => {
+    for (const path of [
+      "/api/auth/login",
+      "/api/auth/signup",
+      "/api/auth/logout",
+      "/api/auth/password-reset",
+      "/api/auth/password-reset/confirm",
+      "/api/setup/owner",
+      "/api/account",
+      "/api/account/password",
+      "/api/admin/users/u1/password-link",
+      "/api/sites/s1/invites",
+      "/api/sites/s1/invites/abc",
+      "/api/invites/tok",
+      "/api/invites/tok/accept",
+    ]) {
+      expect(isProxyOffRoute(path), path).toBe(true);
+    }
+    for (const path of ["/api/auth/me", "/api/account/tokens", "/api/admin/users", "/api/sites/s1/members", "/api/setup/proxy-users", "/api/instance"]) {
+      expect(isProxyOffRoute(path), path).toBe(false);
+    }
+    for (const path of ["/login", "/signup", "/forgot-password", "/reset-password", "/invite/abc"]) expect(isProxyOffPage(path), path).toBe(true);
+    for (const path of ["/", "/sites/x", "/account", "/share/abc", "/loginx"]) expect(isProxyOffPage(path), path).toBe(false);
+  });
+});
+
+describe("dashboard trips to the proxy's login page", () => {
+  const proxy = { loginUrl: "https://login.example.com/login", logoutUrl: null, accountUrl: null };
+  const blocked = () => {
+    throw new Error("storage is blocked");
+  };
+  /** A tab on the dashboard, with `storage` as its session storage. Returns the spy for navigation. */
+  const tab = (storage: Pick<Storage, "getItem" | "setItem">) => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { href: "https://analytics.example.com/sites/x", assign } });
+    vi.stubGlobal("sessionStorage", storage);
+    return assign;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes on its own at most once a minute", () => {
+    const store = new Map<string, string>();
+    const assign = tab({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) });
+    expect(mayRedirectToLogin()).toBe(true);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(true);
+    expect(assign).toHaveBeenCalledWith("https://login.example.com/login?next=https%3A%2F%2Fanalytics.example.com%2Fsites%2Fx");
+    expect(mayRedirectToLogin()).toBe(false);
+  });
+
+  it("doesn't go on its own when it can't note the trip, but the Sign in button still goes", () => {
+    let assign = tab({ getItem: blocked, setItem: blocked });
+    expect(mayRedirectToLogin()).toBe(false);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+    expect(redirectToProxyLogin(proxy, { auto: false })).toBe(true);
+    expect(assign).toHaveBeenCalledOnce();
+    // Readable, but the time can't be written.
+    assign = tab({ getItem: () => null, setItem: blocked });
+    expect(mayRedirectToLogin()).toBe(true);
+    expect(redirectToProxyLogin(proxy, { auto: true })).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+
+let peers = 0;
+let logRuns = 0;
+
+/** Counts writes, to check that a request whose claims match the stored user writes nothing. */
+function countingDb(db: Database) {
+  const counter = { writes: 0 };
+  const wrapped: Database = {
+    dialect: db.dialect,
+    all: (sql, params) => db.all(sql, params),
+    first: (sql, params) => db.first(sql, params),
+    run: (sql, params) => {
+      counter.writes++;
+      return db.run(sql, params);
+    },
+    batch: (statements) => {
+      counter.writes++;
+      return db.batch(statements);
+    },
+    exec: (sql) => db.exec(sql),
+  };
+  return { wrapped, counter };
+}
+
+/**
+ * Runs `during` once, right after the first read whose SQL starts with `prefix`: a request that lands between another
+ * request's read and its write. Returns a function that puts the database back.
+ */
+function interleave(db: Database, prefix: string, during: () => Promise<unknown>) {
+  const first = db.first;
+  let pending = true;
+  db.first = (async (sql: string, params?: SqlValue[]) => {
+    const row = await first(sql, params);
+    if (pending && sql.trimStart().startsWith(prefix)) {
+      pending = false;
+      await during();
+    }
+    return row;
+  }) as Database["first"];
+  return () => {
+    db.first = first;
+  };
+}
+
+/**
+ * Replays an order PostgreSQL allows: `during` runs right after the first batch with a statement whose SQL starts with
+ * `prefix`, and can't see the account that batch wrote, as if it hadn't committed yet. Returns a function that puts
+ * the database back.
+ */
+function overlap(db: Database, prefix: string, during: () => Promise<unknown>) {
+  const { batch, first } = db;
+  let pending = true;
+  db.batch = async (statements) => {
+    const results = await batch(statements);
+    if (pending && statements.some((s) => s.sql.trimStart().startsWith(prefix))) {
+      pending = false;
+      db.first = (async (sql: string, params?: SqlValue[]) => (sql.includes("FROM users WHERE external_id = ?") ? null : first(sql, params))) as Database["first"];
+      try {
+        await during();
+      } finally {
+        db.first = first;
+      }
+    }
+    return results;
+  };
+  return () => {
+    db.batch = batch;
+  };
+}
+
+/** Polls `sql` until it returns a row (PostgreSQL tests: waits for another connection to reach a lock). */
+async function waitUntil(db: Database, sql: string, params?: SqlValue[]) {
+  for (let i = 0; i < 250; i++) {
+    if (await db.first(sql, params)) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`Timed out waiting for: ${sql}`);
+}
+
+async function instance(makeDb: () => Promise<Database>, opts: { proxy?: ProxyAuthConfig | null; provisioning?: boolean; basePath?: string } = {}) {
+  const { wrapped, counter } = countingDb(await makeDb());
+  const rt: Runtime = await testRuntime(wrapped);
+  rt.config.publicUrl = "https://analytics.example.com";
+  if (opts.basePath) rt.config.basePath = opts.basePath;
+  if (opts.provisioning !== false) rt.config.provisioningSecret = PROVISIONING;
+  if (opts.proxy !== null) {
+    rt.config.proxyAuth = opts.proxy ?? {
+      secret: SECRET,
+      loginUrl: "https://login.example.com/login",
+      logoutUrl: "https://login.example.com/logout",
+      accountUrl: "https://login.example.com/workspaces",
+    };
+  }
+  const app = createApp(() => rt);
+  const call = async (path: string, init: { method?: string; body?: unknown; token?: string; headers?: Record<string, string> } = {}) => {
+    const n = ++peers;
+    const headers: Record<string, string> = { "X-Forwarded-For": `10.7.${n >> 8}.${n & 255}`, ...init.headers };
+    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    if (init.token) headers["X-Proxy-Identity"] = init.token;
+    const res = await app.request(BASE + path, {
+      method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+    const text = await res.text();
+    let json: Json = text;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    return { status: res.status, json, headers: res.headers };
+  };
+  /** Calls as the person `c` (claims), with a freshly signed token. */
+  const as = (c: Record<string, unknown>) => (path: string, init: { method?: string; body?: unknown } = {}) => call(path, { ...init, token: mint(claims(c)) });
+  const sync = (body: unknown, auth = `Bearer ${PROVISIONING}`) => call("/api/setup/proxy-users", { body, headers: { Authorization: auth } });
+  const user = (sub: string) =>
+    rt.db.first<{ id: string; email: string; name: string | null; is_admin: number; proxy_role: string | null; proxy_revenue: number; password_hash: string }>(
+      "SELECT id, email, name, is_admin, proxy_role, proxy_revenue, password_hash FROM users WHERE external_id = ?",
+      [sub],
+    );
+  return { rt, app, call, as, sync, user, counter };
+}
+
+const OWNER = { sub: "owner-1", email: "owner@example.com", name: "Olivia Owner", role: "owner" };
+const ADMIN = { sub: "admin-1", email: "admin@example.com", name: "Adam Admin", role: "admin" };
+const MEMBER = { sub: "member-1", email: "member@example.com", name: "Mia Member", role: "member", revenue: false };
+
+describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("changes nothing with PROXY_AUTH_SECRET unset", async () => {
+    const { call, as, sync } = await instance(makeDb, { proxy: null });
+    // The header means nothing, OpenRev's own sign-in works, and the sync endpoint doesn't exist.
+    expect((await as(OWNER)("/api/auth/me")).json).toEqual({ user: null });
+    const instanceInfo = (await call("/api/instance")).json;
+    expect(instanceInfo).not.toHaveProperty("proxyAuth");
+    expect(instanceInfo).toMatchObject({ signupEnabled: false, hasUsers: false });
+    expect((await sync({ sub: "x", email: "x@example.com", role: "member" })).status).toBe(404);
+    expect((await call("/login")).status).not.toBe(302);
+  });
+
+  it("stays off with a short secret", async () => {
+    const { call, as } = await instance(makeDb, { proxy: { secret: "too-short", loginUrl: "https://login.example.com/login" } });
+    expect((await as(OWNER)("/api/auth/me")).json).toEqual({ user: null });
+    expect((await call("/api/instance")).json).not.toHaveProperty("proxyAuth");
+    expect((await call("/api/auth/login", { body: { email: "a@example.com", password: "nopenopenope" } })).status).toBe(401);
+  });
+
+  it("creates the user on first sign-in, then writes nothing while the claims match", async () => {
+    const { as, user, counter } = await instance(makeDb);
+    const me = await as(MEMBER)("/api/auth/me");
+    expect(me.json.user).toMatchObject({ email: "member@example.com", name: "Mia Member", is_admin: 0 });
+    expect(Object.keys(me.json.user).sort()).toEqual(["email", "id", "is_admin", "name"]);
+    const stored = await user("member-1");
+    expect(stored).toMatchObject({ proxy_role: "member", proxy_revenue: 0, password_hash: NO_PASSWORD });
+
+    const before = counter.writes;
+    for (let i = 0; i < 3; i++) expect((await as(MEMBER)("/api/sites")).status).toBe(200);
+    expect(counter.writes).toBe(before);
+
+    // A change in the claims is written once.
+    await as({ ...MEMBER, name: "Mia M.", revenue: true })("/api/auth/me");
+    expect(await user("member-1")).toMatchObject({ name: "Mia M.", proxy_revenue: 1 });
+    const after = counter.writes;
+    await as({ ...MEMBER, name: "Mia M.", revenue: true })("/api/auth/me");
+    expect(counter.writes).toBe(after);
+  });
+
+  it("links an existing account by email, and refuses an email linked to someone else", async () => {
+    const { rt, as, user, call } = await instance(makeDb);
+    const local = await createUser(rt.db, { email: "admin@example.com", password: "supersecret", isAdmin: true });
+    const me = await as(ADMIN)("/api/auth/me");
+    expect(me.json.user.id).toBe(local.id);
+    expect((await user("admin-1"))?.id).toBe(local.id);
+
+    // Another person in the proxy with the same address gets nothing.
+    expect((await as({ ...ADMIN, sub: "someone-else" })("/api/auth/me")).json.user).toBeNull();
+    expect((await call("/api/sites", { token: mint(claims({ ...ADMIN, sub: "someone-else" })) })).status).toBe(401);
+  });
+
+  it("treats a bad token as no token, and never logs it", async () => {
+    // The message is logged at most once a minute: each run starts later than the last.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + ++logRuns * 10 * 60_000);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { call } = await instance(makeDb);
+    const bad = mint(claims(OWNER), { secret: SECRET.replace("a", "b") });
+    const r = await call("/api/sites", { token: bad });
+    expect(r.status).toBe(401);
+    expect(JSON.stringify(r.json)).not.toContain(bad.split(".")[1]);
+    expect(warn).toHaveBeenCalledWith("[openrev] invalid proxy identity");
+    for (const args of warn.mock.calls) expect(args.join(" ")).not.toContain(bad.split(".")[1]);
+  });
+
+  it("maps roles: owners and admins are instance admins, members are viewers of every website", async () => {
+    const { as } = await instance(makeDb);
+    const site = (await as(ADMIN)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const sites = (who: Record<string, unknown>) => as(who)("/api/sites").then((r) => r.json.sites as Json[]);
+
+    expect((await sites(OWNER)).map((s) => [s.id, s.role, s.canSeeRevenue])).toEqual([[site.id, "owner", true]]);
+    expect((await sites(MEMBER)).map((s) => [s.id, s.role, s.canSeeRevenue])).toEqual([[site.id, "viewer", false]]);
+    expect((await sites({ ...MEMBER, revenue: true })).map((s) => [s.role, s.canSeeRevenue])).toEqual([["viewer", true]]);
+
+    // A member can read the dashboard but not change settings; revenue follows the claim.
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "viewer", canSeeRevenue: false });
+    expect((await as(MEMBER)(`/api/sites/${site.id}`, { method: "PATCH", body: { name: "x" } })).status).toBe(403);
+    expect((await as(MEMBER)(`/api/sites/${site.id}/stats/overview?period=today`)).status).toBe(200);
+    expect((await as(MEMBER)(`/api/sites/${site.id}/stats/payments?period=today`)).status).toBe(403);
+    expect((await as({ ...MEMBER, revenue: true })(`/api/sites/${site.id}/stats/payments?period=today`)).status).toBe(200);
+    expect((await as(MEMBER)(`/api/sites/${site.id}/export/events`)).status).toBe(403);
+
+    // A role change in the proxy applies on the next request, both ways.
+    expect((await as({ ...MEMBER, role: "admin" })("/api/auth/me")).json.user.is_admin).toBe(1);
+    expect((await as({ ...MEMBER, role: "admin" })(`/api/sites/${site.id}`)).json.role).toBe("owner");
+    expect((await as(MEMBER)("/api/auth/me")).json.user.is_admin).toBe(0);
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json.role).toBe("viewer");
+    // Instance administration follows: members can't list users.
+    expect((await as(MEMBER)("/api/admin/users")).status).toBe(403);
+    const users = (await as(OWNER)("/api/admin/users")).json.users as Json[];
+    expect(users.find((u) => u.email === "member@example.com")).toMatchObject({ proxy_role: "member", is_admin: 0 });
+    // The proxy decides who its people's admins are.
+    const memberId = users.find((u) => u.email === "member@example.com").id;
+    expect((await as(OWNER)(`/api/admin/users/${memberId}`, { method: "PATCH", body: { is_admin: true } })).status).toBe(400);
+  });
+
+  it("lets a site_members row override a member's default, and Reset removes it", async () => {
+    const { as, rt } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(ADMIN)("/api/auth/me");
+
+    const team = await as(OWNER)(`/api/sites/${site.id}/members`);
+    expect(team.json).toMatchObject({ invites: [], proxyAuth: true });
+    const byEmail = (rows: Json[]) => Object.fromEntries(rows.map((m) => [m.email, m]));
+    expect(byEmail(team.json.members)).toMatchObject({
+      "owner@example.com": { role: "owner", override: true, locked: true },
+      "admin@example.com": { role: "owner", override: false, locked: true },
+      "member@example.com": { role: "viewer", can_see_revenue: false, override: false, locked: false },
+    });
+
+    // Admin on this website, with revenue: a row is created for them.
+    const patch = await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin", can_see_revenue: true } });
+    expect(patch.status).toBe(200);
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "admin", canSeeRevenue: true });
+    expect(byEmail((await as(OWNER)(`/api/sites/${site.id}/members`)).json.members)["member@example.com"]).toMatchObject({ role: "admin", override: true });
+    // The row wins over the claim's revenue.
+    expect((await as({ ...MEMBER, revenue: false })(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(true);
+
+    // Owners and admins of the proxy can't be changed here.
+    const adminId = byEmail(team.json.members)["admin@example.com"].id;
+    expect((await as(OWNER)(`/api/sites/${site.id}/members/${adminId}`, { method: "PATCH", body: { role: "viewer" } })).status).toBe(400);
+    expect((await as(OWNER)(`/api/sites/${site.id}/members/${adminId}`, { method: "DELETE" })).status).toBe(400);
+
+    // Reset: back to the default.
+    expect((await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "viewer", canSeeRevenue: false });
+
+    // A member who becomes an admin in the proxy loses rows that gave them less.
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "viewer" } });
+    await as({ ...MEMBER, role: "admin" })("/api/auth/me");
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [memberId])).toBeNull();
+    expect((await as({ ...MEMBER, role: "admin" })(`/api/sites/${site.id}`)).json.role).toBe("owner");
+
+    // A website whose only owner row is a member's can still lose it: the proxy's owners and admins own every website.
+    await as(MEMBER)("/api/auth/me");
+    const theirs = (await as(MEMBER)("/api/sites", { body: { domain: "blog.example.com" } })).json.site;
+    expect((await as(OWNER)(`/api/sites/${theirs.id}/members/${memberId}`, { method: "PATCH", body: { role: "viewer" } })).status).toBe(200);
+    expect((await as(MEMBER)(`/api/sites/${theirs.id}`)).json.role).toBe("viewer");
+  });
+
+  it("applies the member default to API keys, MCP and the v1 API", async () => {
+    const { as, call } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const token = (await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } })).json.key as string;
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const websites = await call("/api/v1/websites", { headers: auth });
+    expect(websites.json.data.map((w: Json) => [w.id, w.role])).toEqual([[site.id, "viewer"]]);
+    const overview = await call(`/api/v1/analytics/overview?websiteId=${site.id}&period=today`, { headers: auth });
+    expect(overview.status).toBe(200);
+    expect(overview.json.data).not.toHaveProperty("revenue");
+    expect((await call(`/api/v1/payments?websiteId=${site.id}`, { headers: auth })).status).toBe(403);
+
+    const mcp = (name: string, args: Record<string, unknown> = {}) =>
+      call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, headers: auth });
+    const list = await mcp("list_websites");
+    expect(JSON.parse(list.json.result.content[0].text).map((w: Json) => w.id)).toEqual([site.id]);
+    const mcpOverview = await mcp("get_overview", { websiteId: site.id, period: "today" });
+    expect(mcpOverview.json.result.isError).toBeFalsy();
+    expect(JSON.parse(mcpOverview.json.result.content[0].text)).not.toHaveProperty("current.revenue");
+  });
+
+  it("removes a person: their keys stop working, tokens are refused until a sync brings them back", async () => {
+    const { as, call, sync, rt } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const key = (await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } })).json.key as string;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    const siteKey = (await as(MEMBER)(`/api/sites/${site.id}/keys`, { body: { name: "site key" } })).json.key as string;
+    expect((await call("/api/v1/websites", { headers: { Authorization: `Bearer ${key}` } })).status).toBe(200);
+
+    const removed = await sync({ sub: MEMBER.sub, role: "removed" });
+    expect(removed.json).toMatchObject({ ok: true, changed: true, user: { role: "removed", is_admin: 0 } });
+    for (const k of [key, siteKey]) {
+      expect((await call("/api/v1/websites", { headers: { Authorization: `Bearer ${k}` } })).status).toBe(401);
+      expect((await call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers: { Authorization: `Bearer ${k}` } })).status).toBe(401);
+    }
+    expect(await rt.db.first("SELECT id FROM api_keys WHERE user_id = ?", [memberId])).toBeNull();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [memberId])).toBeNull();
+    // A token signed before the removal (the proxy may cache one for a few seconds) doesn't bring them back.
+    expect((await as(MEMBER)("/api/sites")).status).toBe(401);
+    // Removing again changes nothing.
+    expect((await sync({ sub: MEMBER.sub, role: "removed" })).json).toMatchObject({ ok: true, changed: false });
+
+    // Even a key made in the moment before the removal is refused.
+    const late = await createApiKey(rt.db, { userId: memberId, siteId: null, name: "late" });
+    expect((await call("/api/v1/websites", { headers: { Authorization: `Bearer ${late.key}` } })).status).toBe(401);
+
+    // A sync with a role lets them in again, with the default access.
+    expect((await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member" })).json).toMatchObject({ changed: true, user: { role: "member" } });
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json.role).toBe("viewer");
+  });
+
+  it("doesn't let a token applied while a removal lands bring the person back", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    await as(MEMBER)("/api/auth/me");
+    // The removal commits after the request read the account, before it saves the new name.
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
+      sync({ sub: MEMBER.sub, role: "removed" }),
+    );
+    expect((await as({ ...MEMBER, name: "Mia M." })("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ name: "Mia Member", proxy_role: "removed", is_admin: 0 });
+    expect((await as(MEMBER)("/api/sites")).status).toBe(401);
+  });
+
+  it("keeps the removal of someone who never signed in, so an older token can't create their account", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    expect((await sync({ sub: GHOST.sub, role: "removed" })).json).toEqual({ ok: true, user: null, changed: true });
+    // A token signed before the removal neither creates an account nor links the one with their email.
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+    expect(await user(GHOST.sub)).toBeNull();
+    const local = await createUser(rt.db, { email: GHOST.email, password: "supersecret" });
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    expect(await rt.db.first("SELECT external_id FROM users WHERE id = ?", [local.id])).toEqual({ external_id: null });
+    // Someone never removed still signs in the first time.
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ email: MEMBER.email });
+    // A sync with a role takes the removal back.
+    expect((await sync({ sub: GHOST.sub, email: GHOST.email, role: "member" })).json).toMatchObject({ ok: true, changed: true, user: { id: local.id, role: "member" } });
+    expect((await as({ ...GHOST, role: "member" })("/api/auth/me")).json.user).toMatchObject({ id: local.id });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).toBeNull();
+  });
+
+  it("removes an account a token wrote while a removal landed, when the removal couldn't see it yet", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    // First sign-in: the removal notes itself and looks for an account while the token's insert isn't visible to it.
+    let restore = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    expect((await as(GHOST)("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "removed", is_admin: 0 });
+    expect((await as(GHOST)("/api/sites")).status).toBe(401);
+
+    // Linking an existing account by email, the same way.
+    const local = await createUser(rt.db, { email: "lee@example.com", password: "supersecret", isAdmin: true });
+    const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "admin" };
+    restore = overlap(rt.db, "UPDATE users SET external_id", () => sync({ sub: LEE.sub, role: "removed" }));
+    expect((await as(LEE)("/api/auth/me")).json.user).toBeNull();
+    restore();
+    expect(await user(LEE.sub)).toMatchObject({ id: local.id, proxy_role: "removed", is_admin: 0 });
+    expect((await as(LEE)("/api/sites")).status).toBe(401);
+  });
+
+  it("finishes the removal when a token's request stopped before it looked again", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const note = (sub: string) => rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [sub, Date.now()]);
+    // What that request leaves: a linked account with its role, and a removal note for its sub.
+    const ownerId = (await as(OWNER)("/api/auth/me")).json.user.id;
+    await as(OWNER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, ownerId);
+    await note(OWNER.sub);
+    expect((await as(OWNER)("/api/sites")).status).toBe(401);
+    expect(await user(OWNER.sub)).toMatchObject({ id: ownerId, proxy_role: "removed", is_admin: 0 });
+    expect(await rt.db.first("SELECT id FROM api_keys WHERE user_id = ?", [ownerId])).toBeNull();
+    expect(await rt.db.first("SELECT id FROM auth_sessions WHERE user_id = ?", [ownerId])).toBeNull();
+    expect((await as(OWNER)("/api/auth/me")).json.user).toBeNull();
+
+    // A sync with a role lets them in again and deletes the note.
+    expect((await sync({ sub: OWNER.sub, email: OWNER.email, role: "owner" })).json).toMatchObject({ ok: true, changed: true, user: { role: "owner" } });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [OWNER.sub])).toBeNull();
+    expect((await as(OWNER)("/api/auth/me")).json.user).toMatchObject({ id: ownerId, is_admin: 1 });
+
+    // Also when that sync arrives first and changes nothing else.
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await note(MEMBER.sub);
+    expect((await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false })).json).toMatchObject({ ok: true, user: { role: "member" } });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ id: memberId });
+  });
+
+  it("doesn't finish a removal that a sync with a role took back meanwhile", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, memberId);
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [MEMBER.sub, Date.now()]);
+    // A token reads the account and its note, then a sync with a role takes the note back before the token removes it.
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
+      sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false }),
+    );
+    expect((await as(MEMBER)("/api/auth/me")).json.user).toMatchObject({ id: memberId });
+    restore();
+    expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM api_keys WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM auth_sessions WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "admin" });
+
+    // The same after a token created the account: the sync lands between its look for the note and the removal.
+    const GHOST = { sub: "ghost-1", email: "ghost@example.com", name: "Gus Ghost", role: "owner" };
+    const restoreRead = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", () =>
+      sync({ sub: GHOST.sub, email: GHOST.email, role: "owner" }),
+    );
+    const restoreWrite = overlap(rt.db, "INSERT INTO users", () => sync({ sub: GHOST.sub, role: "removed" }));
+    expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email, is_admin: 1 });
+    restoreWrite();
+    restoreRead();
+    expect(await user(GHOST.sub)).toMatchObject({ proxy_role: "owner", is_admin: 1 });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [GHOST.sub])).toBeNull();
+    expect((await as(GHOST)("/api/auth/me")).json.user).toMatchObject({ email: GHOST.email });
+
+    // And when the token removes them after the sync read the account: the sync still writes its values.
+    const LEE = { sub: "lee-1", email: "lee@example.com", name: "Lee", role: "member", revenue: false };
+    const leeId = (await as(LEE)("/api/auth/me")).json.user.id;
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [LEE.sub, Date.now()]);
+    const restoreSync = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE WHEN EXISTS (SELECT 1 FROM proxy_removals", () =>
+      as(LEE)("/api/auth/me"),
+    );
+    expect((await sync({ sub: LEE.sub, email: LEE.email, name: LEE.name, role: "member", revenue: false })).json).toMatchObject({ ok: true, user: { role: "member" } });
+    restoreSync();
+    expect(await user(LEE.sub)).toMatchObject({ id: leeId, proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [LEE.sub])).toBeNull();
+    expect((await as(LEE)("/api/auth/me")).json.user).toMatchObject({ id: leeId });
+  });
+
+  it.runIf(name === "postgres")("doesn't finish a removal when a role sync commits while the token waits for the account", async () => {
+    // The order PostgreSQL allows under READ COMMITTED: the sync has deleted the note and restored the role but not
+    // committed; a token reads the note, starts its removal and waits on the sync's locks; then the sync commits. The
+    // removal must not apply. Locks, not timers, hold each step in place.
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } });
+    await createSession(rt.db, memberId);
+    await rt.db.run("INSERT INTO proxy_removals (sub, removed_at) VALUES (?, CAST(? AS BIGINT))", [MEMBER.sub, Date.now()]);
+    const key = 1 + Math.floor(Math.random() * 2 ** 30);
+    // The sync's own batch (note and values) ends on a lock this connection holds, so it stays uncommitted.
+    const { batch } = rt.db;
+    rt.db.batch = async (statements) => {
+      if (!statements[0]?.sql.startsWith("DELETE FROM proxy_removals")) return batch(statements);
+      rt.db.batch = batch;
+      return (await batch([...statements, { sql: "SELECT pg_advisory_xact_lock(CAST(? AS BIGINT))", params: [key] }])).slice(0, statements.length);
+    };
+    const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+    try {
+      await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+      const restored = sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: false });
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+      const signIn = as(MEMBER)("/api/auth/me");
+      // The token still sees the note and waits on a row the sync holds.
+      await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND (query LIKE 'UPDATE users SET proxy_role%' OR query LIKE 'UPDATE proxy_removals%')");
+      await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+      expect((await restored).json).toMatchObject({ ok: true, user: { role: "member" } });
+      expect((await signIn).json.user).toMatchObject({ id: memberId });
+    } finally {
+      rt.db.batch = batch;
+      await holder.close?.();
+    }
+    expect(await user(MEMBER.sub)).toMatchObject({ proxy_role: "member" });
+    expect(await rt.db.first("SELECT sub FROM proxy_removals WHERE sub = ?", [MEMBER.sub])).toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM api_keys WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT user_id FROM auth_sessions WHERE user_id = ?", [memberId])).not.toBeNull();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "admin" });
+  });
+
+  it("refuses a Reset that would show revenue to someone who can't see it", async () => {
+    const { as } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const RICH = { ...MEMBER, revenue: true };
+    const SAM = { sub: "member-2", email: "sam@example.com", name: "Sam", role: "member", revenue: false };
+    const memberId = (await as(RICH)("/api/auth/me")).json.user.id;
+    const samId = (await as(SAM)("/api/auth/me")).json.user.id;
+    // Sam administers this website without revenue. Mia's row hides the revenue the proxy gives her.
+    await as(OWNER)(`/api/sites/${site.id}/members/${samId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { can_see_revenue: false } });
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
+
+    const reset = await as(SAM)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" });
+    expect(reset).toMatchObject({ status: 403, json: { error: REVENUE_GRANT } });
+    // Not on her own row either.
+    expect((await as(RICH)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(403);
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
+    // Someone who sees revenue can, and a Reset that shows no revenue needs nothing.
+    expect((await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await as(RICH)(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(true);
+    expect((await as(SAM)(`/api/sites/${site.id}/members/${samId}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("refuses a Reset when a sync turns the default's revenue on during it", async () => {
+    const { rt, as, sync } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const SAM = { sub: "member-2", email: "sam@example.com", name: "Sam", role: "member", revenue: false };
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    const samId = (await as(SAM)("/api/auth/me")).json.user.id;
+    await as(OWNER)(`/api/sites/${site.id}/members/${samId}`, { method: "PATCH", body: { role: "admin" } });
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "viewer" } });
+    // Sam, who can't see revenue, resets Mia while the proxy starts giving her revenue.
+    const restore = interleave(rt.db, "SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id", () =>
+      sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member", revenue: true }),
+    );
+    expect(await as(SAM)(`/api/sites/${site.id}/members/${memberId}`, { method: "DELETE" })).toMatchObject({ status: 403, json: { error: REVENUE_GRANT } });
+    restore();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [site.id, memberId])).toEqual({ role: "viewer" });
+    expect((await as({ ...MEMBER, revenue: true })(`/api/sites/${site.id}`)).json.canSeeRevenue).toBe(false);
+  });
+
+  it("doesn't keep a row from a Team change when a removal lands first", async () => {
+    const { rt, as, sync } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    // The removal commits after the change read the person's profile, before it writes the row.
+    const restore = interleave(rt.db, "SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id", () => sync({ sub: MEMBER.sub, role: "removed" }));
+    await as(OWNER)(`/api/sites/${site.id}/members/${memberId}`, { method: "PATCH", body: { role: "admin" } });
+    restore();
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [memberId])).toBeNull();
+    // Brought back, they have the default.
+    await sync({ sub: MEMBER.sub, email: MEMBER.email, role: "member" });
+    expect((await as(MEMBER)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "viewer", canSeeRevenue: false });
+  });
+
+  it("removes rows that give an owner or admin of the proxy less, also when they were an admin already", async () => {
+    const { rt, as, counter } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    const viewerRow = (userId: string, role: string) =>
+      rt.db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, ?, 0, ?)", [site.id, userId, role, Date.now()]);
+    // An instance admin from before proxy sign-in, a viewer on this website, signs in as an admin of the proxy.
+    const local = await createUser(rt.db, { email: ADMIN.email, password: "supersecret", isAdmin: true });
+    await viewerRow(local.id, "viewer");
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json).toMatchObject({ role: "owner", canSeeRevenue: true });
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [local.id])).toBeNull();
+
+    // A row that turns up later (made while proxy sign-in was off, say) goes on their next request, with nothing else
+    // changed. Then requests write nothing again.
+    await viewerRow(local.id, "admin");
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json.role).toBe("owner");
+    expect(await rt.db.first("SELECT role FROM site_members WHERE user_id = ?", [local.id])).toBeNull();
+    const before = counter.writes;
+    expect((await as(ADMIN)(`/api/sites/${site.id}`)).json.role).toBe("owner");
+    expect(counter.writes).toBe(before);
+  });
+
+  it("syncs people with POST /api/setup/proxy-users", async () => {
+    const { sync, call, as, user } = await instance(makeDb);
+    // Guarded like owner set-up.
+    expect((await call("/api/setup/proxy-users", { headers: { Authorization: `Bearer ${PROVISIONING}` } })).status).toBe(405);
+    expect((await sync({ sub: "a", email: "a@example.com", role: "member" }, "Bearer wrong")).status).toBe(401);
+    expect((await sync({ sub: "a", email: "a@example.com", role: "member" }, "")).status).toBe(401);
+    for (const body of [
+      {},
+      { sub: "a", email: "a@example.com" },
+      { sub: "a", email: "a@example.com", role: "root" },
+      { sub: "a", role: "member" },
+      { sub: "a", email: "nope", role: "member" },
+      { sub: "a", email: "a@example.com", role: "member", revenue: "yes" },
+      { sub: "", email: "a@example.com", role: "member" },
+    ]) {
+      expect((await sync(body)).status, JSON.stringify(body)).toBe(400);
+    }
+
+    // Before they ever sign in.
+    const created = await sync({ sub: "new-1", email: "New@Example.com", name: "Nia New", role: "member", revenue: true });
+    expect(created.status).toBe(200);
+    expect(created.json).toMatchObject({ ok: true, changed: true, user: { email: "new@example.com", name: "Nia New", role: "member", revenue: true, is_admin: 0 } });
+    expect((await sync({ sub: "new-1", email: "new@example.com", name: "Nia New", role: "member", revenue: true })).json.changed).toBe(false);
+    expect((await sync({ sub: "new-1", email: "new@example.com", role: "admin" })).json).toMatchObject({ changed: true, user: { is_admin: 1, role: "admin" } });
+    expect((await as({ sub: "new-1", email: "new@example.com", role: "admin" })("/api/auth/me")).json.user.email).toBe("new@example.com");
+
+    // An email that belongs to someone else.
+    await as(MEMBER)("/api/auth/me");
+    expect((await sync({ sub: "new-1", email: MEMBER.email, role: "admin" })).status).toBe(409);
+    expect((await sync({ sub: "other", email: MEMBER.email, role: "member" })).status).toBe(409);
+    expect((await user("new-1"))?.email).toBe("new@example.com");
+    // Removing someone OpenRev never knew is noted once (see the test for tokens after such a removal).
+    expect((await sync({ sub: "ghost", role: "removed" })).json).toEqual({ ok: true, user: null, changed: true });
+    expect((await sync({ sub: "ghost", role: "removed" })).json).toEqual({ ok: true, user: null, changed: false });
+  });
+
+  it("doesn't have the sync endpoint without PROVISIONING_SECRET", async () => {
+    const { sync } = await instance(makeDb, { provisioning: false });
+    expect((await sync({ sub: "a", email: "a@example.com", role: "member" })).status).toBe(404);
+  });
+
+  it("turns OpenRev's own sign-in off", async () => {
+    const { rt, call, as } = await instance(makeDb);
+    const local = await createUser(rt.db, { email: "local@example.com", password: "supersecret", isAdmin: true });
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    for (const [path, init] of [
+      ["/api/auth/login", { body: { email: "local@example.com", password: "supersecret" } }],
+      ["/api/auth/signup", { body: { email: "x@example.com", password: "supersecret" } }],
+      ["/api/auth/logout", { body: {} }],
+      ["/api/auth/password-reset", { body: { email: "local@example.com" } }],
+      ["/api/auth/password-reset/confirm", { body: { token: "x", password: "supersecret" } }],
+      ["/api/setup/owner", { body: { email: "x@example.com" }, headers: { Authorization: `Bearer ${PROVISIONING}` } }],
+      ["/api/account", { method: "PATCH", body: { name: "x" }, token: mint(claims(OWNER)) }],
+      ["/api/account/password", { body: { current: "x", password: "supersecret" }, token: mint(claims(OWNER)) }],
+      [`/api/admin/users/${local.id}/password-link`, { body: {}, token: mint(claims(OWNER)) }],
+      [`/api/sites/${site.id}/invites`, { body: { email: "x@example.com" }, token: mint(claims(OWNER)) }],
+      ["/api/invites/abc", {}],
+      ["/api/invites/abc/accept", { body: {}, token: mint(claims(OWNER)) }],
+    ] as [string, Json][]) {
+      expect((await call(path, init)).status, path).toBe(404);
+    }
+    // A session cookie made before the switch doesn't sign anyone in.
+    const session = await createSession(rt.db, local.id);
+    expect((await call("/api/auth/me", { headers: { Cookie: `openrev_auth=${session}` } })).json.user).toBeNull();
+    expect((await call("/api/sites", { headers: { Cookie: `openrev_auth=${session}` } })).status).toBe(401);
+    // API keys and the rest work as before.
+    expect((await call("/api/health")).status).toBe(200);
+
+    const info = (await call("/api/instance")).json;
+    expect(info).toMatchObject({
+      signupEnabled: false,
+      passwordReset: false,
+      proxyAuth: { loginUrl: "https://login.example.com/login", logoutUrl: "https://login.example.com/logout", accountUrl: "https://login.example.com/workspaces" },
+    });
+  });
+
+  it("sends page loads of the sign-in pages to the login URL, under a prefix too", async () => {
+    const { call } = await instance(makeDb);
+    for (const page of ["/login", "/signup", "/forgot-password", "/reset-password", "/invite/abc"]) {
+      const r = await call(page);
+      expect(r.status, page).toBe(302);
+      expect(r.headers.get("location")).toBe("https://login.example.com/login?next=https%3A%2F%2Fanalytics.example.com%2F");
+    }
+    const prefixed = await instance(makeDb, { basePath: "/analytics" });
+    expect((await prefixed.call("/login")).headers.get("location")).toBe("https://login.example.com/login?next=https%3A%2F%2Fanalytics.example.com%2Fanalytics%2F");
+
+    const noLogin = await instance(makeDb, { proxy: { secret: SECRET } });
+    expect((await noLogin.call("/login")).status).toBe(404);
+    expect((await noLogin.call("/api/instance")).json.proxyAuth).toEqual({ loginUrl: null, logoutUrl: null, accountUrl: null });
+    // URLs that aren't absolute http(s) URLs are ignored.
+    const relative = await instance(makeDb, { proxy: { secret: SECRET, loginUrl: "/login", accountUrl: "javascript:alert(1)" } });
+    expect((await relative.call("/api/instance")).json.proxyAuth).toEqual({ loginUrl: null, logoutUrl: null, accountUrl: null });
+  });
+
+  it("checks iss and aud when they're set, and reads the token from PROXY_AUTH_HEADER", async () => {
+    const { call } = await instance(makeDb, { proxy: { secret: SECRET, issuer: "https://login.example.com", audience: "analytics-1", header: "X-Signed-User" } });
+    const good = mint(claims({ ...OWNER, iss: "https://login.example.com", aud: "analytics-1" }));
+    expect((await call("/api/auth/me", { headers: { "X-Signed-User": good } })).json.user?.email).toBe("owner@example.com");
+    expect((await call("/api/auth/me", { headers: { "X-Proxy-Identity": good } })).json.user).toBeNull();
+    const wrongAud = mint(claims({ ...OWNER, iss: "https://login.example.com", aud: "analytics-2" }));
+    expect((await call("/api/auth/me", { headers: { "X-Signed-User": wrongAud } })).json.user).toBeNull();
+  });
+
+  it("matches members without a row in email alerts, and moves their address when it changes", async () => {
+    const { rt, as } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    await as(MEMBER)("/api/auth/me");
+    await as({ ...MEMBER, sub: "member-2", email: "rich@example.com", revenue: true })("/api/auth/me");
+    const to = "owner@example.com, member@example.com, rich@example.com, investor@example.org";
+    const alert = (await as(OWNER)(`/api/sites/${site.id}/alerts`, { body: { type: "payment", channel: "email", config: { email: to } } })).json.alert.id as string;
+
+    const sent: { to: string[] }[] = [];
+    rt.config.resendApiKey = "re_test";
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (String(url) === "https://api.resend.com/emails") sent.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response("{}", { status: 200 });
+    });
+    const s = (await getSite(rt.db, site.id))!;
+    const { payment } = await recordPayment(rt, s, { provider: "stripe", transactionId: "pi_proxy_1", type: "new", amount: 2500, currency: "USD", visitorId: "visitor-proxy-0001" });
+    await notifyPayment(rt, s, payment);
+    // The member without revenue gets no payment alert; the one with it does.
+    expect(sent.map((e) => e.to)).toEqual([["owner@example.com", "rich@example.com", "investor@example.org"]]);
+
+    // A new address from the proxy moves in the alert too, so it isn't treated as an outsider.
+    await as({ ...MEMBER, email: "mia@example.com" })("/api/auth/me");
+    const config = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert]);
+    expect(JSON.parse(config!.config).email).toBe("owner@example.com, mia@example.com, rich@example.com, investor@example.org");
+    sent.length = 0;
+    const second = await recordPayment(rt, s, { provider: "stripe", transactionId: "pi_proxy_2", type: "new", amount: 2500, currency: "USD", visitorId: "visitor-proxy-0001" });
+    await notifyPayment(rt, s, second.payment);
+    expect(sent.map((e) => e.to)).toEqual([["owner@example.com", "rich@example.com", "investor@example.org"]]);
+    rt.config.resendApiKey = undefined;
+  });
+});
