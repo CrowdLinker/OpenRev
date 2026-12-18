@@ -154,10 +154,11 @@ to another account by then.
 This holds when calls for one person arrive at the same moment too, on SQLite, D1 and PostgreSQL: the higher version
 wins, whichever call finishes first.
 
-Tokens can carry the same `version` claim. A token never raises the stored version: only syncs do. A token with a lower
-version than OpenRev has signs in as the account as it is, and changes nothing. If that person has no account (an admin
-deleted it), the token is refused. Whatever its version, a token never lets in someone you removed: only a sync with a
-role does.
+Tokens can carry the same `version` claim. A token never raises the stored version: only syncs do. Whatever its
+version, a token never lets in someone you removed: only a sync with a role does. This is checked before the version.
+If the removal isn't finished on the person's account yet, the token finishes it, and is refused. Otherwise, a token
+with a lower version than OpenRev has signs in as the account as it is, and changes nothing. If that person has no
+account (an admin deleted it), the token is refused.
 
 ## Sign a token
 
