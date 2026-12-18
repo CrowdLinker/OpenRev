@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
-import type { Database, Statement } from "../db/types";
+import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -962,7 +962,8 @@ export function siteRoutes() {
     };
     const sql = tables[kind];
     if (!sql) fail(404, "Unknown export");
-    const rows = await c.get("rt").db.all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
+    // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
+    const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
     const cols = rows.length ? Object.keys(rows[0]) : [];
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";

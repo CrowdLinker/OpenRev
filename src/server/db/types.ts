@@ -25,7 +25,20 @@ export interface Database {
    * PostgreSQL only (migrations take a lock in it); callers fall back to running without it where it's absent.
    */
   transaction?<T>(fn: (tx: Database) => Promise<T>): Promise<T>;
+  /**
+   * The same database with no time limit on reads (PostgreSQL's DATABASE_STATEMENT_TIMEOUT). Absent where reads have
+   * no limit. Use `unlimitedReads(db)`.
+   */
+  readonly withoutReadLimit?: Database;
   close?(): Promise<void>;
+}
+
+/**
+ * For reads that can legitimately run longer than DATABASE_STATEMENT_TIMEOUT on a big website: exports, recomputes and
+ * backfills that read every row of a website. Requests that show data keep the limit.
+ */
+export function unlimitedReads(db: Database): Database {
+  return db.withoutReadLimit ?? db;
 }
 
 /**

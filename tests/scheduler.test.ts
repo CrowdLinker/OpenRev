@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { runScheduled } from "../src/server/services/scheduler";
+import type { Database } from "../src/server/db/types";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -54,5 +55,27 @@ describe("scheduler", () => {
     // Alert destinations left in plain text are encrypted 200 at a time, so the job comes back hourly, not daily.
     expect(await runScheduled(b, t + 3_000_000)).not.toContain("alert-secrets");
     expect(await runScheduled(b, t + 3_600_000)).toContain("alert-secrets");
+  });
+
+  it("runs the other jobs when one can't even be claimed", async () => {
+    const db = await testDb();
+    // As when a job used up D1's queries for the invocation: claiming the next one fails.
+    const failing: Database = {
+      dialect: db.dialect,
+      all: (sql, params) => db.all(sql, params),
+      first: (sql, params) => db.first(sql, params),
+      run: (sql, params) =>
+        sql.startsWith("INSERT INTO jobs") && params?.[0] === "alert-secrets" ? Promise.reject(new Error("Too many API requests")) : db.run(sql, params),
+      batch: (list) => db.batch(list),
+      exec: (sql) => db.exec(sql),
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const ran = await runScheduled(await testRuntime(failing), 3_600_000 * 493_333 + 600_000);
+      expect(ran.sort()).toEqual(["alerts:493333", "cleanup", "fx-rates", "search-console", "social"]);
+      expect(error).toHaveBeenCalledWith("[openrev] scheduled job alert-secrets failed:", expect.any(Error));
+    } finally {
+      error.mockRestore();
+    }
   });
 });

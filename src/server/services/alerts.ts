@@ -9,7 +9,7 @@ import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail } from "./email";
 import type { PaymentRow } from "./payments";
-import { getInstanceValue, getSecret } from "./instance";
+import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 
@@ -105,7 +105,7 @@ export const TELEGRAM_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{20,64}$/;
 /**
  * Config fields that let anyone who has them post to the destination (a Slack, Discord or webhook URL, a Telegram bot
  * token). They're stored encrypted with the instance secret, like integration keys, and the dashboard only ever gets
- * them masked. Values saved by earlier versions are plain text: they still work, and are encrypted by the next
+ * them masked. Values saved by earlier versions are plain text: they still work, and are encrypted by a later
  * `sealAlertSecrets` run.
  */
 export const ALERT_SECRET_FIELDS = ["url", "botToken"] as const;
@@ -127,20 +127,26 @@ export async function sealAlertConfig(rt: Runtime, cfg: Record<string, unknown>)
   return out;
 }
 
+/** The keys a stored secret may be encrypted with. The generated one is read from the database once, if needed. */
+function alertKeys(rt: Runtime) {
+  let generated: Promise<string | null> | undefined;
+  return { current: () => getSecret(rt), generated: () => (generated ??= getInstanceValue(rt.db, "secret")) };
+}
+
 /**
  * Reads one stored secret: plain text as is, or decrypted with the current key, else with the generated per-instance
  * secret (values saved before OPENREV_SECRET was set). `stale` means it should be encrypted (again) with the current
  * key. Null when no key can decrypt it.
  */
-async function openSecret(rt: Runtime, value: string): Promise<{ value: string; stale: boolean } | null> {
+async function openSecret(keys: ReturnType<typeof alertKeys>, value: string): Promise<{ value: string; stale: boolean } | null> {
   if (!value.startsWith(ENCRYPTED)) return { value, stale: true };
-  const current = await getSecret(rt);
+  const current = await keys.current();
   try {
     return { value: await decryptString(current, value), stale: false };
   } catch {
     /* try the generated secret */
   }
-  const generated = await getInstanceValue(rt.db, "secret");
+  const generated = await keys.generated();
   if (generated && generated !== current) {
     try {
       return { value: await decryptString(generated, value), stale: true };
@@ -170,7 +176,7 @@ export async function openAlertConfig(rt: Runtime, cfg: AlertConfig, channel: Al
     const v = out[k];
     if (k !== CHANNEL_SECRET[channel]) delete out[k];
     else if (typeof v === "string" && v) {
-      const opened = await openSecret(rt, v);
+      const opened = await openSecret(alertKeys(rt), v);
       if (!opened) throw new Error(UNREADABLE_ALERT_ERROR);
       out[k] = opened.value;
     }
@@ -195,27 +201,36 @@ function maskSecret(field: string, value: string | null): string {
 /** The alert's config as the dashboard gets it: destination secrets masked. */
 export async function maskAlertConfig(rt: Runtime, cfg: Record<string, unknown>): Promise<Record<string, unknown>> {
   const out = { ...cfg };
+  const keys = alertKeys(rt);
   for (const k of ALERT_SECRET_FIELDS) {
     const v = out[k];
-    if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(rt, v))?.value ?? null);
+    if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(keys, v))?.value ?? null);
     // Not text: never saved since non-text values are refused, but never shown either.
     else if (v !== undefined && v !== null && typeof v !== "string") out[k] = MASK;
   }
   return out;
 }
 
+/** Where the next `sealAlertSecrets` run starts: after this alert id (empty: from the first). */
+const SEAL_CURSOR = "alert-secrets-after";
+
 /**
  * Encrypts destination secrets still stored in plain text (saved before they were encrypted) or with the generated
- * per-instance secret (saved before OPENREV_SECRET was set), a batch at a time. A row changed meanwhile is left for the
- * next run. Returns how many alerts were updated.
+ * per-instance secret (saved before OPENREV_SECRET was set). Each run looks at the next `limit` alerts that have a
+ * destination secret, in id order, so its statements stay bounded (one read of the alerts, at most `limit` updates)
+ * whatever it finds: when it reaches the last one, the next run starts over. A row changed meanwhile is left for the
+ * next pass. Returns how many alerts were updated.
  */
 export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number> {
+  const after = (await getInstanceValue(rt.db, SEAL_CURSOR)) ?? "";
   const rows = await rt.db.all<{ id: string; site_id: string; config: string }>(
-    "SELECT id, site_id, config FROM alerts WHERE config LIKE '%\"url\":\"%' OR config LIKE '%\"botToken\":\"%'",
+    "SELECT id, site_id, config FROM alerts WHERE id > ? AND (config LIKE '%\"url\":\"%' OR config LIKE '%\"botToken\":\"%') ORDER BY id LIMIT ?",
+    [after, limit],
   );
+  // Destinations no key can read cost no queries: the generated key is read at most once.
+  const keys = alertKeys(rt);
   let updated = 0;
   for (const row of rows) {
-    if (updated >= limit) break;
     let cfg: Record<string, unknown>;
     try {
       cfg = JSON.parse(row.config || "{}");
@@ -226,9 +241,9 @@ export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number
     for (const k of ALERT_SECRET_FIELDS) {
       const v = cfg[k];
       if (typeof v !== "string" || !v) continue;
-      const opened = await openSecret(rt, v);
+      const opened = await openSecret(keys, v);
       if (!opened?.stale) continue;
-      cfg[k] = await encryptString(await getSecret(rt), opened.value);
+      cfg[k] = await encryptString(await keys.current(), opened.value);
       changed = true;
     }
     if (!changed) continue;
@@ -238,6 +253,8 @@ export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number
       invalidateAlerts(row.site_id);
     }
   }
+  const next = rows.length < limit ? "" : rows[rows.length - 1].id;
+  if (next !== after) await setInstanceValue(rt.db, SEAL_CURSOR, next);
   return updated;
 }
 

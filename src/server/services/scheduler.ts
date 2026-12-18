@@ -26,9 +26,10 @@ async function due(rt: Runtime, name: string, everyMs: number, now: number): Pro
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
   const ran: string[] = [];
+  // A job that fails, even to be claimed, doesn't stop the ones after it.
   const run = async (name: string, everyMs: number, fn: () => Promise<unknown>) => {
-    if (!(await due(rt, name, everyMs, now))) return;
     try {
+      if (!(await due(rt, name, everyMs, now))) return;
       await fn();
       ran.push(name);
     } catch (err) {
@@ -45,8 +46,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   await run("fx-rates", 6 * 3_600_000, () => getRates(rt.db, now));
 
   // Alert destinations saved before they were encrypted (or before OPENREV_SECRET was set) are encrypted with the
-  // current key, up to 200 alerts a run (D1 runs about 1,000 statements per invocation): first right after an upgrade,
-  // then hourly until none are left. A run with nothing to do is one read.
+  // current key. Each run looks at up to 200 alerts (D1 runs about 1,000 statements per invocation) and updates those
+  // that need it. The first run is the first time scheduled jobs run after an upgrade (on Vercel, a request can start
+  // them), then hourly, going through all alerts.
   await run("alert-secrets", 3_600_000, () => sealAlertSecrets(rt));
 
   // The syncs share one statement budget, since D1 runs about 1,000 queries per Worker invocation. They take turns

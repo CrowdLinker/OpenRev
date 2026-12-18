@@ -1,5 +1,5 @@
 import type { Runtime } from "../context";
-import type { Database, Statement } from "../db/types";
+import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
@@ -398,7 +398,8 @@ function bindCustomerStatement(siteId: string, provider: string, customerId: str
  */
 export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<number> {
   const db = rt.db;
-  const rows = await db.all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
+  // A scheduled backfill: finding the payments to link can take a while on a big database, with no one waiting on it.
+  const rows = await unlimitedReads(db).all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
     `SELECT payments.id, payments.site_id, payments.ts, payments.provider, payments.customer_id, payments.visitor_id AS old,
             c.visitor_id, c.session_id
        FROM payments JOIN checkout_refs c ON c.site_id = payments.site_id AND c.ref = payments.ref
@@ -451,7 +452,8 @@ export async function deletePayment(db: Database, siteId: string, idOrTransactio
 /** Recomputes site-currency revenue for every payment (used when a site's currency changes). */
 export async function recomputeRevenue(rt: Runtime, site: Site): Promise<void> {
   const rates = await getRates(rt.db);
-  const rows = await rt.db.all<{ id: string; amount: number; currency: string }>(
+  // Every payment of the website, in the background: no time limit.
+  const rows = await unlimitedReads(rt.db).all<{ id: string; amount: number; currency: string }>(
     "SELECT id, amount, currency FROM payments WHERE site_id = ? AND revenue_currency <> ?",
     [site.id, site.currency],
   );

@@ -12,6 +12,16 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.2.0: PostgreSQL reads time out
+
+On PostgreSQL, a read query now has `DATABASE_STATEMENT_TIMEOUT` seconds to finish (default `30`; `0` turns the limit
+off), so one slow query can't hold a pooled connection while other requests wait. Before, reads had no limit. A read
+that takes longer is cancelled and its request fails with "ran longer than 30s". Writes, imports, migrations, CSV
+exports, revenue recomputes and backfills aren't limited. If dashboard or API requests on a very large website start
+failing this way, raise `DATABASE_STATEMENT_TIMEOUT` (see [configuration](configuration.md)). "Waited longer than 30s
+for a free connection" means every connection in the pool was busy for that long: raise `DATABASE_POOL_SIZE`, or look
+for what keeps them busy.
+
 ### After 0.2.0: invitations are for one email address
 
 Invitations now need an email, and only that address can use the link. Pending invitations created without an email

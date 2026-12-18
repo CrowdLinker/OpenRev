@@ -2,10 +2,12 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { migrate, MIGRATION_LOCK, migrations } from "../src/server/db/migrations";
-import type { Database } from "../src/server/db/types";
+import { unlimitedReads, type Database, type SqlValue } from "../src/server/db/types";
+import { decryptString, encryptString } from "../src/server/lib/crypto";
 import { statementTimeoutFromEnv, StatementTimeoutError, withStatementTimeout } from "../src/server/db/postgres";
 import { createApiKey } from "../src/server/services/auth";
 import { notifyGoal, sealAlertSecrets, UNREADABLE_ALERT_ERROR } from "../src/server/services/alerts";
+import { recomputeRevenue, relinkCheckoutHints } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -192,6 +194,51 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     expect(failed.json.error).toBe(UNREADABLE_ALERT_ERROR);
     expect((await own.owner(`/api/sites/${own.siteId}/alerts`)).json.alerts[0].config.url).toBe("••••");
   });
+
+  it("encrypts old destinations a bounded batch at a time, whatever it can't read", async () => {
+    const own = await setup();
+    own.rt.config.secret = "operator-secret";
+    // 250 destinations saved with a previous OPENREV_SECRET (no key reads them), then 210 in plain text.
+    const unreadable = await encryptString("previous-secret", SLACK);
+    const rows: [string, string][] = [];
+    for (let i = 0; i < 250; i++) rows.push([`a-${String(i).padStart(3, "0")}`, JSON.stringify({ url: unreadable })]);
+    for (let i = 0; i < 210; i++) rows.push([`b-${String(i).padStart(3, "0")}`, JSON.stringify({ url: `${SLACK}${i}` })]);
+    await own.rt.db.batch(
+      rows.map(([id, config]) => ({
+        sql: "INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', 'slack', ?, 1, 0)",
+        params: [id, own.siteId, config],
+      })),
+    );
+    const db = own.rt.db;
+    let statements: string[] = [];
+    const note = (sql: string, params?: SqlValue[]) => statements.push(params?.[0] === "secret" ? "secret key" : sql.trim().split(/\s+/).slice(0, 3).join(" "));
+    own.rt.db = {
+      dialect: db.dialect,
+      all: (sql, params) => (note(sql, params), db.all(sql, params)),
+      first: (sql, params) => (note(sql, params), db.first(sql, params)),
+      run: (sql, params) => (note(sql, params), db.run(sql, params)),
+      batch: (list) => (list.forEach((st) => note(st.sql, st.params)), db.batch(list)),
+      exec: (sql) => db.exec(sql),
+    };
+    const sweep = async () => {
+      statements = [];
+      const updated = await sealAlertSecrets(own.rt);
+      const count = (what: string) => statements.filter((st) => st === what).length;
+      // One read of the alerts, the generated key read at most once, at most 200 updates, and where the next run starts.
+      expect(count("SELECT id, site_id,")).toBe(1);
+      expect(count("secret key")).toBeLessThanOrEqual(1);
+      expect(count("UPDATE alerts SET")).toBe(updated);
+      expect(updated).toBeLessThanOrEqual(200);
+      expect(statements.length).toBeLessThanOrEqual(updated + 4);
+      return updated;
+    };
+    // 200 unreadable; 50 unreadable and 150 in plain text; the last 60 in plain text; then nothing left to do.
+    expect([await sweep(), await sweep(), await sweep(), await sweep(), await sweep(), await sweep()]).toEqual([0, 150, 60, 0, 0, 0]);
+    own.rt.db = db;
+    const stored = await db.all<{ id: string; config: string }>("SELECT id, config FROM alerts WHERE id LIKE 'b-%' ORDER BY id");
+    expect(stored).toHaveLength(210);
+    for (const [i, row] of stored.entries()) expect(await decryptString("operator-secret", JSON.parse(row.config).url)).toBe(`${SLACK}${i}`);
+  });
 });
 
 describe("goal alerts mark the visitor's name and email as unverified", () => {
@@ -305,10 +352,57 @@ describe("PostgreSQL read timeout", () => {
       expect(Date.now() - started).toBeLessThan(5_000);
       // The one pooled connection is free again.
       expect(await db.first<{ n: number }>("SELECT 1 AS n")).toEqual({ n: 1 });
-      // Writes aren't limited.
+      // Writes aren't limited, nor reads that ask for no limit.
       await db.run("SELECT pg_sleep(1.5)");
+      expect(await unlimitedReads(db).all("SELECT pg_sleep(1.5)")).toHaveLength(1);
     } finally {
       await db.close?.();
+    }
+  });
+});
+
+describe("reads that may take long on a big website have no time limit", () => {
+  /** `db`, where reads matching `slow` time out unless they ask for no limit. */
+  function limitedReads(db: Database, slow: RegExp): Database {
+    const check = (sql: string) => {
+      if (slow.test(sql)) throw new StatementTimeoutError(30);
+    };
+    return {
+      dialect: db.dialect,
+      all: async (sql, params) => (check(sql), db.all(sql, params)),
+      first: async (sql, params) => (check(sql), db.first(sql, params)),
+      run: (sql, params) => db.run(sql, params),
+      batch: (list) => db.batch(list),
+      exec: (sql) => db.exec(sql),
+      withoutReadLimit: db,
+    };
+  }
+
+  it("CSV exports", async () => {
+    const { rt, owner, siteId } = await setup();
+    const db = rt.db;
+    rt.db = limitedReads(db, /LIMIT 100000/);
+    try {
+      const res = await owner(`/api/sites/${siteId}/export/events`);
+      expect(res.status).toBe(200);
+    } finally {
+      rt.db = db;
+    }
+  });
+
+  it("recomputing revenue after a currency change, and linking payments to checkouts", async () => {
+    const { rt, siteId } = await setup();
+    await rt.db.run("INSERT INTO fx_rates (day, base, rates, fetched_at) VALUES (?, 'USD', ?, ?)", [new Date().toISOString().slice(0, 10), JSON.stringify({ USD: 1, EUR: 0.9 }), Date.now()]);
+    const site = (await getSite(rt.db, siteId))!;
+    const db = rt.db;
+    rt.db = limitedReads(db, /revenue_currency <>|JOIN checkout_refs/);
+    try {
+      await expect(recomputeRevenue(rt, site)).resolves.toBeUndefined();
+      await expect(relinkCheckoutHints(rt)).resolves.toBe(0);
+      // Requests that show data keep the limit.
+      await expect(rt.db.all("SELECT * FROM payments JOIN checkout_refs ON 1 = 0")).rejects.toBeInstanceOf(StatementTimeoutError);
+    } finally {
+      rt.db = db;
     }
   });
 });

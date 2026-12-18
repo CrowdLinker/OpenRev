@@ -1,7 +1,7 @@
 import { createServer, type Socket } from "node:net";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StatementTimeoutError, withStatementTimeout, type CancellableQuery } from "../src/server/db/postgres";
+import { PoolTracker, StatementTimeoutError, withStatementTimeout, type CancellableQuery } from "../src/server/db/postgres";
 
 // The read timeout against the real PostgreSQL driver, talking to a tiny stand-in server (enough of the wire protocol
 // for simple queries and cancel requests), so the driver's cancel paths run without a database.
@@ -25,23 +25,22 @@ const ONE_ROW = Buffer.concat([
   message("C", text("SELECT 1")),
   READY,
 ]);
-const CANCELLED = Buffer.concat([
-  message("E", Buffer.from("S"), text("ERROR"), Buffer.from("C"), text("57014"), Buffer.from("M"), text("canceling statement due to user request"), Buffer.from([0])),
-  READY,
-]);
+const CANCEL_ERROR = message("E", Buffer.from("S"), text("ERROR"), Buffer.from("C"), text("57014"), Buffer.from("M"), text("canceling statement due to user request"), Buffer.from([0]));
 const CANCEL_REQUEST = 80877102;
 
 /**
- * Answers queries in order with one row, except `pg_sleep` ones, which wait for a cancel request (queries sent after one
- * wait behind it, as on a real server). `startup` delays the reply to a new connection; `failCancels` stops accepting
- * connections once a query is waiting, so a cancel can't get through.
+ * Answers simple queries in order with one row, except `pg_sleep` ones, which wait for a cancel request (queries sent
+ * after one wait behind it, as on a real server). A query with parameters can only be a `pg_sleep` one: the driver
+ * waits for its description before it sends anything else on that connection. `startup(n)` can delay the reply to the
+ * nth connection; `failCancels` stops accepting connections once a query is waiting, so a cancel can't get through.
  */
-async function fakePostgres(opts: { startup?: Promise<void>; failCancels?: boolean } = {}) {
+async function fakePostgres(opts: { startup?: (n: number) => Promise<void> | undefined; failCancels?: boolean } = {}) {
   const queries: string[] = [];
   const cancels: number[] = [];
   const waiting = new Map<number, () => void>();
   const sockets = new Set<Socket>();
   let nextPid = 1;
+  let connections = 0;
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
@@ -51,16 +50,22 @@ async function fakePostgres(opts: { startup?: Promise<void>; failCancels?: boole
     let started = false;
     const behind: string[] = [];
     let stuck = false;
+    const release = () => {
+      stuck = false;
+      for (const q of behind.splice(0)) answer(q);
+    };
+    const block = (onCancel: () => void) => {
+      stuck = true;
+      waiting.set(pid, onCancel);
+      if (opts.failCancels) server.close();
+    };
     const answer = (query: string) => {
       if (stuck) return void behind.push(query);
       if (!query.includes("pg_sleep")) return void socket.write(ONE_ROW);
-      stuck = true;
-      waiting.set(pid, () => {
-        socket.write(CANCELLED);
-        stuck = false;
-        for (const q of behind.splice(0)) answer(q);
+      block(() => {
+        socket.write(Buffer.concat([CANCEL_ERROR, READY]));
+        release();
       });
-      if (opts.failCancels) server.close();
     };
     socket.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
@@ -79,7 +84,9 @@ async function fakePostgres(opts: { startup?: Promise<void>; failCancels?: boole
             socket.end();
             return;
           }
-          void (opts.startup ?? Promise.resolve()).then(() => socket.write(Buffer.concat([message("R", int32(0)), message("K", int32(pid, 7)), READY])));
+          void Promise.resolve(opts.startup?.(++connections)).then(() =>
+            socket.write(Buffer.concat([message("R", int32(0)), message("K", int32(pid, 7)), READY])),
+          );
           continue;
         }
         if (buf.length < 5 || buf.length < buf.readInt32BE(1) + 1) return;
@@ -87,10 +94,20 @@ async function fakePostgres(opts: { startup?: Promise<void>; failCancels?: boole
         const body = buf.subarray(5, buf.readInt32BE(1) + 1);
         buf = buf.subarray(body.length + 5);
         if (type === "X") socket.end();
-        if (type !== "Q") continue;
-        const query = body.subarray(0, -1).toString();
-        queries.push(query);
-        answer(query);
+        if (type === "Q") {
+          const query = body.subarray(0, -1).toString();
+          queries.push(query);
+          answer(query);
+        } else if (type === "P") {
+          // Parse: the statement's name, then its text. After the error, the driver sends Sync.
+          const query = body.toString().split("\0")[1];
+          queries.push(query);
+          if (!query.includes("pg_sleep")) throw new Error("only pg_sleep takes parameters here");
+          block(() => socket.write(CANCEL_ERROR));
+        } else if (type === "S") {
+          socket.write(READY);
+          release();
+        }
       }
     });
   });
@@ -100,6 +117,10 @@ async function fakePostgres(opts: { startup?: Promise<void>; failCancels?: boole
     url: `postgres://openrev@127.0.0.1:${port}/openrev`,
     queries,
     cancels,
+    /** Drops every connection, as a restarting server would. */
+    drop: () => {
+      for (const s of sockets) s.destroy();
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy();
@@ -113,11 +134,15 @@ afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!().catch(() => {});
 });
 
-async function connect(server: Awaited<ReturnType<typeof fakePostgres>>) {
-  const sql = postgres(server.url, { max: 1, fetch_types: false, ssl: false, connect_timeout: 10, onnotice: () => {} });
+/** One connection, like the production pool otherwise (closed connections counted). */
+async function connect(server: Awaited<ReturnType<typeof fakePostgres>>, tracker = new PoolTracker()) {
+  const sql = postgres(server.url, { max: 1, fetch_types: false, ssl: false, connect_timeout: 10, onnotice: () => {}, onclose: tracker.onclose });
   cleanup.push(() => server.close(), () => sql.end({ timeout: 0 }));
   return sql;
 }
+
+/** With a parameter, so the driver waits for its description and queues later queries instead of pipelining them. */
+const busyRead = (sql: ReturnType<typeof postgres>) => sql.unsafe("SELECT pg_sleep($1)", [10]);
 
 describe("PostgreSQL read timeout with the driver", () => {
   it("has the query fields the timeout relies on", async () => {
@@ -127,14 +152,57 @@ describe("PostgreSQL read timeout with the driver", () => {
     const query = sql.unsafe("SELECT 1") as unknown as CancellableQuery<unknown>;
     expect(query.state).toBeNull();
     expect(typeof query.canceller).toBe("function");
+    expect(typeof query.handler).toBe("function");
   });
 
   it("cancels a read that runs too long, and the connection serves the next one", async () => {
     const server = await fakePostgres();
     const sql = await connect(server);
     expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
-    await expect(withStatementTimeout(sql.unsafe("SELECT pg_sleep(10)") as never, 0.1)).rejects.toBeInstanceOf(StatementTimeoutError);
+    await expect(withStatementTimeout(sql.unsafe("SELECT pg_sleep(10)") as never, 0.1)).rejects.toThrow(/ran longer than 0.1s and was cancelled/);
     expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    expect(server.cancels).toHaveLength(1);
+  });
+
+  it("takes a read that timed out behind a busy connection off the pool's queue", async () => {
+    const server = await fakePostgres();
+    const tracker = new PoolTracker();
+    const sql = await connect(server, tracker);
+    expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    const busy = withStatementTimeout(busyRead(sql) as never, 0.4, tracker);
+    await vi.waitFor(() => expect(server.queries).toHaveLength(2));
+    const queued = withStatementTimeout(sql.unsafe("SELECT 2 AS queued") as never, 0.1, tracker);
+    const error = (await queued.catch((err: unknown) => err)) as StatementTimeoutError;
+    expect(error).toBeInstanceOf(StatementTimeoutError);
+    expect(error.sent).toBe(false);
+    expect(error.message).toMatch(/waited longer than 0.1s for a free connection/);
+    await expect(busy).rejects.toThrow(/ran longer than 0.4s/);
+    // The connection serves the next read, and the one that timed out in the queue was never sent.
+    expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    expect(server.queries.filter((q) => q.includes("queued"))).toEqual([]);
+    expect(server.queries).toHaveLength(3);
+  });
+
+  it("cancels a queued read that a reconnecting connection took on as soon as it's sent, and takes the ones behind it off the queue", async () => {
+    let start!: () => void;
+    const restarted = new Promise<void>((resolve) => (start = resolve));
+    // The second connection (after the first is dropped) waits to start.
+    const server = await fakePostgres({ startup: (n) => (n === 2 ? restarted : undefined) });
+    const tracker = new PoolTracker();
+    const sql = await connect(server, tracker);
+    expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    const busy = busyRead(sql).catch((err: unknown) => err);
+    await vi.waitFor(() => expect(server.queries).toHaveLength(2));
+    const moved = withStatementTimeout(sql.unsafe("SELECT pg_sleep(10) AS moved") as never, 0.2, tracker);
+    const behind = withStatementTimeout(sql.unsafe("SELECT 2 AS queued") as never, 0.2, tracker);
+    // The connection drops: the pool reconnects it with the head of its queue as its first query.
+    server.drop();
+    await busy;
+    for (const read of [moved, behind]) await expect(read).rejects.toThrow(/waited longer than 0.2s for a free connection/);
+    start();
+    // The first is sent once the connection is up, and cancelled; the one behind it was taken off the queue.
+    expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    expect(server.queries.slice(2)).toEqual(["SELECT pg_sleep(10) AS moved", "SELECT 1"]);
     expect(server.cancels).toHaveLength(1);
   });
 
@@ -157,15 +225,21 @@ describe("PostgreSQL read timeout with the driver", () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
-  it("waits for a read that timed out while its connection was starting to be sent, then cancels it", async () => {
+  it("cancels a read that timed out while its connection was starting once it's sent, and takes the one queued behind it off the queue", async () => {
     let start!: () => void;
-    const server = await fakePostgres({ startup: new Promise<void>((resolve) => (start = resolve)) });
-    const sql = await connect(server);
-    // The pool's only connection is still starting when the limit passes.
-    await expect(withStatementTimeout(sql.unsafe("SELECT pg_sleep(10)") as never, 0.1)).rejects.toBeInstanceOf(StatementTimeoutError);
+    const started = new Promise<void>((resolve) => (start = resolve));
+    const server = await fakePostgres({ startup: () => started });
+    const tracker = new PoolTracker();
+    const sql = await connect(server, tracker);
+    // The pool's only connection is still starting when the limit passes: the first read waits to be sent on it, the
+    // second waits in the pool's queue.
+    const first = withStatementTimeout(sql.unsafe("SELECT pg_sleep(10)") as never, 0.1, tracker);
+    const second = withStatementTimeout(sql.unsafe("SELECT 2 AS queued") as never, 0.1, tracker);
+    for (const read of [first, second]) await expect(read).rejects.toThrow(/waited longer than 0.1s for a free connection/);
     expect(server.queries).toEqual([]);
     start();
-    // Once the connection is up, the read is sent and cancelled, and the connection isn't left stuck.
+    // Once the connection is up, the first read is sent and cancelled, the queued one is never sent, and the connection
+    // isn't left stuck.
     expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
     expect(server.queries).toEqual(["SELECT pg_sleep(10)", "SELECT 1"]);
     expect(server.cancels).toHaveLength(1);
@@ -187,6 +261,24 @@ describe("PostgreSQL read timeout with the driver", () => {
       await vi.advanceTimersByTimeAsync(500);
       expect(canceller).not.toHaveBeenCalled();
       expect(query.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a read that timed out before it was sent as soon as it is", async () => {
+    vi.useFakeTimers();
+    try {
+      const canceller = vi.fn(async () => {});
+      const query = Object.assign(new Promise<string[]>(() => {}), { state: null as unknown, canceller, cancel: vi.fn() });
+      const result = withStatementTimeout(query, 1).catch((err) => err);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await result).sent).toBe(false);
+      expect(canceller).not.toHaveBeenCalled();
+      query.state = { pid: 1, secret: 2 }; // what the driver does as it sends it
+      await Promise.resolve();
+      expect(canceller).toHaveBeenCalledTimes(1);
+      expect(query.state).toEqual({ pid: 1, secret: 2 });
     } finally {
       vi.useRealTimers();
     }
