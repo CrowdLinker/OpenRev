@@ -152,6 +152,65 @@ export async function getMembership(db: Database, siteId: string, userId: string
   return row ? { role: row.role, canSeeRevenue: seesRevenue(row.role, row.can_see_revenue) } : null;
 }
 
+/** A role on a website, and whether it comes with revenue. */
+export interface Access {
+  role: Role;
+  canSeeRevenue: boolean;
+}
+
+/** What decides someone's access to websites they have no site_members row for. */
+export interface AccessProfile {
+  is_admin: unknown;
+  proxy_role?: string | null;
+  proxy_revenue?: unknown;
+}
+
+/**
+ * Access from a site_members row (`role`, `can_see_revenue`) when there is one. Otherwise instance admins are owners
+ * and, with proxy sign-in (`proxyAuth`), members of the proxy are viewers who see revenue when the proxy says so.
+ */
+export function effectiveAccess(row: { role?: string | null; can_see_revenue?: unknown } | null, who: AccessProfile | null, proxyAuth: boolean): Access | null {
+  if (row?.role) return { role: row.role as Role, canSeeRevenue: seesRevenue(row.role, row.can_see_revenue) };
+  if (!who) return null;
+  if (Number(who.is_admin)) return { role: "owner", canSeeRevenue: true };
+  if (proxyAuth && who.proxy_role === "member") return { role: "viewer", canSeeRevenue: Number(who.proxy_revenue) === 1 };
+  return null;
+}
+
+/** With proxy sign-in: a user's access to a website (effectiveAccess), or null. One read. */
+export async function proxySiteAccess(db: Database, siteId: string, userId: string): Promise<Access | null> {
+  const row = await db.first<AccessProfile & { role: string | null; can_see_revenue: number | null }>(
+    `SELECT u.is_admin, u.proxy_role, u.proxy_revenue, m.role, m.can_see_revenue FROM users u
+     LEFT JOIN site_members m ON m.site_id = ? AND m.user_id = u.id WHERE u.id = ?`,
+    [siteId, userId],
+  );
+  return row ? effectiveAccess(row, row, true) : null;
+}
+
+/**
+ * With proxy sign-in: every website a user can see, oldest first, with `columns` of `sites s` and their access
+ * (effectiveAccess). One read.
+ */
+export async function proxySitesFor(db: Database, userId: string, columns: string): Promise<{ row: Record<string, unknown>; access: Access }[]> {
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT ${columns}, m.role AS member_role, m.can_see_revenue AS member_revenue,
+            u.is_admin AS user_is_admin, u.proxy_role AS user_proxy_role, u.proxy_revenue AS user_proxy_revenue
+     FROM sites s JOIN users u ON u.id = ? LEFT JOIN site_members m ON m.site_id = s.id AND m.user_id = u.id ORDER BY s.created_at ASC`,
+    [userId],
+  );
+  const out: { row: Record<string, unknown>; access: Access }[] = [];
+  for (const r of rows) {
+    const { member_role, member_revenue, user_is_admin, user_proxy_role, user_proxy_revenue, ...row } = r;
+    const access = effectiveAccess(
+      { role: member_role as string | null, can_see_revenue: member_revenue },
+      { is_admin: user_is_admin, proxy_role: user_proxy_role as string | null, proxy_revenue: user_proxy_revenue },
+      true,
+    );
+    if (access) out.push({ row, access });
+  }
+  return out;
+}
+
 export const INVALID_INVITE = "This invitation is invalid or has expired";
 
 /** Whether an invitation was sent to `email` (addresses compare case-insensitively). */

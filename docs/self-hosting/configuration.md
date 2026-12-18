@@ -29,6 +29,7 @@
 | `BASE_PATH` | — | The path OpenRev is served under behind a reverse proxy that removes it, such as `/analytics`. See [Serve OpenRev under a path](sub-path.md). |
 | `TRUST_FORWARDED_PREFIX` | `false` | `true`: take that path from each request's `X-Forwarded-Prefix` header, which wins over `BASE_PATH`. Only for a proxy that sets the header and replaces the client's value. |
 | `TRACKER_URL` | the instance's address | Where websites load the tracking script from, when it isn't the dashboard's address. Used in the dashboard's snippets. |
+| `PROXY_AUTH_SECRET` | — | Turns on sign-in through a trusted proxy: the dashboard accepts only signed tokens from the proxy, and OpenRev's own sign-in is off. At least 32 characters, or it's ignored. See [Sign in through a proxy](proxy-sign-in.md), which also lists `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL` and `PROXY_ACCOUNT_URL`. |
 | `PUBLIC_DIR` | `dist/public` | Location of the built dashboard (advanced). |
 
 ## Cloudflare Workers
@@ -51,6 +52,8 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
 | `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL` | var, optional: see [Serve OpenRev under a path](sub-path.md) |
+| `PROXY_AUTH_SECRET` | secret, optional: see [Sign in through a proxy](proxy-sign-in.md) |
+| `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL`, `PROXY_ACCOUNT_URL` | var, optional: see [Sign in through a proxy](proxy-sign-in.md) |
 
 Geolocation is provided by Cloudflare. The D1 binding must be named `DB`. Workers can't connect to port 25: for SMTP,
 use port 587 or 465.
@@ -170,4 +173,7 @@ Calling it again with the same address returns a new link while that owner is st
 password, so the script can retry when an answer was lost, or replace a link that expired; the old link stops working.
 Once the owner has a password, or for any other address, the answer is `409`. It's `401` without the right `Authorization`
 header (the secret is compared in constant time), `405` for methods other than POST, and `400` for an invalid email.
+
+With [proxy sign-in](proxy-sign-in.md), this route is off: people come from the proxy, and the script can add them
+with [`POST /api/setup/proxy-users`](proxy-sign-in.md#sync-people-from-your-proxy).
 Without `PROVISIONING_SECRET` the route doesn't exist (`404`) and sign-up works as usual.

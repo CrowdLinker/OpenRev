@@ -7,3 +7,7 @@ OPENREV_SECRET=
 # BASE_PATH=/analytics
 # TRUST_FORWARDED_PREFIX=false
 # TRACKER_URL=
+# Optional: sign in through a trusted proxy. See docs/self-hosting/proxy-sign-in.md
+# PROXY_AUTH_SECRET=
+# PROXY_LOGIN_URL=
+# PROXY_LOGOUT_URL=

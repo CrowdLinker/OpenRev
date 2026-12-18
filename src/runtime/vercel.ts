@@ -17,6 +17,7 @@ import { postgresDatabase } from "../server/db/postgres";
 import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import type { Database } from "../server/db/types";
 import { safeEqual } from "../server/lib/crypto";
+import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
@@ -66,6 +67,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   const now = opts.now ?? Date.now;
   const indexHtml = opts.indexHtml !== undefined ? opts.indexHtml : BUILT_INDEX_HTML;
   const prefixConfig = basePathConfigFromEnv(env);
+  const proxyAuth = proxyAuthConfigFromEnv(env);
   // A small pool per instance; idle connections close so Neon's compute can scale to zero.
   const open = opts.openDatabase ?? ((url: string) => postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30 }));
 
@@ -90,6 +92,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
           ...prefixConfig,
+          proxyAuth,
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
@@ -130,6 +133,8 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
     const path = new URL(request.url).pathname;
     if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
     if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
+    // With proxy sign-in, OpenRev's own sign-in pages go to the proxy's login page: the app answers them.
+    if (proxyAuthEnabled({ proxyAuth }) && isProxyOffPage(path)) return null;
     const basePath = requestBasePath(request.headers.get("x-forwarded-prefix"), prefixConfig);
     const headers: Record<string, string> = {
       "Content-Type": "text/html; charset=utf-8",

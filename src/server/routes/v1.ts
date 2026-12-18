@@ -4,6 +4,7 @@ import { publicUrl, type AppEnv } from "../context";
 import { parseInterval } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { withoutRevenue } from "../lib/revenue";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { verifyApiKey } from "../services/auth";
@@ -14,7 +15,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { deletePayment, recordPayment } from "../services/payments";
 import { notifyPayment } from "../services/notify";
-import type { Site } from "../services/sites";
+import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { openApiSpec } from "./openapi";
@@ -138,6 +139,11 @@ export function v1Routes() {
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;
     const db = c.get("rt").db;
+    // With proxy sign-in, members of the proxy see every website (effectiveAccess).
+    if (!apiKey.siteId && proxyAuthEnabled(c.get("rt").config)) {
+      const sites = await proxySitesFor(db, apiKey.userId, "s.id, s.domain, s.name, s.timezone, s.currency, s.created_at");
+      return ok(c, sites.map(({ row, access }) => ({ ...row, role: access.role })));
+    }
     const rows = apiKey.siteId
       ? await db.all("SELECT id, domain, name, timezone, currency, created_at FROM sites WHERE id = ?", [apiKey.siteId])
       : await db.all(

@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv } from "../context";
-import type { Statement } from "../db/types";
+import type { Database, Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
@@ -19,6 +20,7 @@ import { recomputeRevenue } from "../services/payments";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
+  effectiveAccess,
   findInvite,
   getMemberRole,
   getSite,
@@ -31,9 +33,11 @@ import {
   normalizeDomain,
   parseSettings,
   parseSite,
+  proxySitesFor,
   roleAtLeast,
   seesRevenue,
   SHARE_SECTIONS,
+  type AccessProfile,
   type AttributionModel,
   type Role,
   type ShareSection,
@@ -54,6 +58,13 @@ const TEST_ALERTS_PER_10_MIN = 5;
 
 const ROLES: Role[] = ["owner", "admin", "viewer"];
 
+/** With proxy sign-in: what tells members of the proxy and its owners and admins apart. */
+type ProxyProfile = { is_admin: unknown; external_id?: unknown; proxy_role?: string | null; proxy_revenue?: unknown };
+const PROXY_ADMIN = "This person is an owner or admin in the sign-in proxy, so they own every website. Change their role there.";
+const isProxyAdmin = (u: ProxyProfile) => Number(u.is_admin) === 1 && (u.proxy_role === "owner" || u.proxy_role === "admin");
+/** Whether anyone is an instance admin, an owner of every website: then a website can do without an owner of its own. */
+const hasInstanceAdmin = async (db: Database) => !!(await db.first("SELECT id FROM users WHERE is_admin = 1 LIMIT 1"));
+
 // Each invitation can send an email through the operator's Resend account or SMTP server. 20 an hour per member is
 // plenty to invite a whole team in one sitting, and caps what a compromised or malicious admin account can send
 // through the instance (at most 480 emails a day) before it eats the provider's quota or the sender's reputation.
@@ -70,14 +81,18 @@ export function siteRoutes() {
 
   app.get("/sites", async (c) => {
     const user = requireUser(c);
-    const db = c.get("rt").db;
-    // Instance admins see every website, as an owner where they aren't a member.
-    const rows = await db.all<Record<string, unknown>>(
-      user.is_admin
-        ? `SELECT s.*, COALESCE(m.role, 'owner') AS role, m.can_see_revenue FROM sites s LEFT JOIN site_members m ON m.site_id = s.id AND m.user_id = ? ORDER BY s.created_at ASC`
-        : `SELECT s.*, m.role, m.can_see_revenue FROM sites s JOIN site_members m ON m.site_id = s.id AND m.user_id = ? ORDER BY s.created_at ASC`,
-      [user.id],
-    );
+    const rt = c.get("rt");
+    const db = rt.db;
+    // Instance admins see every website, as an owner where they aren't a member. With proxy sign-in, so do members
+    // of the proxy, as viewers (effectiveAccess).
+    const rows = proxyAuthEnabled(rt.config)
+      ? (await proxySitesFor(db, user.id, "s.*")).map(({ row, access }) => ({ ...row, role: access.role, can_see_revenue: access.canSeeRevenue ? 1 : 0 }))
+      : await db.all<Record<string, unknown>>(
+          user.is_admin
+            ? `SELECT s.*, COALESCE(m.role, 'owner') AS role, m.can_see_revenue FROM sites s LEFT JOIN site_members m ON m.site_id = s.id AND m.user_id = ? ORDER BY s.created_at ASC`
+            : `SELECT s.*, m.role, m.can_see_revenue FROM sites s JOIN site_members m ON m.site_id = s.id AND m.user_id = ? ORDER BY s.created_at ASC`,
+          [user.id],
+        );
     const sites = await Promise.all(
       rows.map(async (row) => {
         const site = parseSite(row as never);
@@ -325,6 +340,42 @@ export function siteRoutes() {
     const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"));
     const user = requireUser(c);
     const db = c.get("rt").db;
+    if (proxyAuthEnabled(c.get("rt").config)) {
+      // With proxy sign-in: everyone with a row here, and everyone the proxy has signed in (they see every website).
+      // People join and leave in the proxy, so there are no invitations. `override`: a row here sets their role and
+      // revenue on this website. `locked`: an owner or admin of the proxy, an owner of every website.
+      type Row = ProxyProfile & { id: string; email: string; name: string | null; user_created_at: unknown; role: string | null; can_see_revenue: unknown; revenue_notice: unknown; created_at: unknown };
+      const rows = await db.all<Row>(
+        `SELECT u.id, u.email, u.name, u.is_admin, u.proxy_role, u.proxy_revenue, u.created_at AS user_created_at,
+                m.role, m.can_see_revenue, m.revenue_notice, m.created_at
+         FROM users u LEFT JOIN site_members m ON m.site_id = ? AND m.user_id = u.id
+         WHERE m.user_id IS NOT NULL OR (u.external_id IS NOT NULL AND u.proxy_role IN ('owner', 'admin', 'member'))`,
+        [site.id],
+      );
+      const members = rows
+        .map((r) => {
+          const access = effectiveAccess(r.role ? r : null, r as AccessProfile, true);
+          return {
+            id: r.id,
+            email: r.email,
+            name: r.name,
+            role: access?.role ?? "viewer",
+            can_see_revenue: access?.canSeeRevenue ?? false,
+            created_at: r.created_at ?? r.user_created_at,
+            proxy_role: r.proxy_role ?? null,
+            override: !!r.role,
+            locked: isProxyAdmin(r),
+          };
+        })
+        .sort((a, b) => Number(a.created_at) - Number(b.created_at));
+      const me = rows.find((m) => m.id === user.id);
+      return c.json({
+        members,
+        invites: [],
+        revenue_notice: roleAtLeast(role, "admin") && canSeeRevenue && Number(me?.revenue_notice) === 1,
+        proxyAuth: true,
+      });
+    }
     const [members, invites] = await Promise.all([
       db.all<Record<string, unknown>>(
         "SELECT u.id, u.email, u.name, m.role, m.can_see_revenue, m.revenue_notice, m.created_at FROM site_members m JOIN users u ON u.id = m.user_id WHERE m.site_id = ? ORDER BY m.created_at ASC",
@@ -420,20 +471,39 @@ export function siteRoutes() {
     if (typeof body.can_see_revenue === "boolean" && !canSeeRevenue) fail(403, REVENUE_GRANT);
     if (body.role !== undefined && !ROLES.includes(body.role)) fail(400, "Invalid role");
     if (body.role === "owner" && myRole !== "owner") fail(403, "Only owners can grant the owner role");
-    const db = c.get("rt").db;
+    const rt = c.get("rt");
+    const db = rt.db;
     const target = c.req.param("userId");
-    const current = await getMemberRole(db, site.id, target);
+    const proxy = proxyAuthEnabled(rt.config);
+    let current = await getMemberRole(db, site.id, target);
+    // With proxy sign-in, a member of the proxy without a row here is a viewer: the change gives them a row.
+    const addRow: Statement[] = [];
+    if (proxy) {
+      const who = await db.first<ProxyProfile>("SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id = ?", [target]);
+      if (who && isProxyAdmin(who)) fail(400, PROXY_ADMIN);
+      if (!current && who?.external_id && who.proxy_role === "member") {
+        current = "viewer";
+        // Only while they're still a member: a removal that lands after the read above leaves no row behind.
+        addRow.push({
+          sql: `INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at)
+                SELECT ?, id, 'viewer', proxy_revenue, CAST(? AS BIGINT) FROM users WHERE id = ? AND external_id IS NOT NULL AND proxy_role = 'member'
+                ON CONFLICT (site_id, user_id) DO NOTHING`,
+          params: [site.id, Date.now(), target],
+        });
+      }
+    }
     if (!current) fail(404, "Member not found");
     const role = body.role ?? current;
     if (current === "owner" && role !== "owner") {
       if (myRole !== "owner") fail(403, "Only owners can change an owner's role");
       const owners = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM site_members WHERE site_id = ? AND role = 'owner'", [site.id]);
-      if (Number(owners?.n ?? 0) <= 1) fail(400, "A website needs at least one owner");
+      if (Number(owners?.n ?? 0) <= 1 && !(proxy && (await hasInstanceAdmin(db)))) fail(400, "A website needs at least one owner");
     }
     // Owners always see revenue. An owner who becomes an admin or viewer keeps it until someone turns it off.
     if (role === "owner" && body.can_see_revenue === false) fail(400, "Owners always see revenue");
     const revenue = role === "owner" ? true : body.can_see_revenue;
     await db.batch([
+      ...addRow,
       { sql: "UPDATE site_members SET role = ? WHERE site_id = ? AND user_id = ?", params: [role, site.id, target] },
       ...(revenue === undefined ? [] : [{ sql: "UPDATE site_members SET can_see_revenue = ? WHERE site_id = ? AND user_id = ?", params: [revenue ? 1 : 0, site.id, target] }]),
       // A member who loses "Can see revenue" can't pass it on through their pending invitations either.
@@ -447,15 +517,33 @@ export function siteRoutes() {
   app.delete("/sites/:siteId/members/:userId", async (c) => {
     const user = requireUser(c);
     const target = c.req.param("userId");
-    const { site, role: myRole } = await siteForUser(c, c.req.param("siteId"), target === user.id ? "viewer" : "admin");
-    const db = c.get("rt").db;
+    const { site, role: myRole, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), target === user.id ? "viewer" : "admin");
+    const rt = c.get("rt");
+    const db = rt.db;
+    // With proxy sign-in, removing a member of the proxy puts them back to the default: a viewer, revenue as the proxy says.
+    const proxy = proxyAuthEnabled(rt.config);
+    if (proxy) {
+      const who = await db.first<ProxyProfile>("SELECT is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE id = ?", [target]);
+      if (who && isProxyAdmin(who)) fail(400, PROXY_ADMIN);
+    }
     const owners = await db.all<{ user_id: string }>("SELECT user_id FROM site_members WHERE site_id = ? AND role = 'owner'", [site.id]);
     if (target !== user.id && myRole !== "owner" && owners.some((o) => o.user_id === target)) fail(403, "Only owners can remove an owner");
-    if (owners.length === 1 && owners[0].user_id === target) fail(400, "A website needs at least one owner");
-    await db.batch([
-      { sql: "DELETE FROM site_members WHERE site_id = ? AND user_id = ?", params: [site.id, target] },
-      { sql: "DELETE FROM invites WHERE site_id = ? AND created_by = ?", params: [site.id, target] },
+    if (owners.length === 1 && owners[0].user_id === target && !(proxy && (await hasInstanceAdmin(db)))) fail(400, "A website needs at least one owner");
+    // That default can come with revenue the row hides: only those who see revenue can hand it out (as with PATCH), on
+    // their own row too. Checked by the delete itself, so a sync that turns the default's revenue on meanwhile can't
+    // slip through. Their invitations go only with the row.
+    const guard = proxy && !canSeeRevenue;
+    const [removed] = await db.batch([
+      {
+        sql: `DELETE FROM site_members WHERE site_id = ? AND user_id = ?${guard ? " AND (role = 'owner' OR can_see_revenue = 1 OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role = 'member' AND proxy_revenue = 1))" : ""}`,
+        params: [site.id, target, ...(guard ? [target] : [])],
+      },
+      {
+        sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
+        params: [site.id, target, ...(guard ? [site.id, target] : [])],
+      },
     ]);
+    if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     return c.json({ ok: true });
   });
 

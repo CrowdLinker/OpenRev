@@ -4,9 +4,10 @@ import { Shell } from "./components/Shell";
 import { Loading } from "./components/ui";
 import { api, useApi } from "./lib/api";
 import { AuthContext } from "./lib/context";
+import { clearProxyLoginGuard } from "./lib/proxy-auth";
 import type { Instance, User } from "./lib/types";
 import { AccountPage } from "./pages/Account";
-import { ForgotPasswordPage, InvitePage, LoginPage, ResetPasswordPage, SignupPage } from "./pages/Auth";
+import { ForgotPasswordPage, InvitePage, LoginPage, ProxySignInPage, ResetPasswordPage, SignupPage } from "./pages/Auth";
 import { NewSitePage } from "./pages/NewSite";
 import { SharePage } from "./pages/Share";
 import { SiteLayout } from "./pages/SiteLayout";
@@ -17,14 +18,22 @@ export function App() {
   const me = useApi<{ user: User | null }>("/api/auth/me");
   const [location, navigate] = useLocation();
 
+  const proxy = instance.data?.proxyAuth;
+
   useEffect(() => {
     const onUnauthorized = () => {
       me.reload();
-      navigate("/login");
+      // With proxy sign-in, the next render shows ProxySignInPage, which goes to the proxy's login page.
+      if (!proxy) navigate("/login");
     };
     window.addEventListener("openrev:unauthorized", onUnauthorized);
     return () => window.removeEventListener("openrev:unauthorized", onUnauthorized);
-  }, [me, navigate]);
+  }, [me, navigate, proxy]);
+
+  const signedIn = !!me.data?.user;
+  useEffect(() => {
+    if (proxy && signedIn) clearProxyLoginGuard();
+  }, [proxy, signedIn]);
 
   if (location.startsWith("/share/")) {
     return (
@@ -48,6 +57,52 @@ export function App() {
     },
   };
 
+  const pages = (
+    <Shell>
+      <Switch>
+        <Route path="/" component={SitesPage} />
+        <Route path="/sites/new" component={NewSitePage} />
+        <Route path="/account" component={AccountPage} />
+        <Route path="/sites/:siteId" nest>
+          {(p) => <SiteLayout siteId={p.siteId} />}
+        </Route>
+        <Route>
+          <div className="py-20 text-center text-zinc-500">Page not found</div>
+        </Route>
+      </Switch>
+    </Shell>
+  );
+
+  // With proxy sign-in the proxy's login page replaces OpenRev's own sign-in, sign-up, password and invitation pages.
+  if (proxy) {
+    return (
+      <AuthContext.Provider value={auth}>
+        {!user ? (
+          <ProxySignInPage proxy={proxy} />
+        ) : (
+          <Switch>
+            <Route path="/login">
+              <Redirect to="/" />
+            </Route>
+            <Route path="/signup">
+              <Redirect to="/" />
+            </Route>
+            <Route path="/forgot-password">
+              <Redirect to="/" />
+            </Route>
+            <Route path="/reset-password">
+              <Redirect to="/" />
+            </Route>
+            <Route path="/invite/:token">
+              <Redirect to="/" />
+            </Route>
+            <Route>{pages}</Route>
+          </Switch>
+        )}
+      </AuthContext.Provider>
+    );
+  }
+
   return (
     <AuthContext.Provider value={auth}>
       <Switch>
@@ -56,25 +111,7 @@ export function App() {
         <Route path="/invite/:token">{(p) => <InvitePage token={p.token} />}</Route>
         <Route path="/forgot-password">{user ? <Redirect to="/" /> : <ForgotPasswordPage />}</Route>
         <Route path="/reset-password" component={ResetPasswordPage} />
-        <Route>
-          {!user ? (
-            <Redirect to={instance.data.hasUsers ? "/login" : "/signup"} />
-          ) : (
-            <Shell>
-              <Switch>
-                <Route path="/" component={SitesPage} />
-                <Route path="/sites/new" component={NewSitePage} />
-                <Route path="/account" component={AccountPage} />
-                <Route path="/sites/:siteId" nest>
-                  {(p) => <SiteLayout siteId={p.siteId} />}
-                </Route>
-                <Route>
-                  <div className="py-20 text-center text-zinc-500">Page not found</div>
-                </Route>
-              </Switch>
-            </Shell>
-          )}
-        </Route>
+        <Route>{!user ? <Redirect to={instance.data.hasUsers ? "/login" : "/signup"} /> : pages}</Route>
       </Switch>
     </AuthContext.Provider>
   );

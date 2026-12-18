@@ -1,11 +1,11 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getPeerIp, publicUrl, VERSION, type AppEnv, type AuthUser } from "../context";
-import type { Database, Statement } from "../db/types";
+import type { Database } from "../db/types";
 import { cleanBaseUrl, cookiePath } from "../lib/base-path";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
-import { uuid } from "../lib/ids";
 import { oauthClient } from "../lib/google";
+import { proxyAuthEnabled, publicProxyAuth } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
 import { isEmail } from "../lib/validate";
 import {
@@ -19,7 +19,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
-import { invalidateAlerts } from "../services/alerts";
+import { memberAlertScope, moveAccountEmail } from "../services/account-email";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -40,45 +40,6 @@ const attempts = new RateLimiter(15 * 60 * 1000);
 const limited = (key: string, max: number) => attempts.limited(key, max);
 const record = (key: string) => attempts.record(key);
 const release = (key: string) => attempts.release(key);
-
-/**
- * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
- * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
- * Returns the email alerts on the member's websites as read (`seen`), the updates that move the address, and the
- * websites whose alerts change. The updates apply only while the account has the address `marker`.
- */
-async function emailAlertMoves(db: Database, userId: string, from: string, to: string, marker: string) {
-  const seen = await db.all<{ id: string; site_id: string; config: string }>(
-    `SELECT a.id, a.site_id, a.config FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'`,
-    [userId],
-  );
-  const statements: Statement[] = [];
-  const sites = new Set<string>();
-  for (const row of seen) {
-    let cfg: { email?: string };
-    try {
-      cfg = JSON.parse(row.config || "{}");
-    } catch {
-      continue;
-    }
-    const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-    if (!list.some((e) => e.toLowerCase() === from)) continue;
-    const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
-    // Only if this attempt is changing the address, in the same transaction.
-    statements.push({
-      sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
-      params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, marker],
-    });
-    sites.add(row.site_id);
-  }
-  return { seen, statements, sites: [...sites] };
-}
-
-function chunks<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
 
 function tooMany(): never {
   fail(429, "Too many attempts. Try again in a few minutes.");
@@ -115,20 +76,23 @@ export function authRoutes() {
   app.get("/instance", async (c) => {
     const rt = c.get("rt");
     const users = await userCount(rt.db);
+    /** With proxy sign-in: the proxy's login, logout and account links (null when unset). OpenRev's own sign-in is off. */
+    const proxyAuth = publicProxyAuth(rt.config);
     return c.json({
       version: VERSION,
       platform: rt.platform,
       hasUsers: users > 0,
-      signupEnabled: await signupEnabled(rt.db, rt.config),
+      signupEnabled: proxyAuth ? false : await signupEnabled(rt.db, rt.config),
       emailEnabled: emailEnabled(rt),
       /** "Forgot password?" can email a link: email works, and there's an address to link to (see resetEmailBase). */
-      passwordReset: emailEnabled(rt) && !!resetEmailBase(c),
+      passwordReset: !proxyAuth && emailEnabled(rt) && !!resetEmailBase(c),
       /** The instance has an OAuth client, so the dashboard offers "Connect with Google". */
       googleOAuth: !!oauthClient(rt.config),
       /** A demo instance (`DEMO_MODE`): its share links can also show the Visitors tab. */
       demoMode: !!rt.config.demoMode,
       /** TRACKER_URL: the base of the tracking script in the snippet. Null: the dashboard's own address. */
       trackerUrl: cleanBaseUrl(rt.config.trackerUrl),
+      ...(proxyAuth ? { proxyAuth } : {}),
     });
   });
 
@@ -252,38 +216,9 @@ export function authRoutes() {
       await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [body.name?.trim() ?? null, user.id]);
       return c.json({ ok: true });
     }
-    // One transaction changes the address and the alerts that follow it, and only if the account still has the address
-    // this request started with and the email alerts on its websites are the ones read, unchanged (their rows are
-    // locked first). Otherwise nothing changes and the move is read again. The alerts are compared in parts, as D1
-    // binds at most 100 values per statement. Within the transaction the account first gets a placeholder address
-    // unique to this attempt, put back if any part differs; the alert updates and the new address need it, so a batch
-    // that didn't make the change (another request did) writes nothing.
-    const memberAlerts = "FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'";
-    for (let attempt = 0; ; attempt++) {
-      const marker = `changing:${uuid()}`;
-      const moves = await emailAlertMoves(db, user.id, user.email, email, marker);
-      await db.batch([
-        ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
-        {
-          sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${memberAlerts}) = ?`,
-          params: [marker, user.id, user.email, user.id, moves.seen.length],
-        },
-        ...chunks(moves.seen, 40).map((part) => ({
-          sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
-                AND (SELECT COUNT(*) ${memberAlerts} AND (${part.map(() => "(a.id = ? AND a.config = ?)").join(" OR ")})) <> ?`,
-          params: [user.email, user.id, marker, user.id, ...part.flatMap((r) => [r.id, r.config]), part.length],
-        })),
-        ...moves.statements,
-        { sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [email, body.name?.trim() ?? null, user.id, marker] },
-        // Reset links emailed to the old address stop working once the address changes.
-        { sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, email] },
-      ]);
-      const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
-      if (now?.email === email) {
-        for (const siteId of moves.sites) invalidateAlerts(siteId);
-        break;
-      }
-      if (now?.email !== user.email || attempt === 2) fail(409, "Your account changed while saving. Reload and try again.");
+    // The address moves in the email alerts on the member's websites too (see moveAccountEmail).
+    if (!(await moveAccountEmail(db, user, email, { name: body.name?.trim() ?? null, scope: memberAlertScope(user.id) }))) {
+      fail(409, "Your account changed while saving. Reload and try again.");
     }
     return c.json({ ok: true });
   });
@@ -331,7 +266,13 @@ export function authRoutes() {
   app.get("/admin/users", async (c) => {
     const user = requireUser(c);
     if (!user.is_admin) fail(403, "Admins only");
-    const users = await c.get("rt").db.all("SELECT id, email, name, is_admin, created_at FROM users ORDER BY created_at ASC");
+    const rt = c.get("rt");
+    if (proxyAuthEnabled(rt.config)) {
+      // `proxy_role`: the person's role in the sign-in proxy (null for accounts it never signed in).
+      const rows = await rt.db.all<Record<string, unknown>>("SELECT id, email, name, is_admin, created_at, proxy_role FROM users ORDER BY created_at ASC");
+      return c.json({ users: rows });
+    }
+    const users = await rt.db.all("SELECT id, email, name, is_admin, created_at FROM users ORDER BY created_at ASC");
     return c.json({ users });
   });
 
@@ -362,7 +303,13 @@ export function authRoutes() {
     const body = await readJson<{ is_admin?: boolean }>(c);
     if (c.req.param("id") === user.id) fail(400, "You can't change your own admin status");
     if (typeof body.is_admin === "boolean") {
-      await c.get("rt").db.run("UPDATE users SET is_admin = ? WHERE id = ?", [body.is_admin ? 1 : 0, c.req.param("id")]);
+      const rt = c.get("rt");
+      // With proxy sign-in, the proxy decides who its people's admins are: every sign-in would undo the change.
+      if (proxyAuthEnabled(rt.config)) {
+        const target = await rt.db.first<{ external_id: string | null }>("SELECT external_id FROM users WHERE id = ?", [c.req.param("id")]);
+        if (target?.external_id) fail(400, "This person's role comes from the sign-in proxy. Change it there.");
+      }
+      await rt.db.run("UPDATE users SET is_admin = ? WHERE id = ?", [body.is_admin ? 1 : 0, c.req.param("id")]);
     }
     return c.json({ ok: true });
   });
