@@ -179,6 +179,7 @@ Rules (see `NormalizedPayment` in `src/server/services/payments.ts`):
 - Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason appears in the integration log.
 - Optional `goals`: `free_trial`, `trial_started`, `subscription_cancel_scheduled`, `subscription_ended`, `trial_converted`.
 - Optional `importHistory(config, cursor)` to backfill payments from the provider's API (paginated; return `nextCursor: null` when done).
+- Optional `normalize(value)` on a field cleans a setting before it is saved (Polar's **Products to count** trims, lowercases and de-duplicates product ids). Throw an `Error` to reject the value; the dashboard shows its message.
 
 Helpers in `src/server/providers/util.ts`: `verifyHmacSignature`, `verifyStandardWebhook` (Standard Webhooks / Svix), `urlTokenMatches`, `pickVisitorId`, `pickSessionId`, `getPath`, `str`, `num`, `toMs`, `utcMs`, `parseJson`, `parseForm`, `pairsToObject`, `asObject`, `currencyCode`, `truthy`.
 
