@@ -45,6 +45,7 @@ The token is a JWT signed with HS256. It has these claims:
 | `revenue` | no | `true` when a member may see revenue. Anything else counts as `false`. |
 | `iat` | yes | When the token was signed, in seconds since 1970. |
 | `exp` | yes | When it expires. At most 300 seconds after `iat`. |
+| `version` | no | The person's version in your proxy. See [Keep syncs in order](#keep-syncs-in-order). A token with a `version` that isn't a whole number from 1 to 2^53 - 1 is refused. |
 | `iss` | when `PROXY_AUTH_ISSUER` is set | Who signed it. |
 | `aud` | when `PROXY_AUTH_AUDIENCE` is set | Which OpenRev it's for. |
 
@@ -116,6 +117,49 @@ email that belongs to another person's account answers 409.
 
 The endpoint only exists when both `PROVISIONING_SECRET` and `PROXY_AUTH_SECRET` are set.
 
+### Keep syncs in order
+
+A call can arrive late. Your proxy may retry it, or a queue may send two calls for one person out of order. Then an
+older call could put back an old role, or let in someone you removed. To stop that, send a `version` with each call:
+
+```bash
+curl -X POST https://analytics.example.com/api/setup/proxy-users \
+  -H "Authorization: Bearer $PROVISIONING_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"sub": "user_123", "email": "pat@example.com", "role": "admin", "version": 42}'
+```
+
+`version` is a whole number from 1 to 9007199254740991 (2^53 - 1). Raise it every time you change the person in your
+proxy. Use a counter on the person. A timestamp of the change works only if it strictly increases for each person,
+across every process that changes them: two changes in the same millisecond, or a clock that moves back, make a later
+change look stale. Don't use the time you send the call: a retry of an old change would look new. Nanoseconds don't
+fit.
+
+OpenRev keeps the highest version it applied for each `sub`. That includes removals, also of people it never knew.
+
+- A call with a **lower** version is stale. It changes nothing and answers 200 with
+  `{ "ok": true, "user": { ... }, "changed": false, "stale": true, "version": 43 }`. `user` is the account as it is
+  now (null if there is none), and `version` is the one OpenRev has.
+- A call with the **same** version applies again. A resend of the same change changes nothing. If a call without a
+  version changed the person since, the resend puts its values back.
+- A call with a **higher** version applies, and OpenRev keeps its version.
+- A call **without** a version works as before. It isn't put in order, and it leaves the stored version alone. Send
+  `version` with every call for a person, or with none.
+
+With `version`, the answer also has `stale` (`false` when the call applied) and `version`. A `version` outside that
+range, or not a number, answers 400. `null` counts as no version. A call that answers 409 (its email belongs to another
+account) changes nothing, and OpenRev doesn't keep its version. A stale call answers stale, also when its email belongs
+to another account by then.
+
+This holds when calls for one person arrive at the same moment too, on SQLite, D1 and PostgreSQL: the higher version
+wins, whichever call finishes first.
+
+Tokens can carry the same `version` claim. A token never raises the stored version: only syncs do. Whatever its
+version, a token never lets in someone you removed: only a sync with a role does. This is checked before the version.
+If the removal isn't finished on the person's account yet, the token finishes it, and is refused. Otherwise, a token
+with a lower version than OpenRev has signs in as the account as it is, and changes nothing. If that person has no
+account (an admin deleted it), the token is refused.
+
 ## Sign a token
 
 This Node.js function signs a token. Your proxy calls it for each request it forwards to OpenRev.
@@ -135,6 +179,7 @@ export function proxyIdentity(person, secret) {
       name: person.name,
       role: person.role, // "owner", "admin" or "member"
       revenue: person.canSeeRevenue === true,
+      version: person.version, // optional: see "Keep syncs in order"
       iat: now,
       exp: now + 60,
     }),

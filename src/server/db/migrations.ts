@@ -536,6 +536,20 @@ CREATE TABLE IF NOT EXISTS proxy_removals (
 );
 `,
   },
+  {
+    id: 14,
+    name: "proxy versions",
+    // The highest `version` the sign-in proxy's sync has applied for each person (`sub`), whatever their account's
+    // state: linked, removed, or never known. A sync with a lower version changes nothing. Every write for a sync or
+    // token with a version takes this row first, so writes for one person happen one at a time. 0 means no sync with a
+    // version has been applied yet (the row was made to take it).
+    sql: `
+CREATE TABLE IF NOT EXISTS proxy_versions (
+  sub TEXT PRIMARY KEY,
+  version BIGINT NOT NULL
+);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
