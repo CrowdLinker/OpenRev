@@ -119,15 +119,16 @@ export const UNREADABLE_ALERT_ERROR =
   "Can't read this alert's saved destination: OPENREV_SECRET was changed or removed. Restore the previous value, or enter the destination again.";
 
 /**
- * A destination secret as text. Earlier versions also took one sent as a one-element JSON array (`["https://…"]`),
- * which they read as its text, so a value saved that way is read the same way. Null for an empty value or anything else.
+ * A destination secret as text. Earlier versions also took one sent as a JSON array, and checked and sent it as
+ * `String(value)`: its items joined with commas (`["https://…"]` is that URL). A value saved that way is read the same
+ * way. Null for an empty value or anything else.
  */
 export function secretText(v: unknown): string | null {
-  while (Array.isArray(v) && v.length === 1) v = v[0];
-  return typeof v === "string" && v ? v : null;
+  const text = Array.isArray(v) ? String(v) : v;
+  return typeof text === "string" && text ? text : null;
 }
 
-/** `cfg` with the destination secrets that earlier versions saved as one-element arrays turned into text. */
+/** `cfg` with the destination secrets that earlier versions saved as arrays turned into text. */
 export function secretsAsText(cfg: Record<string, unknown>): Record<string, unknown> {
   const out = { ...cfg };
   for (const k of ALERT_SECRET_FIELDS) {
@@ -257,12 +258,12 @@ export async function maskAlertConfig(
 /** Where the next `sealAlertSecrets` run starts: after this alert id (empty: from the first). */
 const SEAL_CURSOR = "alert-secrets-after";
 
-/** Alerts that have a destination secret saved as text, or as a one-element array (see `secretText`). */
+/** Alerts that have a destination secret saved as text, or as an array (see `secretText`). */
 const HAS_SECRET = ALERT_SECRET_FIELDS.flatMap((k) => [`config LIKE '%"${k}":"%'`, `config LIKE '%"${k}":[%'`]).join(" OR ");
 
 /**
- * Encrypts destination secrets still stored in plain text (saved before they were encrypted, as text or as a
- * one-element array) or with the generated per-instance secret (saved before OPENREV_SECRET was set). Each run looks
+ * Encrypts destination secrets still stored in plain text (saved before they were encrypted, as text or as an array)
+ * or with the generated per-instance secret (saved before OPENREV_SECRET was set). Each run looks
  * at the next `limit` alerts that have a destination secret, in id order, so its statements stay bounded whatever it
  * finds: one read of the alerts, then at most `limit` updates sent as one batch (one call on D1, which limits the
  * calls a Worker invocation makes). When it reaches the last alert, the next run starts over. A row changed meanwhile

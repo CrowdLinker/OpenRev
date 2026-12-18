@@ -60,6 +60,8 @@ const SLACK = "https://hooks.slack.com/services/T0000/B0000/abcdefghijklmnopqrst
 const TOKEN = "123456789:AAEhBP0av28Q_iZ9xYz1234567890abcdef";
 
 describe("alert destinations are stored encrypted and shown masked", () => {
+  // decryptString returns plain text unchanged, so a value is checked for the prefix before it is decrypted.
+  const ENCRYPTED = /^enc:v1:/;
   let ctx: Awaited<ReturnType<typeof setup>>;
   beforeAll(async () => {
     ctx = await setup();
@@ -176,16 +178,23 @@ describe("alert destinations are stored encrypted and shown masked", () => {
       Date.now(),
     ]);
     const listed = (await ctx.owner(`/api/sites/${ctx.siteId}/alerts`)).json.alerts.find((a: { id: string }) => a.id === id);
-    // A one-element array, which earlier versions took, is masked like text.
+    // An array, which earlier versions took and read as its text, is masked like text.
     expect(listed.config).toEqual({ url: "https://hooks.example.com/••••th-5", botToken: "••••" });
     // Neither stops the alert being paused: the URL is saved as encrypted text, the unused field as it was.
     expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body: { enabled: false } })).status).toBe(200);
     const saved = await stored(id);
+    expect(saved.url).toMatch(ENCRYPTED);
     expect(await decryptString("test-secret", saved.url)).toBe("https://hooks.example.com/openrev/secret-path-5");
     expect(saved.botToken).toEqual({ token: TOKEN });
+    // The listed config sent back as it is keeps both. A channel that would send with the non-text field needs it again.
+    const patch = (body: Record<string, unknown>) => ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body });
+    expect((await patch({ config: listed.config, enabled: true })).status).toBe(200);
+    expect(await stored(id)).toEqual(saved);
+    expect((await patch({ channel: "telegram", config: { ...listed.config, chatId: "7" } })).json.error).toBe("Enter the full bot token");
+    expect(await stored(id)).toEqual(saved);
   });
 
-  it("keeps destinations that earlier versions took as one-element arrays, and encrypts them as text", async () => {
+  it("keeps destinations that earlier versions took as arrays, and encrypts them as the text they were sent as", async () => {
     const insert = (id: string, channel: string, config: Record<string, unknown>) =>
       ctx.rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', ?, ?, 1, ?)", [
         id,
@@ -198,6 +207,9 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     await insert("array-webhook", "webhook", { url: [URL] });
     await insert("array-telegram", "telegram", { botToken: [TOKEN], chatId: "9" });
     await insert("array-sweep", "slack", { url: [SLACK] });
+    // Earlier versions checked and sent an array as String(value), its items joined with commas.
+    const JOINED = "https://hooks.example.com/openrev/legacy-two,legacy-token";
+    await insert("array-two", "webhook", { url: ["https://hooks.example.com/openrev/legacy-two", "legacy-token"] });
     ctx.posts.length = 0;
     expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/array-webhook/test`, { body: {} })).status).toBe(200);
     expect(ctx.posts[0].startsWith(URL + " ")).toBe(true);
@@ -206,15 +218,22 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     for (const id of ["array-webhook", "array-telegram"]) {
       expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body: { enabled: false } })).status).toBe(200);
     }
+    expect((await stored("array-webhook")).url).toMatch(ENCRYPTED);
     expect(await decryptString("test-secret", (await stored("array-webhook")).url)).toBe(URL);
+    expect((await stored("array-telegram")).botToken).toMatch(ENCRYPTED);
     expect(await decryptString("test-secret", (await stored("array-telegram")).botToken)).toBe(TOKEN);
 
     // The scheduled run encrypts those that aren't changed.
-    expect(await sealAlertSecrets(ctx.rt)).toBeGreaterThanOrEqual(1);
+    expect(await sealAlertSecrets(ctx.rt)).toBeGreaterThanOrEqual(2);
+    expect((await stored("array-sweep")).url).toMatch(ENCRYPTED);
     expect(await decryptString("test-secret", (await stored("array-sweep")).url)).toBe(SLACK);
-    ctx.posts.length = 0;
-    expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/array-sweep/test`, { body: {} })).status).toBe(200);
-    expect(ctx.posts[0].startsWith(SLACK + " ")).toBe(true);
+    expect((await stored("array-two")).url).toMatch(ENCRYPTED);
+    expect(await decryptString("test-secret", (await stored("array-two")).url)).toBe(JOINED);
+    for (const [id, url] of [["array-sweep", SLACK], ["array-two", JOINED]]) {
+      ctx.posts.length = 0;
+      expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}/test`, { body: {} })).status).toBe(200);
+      expect(ctx.posts[0].startsWith(url + " ")).toBe(true);
+    }
   });
 
   it("refuses a value with the mask in it, other than the masked value the dashboard got", async () => {
@@ -274,6 +293,7 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     expect(await sealAlertSecrets(own.rt)).toBe(1);
     // Now encrypted with the current key, and still sent to the same place.
     const sealed = JSON.parse((await own.rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config);
+    expect(sealed.url).toMatch(ENCRYPTED);
     expect(await decryptString("operator-secret", sealed.url)).toBe(SLACK);
     own.posts.length = 0;
     expect((await own.owner(`/api/sites/${own.siteId}/alerts/${alert.id}/test`, { body: {} })).status).toBe(200);

@@ -836,7 +836,7 @@ export function siteRoutes() {
     const channel = String(body.channel ?? "");
     if (!(ALERT_TYPES as readonly string[]).includes(type)) fail(400, "Invalid alert type");
     if (!(ALERT_CHANNELS as readonly string[]).includes(channel)) fail(400, "Invalid channel");
-    // Secrets that earlier versions took as one-element arrays are kept as their text.
+    // Secrets that earlier versions took as arrays are kept as their text (see secretText).
     const existing = stored && secretsAsText(stored.config);
     const cfg = { ...(existing ?? {}), ...((body.config as Record<string, unknown>) ?? {}) } as Record<string, unknown>;
     // A secret left out, or sent back exactly as the dashboard got it (masked), keeps the stored one. Any other value
@@ -854,6 +854,11 @@ export function siteRoutes() {
       const saved = stored?.secrets[k];
       if (existing && v === existing[k]) kept.add(k);
       else if (existing && saved && v === saved.masked) {
+        cfg[k] = existing[k];
+        kept.add(k);
+      } else if (existing && v === MASK && existing[k] !== undefined && existing[k] !== null && typeof existing[k] !== "string") {
+        // A value that isn't text, which an earlier version saved in a field the channel didn't use, is listed as the
+        // bare mask. Sent back, it's left as it is.
         cfg[k] = existing[k];
         kept.add(k);
       } else if (v.includes(MASK)) fail(400, full(k));
