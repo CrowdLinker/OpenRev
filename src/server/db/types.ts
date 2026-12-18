@@ -20,6 +20,11 @@ export interface Database {
   batch(statements: Statement[]): Promise<{ changes: number }[]>;
   /** Executes one or more statements without parameters (used for migrations). */
   exec(sql: string): Promise<void>;
+  /**
+   * Runs `fn` in one transaction on one connection, committing when it resolves and rolling back when it throws.
+   * PostgreSQL only (migrations take a lock in it); callers fall back to running without it where it's absent.
+   */
+  transaction?<T>(fn: (tx: Database) => Promise<T>): Promise<T>;
   close?(): Promise<void>;
 }
 

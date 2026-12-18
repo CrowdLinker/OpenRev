@@ -198,6 +198,8 @@ export async function maskAlertConfig(rt: Runtime, cfg: Record<string, unknown>)
   for (const k of ALERT_SECRET_FIELDS) {
     const v = out[k];
     if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(rt, v))?.value ?? null);
+    // Not text: never saved since non-text values are refused, but never shown either.
+    else if (v !== undefined && v !== null && typeof v !== "string") out[k] = MASK;
   }
   return out;
 }

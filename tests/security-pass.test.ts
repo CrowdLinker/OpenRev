@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import { migrate, MIGRATION_LOCK, migrations } from "../src/server/db/migrations";
+import type { Database } from "../src/server/db/types";
 import { statementTimeoutFromEnv, StatementTimeoutError, withStatementTimeout } from "../src/server/db/postgres";
 import { createApiKey } from "../src/server/services/auth";
 import { notifyGoal, sealAlertSecrets, UNREADABLE_ALERT_ERROR } from "../src/server/services/alerts";
@@ -141,6 +143,39 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     expect(ctx.posts[0]).toMatch(/^https:\/\/discord\.com\/api\/webhooks\/1\/legacy-token-value /);
   });
 
+  it("refuses a URL or bot token that isn't text, on any channel, and keeps what was saved", async () => {
+    const count = async () => (await ctx.rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM alerts WHERE site_id = ?", [ctx.siteId]))!.n;
+    const before = await count();
+    const post = (channel: string, config: Record<string, unknown>) => ctx.owner(`/api/sites/${ctx.siteId}/alerts`, { body: { type: "traffic_spike", channel, config } });
+    // An array of one URL would pass the URL check as its text, then be stored and shown as sent.
+    const array = await post("webhook", { url: ["https://hooks.example.com/openrev/secret-path-3"] });
+    expect(array.status).toBe(400);
+    expect(array.json.error).toBe("Enter the URL as text");
+    // A field the channel doesn't use is checked too.
+    expect((await post("telegram", { botToken: TOKEN, chatId: "7", url: { href: "https://hooks.example.com/openrev/secret-path-4" } })).json.error).toBe("Enter the URL as text");
+    expect((await post("slack", { url: SLACK, botToken: [TOKEN] })).json.error).toBe("Enter the bot token as text");
+    expect(await count()).toBe(before);
+
+    const alert = (await post("slack", { url: SLACK })).json.alert;
+    const saved = await stored(alert.id);
+    for (const config of [{ url: [SLACK] }, { botToken: 123456789 }, { ...alert.config, botToken: { token: TOKEN } }]) {
+      expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${alert.id}`, { method: "PATCH", body: { config } })).status).toBe(400);
+    }
+    expect(await stored(alert.id)).toEqual(saved);
+  });
+
+  it("never shows a destination that was saved as something other than text", async () => {
+    const id = "non-text-alert";
+    await ctx.rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', 'webhook', ?, 1, ?)", [
+      id,
+      ctx.siteId,
+      JSON.stringify({ url: ["https://hooks.example.com/openrev/secret-path-5"], botToken: { token: TOKEN } }),
+      Date.now(),
+    ]);
+    const listed = (await ctx.owner(`/api/sites/${ctx.siteId}/alerts`)).json.alerts.find((a: { id: string }) => a.id === id);
+    expect(listed.config).toEqual({ url: "••••", botToken: "••••" });
+  });
+
   it("reads URLs saved before OPENREV_SECRET was set, and says so when no key can", async () => {
     const own = await setup();
     own.rt.config.secret = undefined; // the generated per-instance secret
@@ -188,8 +223,13 @@ describe("MCP keys in the URL", () => {
       const viaHeader = await anon("/mcp", { body, headers: { Authorization: `Bearer ${key}` } });
       expect(viaHeader.status).toBe(200);
       expect(viaHeader.headers.get("deprecation")).toBeNull();
-      // A bad header isn't rescued by a good ?key=.
+      // A bad header isn't rescued by a good ?key=, and neither is an empty one.
       expect((await anon(`/mcp?key=${key}`, { body, headers: { Authorization: "Bearer or_wrong" } })).status).toBe(401);
+      for (const authorization of ["", "Bearer", "Bearer   "]) {
+        const res = await anon(`/mcp?key=${key}`, { body, headers: { Authorization: authorization } });
+        expect(res.status).toBe(401);
+        expect(res.headers.get("deprecation")).toBeNull();
+      }
     } finally {
       warn.mockRestore();
     }
@@ -269,6 +309,51 @@ describe("PostgreSQL read timeout", () => {
       await db.run("SELECT pg_sleep(1.5)");
     } finally {
       await db.close?.();
+    }
+  });
+});
+
+describe("migrations on PostgreSQL take turns", () => {
+  const appliedIds = async (db: Database) => (await db.all<{ id: number }>("SELECT id FROM _migrations ORDER BY id")).map((r) => Number(r.id));
+
+  it("runs each step under the migration lock, and skips what another process applied meanwhile", async () => {
+    const db = await pgliteDb({ migrate: false });
+    const transaction = db.transaction!.bind(db);
+    const firstStatements: string[] = [];
+    db.transaction = <T>(fn: (tx: Database) => Promise<T>) =>
+      transaction((tx) => {
+        let first = true;
+        return fn({
+          ...tx,
+          exec: async (sql: string) => {
+            if (first) firstStatements.push(sql);
+            first = false;
+            await tx.exec(sql);
+          },
+        });
+      });
+    // Two instances starting at once both see an empty database; the second waits, then finds each migration applied
+    // (several aren't safe to run twice: ALTER TABLE ... ADD COLUMN).
+    await Promise.all([migrate(db), migrate(db)]);
+    expect(await appliedIds(db)).toEqual(migrations.map((m) => m.id));
+    expect(firstStatements.length).toBeGreaterThan(migrations.length);
+    expect(new Set(firstStatements)).toEqual(new Set([`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK})`]));
+    await db.close?.();
+  });
+
+  it.skipIf(!TEST_DATABASE_URL)("migrates one schema from two connection pools at once on a real server", async () => {
+    const { postgresDatabase } = await import("../src/server/db/postgres");
+    const schema = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const admin = await postgresDatabase(TEST_DATABASE_URL!);
+    await admin.exec(`CREATE SCHEMA ${schema}`);
+    const [a, b] = await Promise.all([postgresDatabase(TEST_DATABASE_URL!, { schema }), postgresDatabase(TEST_DATABASE_URL!, { schema })]);
+    try {
+      await Promise.all([migrate(a), migrate(b)]);
+      expect(await appliedIds(a)).toEqual(migrations.map((m) => m.id));
+    } finally {
+      await Promise.all([a.close?.(), b.close?.()]);
+      await admin.exec(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.close?.();
     }
   });
 });

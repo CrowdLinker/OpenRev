@@ -294,8 +294,10 @@ export function mcpRoutes() {
   app.delete("/", (c) => c.body(null, 204));
   app.post("/", async (c) => {
     const rt = c.get("rt");
-    const bearer = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
-    const queryKey = bearer ? "" : (c.req.query("key") ?? "").trim();
+    const authorization = c.req.header("authorization");
+    const bearer = (authorization ?? "").replace(/^Bearer\s+/i, "").trim();
+    // Only when no Authorization header is sent at all: an empty one isn't a cue to look in the URL.
+    const queryKey = authorization === undefined ? (c.req.query("key") ?? "").trim() : "";
     const token = bearer || queryKey;
     const key = token ? await verifyApiKey(rt.db, token) : null;
     if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);

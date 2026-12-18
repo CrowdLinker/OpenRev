@@ -45,8 +45,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   await run("fx-rates", 6 * 3_600_000, () => getRates(rt.db, now));
 
   // Alert destinations saved before they were encrypted (or before OPENREV_SECRET was set) are encrypted with the
-  // current key: first right after an upgrade, then daily for any left over.
-  await run("alert-secrets", 24 * 3_600_000, () => sealAlertSecrets(rt));
+  // current key, up to 200 alerts a run (D1 runs about 1,000 statements per invocation): first right after an upgrade,
+  // then hourly until none are left. A run with nothing to do is one read.
+  await run("alert-secrets", 3_600_000, () => sealAlertSecrets(rt));
 
   // The syncs share one statement budget, since D1 runs about 1,000 queries per Worker invocation. They take turns
   // going first, so neither can hold the other back.

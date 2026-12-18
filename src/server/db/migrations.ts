@@ -573,19 +573,41 @@ export function ensureMigrated(db: Database, key: object = db): Promise<void> {
   return p;
 }
 
+/** Identifies OpenRev's migrations among the database's advisory locks (any constant works; this one is arbitrary). */
+export const MIGRATION_LOCK = 4_170_301_990;
+
+/**
+ * Runs `fn` so that processes migrating the same database take turns. On PostgreSQL several can start at once (serverless
+ * instances, replicas), so each step runs in a transaction that first takes a transaction-level advisory lock: the
+ * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
+ * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
+ * Elsewhere `fn` runs directly: SQLite has one writer, and D1 can't hold a transaction open across calls.
+ */
+function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
+  if (db.dialect !== "postgres" || !db.transaction) return fn(db);
+  return db.transaction(async (tx) => {
+    await tx.exec(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK})`);
+    return fn(tx);
+  });
+}
+
 export async function migrate(db: Database): Promise<void> {
-  await db.exec(
-    "CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)",
+  await migrationStep(db, (tx) =>
+    tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
   );
   const rows = await db.all<{ id: number }>("SELECT id FROM _migrations");
   const applied = new Set(rows.map((r) => Number(r.id)));
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
-    await db.exec(m.sql);
-    await db.run("INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING", [
-      m.id,
-      m.name,
-      Date.now(),
-    ]);
+    await migrationStep(db, async (tx) => {
+      // Another process may have applied it while this one waited for the lock.
+      if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;
+      await tx.exec(m.sql);
+      await tx.run("INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING", [
+        m.id,
+        m.name,
+        Date.now(),
+      ]);
+    });
   }
 }

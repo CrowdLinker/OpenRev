@@ -833,6 +833,9 @@ export function siteRoutes() {
     const kept = new Set<string>();
     for (const k of ALERT_SECRET_FIELDS) {
       const v = cfg[k];
+      // Only text is encrypted and masked: anything else (an array would pass the URL check as its text) is refused,
+      // whatever the channel.
+      if (v !== undefined && v !== null && typeof v !== "string") fail(400, k === "url" ? "Enter the URL as text" : "Enter the bot token as text");
       if (typeof v !== "string") continue;
       const unchanged = existing !== undefined && v === existing[k];
       if (!unchanged && !v.includes(MASK)) continue;

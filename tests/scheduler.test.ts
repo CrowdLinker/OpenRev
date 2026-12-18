@@ -51,5 +51,8 @@ describe("scheduler", () => {
     expect(ran.sort()).toEqual(["alert-secrets", "alerts:493333", "cleanup", "fx-rates", "search-console", "social"]);
     expect(await runScheduled(b, t + 60_000)).toEqual([]);
     expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["search-console", "social"]);
+    // Alert destinations left in plain text are encrypted 200 at a time, so the job comes back hourly, not daily.
+    expect(await runScheduled(b, t + 3_000_000)).not.toContain("alert-secrets");
+    expect(await runScheduled(b, t + 3_600_000)).toContain("alert-secrets");
   });
 });

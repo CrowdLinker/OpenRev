@@ -40,25 +40,68 @@ export class StatementTimeoutError extends Error {
 }
 
 /**
- * Waits for `query`, or cancels it after `seconds` and rejects with StatementTimeoutError. Cancelling a query that's
- * still waiting for a connection takes it off the queue; one that's running is cancelled on the server, which frees
- * its connection for other requests.
+ * What the timeout needs of a postgres.js query. `state` is null until the query is sent on a connection. `canceller`
+ * is the driver's cancel function: it returns the cancellation's promise, which `cancel()` drops (postgres.js 3.4.9),
+ * so a failed cancellation would be an unhandled rejection, which stops a Node process.
  */
-export async function withStatementTimeout<T>(query: PromiseLike<T> & { cancel(): unknown }, seconds: number): Promise<T> {
+export type CancellableQuery<T> = PromiseLike<T> & {
+  cancel(): unknown;
+  state?: unknown;
+  canceller?: ((query: never) => unknown) | null;
+};
+
+/** How often a timed-out read that hasn't been sent yet is checked, to cancel it once it is. */
+const UNSENT_CHECK_MS = 50;
+
+/** Cancels `query` once, handling a failure of the cancellation itself. */
+function cancelQuery(query: CancellableQuery<unknown>) {
+  try {
+    const canceller = query.canceller;
+    if (typeof canceller === "function") {
+      // As Query.cancel() does, so it's cancelled at most once, but keeping the promise.
+      query.canceller = null;
+      Promise.resolve(canceller(query as never)).catch(() => {});
+    } else {
+      Promise.resolve(query.cancel()).catch(() => {});
+    }
+  } catch {
+    /* the query's own rejection is handled where it's awaited */
+  }
+}
+
+/**
+ * Waits for `query`, or rejects with StatementTimeoutError after `seconds` and cancels it on the server, which frees
+ * its connection for other requests.
+ *
+ * A read that hasn't been sent yet (waiting for a free connection, or for the one it opened to finish starting) is
+ * cancelled once it's sent, not before: in postgres.js 3.4.9, cancelling the first query of a connection that's still
+ * starting leaves that connection stuck, unable to serve the reads queued behind it. Until then it only holds its
+ * place in the queue, and once sent it's cancelled right away.
+ */
+export async function withStatementTimeout<T>(query: CancellableQuery<T>, seconds: number): Promise<T> {
   if (!(seconds > 0)) return await query;
   // Node fires timers longer than 2^31 - 1 ms at once.
   const ms = Math.min(seconds * 1000, 2_147_483_647);
+  let settled = false;
+  const done = () => {
+    settled = true;
+  };
+  query.then(done, done);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      // Rejected first, so the race settles with this error and not the query's own (57014), which cancelling a query
-      // that's still queued gives right away.
+      // Rejected first, so the race settles with this error and not the query's own (57014) from the cancellation.
       reject(new StatementTimeoutError(seconds));
-      try {
-        Promise.resolve(query.cancel()).catch(() => {});
-      } catch {
-        /* the query's rejection is handled by the race */
-      }
+      const cancelOnceSent = () => {
+        if (settled) return;
+        if (query.state === null) {
+          const check = setTimeout(cancelOnceSent, UNSENT_CHECK_MS);
+          (check as { unref?: () => void }).unref?.();
+          return;
+        }
+        cancelQuery(query as CancellableQuery<unknown>);
+      };
+      cancelOnceSent();
     }, ms);
   });
   try {
@@ -97,6 +140,28 @@ export async function postgresDatabase(
     q.unsafe(toPostgresPlaceholders(text), normalizeParams(params) as never[]);
   const read = (text: string, params?: SqlValue[]) => withStatementTimeout(run(sql, text, params), opts.statementTimeout ?? 0);
 
+  /** The statements of one transaction, on its connection. Reads aren't limited here: migrations run this way. */
+  const inTransaction = (tx: typeof sql): Database => ({
+    dialect: "postgres",
+    async all<T>(text: string, params?: SqlValue[]) {
+      return (await run(tx, text, params)) as unknown as T[];
+    },
+    async first<T>(text: string, params?: SqlValue[]) {
+      return ((await run(tx, text, params)) as unknown as T[])[0] ?? null;
+    },
+    async run(text: string, params?: SqlValue[]) {
+      return { changes: (await run(tx, text, params)).count ?? 0 };
+    },
+    async batch(statements: Statement[]) {
+      const changes: { changes: number }[] = [];
+      for (const s of statements) changes.push({ changes: (await run(tx, s.sql, s.params)).count ?? 0 });
+      return changes;
+    },
+    async exec(text: string) {
+      await tx.unsafe(text);
+    },
+  });
+
   return {
     dialect: "postgres",
     async all<T>(text: string, params?: SqlValue[]) {
@@ -120,6 +185,9 @@ export async function postgresDatabase(
     },
     async exec(text: string) {
       await sql.unsafe(text);
+    },
+    async transaction<T>(fn: (tx: Database) => Promise<T>) {
+      return (await sql.begin((tx) => fn(inTransaction(tx as never)))) as T;
     },
     async close() {
       await sql.end({ timeout: 5 });
