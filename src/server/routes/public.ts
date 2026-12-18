@@ -111,16 +111,21 @@ export function publicRoutes() {
   // No icon is a normal answer, not an error: 204 keeps the dashboard's network tab and console clean (a 404 shows in
   // red on every load, e.g. for the made-up domains of a demo instance), and an empty body still fires the <img>'s
   // error event, so the dashboard shows its globe instead. A definitive miss is cached a day so it isn't asked for
-  // again; a temporary failure of the icon service isn't cached at all, so the icon shows once the service recovers.
+  // again. A temporary failure of the icon service is cached for 5 minutes only: the icon shows soon after the service
+  // recovers, and a rate-limited service isn't asked again for every referrer on every dashboard load.
   const noIcon = (c: Context<AppEnv>, temporary = false) =>
-    c.body(null, 204, { "Cache-Control": temporary ? "no-store" : "public, max-age=86400" });
+    c.body(null, 204, { "Cache-Control": temporary ? "public, max-age=300" : "public, max-age=86400" });
 
   app.get("/api/favicon/:domain", async (c) => {
     const domain = c.req.param("domain").toLowerCase();
     if (!/^[a-z0-9.-]{3,253}$/.test(domain)) return noIcon(c);
     try {
       const res = await fetch(`https://icons.duckduckgo.com/ip3/${domain}.ico`, { headers: { "User-Agent": "OpenRev" } });
-      if (!res.ok || !res.body) return noIcon(c, res.status >= 500 || res.status === 408 || res.status === 429);
+      if (!res.ok || !res.body) {
+        // Releases the connection now instead of when the unread body is collected.
+        await res.body?.cancel().catch(() => {});
+        return noIcon(c, res.status >= 500 || res.status === 408 || res.status === 429);
+      }
       // Served from our origin, so never trust the upstream type: raster images only, no sniffing, no scripts.
       const type = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
       return new Response(res.body, {
@@ -132,7 +137,7 @@ export function publicRoutes() {
         },
       });
     } catch {
-      // The icon service couldn't be reached: tried again on the next load.
+      // The icon service couldn't be reached: tried again after 5 minutes.
       return noIcon(c, true);
     }
   });
