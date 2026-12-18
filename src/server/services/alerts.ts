@@ -149,12 +149,16 @@ export async function sealAlertConfig(rt: Runtime, cfg: Record<string, unknown>)
 }
 
 /**
- * The keys a stored secret may be encrypted with. The generated one is read from the database once, if needed: share
- * one across the alerts of a listing or a sweep.
+ * The keys a stored secret may be encrypted with. Each is read from the database once, if needed: share one across the
+ * alerts of a listing or a sweep.
  */
 export function alertKeys(rt: Runtime) {
+  let current: Promise<string> | undefined;
   let generated: Promise<string | null> | undefined;
-  return { current: () => getSecret(rt), generated: () => (generated ??= getInstanceValue(rt.db, "secret")) };
+  return {
+    current: () => (current ??= getSecret(rt)),
+    generated: () => (generated ??= getInstanceValue(rt.db, "secret")),
+  };
 }
 
 /**
