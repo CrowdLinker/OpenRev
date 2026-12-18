@@ -46,6 +46,17 @@ export interface ProxyIdentity {
   name: string | null;
   role: ProxyRole;
   revenue: boolean;
+  /** The person's version in the proxy, from the token's optional `version` claim (see isProxyVersion). */
+  version?: number;
+}
+
+/**
+ * Whether `value` is a valid person version: a whole number from 1 to 2^53 - 1 (the largest that JSON parsers keep
+ * exactly). The proxy raises it every time it changes the person. A count works, and so does the time of the change in
+ * milliseconds or microseconds.
+ */
+export function isProxyVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 /** The proxy settings of a runtime's environment variables, or undefined without PROXY_AUTH_SECRET. */
@@ -223,7 +234,8 @@ const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFi
  * Checks a token and returns who it signs in, or null when any check fails: the format, `alg` (HS256 only), the
  * signature (compared in constant time), `iat`, `exp` and `nbf` (30 seconds of clock skew, at most 300 seconds of
  * lifetime), `iss` and `aud` when configured, and the claims (`sub`, `email` and `role` are required). Unknown claims
- * are ignored. A null answer means "no token": the caller treats the request as signed out.
+ * are ignored. `version` is optional, but a token with one that isn't a whole number from 1 to 2^53 - 1 is refused. A
+ * null answer means "no token": the caller treats the request as signed out.
  */
 export async function verifyProxyToken(
   token: string | null | undefined,
@@ -271,6 +283,8 @@ export async function verifyProxyToken(
   const role = claims.role;
   if (typeof role !== "string" || !(PROXY_ROLES as readonly string[]).includes(role)) return null;
   const name = typeof claims.name === "string" && claims.name.trim() ? claims.name.trim().slice(0, 200) : null;
+  const version = claims.version ?? undefined;
+  if (version !== undefined && !isProxyVersion(version)) return null;
 
-  return { sub, email, name, role: role as ProxyRole, revenue: claims.revenue === true };
+  return { sub, email, name, role: role as ProxyRole, revenue: claims.revenue === true, ...(version !== undefined ? { version } : {}) };
 }

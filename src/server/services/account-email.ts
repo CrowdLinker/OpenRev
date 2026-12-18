@@ -50,6 +50,17 @@ async function emailAlertMoves(db: Database, scope: AlertScope, userId: string, 
   return { seen, statements, sites: [...sites] };
 }
 
+/**
+ * A condition for moving the address (proxy sign-in uses it for the person's version, see services/proxy-users.ts).
+ * `first` runs first in the move's transaction and changes no row when the move must not happen. `check`, with
+ * `params`, is added to the statement the rest of the move depends on.
+ */
+export interface MoveGuard {
+  first: Statement;
+  check: string;
+  params: SqlValue[];
+}
+
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -71,17 +82,18 @@ export async function moveAccountEmail(
   db: Database,
   user: { id: string; email: string },
   to: string,
-  opts: { name?: string | null; scope: AlertScope },
+  opts: { name?: string | null; scope: AlertScope; guard?: MoveGuard },
 ): Promise<boolean> {
-  const { scope } = opts;
+  const { scope, guard } = opts;
   for (let attempt = 0; ; attempt++) {
     const marker = `changing:${uuid()}`;
     const moves = await emailAlertMoves(db, scope, user.id, user.email, to, marker);
-    await db.batch([
+    const results = await db.batch([
+      ...(guard ? [guard.first] : []),
       ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
       {
-        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?`,
-        params: [marker, user.id, user.email, ...scope.params, moves.seen.length],
+        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?${guard ? ` AND ${guard.check}` : ""}`,
+        params: [marker, user.id, user.email, ...scope.params, moves.seen.length, ...(guard?.params ?? [])],
       },
       ...chunks(moves.seen, 40).map((part) => ({
         sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
@@ -93,6 +105,8 @@ export async function moveAccountEmail(
       // Reset links emailed to the old address stop working once the address changes.
       { sql: "DELETE FROM password_resets WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)", params: [user.id, user.id, to] },
     ]);
+    // The guard refused the move: nothing changed, and trying again wouldn't help.
+    if (guard && !results[0].changes) return false;
     const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [user.id]);
     if (now?.email === to) {
       for (const siteId of moves.sites) invalidateAlerts(siteId);
