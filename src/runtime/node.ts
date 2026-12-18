@@ -18,7 +18,7 @@ import { createApp } from "../server/app";
 import { VERSION, type Runtime } from "../server/context";
 import { migrate } from "../server/db/migrations";
 import { nodeSqliteDatabase } from "../server/db/sqlite-node";
-import { postgresDatabase } from "../server/db/postgres";
+import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
 import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
@@ -41,7 +41,7 @@ async function openDatabase(): Promise<Database> {
   const url = env.DATABASE_URL || join(DATA_DIR, "openrev.db");
   if (/^postgres(ql)?:\/\//.test(url)) {
     log("Using PostgreSQL database");
-    return postgresDatabase(url);
+    return postgresDatabase(url, { statementTimeout: statementTimeoutFromEnv(env) });
   }
   const path = url.replace(/^sqlite:(\/\/)?/, "").replace(/^file:/, "");
   log(`Using SQLite database at ${resolve(path)}`);

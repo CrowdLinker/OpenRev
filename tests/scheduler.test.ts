@@ -48,7 +48,7 @@ describe("scheduler", () => {
     const [a, b] = [await testRuntime(db), await testRuntime(db)];
     const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
     const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
-    expect(ran.sort()).toEqual(["alerts:493333", "cleanup", "fx-rates", "search-console", "social"]);
+    expect(ran.sort()).toEqual(["alert-secrets", "alerts:493333", "cleanup", "fx-rates", "search-console", "social"]);
     expect(await runScheduled(b, t + 60_000)).toEqual([]);
     expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["search-console", "social"]);
   });

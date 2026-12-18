@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
+import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -8,6 +9,7 @@ import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail } from "./email";
 import type { PaymentRow } from "./payments";
+import { getInstanceValue, getSecret } from "./instance";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 
@@ -95,6 +97,147 @@ function markdown(msg: Message, bold: (s: string) => string, escape: (s: string)
 }
 
 export const TELEGRAM_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{20,64}$/;
+
+// ---------------------------------------------------------------------------
+// Destination secrets
+// ---------------------------------------------------------------------------
+
+/**
+ * Config fields that let anyone who has them post to the destination (a Slack, Discord or webhook URL, a Telegram bot
+ * token). They're stored encrypted with the instance secret, like integration keys, and the dashboard only ever gets
+ * them masked. Values saved by earlier versions are plain text: they still work, and are encrypted by the next
+ * `sealAlertSecrets` run.
+ */
+export const ALERT_SECRET_FIELDS = ["url", "botToken"] as const;
+const ENCRYPTED = "enc:v1:";
+/** Marks a masked value in what the dashboard gets; sent back unchanged, it keeps the stored value. */
+export const MASK = "••••";
+
+/** Shown on an alert whose saved destination no key can decrypt. */
+export const UNREADABLE_ALERT_ERROR =
+  "Can't read this alert's saved destination: OPENREV_SECRET was changed or removed. Restore the previous value, or enter the destination again.";
+
+/** Encrypts the destination secrets in `cfg` that aren't encrypted yet. */
+export async function sealAlertConfig(rt: Runtime, cfg: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const out = { ...cfg };
+  for (const k of ALERT_SECRET_FIELDS) {
+    const v = out[k];
+    if (typeof v === "string" && v && !v.startsWith(ENCRYPTED)) out[k] = await encryptString(await getSecret(rt), v);
+  }
+  return out;
+}
+
+/**
+ * Reads one stored secret: plain text as is, or decrypted with the current key, else with the generated per-instance
+ * secret (values saved before OPENREV_SECRET was set). `stale` means it should be encrypted (again) with the current
+ * key. Null when no key can decrypt it.
+ */
+async function openSecret(rt: Runtime, value: string): Promise<{ value: string; stale: boolean } | null> {
+  if (!value.startsWith(ENCRYPTED)) return { value, stale: true };
+  const current = await getSecret(rt);
+  try {
+    return { value: await decryptString(current, value), stale: false };
+  } catch {
+    /* try the generated secret */
+  }
+  const generated = await getInstanceValue(rt.db, "secret");
+  if (generated && generated !== current) {
+    try {
+      return { value: await decryptString(generated, value), stale: true };
+    } catch {
+      /* unreadable */
+    }
+  }
+  return null;
+}
+
+/** The secret each channel sends with. Others left in the config (after a change of channel) aren't used. */
+const CHANNEL_SECRET: Record<AlertChannel, (typeof ALERT_SECRET_FIELDS)[number] | null> = {
+  slack: "url",
+  discord: "url",
+  webhook: "url",
+  telegram: "botToken",
+  email: null,
+};
+
+/**
+ * The alert's config for sending on `channel`: its secret readable, other secrets left out. Throws when the secret
+ * can't be decrypted.
+ */
+export async function openAlertConfig(rt: Runtime, cfg: AlertConfig, channel: AlertChannel): Promise<AlertConfig> {
+  const out = { ...cfg } as Record<string, unknown>;
+  for (const k of ALERT_SECRET_FIELDS) {
+    const v = out[k];
+    if (k !== CHANNEL_SECRET[channel]) delete out[k];
+    else if (typeof v === "string" && v) {
+      const opened = await openSecret(rt, v);
+      if (!opened) throw new Error(UNREADABLE_ALERT_ERROR);
+      out[k] = opened.value;
+    }
+  }
+  return out as AlertConfig;
+}
+
+/** Shows enough of a secret to recognise it: a URL's origin and its last 4 characters, a token's last 4. */
+function maskSecret(field: string, value: string | null): string {
+  if (value === null) return MASK;
+  const tail = value.length > 12 ? value.slice(-4) : "";
+  if (field === "url") {
+    try {
+      return `${new URL(value).origin}/${MASK}${tail}`;
+    } catch {
+      return MASK + tail;
+    }
+  }
+  return MASK + tail;
+}
+
+/** The alert's config as the dashboard gets it: destination secrets masked. */
+export async function maskAlertConfig(rt: Runtime, cfg: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const out = { ...cfg };
+  for (const k of ALERT_SECRET_FIELDS) {
+    const v = out[k];
+    if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(rt, v))?.value ?? null);
+  }
+  return out;
+}
+
+/**
+ * Encrypts destination secrets still stored in plain text (saved before they were encrypted) or with the generated
+ * per-instance secret (saved before OPENREV_SECRET was set), a batch at a time. A row changed meanwhile is left for the
+ * next run. Returns how many alerts were updated.
+ */
+export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number> {
+  const rows = await rt.db.all<{ id: string; site_id: string; config: string }>(
+    "SELECT id, site_id, config FROM alerts WHERE config LIKE '%\"url\":\"%' OR config LIKE '%\"botToken\":\"%'",
+  );
+  let updated = 0;
+  for (const row of rows) {
+    if (updated >= limit) break;
+    let cfg: Record<string, unknown>;
+    try {
+      cfg = JSON.parse(row.config || "{}");
+    } catch {
+      continue;
+    }
+    let changed = false;
+    for (const k of ALERT_SECRET_FIELDS) {
+      const v = cfg[k];
+      if (typeof v !== "string" || !v) continue;
+      const opened = await openSecret(rt, v);
+      if (!opened?.stale) continue;
+      cfg[k] = await encryptString(await getSecret(rt), opened.value);
+      changed = true;
+    }
+    if (!changed) continue;
+    const res = await rt.db.run("UPDATE alerts SET config = ? WHERE id = ? AND config = ?", [JSON.stringify(cfg), row.id, row.config]);
+    if (res.changes > 0) {
+      updated++;
+      invalidateAlerts(row.site_id);
+    }
+  }
+  return updated;
+}
 
 // Services whose error responses are safe and useful to show (e.g. "chat not found").
 const KNOWN_HOSTS = new Set(["hooks.slack.com", "discord.com", "discordapp.com", "api.telegram.org"]);
@@ -205,10 +348,11 @@ async function trigger(
     if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
     return false;
   }
-  const config = JSON.parse((audience[0]?.config ?? alert.config) || "{}") as AlertConfig;
+  const stored = JSON.parse((audience[0]?.config ?? alert.config) || "{}") as AlertConfig;
   let status = "sent";
   let error: string | null = null;
   try {
+    const config = await openAlertConfig(rt, stored, alert.channel);
     if (alert.channel === "email" && restricted !== undefined) {
       const to = emailRecipients(config, audience);
       // Built before any send starts, so a failure here can't leave a send running unobserved.
@@ -397,7 +541,8 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
     lines: [
       `📣 Source: ${s?.source ?? "Direct"} (${s?.channel ?? "Direct"})`,
       `${flag(s?.country)} ${[s?.city, countryName(s?.country)].filter(Boolean).join(", ")}`,
-      ...(v?.name || v?.email ? [`👤 ${[v.name, v.email].filter(Boolean).join(" · ")}`] : []),
+      // Usually set by the tracker's identify(), from the visitor's browser: anyone can claim any name or address there.
+      ...(v?.name || v?.email ? [`👤 ${[v.name, v.email].filter(Boolean).join(" · ")} (not verified)`] : []),
     ],
     url: dashboardUrl(rt, site, `/visitors/${visitorId}`),
     event: "goal.completed",

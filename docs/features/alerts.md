@@ -61,6 +61,8 @@ Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`
 
 Slack, Discord and webhook URLs must be public `https://` URLs. `localhost`, internal hostnames (single-label names, `.local`, `.internal`, `.lan`…) and private, loopback or link-local IP addresses are rejected when you save the alert and again before each delivery; on Node/Docker, OpenRev also refuses hostnames that resolve to such addresses and connects to the address it checked. Redirects aren't followed (a `3xx` response counts as an error), deliveries time out after 10 seconds, and errors from your own webhook show only the HTTP status. Telegram bot tokens are checked against BotFather's `<digits>:<key>` format.
 
+Anyone who has a Slack, Discord or webhook URL or a Telegram bot token can post to that channel, so OpenRev treats them like passwords: they're stored encrypted with `OPENREV_SECRET` (see [configuration](../self-hosting/configuration.md)), and after saving, the dashboard only shows the URL's host and its last characters. To change one, paste the full new value; leave the masked value as it is to keep the saved one. Alerts saved by earlier versions are encrypted by the first scheduled run after the upgrade.
+
 Text that comes from visitors (names, sources, pages…) is escaped in Slack and Discord messages, so it can't add formatting or masked links, and it can't ping the channel: Slack's `<!channel>` syntax is escaped and Discord mentions are disabled.
 
 Set `PUBLIC_URL` so messages link to your dashboard.

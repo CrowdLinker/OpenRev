@@ -536,6 +536,21 @@ CREATE TABLE IF NOT EXISTS proxy_removals (
 );
 `,
   },
+  {
+    id: 14,
+    name: "invite sends",
+    // One row per invitation a member created, for the hourly limit on invitation emails (routes/sites.ts). Kept in
+    // the database so the limit holds across processes, Workers isolates and serverless instances; the daily cleanup
+    // removes rows older than a day.
+    sql: `
+CREATE TABLE IF NOT EXISTS invite_sends (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  ts BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS invite_sends_user_ts ON invite_sends (user_id, ts);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
