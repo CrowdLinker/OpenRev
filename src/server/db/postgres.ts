@@ -103,16 +103,25 @@ export class PoolTracker {
   };
 }
 
-/** Cancels `query` once, handling a failure of the cancellation itself. */
+/**
+ * Cancels `query` once, handling a failure of the cancellation itself. A cancel request goes on a new connection to the
+ * server. When that fails (a proxy that doesn't pass cancel requests on, a network error), the read runs until it
+ * ends and keeps its connection meanwhile. The driver can't close one pooled connection, so that's logged: a
+ * statement_timeout on the database role ends such a read on the server.
+ */
 function cancelQuery(query: CancellableQuery<unknown>) {
+  const failed = (err: unknown) =>
+    console.warn(
+      `[openrev] Couldn't cancel a database read that ran past DATABASE_STATEMENT_TIMEOUT (${err instanceof Error ? err.message : String(err)}). It keeps its connection until it ends. To end such reads on the database server, set statement_timeout on the database role.`,
+    );
   try {
     const canceller = query.canceller;
     if (typeof canceller === "function") {
       // As Query.cancel() does, so it's cancelled at most once, but keeping the promise.
       query.canceller = null;
-      Promise.resolve(canceller(query as never)).catch(() => {});
+      Promise.resolve(canceller(query as never)).catch(failed);
     } else {
-      Promise.resolve(query.cancel()).catch(() => {});
+      Promise.resolve(query.cancel()).catch(failed);
     }
   } catch {
     /* the query's own rejection is handled where it's awaited */
@@ -121,7 +130,11 @@ function cancelQuery(query: CancellableQuery<unknown>) {
 
 /**
  * Whether `query` is the statement its connection runs now, so a cancel request reaches it. Objects that aren't driver
- * queries count as running.
+ * queries count as running. PostgreSQL cancels whatever a connection runs when the request arrives, not a given
+ * statement, so this is checked right before every cancel. The request still takes a round trip to arrive. If the read
+ * ends within that time and its connection has started its next query, that query is cancelled instead: it fails with
+ * error 57014. libpq and the driver's own cancel have the same window. It only opens for a read that ends within
+ * milliseconds of its limit.
  */
 function running(query: CancellableQuery<unknown>): boolean {
   return query.state !== null && query.active !== false;
@@ -181,7 +194,7 @@ export async function withStatementTimeout<T>(query: CancellableQuery<T>, second
     whenSet(q, "active", (value) => value === true, () => {
       if (settled) return;
       late = setTimeout(() => {
-        if (!settled) cancelQuery(q);
+        if (!settled && running(q)) cancelQuery(q);
       }, ms);
       // Only cleanup is left: the caller already has its error.
       (late as { unref?: () => void }).unref?.();

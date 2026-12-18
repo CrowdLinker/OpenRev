@@ -138,7 +138,16 @@ afterEach(async () => {
 
 /** One connection, like the production pool otherwise (closed connections counted). */
 async function connect(server: Awaited<ReturnType<typeof fakePostgres>>, tracker = new PoolTracker()) {
-  const sql = postgres(server.url, { max: 1, fetch_types: false, ssl: false, connect_timeout: 10, onnotice: () => {}, onclose: tracker.onclose });
+  // The driver takes the settings it isn't given from PG* environment variables. Some would make it ask the stand-in
+  // server what it can't answer (PGTARGETSESSIONATTRS), or change how it sends queries: none of them apply here.
+  const env = Object.entries(process.env).filter(([name]) => name.startsWith("PG"));
+  for (const [name] of env) delete process.env[name];
+  let sql: ReturnType<typeof postgres>;
+  try {
+    sql = postgres(server.url, { max: 1, fetch_types: false, ssl: false, connect_timeout: 10, onnotice: () => {}, onclose: tracker.onclose });
+  } finally {
+    for (const [name, value] of env) process.env[name] = value;
+  }
   cleanup.push(() => server.close(), () => sql.end({ timeout: 0 }));
   return sql;
 }
@@ -155,6 +164,18 @@ describe("PostgreSQL read timeout with the driver", () => {
     expect(query.state).toBeNull();
     expect(typeof query.canceller).toBe("function");
     expect(typeof query.handler).toBe("function");
+  });
+
+  it("talks to the stand-in server whatever PG* environment variables are set", async () => {
+    const before = process.env.PGTARGETSESSIONATTRS;
+    process.env.PGTARGETSESSIONATTRS = "read-write";
+    try {
+      const sql = await connect(await fakePostgres());
+      expect((await sql.unsafe("SELECT 1"))[0]).toEqual({ n: 1 });
+    } finally {
+      if (before === undefined) delete process.env.PGTARGETSESSIONATTRS;
+      else process.env.PGTARGETSESSIONATTRS = before;
+    }
   });
 
   it("cancels a read that runs too long, and the connection serves the next one", async () => {
@@ -208,12 +229,14 @@ describe("PostgreSQL read timeout with the driver", () => {
     expect(server.cancels).toHaveLength(1);
   });
 
-  it("handles a cancel request that can't reach the server", async () => {
+  it("handles a cancel request that can't reach the server, and logs it", async () => {
     const server = await fakePostgres({ failCancels: true });
     const sql = await connect(server);
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     cleanup.push(async () => process.off("unhandledRejection", unhandled));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    cleanup.push(async () => warn.mockRestore());
 
     const query = sql.unsafe("SELECT pg_sleep(10)") as unknown as CancellableQuery<unknown>;
     const issue = query.canceller!;
@@ -225,6 +248,9 @@ describe("PostgreSQL read timeout with the driver", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(server.cancels).toEqual([]);
     expect(unhandled).not.toHaveBeenCalled();
+    // The read keeps its connection: the operator is told, and how to end such reads on the server.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[openrev\] Couldn't cancel a database read .*statement_timeout on the database role/);
   });
 
   it("cancels a read that timed out while its connection was starting once it's sent, and takes the one queued behind it off the queue", async () => {
@@ -321,6 +347,26 @@ describe("PostgreSQL read timeout with the driver", () => {
       vi.useRealTimers();
     }
   });
+
+  it("checks right before a late cancel that the read is still what its connection runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const canceller = vi.fn(async () => {});
+      const query = Object.assign(new Promise<string[]>(() => {}), { state: { pid: 1, secret: 2 } as unknown, active: false, canceller, cancel: vi.fn() });
+      const result = withStatementTimeout(query, 1).catch((err) => err);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await result).toBeInstanceOf(StatementTimeoutError);
+      // It runs, then its connection moves on before its new limit is up: a cancel would reach the next query.
+      query.active = true;
+      await vi.advanceTimersByTimeAsync(500);
+      query.active = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(canceller).not.toHaveBeenCalled();
+      expect(query.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe.skipIf(!TEST_DATABASE_URL)("PostgreSQL read timeout on a real server, with reads sent behind a busy one", () => {
@@ -331,7 +377,8 @@ describe.skipIf(!TEST_DATABASE_URL)("PostgreSQL read timeout on a real server, w
   async function onePool(seconds: number) {
     const db = await postgresDatabase(TEST_DATABASE_URL!, { max: 1, statementTimeout: seconds });
     cleanup.push(async () => db.close?.());
-    expect(await db.first("SELECT 1 AS n")).toEqual({ n: 1 });
+    // Opening the connection can take longer than the limit on a slow machine: the tests start once it's open.
+    expect(await unlimitedReads(db).first("SELECT 1 AS n")).toEqual({ n: 1 });
     return db;
   }
 

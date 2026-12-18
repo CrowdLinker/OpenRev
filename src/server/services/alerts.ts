@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import type { Statement } from "../db/types";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
@@ -117,6 +118,25 @@ export const MASK = "••••";
 export const UNREADABLE_ALERT_ERROR =
   "Can't read this alert's saved destination: OPENREV_SECRET was changed or removed. Restore the previous value, or enter the destination again.";
 
+/**
+ * A destination secret as text. Earlier versions also took one sent as a one-element JSON array (`["https://…"]`),
+ * which they read as its text, so a value saved that way is read the same way. Null for an empty value or anything else.
+ */
+export function secretText(v: unknown): string | null {
+  while (Array.isArray(v) && v.length === 1) v = v[0];
+  return typeof v === "string" && v ? v : null;
+}
+
+/** `cfg` with the destination secrets that earlier versions saved as one-element arrays turned into text. */
+export function secretsAsText(cfg: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...cfg };
+  for (const k of ALERT_SECRET_FIELDS) {
+    const text = Array.isArray(out[k]) ? secretText(out[k]) : null;
+    if (text !== null) out[k] = text;
+  }
+  return out;
+}
+
 /** Encrypts the destination secrets in `cfg` that aren't encrypted yet. */
 export async function sealAlertConfig(rt: Runtime, cfg: Record<string, unknown>): Promise<Record<string, unknown>> {
   const out = { ...cfg };
@@ -161,7 +181,7 @@ async function openSecret(keys: ReturnType<typeof alertKeys>, value: string): Pr
 }
 
 /** The secret each channel sends with. Others left in the config (after a change of channel) aren't used. */
-const CHANNEL_SECRET: Record<AlertChannel, (typeof ALERT_SECRET_FIELDS)[number] | null> = {
+export const CHANNEL_SECRET: Record<AlertChannel, (typeof ALERT_SECRET_FIELDS)[number] | null> = {
   slack: "url",
   discord: "url",
   webhook: "url",
@@ -177,9 +197,10 @@ export async function openAlertConfig(rt: Runtime, cfg: AlertConfig, channel: Al
   const out = { ...cfg } as Record<string, unknown>;
   for (const k of ALERT_SECRET_FIELDS) {
     const v = out[k];
+    const text = secretText(v);
     if (k !== CHANNEL_SECRET[channel]) delete out[k];
-    else if (typeof v === "string" && v) {
-      const opened = await openSecret(alertKeys(rt), v);
+    else if (text !== null) {
+      const opened = await openSecret(alertKeys(rt), text);
       if (!opened) throw new Error(UNREADABLE_ALERT_ERROR);
       out[k] = opened.value;
     }
@@ -201,6 +222,21 @@ function maskSecret(field: string, value: string | null): string {
   return MASK + tail;
 }
 
+/** Each destination secret saved in an alert: readable (null when no key can decrypt it), and masked as the dashboard gets it. */
+export type AlertSecrets = Partial<Record<(typeof ALERT_SECRET_FIELDS)[number], { value: string | null; masked: string }>>;
+
+/** Reads the destination secrets saved in `cfg`. */
+export async function alertSecrets(rt: Runtime, cfg: Record<string, unknown>, keys: ReturnType<typeof alertKeys> = alertKeys(rt)): Promise<AlertSecrets> {
+  const out: AlertSecrets = {};
+  for (const k of ALERT_SECRET_FIELDS) {
+    const text = secretText(cfg[k]);
+    if (text === null) continue;
+    const value = (await openSecret(keys, text))?.value ?? null;
+    out[k] = { value, masked: maskSecret(k, value) };
+  }
+  return out;
+}
+
 /** The alert's config as the dashboard gets it: destination secrets masked. */
 export async function maskAlertConfig(
   rt: Runtime,
@@ -208,9 +244,10 @@ export async function maskAlertConfig(
   keys: ReturnType<typeof alertKeys> = alertKeys(rt),
 ): Promise<Record<string, unknown>> {
   const out = { ...cfg };
+  const secrets = await alertSecrets(rt, cfg, keys);
   for (const k of ALERT_SECRET_FIELDS) {
     const v = out[k];
-    if (typeof v === "string" && v) out[k] = maskSecret(k, (await openSecret(keys, v))?.value ?? null);
+    if (secrets[k]) out[k] = secrets[k].masked;
     // Not text: never saved since non-text values are refused, but never shown either.
     else if (v !== undefined && v !== null && typeof v !== "string") out[k] = MASK;
   }
@@ -220,22 +257,27 @@ export async function maskAlertConfig(
 /** Where the next `sealAlertSecrets` run starts: after this alert id (empty: from the first). */
 const SEAL_CURSOR = "alert-secrets-after";
 
+/** Alerts that have a destination secret saved as text, or as a one-element array (see `secretText`). */
+const HAS_SECRET = ALERT_SECRET_FIELDS.flatMap((k) => [`config LIKE '%"${k}":"%'`, `config LIKE '%"${k}":[%'`]).join(" OR ");
+
 /**
- * Encrypts destination secrets still stored in plain text (saved before they were encrypted) or with the generated
- * per-instance secret (saved before OPENREV_SECRET was set). Each run looks at the next `limit` alerts that have a
- * destination secret, in id order, so its statements stay bounded (one read of the alerts, at most `limit` updates)
- * whatever it finds: when it reaches the last one, the next run starts over. A row changed meanwhile is left for the
- * next pass. Returns how many alerts were updated.
+ * Encrypts destination secrets still stored in plain text (saved before they were encrypted, as text or as a
+ * one-element array) or with the generated per-instance secret (saved before OPENREV_SECRET was set). Each run looks
+ * at the next `limit` alerts that have a destination secret, in id order, so its statements stay bounded whatever it
+ * finds: one read of the alerts, then at most `limit` updates sent as one batch (one call on D1, which limits the
+ * calls a Worker invocation makes). When it reaches the last alert, the next run starts over. A row changed meanwhile
+ * is left for the next pass. Returns how many alerts were updated.
  */
 export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number> {
   const after = (await getInstanceValue(rt.db, SEAL_CURSOR)) ?? "";
   const rows = await rt.db.all<{ id: string; site_id: string; config: string }>(
-    "SELECT id, site_id, config FROM alerts WHERE id > ? AND (config LIKE '%\"url\":\"%' OR config LIKE '%\"botToken\":\"%') ORDER BY id LIMIT ?",
+    `SELECT id, site_id, config FROM alerts WHERE id > ? AND (${HAS_SECRET}) ORDER BY id LIMIT ?`,
     [after, limit],
   );
   // Destinations no key can read cost no queries: the generated key is read at most once.
   const keys = alertKeys(rt);
-  let updated = 0;
+  const updates: Statement[] = [];
+  const sites: string[] = [];
   for (const row of rows) {
     let cfg: Record<string, unknown>;
     try {
@@ -245,20 +287,25 @@ export async function sealAlertSecrets(rt: Runtime, limit = 200): Promise<number
     }
     let changed = false;
     for (const k of ALERT_SECRET_FIELDS) {
-      const v = cfg[k];
-      if (typeof v !== "string" || !v) continue;
-      const opened = await openSecret(keys, v);
+      const text = secretText(cfg[k]);
+      if (text === null) continue;
+      const opened = await openSecret(keys, text);
       if (!opened?.stale) continue;
       cfg[k] = await encryptString(await keys.current(), opened.value);
       changed = true;
     }
     if (!changed) continue;
-    const res = await rt.db.run("UPDATE alerts SET config = ? WHERE id = ? AND config = ?", [JSON.stringify(cfg), row.id, row.config]);
+    updates.push({ sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ?", params: [JSON.stringify(cfg), row.id, row.config] });
+    sites.push(row.site_id);
+  }
+  let updated = 0;
+  const results = updates.length ? await rt.db.batch(updates) : [];
+  results.forEach((res, i) => {
     if (res.changes > 0) {
       updated++;
-      invalidateAlerts(row.site_id);
+      invalidateAlerts(sites[i]);
     }
-  }
+  });
   const next = rows.length < limit ? "" : rows[rows.length - 1].id;
   if (next !== after) await setInstanceValue(rt.db, SEAL_CURSOR, next);
   return updated;

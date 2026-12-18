@@ -176,7 +176,91 @@ describe("alert destinations are stored encrypted and shown masked", () => {
       Date.now(),
     ]);
     const listed = (await ctx.owner(`/api/sites/${ctx.siteId}/alerts`)).json.alerts.find((a: { id: string }) => a.id === id);
-    expect(listed.config).toEqual({ url: "••••", botToken: "••••" });
+    // A one-element array, which earlier versions took, is masked like text.
+    expect(listed.config).toEqual({ url: "https://hooks.example.com/••••th-5", botToken: "••••" });
+    // Neither stops the alert being paused: the URL is saved as encrypted text, the unused field as it was.
+    expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body: { enabled: false } })).status).toBe(200);
+    const saved = await stored(id);
+    expect(await decryptString("test-secret", saved.url)).toBe("https://hooks.example.com/openrev/secret-path-5");
+    expect(saved.botToken).toEqual({ token: TOKEN });
+  });
+
+  it("keeps destinations that earlier versions took as one-element arrays, and encrypts them as text", async () => {
+    const insert = (id: string, channel: string, config: Record<string, unknown>) =>
+      ctx.rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', ?, ?, 1, ?)", [
+        id,
+        ctx.siteId,
+        channel,
+        JSON.stringify(config),
+        Date.now(),
+      ]);
+    const URL = "https://hooks.example.com/openrev/legacy-array-1";
+    await insert("array-webhook", "webhook", { url: [URL] });
+    await insert("array-telegram", "telegram", { botToken: [TOKEN], chatId: "9" });
+    await insert("array-sweep", "slack", { url: [SLACK] });
+    ctx.posts.length = 0;
+    expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/array-webhook/test`, { body: {} })).status).toBe(200);
+    expect(ctx.posts[0].startsWith(URL + " ")).toBe(true);
+
+    // Paused without the destination being sent back, which saves it as encrypted text.
+    for (const id of ["array-webhook", "array-telegram"]) {
+      expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body: { enabled: false } })).status).toBe(200);
+    }
+    expect(await decryptString("test-secret", (await stored("array-webhook")).url)).toBe(URL);
+    expect(await decryptString("test-secret", (await stored("array-telegram")).botToken)).toBe(TOKEN);
+
+    // The scheduled run encrypts those that aren't changed.
+    expect(await sealAlertSecrets(ctx.rt)).toBeGreaterThanOrEqual(1);
+    expect(await decryptString("test-secret", (await stored("array-sweep")).url)).toBe(SLACK);
+    ctx.posts.length = 0;
+    expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/array-sweep/test`, { body: {} })).status).toBe(200);
+    expect(ctx.posts[0].startsWith(SLACK + " ")).toBe(true);
+  });
+
+  it("refuses a value with the mask in it, other than the masked value the dashboard got", async () => {
+    const post = (config: Record<string, unknown>) => ctx.owner(`/api/sites/${ctx.siteId}/alerts`, { body: { type: "traffic_spike", channel: "webhook", config } });
+    expect((await post({ url: "https://hooks.example.com/••••/notify" })).json.error).toBe("Enter the full URL");
+    const alert = (await post({ url: "https://hooks.example.com/openrev/secret-path-6" })).json.alert;
+    expect(alert.config.url).toBe("https://hooks.example.com/••••th-6");
+    const saved = await stored(alert.id);
+    // A partly edited mask isn't a destination, and it isn't the saved one either.
+    for (const url of [`${alert.config.url}/more`, "https://hooks.example.com/••••th-7", "https://hooks.example.com/••••/notify"]) {
+      const res = await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${alert.id}`, { method: "PATCH", body: { config: { ...alert.config, url } } });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toBe("Enter the full URL");
+    }
+    expect(await stored(alert.id)).toEqual(saved);
+  });
+
+  it("checks a saved destination when a change of channel starts using it", async () => {
+    const post = (channel: string, config: Record<string, unknown>) => ctx.owner(`/api/sites/${ctx.siteId}/alerts`, { body: { type: "traffic_spike", channel, config } });
+    const patch = (id: string, body: Record<string, unknown>) => ctx.owner(`/api/sites/${ctx.siteId}/alerts/${id}`, { method: "PATCH", body });
+    // Fields the channel doesn't send with aren't checked as destinations when saved.
+    const telegram = (await post("telegram", { botToken: TOKEN, chatId: "7", url: "https://127.0.0.1/hook" })).json.alert;
+    const slack = (await post("slack", { url: SLACK, botToken: "not-a-token" })).json.alert;
+    const before = [await stored(telegram.id), await stored(slack.id)];
+    // Left out, or sent back masked as the dashboard does, they're checked once the new channel uses them.
+    for (const body of [{ channel: "webhook" }, { channel: "webhook", config: telegram.config }]) {
+      expect((await patch(telegram.id, body)).json.error).toBe("A public https:// URL is required");
+    }
+    expect((await patch(slack.id, { channel: "telegram", config: { chatId: "7" } })).json.error).toBe("That doesn't look like a Telegram bot token");
+    expect([await stored(telegram.id), await stored(slack.id)]).toEqual(before);
+
+    // One that passes is kept, and sent to.
+    expect((await patch(slack.id, { channel: "discord" })).status).toBe(200);
+    ctx.posts.length = 0;
+    expect((await ctx.owner(`/api/sites/${ctx.siteId}/alerts/${slack.id}/test`, { body: {} })).status).toBe(200);
+    expect(ctx.posts[0].startsWith(SLACK + " ")).toBe(true);
+
+    // One no key can read has to be entered again on a new channel. The alert can still be paused.
+    await ctx.rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', 'slack', ?, 1, ?)", [
+      "unreadable-alert",
+      ctx.siteId,
+      JSON.stringify({ url: await encryptString("previous-secret", SLACK) }),
+      Date.now(),
+    ]);
+    expect((await patch("unreadable-alert", { channel: "discord" })).json.error).toBe("Enter the full URL");
+    expect((await patch("unreadable-alert", { enabled: false })).status).toBe(200);
   });
 
   it("reads URLs saved before OPENREV_SECRET was set, and says so when no key can", async () => {
@@ -188,6 +272,12 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     expect((await own.owner(`/api/sites/${own.siteId}/alerts/${alert.id}/test`, { body: {} })).status).toBe(200);
     expect(own.posts[0].startsWith(SLACK + " ")).toBe(true);
     expect(await sealAlertSecrets(own.rt)).toBe(1);
+    // Now encrypted with the current key, and still sent to the same place.
+    const sealed = JSON.parse((await own.rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert.id]))!.config);
+    expect(await decryptString("operator-secret", sealed.url)).toBe(SLACK);
+    own.posts.length = 0;
+    expect((await own.owner(`/api/sites/${own.siteId}/alerts/${alert.id}/test`, { body: {} })).status).toBe(200);
+    expect(own.posts[0].startsWith(SLACK + " ")).toBe(true);
 
     own.rt.config.secret = "a-different-secret";
     const failed = await own.owner(`/api/sites/${own.siteId}/alerts/${alert.id}/test`, { body: {} });
@@ -253,23 +343,27 @@ describe("alert destinations are stored encrypted and shown masked", () => {
     );
     const db = own.rt.db;
     let statements: string[] = [];
+    let batches = 0;
     const note = (sql: string, params?: SqlValue[]) => statements.push(params?.[0] === "secret" ? "secret key" : sql.trim().split(/\s+/).slice(0, 3).join(" "));
     own.rt.db = {
       dialect: db.dialect,
       all: (sql, params) => (note(sql, params), db.all(sql, params)),
       first: (sql, params) => (note(sql, params), db.first(sql, params)),
       run: (sql, params) => (note(sql, params), db.run(sql, params)),
-      batch: (list) => (list.forEach((st) => note(st.sql, st.params)), db.batch(list)),
+      batch: (list) => (batches++, list.forEach((st) => note(st.sql, st.params)), db.batch(list)),
       exec: (sql) => db.exec(sql),
     };
     const sweep = async () => {
       statements = [];
+      batches = 0;
       const updated = await sealAlertSecrets(own.rt);
       const count = (what: string) => statements.filter((st) => st === what).length;
-      // One read of the alerts, the generated key read at most once, at most 200 updates, and where the next run starts.
+      // One read of the alerts, the generated key read at most once, at most 200 updates in one batch (one call on
+      // D1), and where the next run starts.
       expect(count("SELECT id, site_id,")).toBe(1);
       expect(count("secret key")).toBeLessThanOrEqual(1);
       expect(count("UPDATE alerts SET")).toBe(updated);
+      expect(batches).toBe(updated > 0 ? 1 : 0);
       expect(updated).toBeLessThanOrEqual(200);
       expect(statements.length).toBeLessThanOrEqual(updated + 4);
       return updated;
@@ -446,6 +540,11 @@ describe("reads that may take long on a big website have no time limit", () => {
     } finally {
       rt.db = db;
     }
+  });
+
+  it("migrations, including the read of which ones were applied", async () => {
+    const db = await testDb();
+    await expect(migrate(limitedReads(db, /_migrations/))).resolves.toBeUndefined();
   });
 });
 

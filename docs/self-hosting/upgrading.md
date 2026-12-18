@@ -25,6 +25,10 @@ long: raise `DATABASE_POOL_SIZE`, or look for what keeps them busy. Or PostgreSQ
 check that the database is reachable from OpenRev, and how long it takes to open a connection (network, TLS, a
 connection pooler or a database that was asleep).
 
+OpenRev cancels a read with a cancel request on a new connection. If that request can't get through (a connection
+pooler may not pass it on), OpenRev logs "Couldn't cancel a database read", and the read keeps its connection until it
+ends. Set `statement_timeout` on the database role to end such reads on the server (see [configuration](configuration.md)).
+
 ### After 0.2.0: invitations are for one email address
 
 Invitations now need an email, and only that address can use the link. Pending invitations created without an email

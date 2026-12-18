@@ -11,7 +11,7 @@ import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRev
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -828,32 +828,51 @@ export function siteRoutes() {
     });
   });
 
-  const cleanAlert = (body: Record<string, unknown>, existing?: Record<string, unknown>) => {
+  /** An alert being changed, as stored: its channel, its config, and its secrets as `alertSecrets` reads them. */
+  type StoredAlert = { channel: string; config: Record<string, unknown>; secrets: AlertSecrets };
+
+  const cleanAlert = (body: Record<string, unknown>, stored?: StoredAlert) => {
     const type = String(body.type ?? "");
     const channel = String(body.channel ?? "");
     if (!(ALERT_TYPES as readonly string[]).includes(type)) fail(400, "Invalid alert type");
     if (!(ALERT_CHANNELS as readonly string[]).includes(channel)) fail(400, "Invalid channel");
+    // Secrets that earlier versions took as one-element arrays are kept as their text.
+    const existing = stored && secretsAsText(stored.config);
     const cfg = { ...(existing ?? {}), ...((body.config as Record<string, unknown>) ?? {}) } as Record<string, unknown>;
-    // A secret left out, or sent back masked, keeps the stored one (encrypted, so it isn't checked again here: it was
-    // when saved, and the URL is checked again before every send). New values are checked as typed.
+    // A secret left out, or sent back exactly as the dashboard got it (masked), keeps the stored one. Any other value
+    // with the mask in it is an edited mask, not a destination: it's refused rather than saved or ignored.
+    const full = (k: string) => (k === "url" ? "Enter the full URL" : "Enter the full bot token");
     const kept = new Set<string>();
     for (const k of ALERT_SECRET_FIELDS) {
       const v = cfg[k];
-      // Only text is encrypted and masked: anything else (an array would pass the URL check as its text) is refused,
-      // whatever the channel.
+      // Earlier versions only checked the field the channel uses, so another one may hold anything: it's left as it is.
+      if (existing && v === existing[k] && typeof v !== "string") continue;
+      // Only text is encrypted and masked: anything else sent (an array would pass the URL check as its text) is
+      // refused, whatever the channel.
       if (v !== undefined && v !== null && typeof v !== "string") fail(400, k === "url" ? "Enter the URL as text" : "Enter the bot token as text");
       if (typeof v !== "string") continue;
-      const unchanged = existing !== undefined && v === existing[k];
-      if (!unchanged && !v.includes(MASK)) continue;
-      if (!unchanged) {
-        if (typeof existing?.[k] !== "string" || !existing[k]) fail(400, k === "url" ? "Enter the full URL" : "Enter the full bot token");
+      const saved = stored?.secrets[k];
+      if (existing && v === existing[k]) kept.add(k);
+      else if (existing && saved && v === saved.masked) {
         cfg[k] = existing[k];
-      }
-      kept.add(k);
+        kept.add(k);
+      } else if (v.includes(MASK)) fail(400, full(k));
     }
-    if (["slack", "discord", "webhook"].includes(channel) && !kept.has("url") && !publicHttpsUrl(cfg.url)) fail(400, "A public https:// URL is required");
+    // The secret this channel sends with. A kept one was checked when it was saved, for the channel it was saved with,
+    // and a URL is checked again before every send. On another channel, its stored value is checked like a new one.
+    const field = CHANNEL_SECRET[channel as AlertChannel];
+    let value: unknown = field ? cfg[field] : undefined;
+    let check = true;
+    if (field && kept.has(field)) {
+      if (stored?.channel === channel) check = false;
+      else {
+        value = stored?.secrets[field]?.value;
+        if (!value) fail(400, full(field));
+      }
+    }
+    if (field === "url" && check && !publicHttpsUrl(value)) fail(400, "A public https:// URL is required");
     if (channel === "telegram" && (!cfg.botToken || !cfg.chatId)) fail(400, "Telegram needs a bot token and a chat id");
-    if (channel === "telegram" && !kept.has("botToken") && !TELEGRAM_TOKEN.test(String(cfg.botToken))) fail(400, "That doesn't look like a Telegram bot token");
+    if (field === "botToken" && check && !TELEGRAM_TOKEN.test(String(value))) fail(400, "That doesn't look like a Telegram bot token");
     if (channel === "email") {
       const to = String(cfg.email ?? "").split(",").map((e) => e.trim());
       if (!to.every((e) => isEmail(e))) fail(400, "Enter valid email addresses");
@@ -901,8 +920,11 @@ export function siteRoutes() {
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
     // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
     // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
+    const keys = alertKeys(c.get("rt"));
     for (let attempt = 0; ; attempt++) {
-      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
+      const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
+      const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
+      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
       const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
         a.channel,

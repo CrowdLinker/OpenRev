@@ -1,4 +1,4 @@
-import type { Database } from "./types";
+import { unlimitedReads, type Database } from "./types";
 
 /**
  * Schema migrations. Every statement must be valid on both SQLite (D1 / node:sqlite)
@@ -595,7 +595,8 @@ export async function migrate(db: Database): Promise<void> {
   await migrationStep(db, (tx) =>
     tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
   );
-  const rows = await db.all<{ id: number }>("SELECT id FROM _migrations");
+  // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
+  const rows = await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations");
   const applied = new Set(rows.map((r) => Number(r.id)));
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
