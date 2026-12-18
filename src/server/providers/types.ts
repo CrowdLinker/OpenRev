@@ -11,6 +11,11 @@ export interface ProviderField {
   options?: { value: string; label: string }[];
   /** Secret values are encrypted at rest and never sent back to the browser. */
   secret?: boolean;
+  /**
+   * Cleans a submitted value (already trimmed) before it is saved and returns what to store; empty clears the setting.
+   * Throws an Error whose message tells the user what to fix when the value is invalid.
+   */
+  normalize?(value: string): string;
 }
 
 export interface WebhookRequest {
