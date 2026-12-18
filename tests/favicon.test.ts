@@ -67,13 +67,14 @@ describe("referrer favicons", () => {
     expect(fetched).toEqual([]);
   });
 
-  // A temporary failure isn't a missing icon: caching it would hide the icon for a day after the service recovers.
-  it("answers a 204 that isn't cached when the icon service fails for now", async () => {
+  // A temporary failure isn't a missing icon: caching it for a day would hide the icon long after the service recovers,
+  // and not caching it at all would ask a rate-limited service again for every referrer on every dashboard load.
+  it("answers a 204 cached for 5 minutes when the icon service fails for now", async () => {
     for (const status of [500, 503, 429, 408]) {
       upstream(() => new Response(null, { status }));
       const res = await app.request(`${BASE}/api/favicon/example.net`);
       expect(res.status, `upstream ${status}`).toBe(204);
-      expect(res.headers.get("cache-control"), `upstream ${status}`).toBe("no-store");
+      expect(res.headers.get("cache-control"), `upstream ${status}`).toBe("public, max-age=300");
     }
     for (const status of [404, 410]) {
       upstream(() => new Response(null, { status }));
@@ -82,10 +83,19 @@ describe("referrer favicons", () => {
     }
   });
 
-  it("answers a 204 that isn't cached when the icon service can't be reached", async () => {
+  it("answers a 204 cached for 5 minutes when the icon service can't be reached", async () => {
     upstream(() => Promise.reject(new TypeError("fetch failed")));
     const res = await app.request(`${BASE}/api/favicon/example.net`);
     expect(res.status).toBe(204);
-    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+  });
+
+  it("cancels the icon service's body when there's no icon", async () => {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+    upstream(() => new Response(body, { status: 404 }));
+    const res = await app.request(`${BASE}/api/favicon/example.net`);
+    expect(res.status).toBe(204);
+    expect(cancelled).toBe(true);
   });
 });
