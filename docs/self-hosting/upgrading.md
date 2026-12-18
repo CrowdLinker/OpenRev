@@ -8,9 +8,26 @@
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently, and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently (on PostgreSQL, instances that start at the same moment take turns: each migration runs in a transaction under an advisory lock, and applies once), and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
+
+### After 0.2.0: PostgreSQL reads time out
+
+On PostgreSQL, a read query now has `DATABASE_STATEMENT_TIMEOUT` seconds to finish (default `30`; `0` turns the limit
+off), so one slow query can't hold a pooled connection while other requests wait. Before, reads had no limit. A read
+that takes longer is cancelled and its request fails with "ran longer than 30s". Writes, imports, migrations, CSV
+exports, revenue recomputes and backfills aren't limited. If dashboard or API requests on a very large website start
+failing this way, raise `DATABASE_STATEMENT_TIMEOUT` (see [configuration](configuration.md)).
+
+"Waited longer than 30s for a free connection" has two causes. Either every connection in the pool was busy for that
+long: raise `DATABASE_POOL_SIZE`, or look for what keeps them busy. Or PostgreSQL was slow to accept a new connection:
+check that the database is reachable from OpenRev, and how long it takes to open a connection (network, TLS, a
+connection pooler or a database that was asleep).
+
+OpenRev cancels a read with a cancel request on a new connection. If that request can't get through (a connection
+pooler may not pass it on), OpenRev logs "Couldn't cancel a database read", and the read keeps its connection until it
+ends. Set `statement_timeout` on the database role to end such reads on the server (see [configuration](configuration.md)).
 
 ### After 0.2.0: invitations are for one email address
 

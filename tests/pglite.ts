@@ -40,6 +40,27 @@ export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Databa
     async exec(sql: string) {
       await pg.exec(sql);
     },
+    // Like the production adapter, so migrations take their advisory lock here too.
+    async transaction<T>(fn: (tx: Database) => Promise<T>) {
+      return await pg.transaction(async (tx) => {
+        const q = async (sql: string, params?: SqlValue[]) =>
+          tx.query(toPostgresPlaceholders(sql), normalizeParams(params) as unknown[]);
+        return fn({
+          dialect: "postgres",
+          all: async <R>(sql: string, params?: SqlValue[]) => (await q(sql, params)).rows as R[],
+          first: async <R>(sql: string, params?: SqlValue[]) => ((await q(sql, params)).rows as R[])[0] ?? null,
+          run: async (sql: string, params?: SqlValue[]) => ({ changes: (await q(sql, params)).affectedRows ?? 0 }),
+          batch: async (statements: Statement[]) => {
+            const changes: { changes: number }[] = [];
+            for (const s of statements) changes.push({ changes: (await q(s.sql, s.params)).affectedRows ?? 0 });
+            return changes;
+          },
+          exec: async (sql: string) => {
+            await tx.exec(sql);
+          },
+        });
+      });
+    },
     async close() {
       await pg.close();
     },

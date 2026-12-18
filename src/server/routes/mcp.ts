@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
 import { uuid } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -266,15 +266,42 @@ async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
   }
 }
 
+/** When this instance last logged that a client sends its key in the URL (at most hourly, so logs aren't flooded). */
+let queryKeyWarnedAt = 0;
+/** When `?key=` was deprecated, for the Deprecation header (RFC 9745: seconds since the epoch). */
+const QUERY_KEY_DEPRECATED = Date.UTC(2026, 11, 18) / 1000;
+
+/**
+ * `?key=` puts the API key in the URL, where proxies, access logs and browser history keep it. It's still accepted, so
+ * clients set up that way keep working, but each answer says it's deprecated and the instance logs which key (by id,
+ * never the key) to move to the Authorization header.
+ */
+function deprecatedQueryKey(c: Context<AppEnv>, keyId: string) {
+  c.header("Deprecation", `@${QUERY_KEY_DEPRECATED}`);
+  c.header("Warning", '299 - "Passing the API key in ?key= is deprecated and will be removed: send it as Authorization: Bearer <key>"');
+  const now = Date.now();
+  if (now - queryKeyWarnedAt < 3_600_000) return;
+  queryKeyWarnedAt = now;
+  console.warn(
+    `[openrev] An MCP client sent API key ${keyId} in the URL (?key=), where access logs and proxies keep it. ` +
+      "Send it in the Authorization header instead, and replace the key: ?key= will stop working in a future release.",
+  );
+}
+
 export function mcpRoutes() {
   const app = new Hono<AppEnv>();
   app.get("/", (c) => c.json({ error: "Use POST with JSON-RPC (MCP Streamable HTTP transport)." }, 405));
   app.delete("/", (c) => c.body(null, 204));
   app.post("/", async (c) => {
     const rt = c.get("rt");
-    const token = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim() || c.req.query("key") || "";
+    const authorization = c.req.header("authorization");
+    const bearer = (authorization ?? "").replace(/^Bearer\s+/i, "").trim();
+    // Only when no Authorization header is sent at all: an empty one isn't a cue to look in the URL.
+    const queryKey = authorization === undefined ? (c.req.query("key") ?? "").trim() : "";
+    const token = bearer || queryKey;
     const key = token ? await verifyApiKey(rt.db, token) : null;
     if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
+    if (queryKey) deprecatedQueryKey(c, key.id);
     let body: RpcRequest | RpcRequest[];
     try {
       body = await c.req.json();

@@ -1,5 +1,5 @@
 import type { Runtime } from "../context";
-import { runScheduledAlerts } from "./alerts";
+import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -26,9 +26,10 @@ async function due(rt: Runtime, name: string, everyMs: number, now: number): Pro
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
   const ran: string[] = [];
+  // A job that fails, even to be claimed, doesn't stop the ones after it.
   const run = async (name: string, everyMs: number, fn: () => Promise<unknown>) => {
-    if (!(await due(rt, name, everyMs, now))) return;
     try {
+      if (!(await due(rt, name, everyMs, now))) return;
       await fn();
       ran.push(name);
     } catch (err) {
@@ -43,6 +44,12 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   }
 
   await run("fx-rates", 6 * 3_600_000, () => getRates(rt.db, now));
+
+  // Alert destinations saved before they were encrypted (or before OPENREV_SECRET was set) are encrypted with the
+  // current key. Each run looks at up to 200 alerts (D1 runs about 1,000 statements per invocation) and updates those
+  // that need it. The first run is the first time scheduled jobs run after an upgrade (on Vercel, a request can start
+  // them), then hourly, going through all alerts.
+  await run("alert-secrets", 3_600_000, () => sealAlertSecrets(rt));
 
   // The syncs share one statement budget, since D1 runs about 1,000 queries per Worker invocation. They take turns
   // going first, so neither can hold the other back.
@@ -61,6 +68,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await relinkCheckoutHints(rt);
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
+    await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);

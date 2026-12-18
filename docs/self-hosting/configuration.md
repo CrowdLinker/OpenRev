@@ -5,13 +5,14 @@
 | Variable | Default | Description |
 |---|---|---|
 | `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
-| `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials (AES-GCM). Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered in **Settings → Revenue**. |
+| `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials and alert destinations (webhook URLs, Telegram bot tokens) with AES-GCM. Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered: payment providers in **Settings → Revenue**, alert destinations in **Settings → Alerts**. Instances that share a database need the same value: one with another value, or none, can't read what the others encrypt. That includes alert destinations, which a scheduled job encrypts again with the current key. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Directory for the SQLite database and the geolocation database. |
 | `DATABASE_URL` | `$DATA_DIR/openrev.db` | SQLite file path or `postgres://…` URL. For managed Postgres add `?sslmode=`: it's passed to the driver as-is, so `require` encrypts the connection and `verify-ca` / `verify-full` also verify the server certificate against Node's trusted CAs (add a private CA with `NODE_EXTRA_CA_CERTS`). |
 | `DATABASE_POOL_SIZE` | `10` | PostgreSQL connection pool size. |
-| `DISABLE_SIGNUP` | `false` | Public sign-ups are closed by default once the first (admin) account exists — people join with invitations, and admins can open sign-ups in **Account → Instance administration**. `true` keeps sign-ups closed regardless of that toggle. |
+| `DATABASE_STATEMENT_TIMEOUT` | `30` | PostgreSQL only: seconds a read query may run before OpenRev cancels it, so one slow query can't hold a pooled connection while other requests wait. `0` turns the limit off. Writes, imports, migrations, CSV exports, revenue recomputes and backfills aren't limited. To also cap queries on the server, set a timeout on the database role: `ALTER ROLE openrev SET statement_timeout = '60s';` (works through connection poolers too). That also ends a read whose cancel request didn't reach the server, for example through a connection pooler that doesn't pass cancel requests on: OpenRev logs "Couldn't cancel a database read" when that happens. |
+| `DISABLE_SIGNUP` | `false` | Public sign-ups are closed by default once the first (admin) account exists — people join with invitations, and admins can open sign-ups in **Account → Instance administration**. `true` keeps sign-ups closed regardless of that toggle. With sign-ups open, anyone can create an account and have the instance email addresses they choose (invitations, email alerts) through your email account: keep them closed unless you want that. |
 | `RESEND_API_KEY` | — | Sends emails (invitations, email alerts, digests) with [Resend](https://resend.com). Used instead of SMTP when both are set. See [Email](#email). |
 | `SMTP_HOST` | — | Sends emails through your own SMTP server instead of Resend. See [Email](#email). |
 | `SMTP_PORT` | `587` | SMTP port: `587` (STARTTLS) or `465` (implicit TLS). |
@@ -112,6 +113,7 @@ Set variables in the project's **Settings → Environment Variables**, then rede
 |---|---|---|
 | `DATABASE_URL` | set by Neon | A `postgres://` URL is required. `POSTGRES_URL` is used when `DATABASE_URL` isn't one. |
 | `DATABASE_POOL_SIZE` | `5` | PostgreSQL connections per function instance. |
+| `DATABASE_STATEMENT_TIMEOUT` | `30` | Seconds a read query may run before it's cancelled (`0`: no limit), as on Node.js. |
 | `CRON_SECRET` | — | Vercel Cron sends it, and `/api/cron` then refuses calls without it. Without it, `/api/cron` starts at most one run a minute per instance. |
 | `CRON_SCHEDULE` | `17 4 * * *` | When Vercel Cron calls `/api/cron`, read at build time. The Hobby plan allows one run a day; on Pro, `*/10 * * * *` runs the scheduled jobs every 10 minutes. |
 

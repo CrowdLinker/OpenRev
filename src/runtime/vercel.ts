@@ -13,7 +13,7 @@ import { getRequestListener } from "@hono/node-server";
 import { createApp } from "../server/app";
 import type { Runtime } from "../server/context";
 import { ensureMigrated } from "../server/db/migrations";
-import { postgresDatabase } from "../server/db/postgres";
+import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import type { Database } from "../server/db/types";
 import { safeEqual } from "../server/lib/crypto";
@@ -69,7 +69,8 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   const prefixConfig = basePathConfigFromEnv(env);
   const proxyAuth = proxyAuthConfigFromEnv(env);
   // A small pool per instance; idle connections close so Neon's compute can scale to zero.
-  const open = opts.openDatabase ?? ((url: string) => postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30 }));
+  const open = opts.openDatabase ?? ((url: string) =>
+      postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30, statementTimeout: statementTimeoutFromEnv(env) }));
 
   let runtime: Promise<Runtime> | null = null;
   const getRuntime = (url: string) =>

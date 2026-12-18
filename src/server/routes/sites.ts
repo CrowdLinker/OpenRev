@@ -1,18 +1,17 @@
 import { Hono } from "hono";
-import { publicUrl, type AppEnv } from "../context";
-import type { Database, Statement } from "../db/types";
+import { publicUrl, type AppEnv, type Runtime } from "../context";
+import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
-import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_TYPES, invalidateAlerts, REVENUE_ALERT_TYPES, sendTestAlert, TELEGRAM_TOKEN, type AlertRow } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -69,9 +68,26 @@ const hasInstanceAdmin = async (db: Database) => !!(await db.first("SELECT id FR
 // Each invitation can send an email through the operator's Resend account or SMTP server. 20 an hour per member is
 // plenty to invite a whole team in one sitting, and caps what a compromised or malicious admin account can send
 // through the instance (at most 480 emails a day) before it eats the provider's quota or the sender's reputation.
-// Counted per process (per isolate on Workers), like the login limits.
-const INVITES_PER_HOUR = 20;
-const inviteLimiter = new RateLimiter(60 * 60 * 1000);
+// Counted in the database, not per process: Workers isolates and serverless instances each have their own memory, so
+// a per-process count lets requests spread over them send far more. Deleting invitations doesn't give sends back.
+export const INVITES_PER_HOUR = 20;
+
+/**
+ * Takes one of the member's invitations for the last hour, or returns false when they're used up. The count and the
+ * insert are one statement, run after locking the member's row, so invitations created at once can't all see a free
+ * slot (Postgres runs them one after another on that lock; SQLite and D1 write one statement at a time anyway).
+ */
+async function reserveInvite(db: Database, userId: string, now: number): Promise<boolean> {
+  const [, inserted] = await db.batch([
+    { sql: "UPDATE users SET name = name WHERE id = ?", params: [userId] },
+    {
+      sql: `INSERT INTO invite_sends (id, user_id, ts)
+            SELECT ?, ?, CAST(? AS BIGINT) FROM (SELECT COUNT(*) AS n FROM invite_sends WHERE user_id = ? AND ts > ?) c WHERE c.n < ?`,
+      params: [uuid(), userId, now, userId, now - 3_600_000, INVITES_PER_HOUR],
+    },
+  ]);
+  return inserted.changes > 0;
+}
 
 export function siteRoutes() {
   const app = new Hono<AppEnv>();
@@ -406,15 +422,12 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
-    const limitKey = "invite:" + user.id;
     const body = await readJson<{ email?: string; role?: Role; can_see_revenue?: boolean }>(c);
     if (body.can_see_revenue === true && !canSeeRevenue) fail(403, REVENUE_GRANT);
     const role: Role = body.role && ROLES.includes(body.role) && body.role !== "owner" ? body.role : "viewer";
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     if (!isEmail(email)) fail(400, "Enter the email address of the person you're inviting");
-    // Checked and counted together (no await in between), so concurrent requests can't all pass a stale count.
-    if (inviteLimiter.limited(limitKey, INVITES_PER_HOUR)) fail(429, "You've created a lot of invitations in the last hour. Try again later.");
-    inviteLimiter.record(limitKey);
+    if (!(await reserveInvite(rt.db, user.id, Date.now()))) fail(429, "You've created a lot of invitations in the last hour. Try again later.");
     // Everyone gets a link, even if an account with this email exists: account emails aren't verified,
     // so membership is only granted to whoever opens the link sent to that mailbox. The link only works for this
     // address (signing up with it, or accepting while signed in with it), so a forwarded link is no use to others.
@@ -789,11 +802,14 @@ export function siteRoutes() {
 
   // ---- alerts ----------------------------------------------------------------------------
 
-  const publicAlert = (a: AlertRow) => {
-    const cfg = JSON.parse(a.config || "{}");
-    if (cfg.botToken) cfg.botToken = "••••" + String(cfg.botToken).slice(-4);
-    return { ...a, enabled: !!a.enabled, config: cfg };
-  };
+  // Destination URLs and bot tokens are write-only: every admin of the website sees the alerts, and anyone who has a
+  // webhook URL or bot token can post to that channel as OpenRev.
+  // A listing passes one `keys` for all its alerts, so the generated key is read at most once.
+  const publicAlert = async (rt: Runtime, a: AlertRow, keys = alertKeys(rt)) => ({
+    ...a,
+    enabled: !!a.enabled,
+    config: await maskAlertConfig(rt, JSON.parse(a.config || "{}"), keys),
+  });
 
   app.get("/sites/:siteId/alerts", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
@@ -804,23 +820,64 @@ export function siteRoutes() {
     ]);
     // Payment alerts are logged with their amount: without revenue, the history only keeps the other alerts.
     const others = new Set(alerts.filter((a) => a.type !== "payment").map((a) => a.id));
+    const keys = alertKeys(c.get("rt"));
     return c.json({
-      alerts: alerts.map(publicAlert),
+      alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),
       history: canSeeRevenue ? history : history.filter((h) => others.has(String(h.alert_id))),
       emailEnabled: emailEnabled(c.get("rt")),
     });
   });
 
-  const cleanAlert = (body: Record<string, unknown>, existing?: Record<string, unknown>) => {
+  /** An alert being changed, as stored: its channel, its config, and its secrets as `alertSecrets` reads them. */
+  type StoredAlert = { channel: string; config: Record<string, unknown>; secrets: AlertSecrets };
+
+  const cleanAlert = (body: Record<string, unknown>, stored?: StoredAlert) => {
     const type = String(body.type ?? "");
     const channel = String(body.channel ?? "");
     if (!(ALERT_TYPES as readonly string[]).includes(type)) fail(400, "Invalid alert type");
     if (!(ALERT_CHANNELS as readonly string[]).includes(channel)) fail(400, "Invalid channel");
+    // Secrets that earlier versions took as arrays are kept as their text (see secretText).
+    const existing = stored && secretsAsText(stored.config);
     const cfg = { ...(existing ?? {}), ...((body.config as Record<string, unknown>) ?? {}) } as Record<string, unknown>;
-    if (typeof cfg.botToken === "string" && cfg.botToken.startsWith("••••")) cfg.botToken = existing?.botToken;
-    if (["slack", "discord", "webhook"].includes(channel) && !publicHttpsUrl(cfg.url)) fail(400, "A public https:// URL is required");
+    // A secret left out, or sent back exactly as the dashboard got it (masked), keeps the stored one. Any other value
+    // with the mask in it is an edited mask, not a destination: it's refused rather than saved or ignored.
+    const full = (k: string) => (k === "url" ? "Enter the full URL" : "Enter the full bot token");
+    const kept = new Set<string>();
+    for (const k of ALERT_SECRET_FIELDS) {
+      const v = cfg[k];
+      // Earlier versions only checked the field the channel uses, so another one may hold anything: it's left as it is.
+      if (existing && v === existing[k] && typeof v !== "string") continue;
+      // Only text is encrypted and masked: anything else sent (an array would pass the URL check as its text) is
+      // refused, whatever the channel.
+      if (v !== undefined && v !== null && typeof v !== "string") fail(400, k === "url" ? "Enter the URL as text" : "Enter the bot token as text");
+      if (typeof v !== "string") continue;
+      const saved = stored?.secrets[k];
+      if (existing && v === existing[k]) kept.add(k);
+      else if (existing && saved && v === saved.masked) {
+        cfg[k] = existing[k];
+        kept.add(k);
+      } else if (existing && v === MASK && existing[k] !== undefined && existing[k] !== null && typeof existing[k] !== "string") {
+        // A value that isn't text, which an earlier version saved in a field the channel didn't use, is listed as the
+        // bare mask. Sent back, it's left as it is.
+        cfg[k] = existing[k];
+        kept.add(k);
+      } else if (v.includes(MASK)) fail(400, full(k));
+    }
+    // The secret this channel sends with. A kept one was checked when it was saved, for the channel it was saved with,
+    // and a URL is checked again before every send. On another channel, its stored value is checked like a new one.
+    const field = CHANNEL_SECRET[channel as AlertChannel];
+    let value: unknown = field ? cfg[field] : undefined;
+    let check = true;
+    if (field && kept.has(field)) {
+      if (stored?.channel === channel) check = false;
+      else {
+        value = stored?.secrets[field]?.value;
+        if (!value) fail(400, full(field));
+      }
+    }
+    if (field === "url" && check && !publicHttpsUrl(value)) fail(400, "A public https:// URL is required");
     if (channel === "telegram" && (!cfg.botToken || !cfg.chatId)) fail(400, "Telegram needs a bot token and a chat id");
-    if (channel === "telegram" && !TELEGRAM_TOKEN.test(String(cfg.botToken))) fail(400, "That doesn't look like a Telegram bot token");
+    if (field === "botToken" && check && !TELEGRAM_TOKEN.test(String(value))) fail(400, "That doesn't look like a Telegram bot token");
     if (channel === "email") {
       const to = String(cfg.email ?? "").split(",").map((e) => e.trim());
       if (!to.every((e) => isEmail(e))) fail(400, "Enter valid email addresses");
@@ -831,7 +888,7 @@ export function siteRoutes() {
       if (!g) fail(400, "Pick the goal to watch");
       cfg.goal = g;
     }
-    return { type, channel, config: JSON.stringify(cfg) };
+    return { type, channel, config: cfg };
   };
 
   // Payment alerts and digests send revenue wherever they're sent to, so only members who can see revenue set them up,
@@ -841,18 +898,19 @@ export function siteRoutes() {
     const body = await readJson(c);
     const a = cleanAlert(body);
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(a.type)) fail(403, REVENUE_ALERT);
+    const rt = c.get("rt");
     const id = uuid();
-    await c.get("rt").db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
+    await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
       id,
       site.id,
       a.type,
       a.channel,
-      a.config,
+      JSON.stringify(await sealAlertConfig(rt, a.config)),
       Date.now(),
     ]);
     invalidateAlerts(site.id);
-    const row = (await c.get("rt").db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [id]))!;
-    return c.json({ alert: publicAlert(row) });
+    const row = (await rt.db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [id]))!;
+    return c.json({ alert: await publicAlert(rt, row) });
   });
 
   app.patch("/sites/:siteId/alerts/:alertId", async (c) => {
@@ -867,12 +925,15 @@ export function siteRoutes() {
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
     // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
     // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
+    const keys = alertKeys(c.get("rt"));
     for (let attempt = 0; ; attempt++) {
-      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, JSON.parse(row.config || "{}"));
+      const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
+      const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
+      const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
       const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
         a.channel,
-        a.config,
+        JSON.stringify(await sealAlertConfig(c.get("rt"), a.config)),
         enabled,
         row.id,
         row.channel,
@@ -885,7 +946,7 @@ export function siteRoutes() {
       if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
     }
     invalidateAlerts(site.id);
-    return c.json({ alert: publicAlert((await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
+    return c.json({ alert: await publicAlert(c.get("rt"), (await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
   });
 
   app.delete("/sites/:siteId/alerts/:alertId", async (c) => {
@@ -934,7 +995,8 @@ export function siteRoutes() {
     };
     const sql = tables[kind];
     if (!sql) fail(404, "Unknown export");
-    const rows = await c.get("rt").db.all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
+    // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
+    const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
     const cols = rows.length ? Object.keys(rows[0]) : [];
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
