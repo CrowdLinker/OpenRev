@@ -537,7 +537,7 @@ CREATE TABLE IF NOT EXISTS proxy_removals (
 `,
   },
   {
-    id: 14,
+    id: 15,
     name: "invite sends",
     // One row per invitation a member created, for the hourly limit on invitation emails (routes/sites.ts). Kept in
     // the database so the limit holds across processes, Workers isolates and serverless instances; the daily cleanup
