@@ -186,6 +186,9 @@ async function docker(state) {
   env.PORT = port;
   env.OPENREV_SECRET ||= secret();
   if (db === "postgres") env.POSTGRES_PASSWORD ||= randomBytes(16).toString("hex");
+  // The compose files pass DATABASE_URL on. A SQLite path left by an earlier Node.js set-up would put the database
+  // outside the /data volume, so only a PostgreSQL URL is kept.
+  if (env.DATABASE_URL && !/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) delete env.DATABASE_URL;
   writeEnv(env);
   ok("Wrote .env");
   const file = db === "postgres" ? "docker-compose.postgres.yml" : "docker-compose.yml";
