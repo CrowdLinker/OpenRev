@@ -502,24 +502,40 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       // The alert is saved again, with the address still in it, right before each write that takes it out.
       const saved = await join(app, owner, siteId, `saved-${n}@example.com`, { role: "viewer" });
       const busy = (await owner(alerts, { body: { type: "payment", channel: "email", config: { email: `owner@example.com, saved-${n}@example.com` } } })).json.alert.id as string;
+      const member = () => rt.db.first("SELECT role FROM site_members WHERE site_id = ? AND user_id = ?", [siteId, saved.id]);
+      let address = `saved-${n}@example.com`;
       let saves = 0;
       let until = Infinity;
       rt.db.batch = async (statements) => {
-        if (saves < until && statements.some((st) => st.sql.startsWith("UPDATE alerts"))) {
-          await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: `owner@example.com, saved-${n}@example.com, other-${++saves}@example.org` }), busy]);
+        if (saves < until && statements.some((st) => st.sql.startsWith("DELETE FROM site_members"))) {
+          await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: `owner@example.com, ${address}, other-${++saves}@example.org` }), busy]);
         }
         return batch(statements);
       };
       try {
-        // It never stops: the removal says so instead of leaving the address there, and asking again finishes it.
+        // It never stops: nothing is removed, so they're still a member who can't see revenue, and get none.
         expect(await remove(saved.id)).toBe(409);
-        expect(await recipients(busy)).toContain(`saved-${n}@example.com`);
+        expect(saves).toBe(5);
+        expect(await recipients(busy)).toContain(address);
+        expect(await member()).toEqual({ role: "viewer" });
+        expect(await rt.db.first("SELECT email FROM users WHERE id = ?", [saved.id])).toEqual({ email: address });
+        stubFetch();
+        const site = (await getSite(rt.db, siteId))!;
+        const { payment } = await recordPayment(rt, site, { provider: "stripe", transactionId: `pi_busy_${n}`, type: "new", amount: 2500, currency: "USD", visitorId: "visitor-rev-0001" });
+        await notifyPayment(rt, site, payment);
+        expect(emails().map((e) => e.to)).toEqual([["owner@example.com", "other-5@example.org"]]);
+
+        // Their address changes before the next try, and the alert follows it: that one takes the new address out.
+        address = `renamed-${n}@example.com`;
+        expect((await saved.call("/api/account", { method: "PATCH", body: { email: address, current: "supersecret" } })).status).toBe(200);
+        expect(await recipients(busy)).toContain(address);
         until = saves + 3;
         expect(await remove(saved.id)).toBe(200);
       } finally {
         rt.db.batch = batch;
       }
       expect(saves).toBe(until);
+      expect(await member()).toBeNull();
       expect(await recipients(busy)).toBe(`owner@example.com, other-${until}@example.org`);
 
       // Their address changes, in the alert too, after the removal read it.

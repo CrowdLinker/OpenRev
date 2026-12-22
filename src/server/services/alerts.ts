@@ -1,5 +1,5 @@
 import type { Runtime } from "../context";
-import type { Database, Statement } from "../db/types";
+import type { Statement } from "../db/types";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
@@ -411,68 +411,6 @@ export async function notMembers(rt: Runtime, siteId: string, emails: string[]):
   );
   const members = new Set(rows.map((r) => r.email.toLowerCase()));
   return emails.filter((e) => !members.has(e.toLowerCase()));
-}
-
-/**
- * Updates that take `emails` (lowercase) out of the website's email alerts, or of every website's without `siteId`.
- * They apply only where `userId` is no longer a member, and only to alerts unchanged since this read them. An alert
- * with no one left is turned off.
- */
-async function recipientRemovals(db: Database, userId: string, emails: Set<string>, siteId?: string): Promise<{ siteId: string; statement: Statement }[]> {
-  const rows = await db.all<{ id: string; site_id: string; config: string }>(
-    `SELECT id, site_id, config FROM alerts WHERE channel = 'email'${siteId ? " AND site_id = ?" : ""}`,
-    siteId ? [siteId] : [],
-  );
-  const removals: { siteId: string; statement: Statement }[] = [];
-  for (const row of rows) {
-    let cfg: AlertConfig;
-    try {
-      cfg = JSON.parse(row.config || "{}") as AlertConfig;
-    } catch {
-      continue;
-    }
-    const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-    const left = list.filter((e) => !emails.has(e.toLowerCase()));
-    if (left.length === list.length) continue;
-    removals.push({
-      siteId: row.site_id,
-      statement: {
-        sql: `UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ? AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)`,
-        params: [JSON.stringify({ ...cfg, email: left.join(", ") }), row.id, row.config, row.site_id, userId],
-      },
-    });
-  }
-  return removals;
-}
-
-/**
- * Runs `removal`, which ends someone's membership of a website (or of every website, without `siteId`), and takes their
- * address out of its email alerts in the same transaction. Left in, it would count as an outsider's, which gets
- * revenue. What changed while that ran is taken out after it: an alert saved again, or the person's own address.
- * Returns false when their address is still in an alert, as it kept changing. Asking again carries on from there.
- */
-export async function removeFromAlerts(db: Database, removal: Statement[], userId: string, siteId?: string): Promise<boolean> {
-  const emails = new Set<string>();
-  const sites = new Set<string>();
-  const readAddress = async () => {
-    const user = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [userId]);
-    if (user) emails.add(user.email.toLowerCase());
-  };
-  const removals = async () => {
-    const found = await recipientRemovals(db, userId, emails, siteId);
-    for (const r of found) sites.add(r.siteId);
-    return found.map((r) => r.statement);
-  };
-  await readAddress();
-  await db.batch([...removal, ...(await removals())]);
-  await readAddress();
-  let left = await removals();
-  for (let attempt = 0; left.length && attempt < 5; attempt++) {
-    await db.batch(left);
-    left = await removals();
-  }
-  for (const id of sites) invalidateAlerts(id);
-  return !left.length;
 }
 
 /**

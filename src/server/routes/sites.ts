@@ -11,7 +11,8 @@ import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRev
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, removeFromAlerts, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { memberAlertScope, removeWithAlerts } from "../services/account-email";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -561,8 +562,8 @@ export function siteRoutes() {
       // They still see the website, so their address stays in its email alerts.
       const [removed] = await db.batch(removal);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
-    } else if (!(await removeFromAlerts(db, removal, target, site.id))) {
-      fail(409, "They were removed, but an email alert with their address kept changing. Try again to take it out.");
+    } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
+      fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
     }
     return c.json({ ok: true });
   });

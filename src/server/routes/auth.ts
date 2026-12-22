@@ -19,8 +19,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
-import { memberAlertScope, moveAccountEmail } from "../services/account-email";
-import { removeFromAlerts } from "../services/alerts";
+import { allAlertScope, memberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -321,18 +320,10 @@ export function authRoutes() {
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
     const db = c.get("rt").db;
-    // First they leave every website, and their address leaves every email alert. That's on its own because it takes the
-    // alerts' rows, which an email change takes before the account's row: in one transaction with the rest, the two
-    // could deadlock on PostgreSQL. The account is still there afterwards, to read the address it has by then.
-    const leaving = [
-      { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
-      { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
-    ];
-    if (!(await removeFromAlerts(db, leaving, id))) fail(409, "An email alert with their address kept changing, so the account isn't deleted yet. Try again.");
-    await db.batch([
-      // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
-      // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.
-      { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [id] },
+    // Their address leaves every website's email alerts in the same transaction. That takes the alerts' rows, then the
+    // account's, then its sessions and links: the order an email change and a password-link confirmation take them in,
+    // so on PostgreSQL they queue instead of deadlocking.
+    const deleted = await removeWithAlerts(db, id, allAlertScope, [
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
@@ -340,6 +331,7 @@ export function authRoutes() {
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);
+    if (!deleted) fail(409, "The email alerts kept changing, so the account wasn't deleted. Try again.");
     return c.json({ ok: true });
   });
 
