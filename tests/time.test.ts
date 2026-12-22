@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localParts, planBuckets, startOfLocalDay, zonedTime } from "../src/server/lib/time";
+import { comparedSoFar, localParts, planBuckets, resolveRange, startOfLocalDay, zonedTime } from "../src/server/lib/time";
 
 const local = (tz: string, utcMs: number) => {
   const p = localParts(tz, utcMs);
@@ -52,5 +52,29 @@ describe("day buckets across a spring-forward midnight", () => {
     const [sep5, sep6, sep7] = plan.buckets.map((b) => b.start);
     expect(sep6 - sep5).toBe(24 * 3_600_000);
     expect(sep7 - sep6).toBe(23 * 3_600_000);
+  });
+});
+
+describe("comparedSoFar", () => {
+  const HOUR = 3_600_000;
+  const now = Date.UTC(2026, 5, 15, 10, 30);
+
+  it("compares today with yesterday until the same time", () => {
+    const today = resolveRange("UTC", { period: "today" }, now);
+    expect(comparedSoFar(today, now).previous).toEqual({ from: today.from - 24 * HOUR, to: now - 24 * HOUR });
+    expect(comparedSoFar(today, now)).toMatchObject({ from: today.from, to: today.to });
+  });
+
+  it("cuts longer periods that aren't over by the same amount", () => {
+    const month = resolveRange("UTC", { period: "30d" }, now);
+    expect(comparedSoFar(month, now).previous).toEqual({ from: month.from - 30 * 24 * HOUR, to: now - 30 * 24 * HOUR });
+  });
+
+  it("leaves periods that are over alone, and never goes backwards for future ones", () => {
+    const yesterday = resolveRange("UTC", { period: "yesterday" }, now);
+    expect(comparedSoFar(yesterday, now)).toEqual(yesterday);
+    const future = resolveRange("UTC", { from: "2027-01-01", to: "2027-01-02" }, now);
+    const { previous } = comparedSoFar(future, now);
+    expect(previous.to).toBe(previous.from);
   });
 });

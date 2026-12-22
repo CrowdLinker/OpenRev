@@ -365,3 +365,12 @@ export function resolveRange(
     toDate: formatLocalDate(tz, to - 1),
   };
 }
+
+/**
+ * The same range, compared with the same part of the previous period: at 10:00, "today" compares with yesterday until
+ * 10:00 instead of all of yesterday. Ranges that ended already stay as they are.
+ */
+export function comparedSoFar(range: ResolvedRange, now = Date.now()): ResolvedRange {
+  const elapsed = Math.min(range.to, Math.max(now, range.from)) - range.from;
+  return { ...range, previous: { from: range.previous.from, to: range.previous.from + elapsed } };
+}
