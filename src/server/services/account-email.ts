@@ -4,17 +4,17 @@ import { invalidateAlerts } from "./alerts";
 
 /**
  * The email alerts whose addresses follow an account's address: `from` is the rest of a query on `alerts a` that
- * selects them, and `params` its values. Each query adds at most one value, as D1 binds at most 100 per statement.
+ * selects them, and `params` its values. Each query adds at most two values, as D1 binds at most 100 per statement.
  */
 export interface AlertScope {
   from: string;
   params: SqlValue[];
 }
 
-/** The email alerts on the websites the user is a member of. */
-export const memberAlertScope = (userId: string): AlertScope => ({
-  from: "FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'",
-  params: [userId],
+/** The email alerts on the websites the user is a member of, or on `siteId` when they're a member of it. */
+export const memberAlertScope = (userId: string, siteId?: string): AlertScope => ({
+  from: `FROM alerts a JOIN site_members m ON m.site_id = a.site_id AND m.user_id = ? WHERE a.channel = 'email'${siteId ? " AND a.site_id = ?" : ""}`,
+  params: siteId ? [userId, siteId] : [userId],
 });
 
 /** Every email alert, for people who can see every website. */
@@ -23,10 +23,11 @@ export const allAlertScope: AlertScope = { from: "FROM alerts a WHERE a.channel 
 /**
  * A member's email alerts follow their new sign-in address. Email alerts decide who gets the version without revenue
  * by matching members' current addresses, so an address left behind would be treated as an outsider and get revenue.
+ * Without `to`, the address is taken out instead, and an alert with no one left is turned off.
  * Returns the email alerts in scope as read (`seen`), the updates that move the address, and the websites whose alerts
  * change. The updates apply only while the account has the address `marker`.
  */
-async function emailAlertMoves(db: Database, scope: AlertScope, userId: string, from: string, to: string, marker: string) {
+async function emailAlertMoves(db: Database, scope: AlertScope, userId: string, from: string, to: string | null, marker: string) {
   const seen = await db.all<{ id: string; site_id: string; config: string }>(`SELECT a.id, a.site_id, a.config ${scope.from}`, scope.params);
   const statements: Statement[] = [];
   const sites = new Set<string>();
@@ -39,10 +40,10 @@ async function emailAlertMoves(db: Database, scope: AlertScope, userId: string, 
     }
     const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
     if (!list.some((e) => e.toLowerCase() === from)) continue;
-    const next = [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
+    const next = to === null ? list.filter((e) => e.toLowerCase() !== from) : [...new Set(list.map((e) => (e.toLowerCase() === from ? to : e)))];
     // Only if this attempt is changing the address, in the same transaction.
     statements.push({
-      sql: "UPDATE alerts SET config = ? WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)",
+      sql: `UPDATE alerts SET config = ?${next.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)`,
       params: [JSON.stringify({ ...cfg, email: next.join(", ") }), row.id, row.config, userId, marker],
     });
     sites.add(row.site_id);
@@ -68,6 +69,27 @@ function chunks<T>(items: T[], size: number): T[][] {
 }
 
 /**
+ * Gives the account the address `marker`, and only if it still has the address `user.email` and the email alerts in
+ * scope are the ones read (`seen`), unchanged. Their rows are locked first. What follows in the same transaction
+ * depends on the marker, so it happens only then. The alerts are compared in parts, as D1 binds at most 100 values per
+ * statement: the address is put back if any part differs.
+ */
+function claim(user: { id: string; email: string }, marker: string, scope: AlertScope, seen: { id: string; config: string }[], guard?: MoveGuard): Statement[] {
+  return [
+    ...chunks(seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
+    {
+      sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?${guard ? ` AND ${guard.check}` : ""}`,
+      params: [marker, user.id, user.email, ...scope.params, seen.length, ...(guard?.params ?? [])],
+    },
+    ...chunks(seen, 40).map((part) => ({
+      sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
+              AND (SELECT COUNT(*) ${scope.from} AND (${part.map(() => "(a.id = ? AND a.config = ?)").join(" OR ")})) <> ?`,
+      params: [user.email, user.id, marker, ...scope.params, ...part.flatMap((r) => [r.id, r.config]), part.length],
+    })),
+  ];
+}
+
+/**
  * Changes an account's address from `user.email` to `to` (lowercase), and its name when `name` is given, moving the
  * address in the email alerts of `scope` too. Returns null when the account changed meanwhile and nothing was saved, or
  * the guard refused the move.
@@ -78,11 +100,10 @@ function chunks<T>(items: T[], size: number): T[][] {
  * that moved the address.
  *
  * One transaction changes the address and the alerts that follow it, and only if the account still has the address
- * this call started with and the email alerts in scope are the ones read, unchanged (their rows are locked first).
- * Otherwise nothing changes and the move is read again. The alerts are compared in parts, as D1 binds at most 100
- * values per statement. Within the transaction the account first gets a placeholder address unique to this attempt,
- * put back if any part differs; the alert updates and the new address need it, so a batch that didn't make the change
- * (another request did) writes nothing.
+ * this call started with and the email alerts in scope are the ones read, unchanged. Otherwise nothing changes and the
+ * move is read again. Within the transaction the account first gets a placeholder address unique to this attempt (see
+ * claim); the alert updates and the new address need it, so a batch that didn't make the change (another request did)
+ * writes nothing.
  */
 export async function moveAccountEmail(
   db: Database,
@@ -97,16 +118,7 @@ export async function moveAccountEmail(
     const statements: Statement[] = [
       ...(guard ? [guard.first] : []),
       ...before,
-      ...chunks(moves.seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
-      {
-        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ? AND (SELECT COUNT(*) ${scope.from}) = ?${guard ? ` AND ${guard.check}` : ""}`,
-        params: [marker, user.id, user.email, ...scope.params, moves.seen.length, ...(guard?.params ?? [])],
-      },
-      ...chunks(moves.seen, 40).map((part) => ({
-        sql: `UPDATE users SET email = ? WHERE id = ? AND email = ?
-              AND (SELECT COUNT(*) ${scope.from} AND (${part.map(() => "(a.id = ? AND a.config = ?)").join(" OR ")})) <> ?`,
-        params: [user.email, user.id, marker, ...scope.params, ...part.flatMap((r) => [r.id, r.config]), part.length],
-      })),
+      ...claim(user, marker, scope, moves.seen, guard),
       ...moves.statements,
     ];
     const moved = statements.push({ sql: "UPDATE users SET email = ?, name = COALESCE(?, name) WHERE id = ? AND email = ?", params: [to, opts.name ?? null, user.id, marker] }) - 1;
@@ -126,4 +138,38 @@ export async function moveAccountEmail(
     }
     if (now?.email !== user.email || attempt === 2) return null;
   }
+}
+
+/**
+ * Runs `removal`, which takes someone off a website or deletes their account, and takes their address out of the email
+ * alerts of `scope`, in one transaction. An address left behind would count as an outsider's, which gets revenue.
+ *
+ * It happens only if the address and the email alerts in scope are still the ones read. Otherwise nothing changes and
+ * they're read again. Returns false, with nothing removed, when they changed every time. Each statement of `removal`
+ * ends in a WHERE clause, which gets one more condition.
+ */
+export async function removeWithAlerts(db: Database, userId: string, scope: AlertScope, removal: { sql: string; params: SqlValue[] }[]): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const user = await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE id = ?", [userId]);
+    if (!user) {
+      // The account is gone already: there's no address to take out.
+      await db.batch(removal);
+      return true;
+    }
+    const marker = `changing:${uuid()}`;
+    const { seen, statements, sites } = await emailAlertMoves(db, scope, user.id, user.email.toLowerCase(), null, marker);
+    const results = await db.batch([
+      ...claim(user, marker, scope, seen),
+      ...statements,
+      ...removal.map((r) => ({ sql: `${r.sql} AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)`, params: [...r.params, user.id, marker] })),
+      { sql: "UPDATE users SET email = ? WHERE id = ? AND email = ?", params: [user.email, user.id, marker] },
+    ]);
+    // It happened if the account still had the marker at the end: the last write put the address back, or the removal's
+    // own last one deleted the account.
+    if (results.slice(-2).some((r) => r.changes)) {
+      for (const siteId of sites) invalidateAlerts(siteId);
+      return true;
+    }
+  }
+  return false;
 }

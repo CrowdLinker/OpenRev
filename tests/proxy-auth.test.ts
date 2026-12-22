@@ -981,6 +981,43 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     expect(sent.map((e) => e.to)).toEqual([["owner@example.com", "rich@example.com", "investor@example.org"]]);
     rt.config.resendApiKey = undefined;
   });
+
+  it("sends no email alerts to people the proxy removed, and only to its people with ALERT_EMAILS_MEMBERS_ONLY", async () => {
+    const { rt, as, sync } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    // An admin and members without a row on the website: the proxy signs them in to every website.
+    await as({ sub: "admin-2", email: "ada@example.com", name: "Ada Admin", role: "admin" })("/api/auth/me");
+    await as({ ...MEMBER, revenue: true })("/api/auth/me");
+    await as({ ...MEMBER, sub: "member-2", email: "gone@example.com", revenue: true })("/api/auth/me");
+    const alerts = `/api/sites/${site.id}/alerts`;
+    const body = (email: string) => ({ body: { type: "payment", channel: "email", config: { email } } });
+    await as(OWNER)(alerts, body("owner@example.com, ada@example.com, member@example.com, gone@example.com, investor@example.org"));
+
+    const sent: { to: string[] }[] = [];
+    rt.config.resendApiKey = "re_test";
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (String(url) === "https://api.resend.com/emails") sent.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response("{}", { status: 200 });
+    });
+    const s = (await getSite(rt.db, site.id))!;
+    let n = 0;
+    const pay = async () => {
+      sent.length = 0;
+      const { payment } = await recordPayment(rt, s, { provider: "stripe", transactionId: `pi_gone_${++n}`, type: "new", amount: 2500, currency: "USD", visitorId: "visitor-proxy-0001" });
+      await notifyPayment(rt, s, payment);
+      return sent.map((e) => e.to);
+    };
+    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com", "gone@example.com", "investor@example.org"]]);
+    // Their account stays, without access. Their address isn't an outsider's.
+    await sync({ sub: "member-2", role: "removed" });
+    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com", "investor@example.org"]]);
+
+    rt.config.alertEmailsMembersOnly = true;
+    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com"]]);
+    expect((await as(OWNER)(alerts, body("ada@example.com, member@example.com"))).status).toBe(200);
+    for (const email of ["gone@example.com", "investor@example.org"]) expect((await as(OWNER)(alerts, body(email))).status, email).toBe(400);
+    rt.config.resendApiKey = undefined;
+  });
 });
 
 describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {

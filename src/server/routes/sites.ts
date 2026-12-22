@@ -11,7 +11,8 @@ import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRev
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { memberAlertScope, removeWithAlerts } from "../services/account-email";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -547,7 +548,7 @@ export function siteRoutes() {
     // their own row too. Checked by the delete itself, so a sync that turns the default's revenue on meanwhile can't
     // slip through. Their invitations go only with the row.
     const guard = proxy && !canSeeRevenue;
-    const [removed] = await db.batch([
+    const removal = [
       {
         sql: `DELETE FROM site_members WHERE site_id = ? AND user_id = ?${guard ? " AND (role = 'owner' OR can_see_revenue = 1 OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role = 'member' AND proxy_revenue = 1))" : ""}`,
         params: [site.id, target, ...(guard ? [target] : [])],
@@ -556,8 +557,14 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
-    ]);
-    if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
+    ];
+    if (proxy) {
+      // They still see the website, so their address stays in its email alerts.
+      const [removed] = await db.batch(removal);
+      if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
+    } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
+      fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
+    }
     return c.json({ ok: true });
   });
 
@@ -894,6 +901,16 @@ export function siteRoutes() {
     return { type, channel, config: cfg };
   };
 
+  const recipientsOf = (config: Record<string, unknown>) => String(config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+
+  /** With ALERT_EMAILS_MEMBERS_ONLY, new recipients must be able to see the website. Saved ones aren't refused again. */
+  const checkRecipients = async (rt: Runtime, siteId: string, alert: { channel: unknown; config: Record<string, unknown> }, saved: string[] = []) => {
+    if (!rt.config.alertEmailsMembersOnly || alert.channel !== "email") return;
+    const before = new Set(saved.map((e) => e.toLowerCase()));
+    const unknown = await notMembers(rt, siteId, recipientsOf(alert.config).filter((e) => !before.has(e.toLowerCase())));
+    if (unknown.length) fail(400, `Email alerts only go to people who can see this website. Add them as members first: ${unknown.join(", ")}`);
+  };
+
   // Payment alerts and digests send revenue wherever they're sent to, so only members who can see revenue set them up,
   // change or test them. Anyone who manages alerts can still delete them.
   app.post("/sites/:siteId/alerts", async (c) => {
@@ -902,6 +919,7 @@ export function siteRoutes() {
     const a = cleanAlert(body);
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(a.type)) fail(403, REVENUE_ALERT);
     const rt = c.get("rt");
+    await checkRecipients(rt, site.id, a);
     const id = uuid();
     await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
       id,
@@ -933,6 +951,7 @@ export function siteRoutes() {
       const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
       const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
       const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
+      await checkRecipients(c.get("rt"), site.id, a, row.channel === "email" ? recipientsOf(config) : []);
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
       const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
         a.channel,

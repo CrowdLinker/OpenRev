@@ -15,6 +15,7 @@ import type { Runtime } from "../server/context";
 import { ensureMigrated } from "../server/db/migrations";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
+import { pagePolicy } from "../server/lib/page-policy";
 import type { Database } from "../server/db/types";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
@@ -88,6 +89,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
           provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
+          alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
@@ -130,7 +132,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   const app = createApp(() => getRuntime(databaseUrl(env)!));
 
   /** The dashboard's HTML, with the <base href> of the request's prefix. It needs no database. */
-  function dashboard(request: Request): Response | null {
+  async function dashboard(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
     if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
@@ -141,6 +143,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
       "Content-Type": "text/html; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Content-Security-Policy": await pagePolicy(indexHtml, path),
     };
     // Public share pages may be embedded in other sites.
     if (!path.startsWith("/share/")) headers["X-Frame-Options"] = "DENY";
@@ -148,7 +151,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   }
 
   async function fetch(request: Request): Promise<Response> {
-    const page = dashboard(request);
+    const page = await dashboard(request);
     if (page) return page;
     const url = databaseUrl(env);
     if (!url) {

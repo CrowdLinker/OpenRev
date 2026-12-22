@@ -36,6 +36,7 @@ export interface Env {
    * A number when set as a JSON value in wrangler's `vars`, a string from the dashboard.
    */
   SHARE_CACHE_SECONDS?: string | number;
+  ALERT_EMAILS_MEMBERS_ONLY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   /**
@@ -92,6 +93,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       resendApiKey: env.RESEND_API_KEY || undefined,
       smtp: smtpConfigFromEnv(env),
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
+      alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       // Only a missing or empty value means the default: 0 (number or string) turns the cache off.

@@ -17,7 +17,8 @@ up, change, pause or test them. Admins without it can still add goal and traffic
 
 Limits, so that alerts can't be used to flood an inbox or a channel:
 
-- an email alert goes to up to 10 addresses;
+- an email alert goes to up to 10 addresses. On an instance where people you don't know manage websites, set
+  [`ALERT_EMAILS_MEMBERS_ONLY`](../self-hosting/configuration.md#email) so they can only belong to people who can see the website;
 - **Send test** waits once the alert was sent 5 times in the last 10 minutes (tests and real alerts both count);
 - a goal alert is sent up to 30 times an hour. The 30th says that more are paused until the hour is up; the dashboard
   still counts every completion. Goals come from the public tracker, so without this anyone could trigger them.
@@ -33,8 +34,9 @@ Recipients who are members of the website without it:
 - get goal and traffic spike alerts as usual.
 
 Other recipients get every alert in full: owners, members with **Can see revenue**, and addresses that aren't members
-of the website. When members change their account email, their address in the website's email alerts changes with it. Slack, Discord, Telegram and webhooks don't change either: they get the alert as it is, wherever it
-points. Payment alerts and digests that existed before 0.2.0 keep sending to their destinations, even if whoever set
+of the website. When members change their account email, their address in the website's email alerts changes with it.
+When they're removed from the website, it's taken out of them, and deleting an account takes its address out of every
+website's email alerts. An alert with no one left is turned off. Slack, Discord, Telegram and webhooks don't change either: they get the alert as it is, wherever it points. Payment alerts and digests that existed before 0.2.0 keep sending to their destinations, even if whoever set
 them up has since lost **Can see revenue**, so owners should check those destinations after upgrading. When no
 recipient of a payment alert can see revenue, **Send test** says so.
 

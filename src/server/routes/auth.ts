@@ -19,7 +19,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
-import { memberAlertScope, moveAccountEmail } from "../services/account-email";
+import { allAlertScope, memberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -319,10 +319,11 @@ export function authRoutes() {
     if (!user.is_admin) fail(403, "Admins only");
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
-    await c.get("rt").db.batch([
-      // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
-      // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.
-      { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [id] },
+    const db = c.get("rt").db;
+    // Their address leaves every website's email alerts in the same transaction. That takes the alerts' rows, then the
+    // account's, then its sessions and links: the order an email change and a password-link confirmation take them in,
+    // so on PostgreSQL they queue instead of deadlocking.
+    const deleted = await removeWithAlerts(db, id, allAlertScope, [
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
@@ -330,6 +331,7 @@ export function authRoutes() {
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);
+    if (!deleted) fail(409, "The email alerts kept changing, so the account wasn't deleted. Try again.");
     return c.json({ ok: true });
   });
 
