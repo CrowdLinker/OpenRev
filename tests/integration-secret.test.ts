@@ -140,6 +140,22 @@ describe("a connection's last error", () => {
     expect(await integration()).toMatchObject({ name: "Shop", last_error: failed.last_error, last_event_at: failed.last_event_at });
   });
 
+  it("isn't replaced by an older one when a webhook lands during a save", async () => {
+    const later = Date.now() + 60_000;
+    const run = rt.db.run.bind(rt.db);
+    rt.db.run = async (sql, params) => {
+      // The webhook's write lands just before the save's.
+      if (sql.startsWith("UPDATE integrations SET name")) await run("UPDATE integrations SET last_event_at = ?, last_error = 'Newer' WHERE id = ?", [later, id]);
+      return run(sql, params);
+    };
+    try {
+      await save({ name: "Shop" });
+    } finally {
+      rt.db.run = run;
+    }
+    expect(await integration()).toMatchObject({ last_error: "Newer", last_event_at: later });
+  });
+
   it("goes once they do, until the next event says how the new ones work", async () => {
     await save({ config: { webhookSecret: "whsec_right" } });
     expect(await integration()).toMatchObject({ last_error: null, last_event_at: null });

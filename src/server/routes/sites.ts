@@ -674,12 +674,11 @@ export function siteRoutes() {
     // An error belongs to the settings it happened with. Once those change, the connection waits for its next event.
     const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
     const fixed = row.last_error !== null && !unchanged;
-    await rt.db.run("UPDATE integrations SET name = ?, enabled = ?, config = ?, last_error = ?, last_event_at = ? WHERE id = ?", [
+    // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
+    await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
       body.name?.trim() || row.name,
       body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0,
       await encryptConfig(rt, config),
-      fixed ? null : row.last_error,
-      fixed ? null : row.last_event_at,
       row.id,
     ]);
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;
