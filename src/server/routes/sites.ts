@@ -659,7 +659,7 @@ export function siteRoutes() {
     const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string> }>(c);
     // Unreadable settings (OPENREV_SECRET changed) start empty, so re-entering the keys repairs the integration.
     const decrypted = await decryptConfig(rt, row);
-    const config = decrypted ?? {};
+    const config = { ...decrypted };
     if (body.config && provider) {
       for (const f of provider.fields) {
         const v = body.config[f.key];
@@ -671,11 +671,14 @@ export function siteRoutes() {
         else delete config[f.key];
       }
     }
-    await rt.db.run("UPDATE integrations SET name = ?, enabled = ?, config = ?, last_error = ? WHERE id = ?", [
+    // An error belongs to the settings it happened with. Once those change, the connection waits for its next event.
+    const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
+    const fixed = row.last_error !== null && !unchanged;
+    // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
+    await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
       body.name?.trim() || row.name,
       body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0,
       await encryptConfig(rt, config),
-      decrypted ? row.last_error : null,
       row.id,
     ]);
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;

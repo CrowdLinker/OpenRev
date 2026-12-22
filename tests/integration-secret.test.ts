@@ -110,3 +110,61 @@ describe("security headers", () => {
     expect(share.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });
+
+describe("a connection's last error", () => {
+  let siteId = "";
+  let id = "";
+
+  const integration = async () => (await call(`/api/sites/${siteId}/integrations`)).json.integrations.find((i: { id: string }) => i.id === id);
+  const save = (body: unknown) => call(`/api/sites/${siteId}/integrations/${id}`, { method: "PATCH", body });
+
+  beforeAll(async () => {
+    rt = await testRuntime();
+    app = createApp(() => rt);
+    cookie = "";
+    await call("/api/auth/signup", { body: { email: "owner@example.com", password: "supersecret" } });
+    siteId = (await call("/api/sites", { body: { domain: "example.com" } })).json.site.id;
+    id = (await call(`/api/sites/${siteId}/integrations`, { body: { provider: "stripe", config: { webhookSecret: "whsec_wrong" } } })).json.integration.id;
+    expect((await stripeWebhook(`/api/webhooks/${id}`, "whsec_right")).status).toBe(401);
+  });
+
+  it("stays when the settings don't change", async () => {
+    const failed = await integration();
+    expect(failed.last_error).toContain("Invalid webhook signature");
+    expect(failed.last_event_at).toBeGreaterThan(0);
+
+    await save({ name: "Shop" });
+    await save({ enabled: true });
+    await save({ config: { webhookSecret: failed.config.webhookSecret } }); // the masked value the dashboard sends back
+    await save({ config: { webhookSecret: "whsec_wrong" } });
+    expect(await integration()).toMatchObject({ name: "Shop", last_error: failed.last_error, last_event_at: failed.last_event_at });
+  });
+
+  it("isn't replaced by an older one when a webhook lands during a save", async () => {
+    const later = Date.now() + 60_000;
+    const run = rt.db.run.bind(rt.db);
+    rt.db.run = async (sql, params) => {
+      // The webhook's write lands just before the save's.
+      if (sql.startsWith("UPDATE integrations SET name")) await run("UPDATE integrations SET last_event_at = ?, last_error = 'Newer' WHERE id = ?", [later, id]);
+      return run(sql, params);
+    };
+    try {
+      await save({ name: "Shop" });
+    } finally {
+      rt.db.run = run;
+    }
+    expect(await integration()).toMatchObject({ last_error: "Newer", last_event_at: later });
+  });
+
+  it("goes once they do, until the next event says how the new ones work", async () => {
+    await save({ config: { webhookSecret: "whsec_right" } });
+    expect(await integration()).toMatchObject({ last_error: null, last_event_at: null });
+
+    expect((await stripeWebhook(`/api/webhooks/${id}`, "whsec_right")).status).toBe(200);
+    const working = await integration();
+    expect(working).toMatchObject({ last_error: null });
+
+    await save({ config: { webhookSecret: "whsec_newer" } });
+    expect((await integration()).last_event_at).toBe(working.last_event_at); // nothing was wrong, so nothing is reset
+  });
+});
