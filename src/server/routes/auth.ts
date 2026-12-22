@@ -20,7 +20,7 @@ import {
   userCount,
 } from "../services/auth";
 import { memberAlertScope, moveAccountEmail } from "../services/account-email";
-import { invalidateAlerts, recipientRemovals } from "../services/alerts";
+import { recipientRemovals, removeRecipient } from "../services/alerts";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -321,23 +321,32 @@ export function authRoutes() {
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
     const db = c.get("rt").db;
-    // Their address leaves the email alerts of the websites they were a member of, like when they're removed from one.
+    // First they leave their websites, and their address leaves the email alerts of the ones they could see. That's on
+    // its own because it takes the alerts' rows, which an email change takes before the account's row: in one
+    // transaction with the rest, the two could deadlock on PostgreSQL. The account is still there afterwards, to read
+    // the address it has by then.
     const target = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [id]);
-    const sites = target ? await db.all<{ site_id: string }>("SELECT site_id FROM site_members WHERE user_id = ?", [id]) : [];
-    const recipients = (await Promise.all(sites.map((s) => recipientRemovals(db, s.site_id, id, target!.email)))).flat();
+    if (target) {
+      const sites = await db.all<{ site_id: string }>(
+        `SELECT site_id FROM site_members WHERE user_id = ?
+         UNION SELECT a.site_id FROM alerts a JOIN users u ON u.id = ? WHERE a.channel = 'email' AND (u.is_admin = 1 OR u.proxy_role = 'member')`,
+        [id, id],
+      );
+      const recipients = (await Promise.all(sites.map((s) => recipientRemovals(db, s.site_id, id, target.email)))).flat();
+      await db.batch([{ sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] }, { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] }, ...recipients]);
+      for (const s of sites) await removeRecipient(db, s.site_id, id, target.email);
+    }
     await db.batch([
       // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
       // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.
       { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [id] },
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
-      ...recipients,
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);
-    for (const s of sites) invalidateAlerts(s.site_id);
     return c.json({ ok: true });
   });
 

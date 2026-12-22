@@ -449,6 +449,36 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
       }
     });
 
+    it.runIf(name === "postgres")("queues deleting a user and their email change instead of deadlocking", async () => {
+      // A trigger holds the email change after it has taken the rows of their website's email alerts, before it takes
+      // the account's row, while the deletion starts.
+      const { email, id, session } = await account("moving");
+      const siteId = (await admin("/api/sites", { body: { domain: "moving.example" } })).json.site.id;
+      await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)", [siteId, id, Date.now()]);
+      const alert = (await admin(`/api/sites/${siteId}/alerts`, { body: { type: "traffic_spike", channel: "email", config: { email: `${email}, someone@example.org` } } })).json.alert.id;
+      const key = 1 + Math.floor(Math.random() * 2 ** 30);
+      const holder = await postgresDatabase(TEST_DATABASE_URL!, { max: 1 });
+      await rt.db.exec(`CREATE FUNCTION hold_move() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${key}); RETURN NULL; END $$;
+        CREATE TRIGGER hold_move AFTER UPDATE ON alerts FOR EACH STATEMENT EXECUTE FUNCTION hold_move();`);
+      try {
+        await holder.first("SELECT pg_advisory_lock(CAST(? AS BIGINT))", [key]);
+        const moving = session("/api/account", { method: "PATCH", body: { email: mail("moved"), current: "old-password" } });
+        await waitUntil(holder, "SELECT 1 AS one FROM pg_locks WHERE locktype = 'advisory' AND CAST(objid AS BIGINT) = CAST(? AS BIGINT) AND NOT granted", [key]);
+        const deleting = admin(`/api/admin/users/${id}`, { method: "DELETE" });
+        // The deletion waits on an alert the email change holds.
+        await waitUntil(holder, "SELECT 1 AS one FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event <> 'advisory' AND query LIKE 'UPDATE alerts%'");
+        await holder.first("SELECT pg_advisory_unlock(CAST(? AS BIGINT))", [key]);
+        expect((await moving).status).toBe(200);
+        expect((await deleting).status).toBe(200);
+      } finally {
+        await holder.close?.();
+        await rt.db.exec("DROP TRIGGER IF EXISTS hold_move ON alerts; DROP FUNCTION IF EXISTS hold_move();");
+      }
+      expect(await rt.db.first("SELECT id FROM users WHERE id = ?", [id])).toBeNull();
+      const row = await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [alert]);
+      expect(JSON.parse(row!.config).email).toBe("someone@example.org");
+    });
+
     it("lets an admin copy a link that sets a user's password, valid 24 hours", async () => {
       const { email, id, session } = await account("ivy");
       vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });

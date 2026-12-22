@@ -18,7 +18,7 @@ up, change, pause or test them. Admins without it can still add goal and traffic
 Limits, so that alerts can't be used to flood an inbox or a channel:
 
 - an email alert goes to up to 10 addresses. On an instance where people you don't know manage websites, set
-  [`ALERT_EMAILS_MEMBERS_ONLY`](../self-hosting/configuration.md#email) so they can only be members' addresses;
+  [`ALERT_EMAILS_MEMBERS_ONLY`](../self-hosting/configuration.md#email) so they can only belong to people who can see the website;
 - **Send test** waits once the alert was sent 5 times in the last 10 minutes (tests and real alerts both count);
 - a goal alert is sent up to 30 times an hour. The 30th says that more are paused until the hour is up; the dashboard
   still counts every completion. Goals come from the public tracker, so without this anyone could trigger them.

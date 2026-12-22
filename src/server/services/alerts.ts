@@ -397,13 +397,13 @@ function emailRecipients(config: AlertConfig, members: Member[], membersOnly: bo
 }
 
 /**
- * The addresses in `emails` that belong to no one who can see the website: its members and, with proxy sign-in,
- * everyone the proxy signs in.
+ * The addresses in `emails` that belong to no one who can see the website: its members, instance admins and, with
+ * proxy sign-in, everyone the proxy signs in.
  */
 export async function notMembers(rt: Runtime, siteId: string, emails: string[]): Promise<string[]> {
   if (!emails.length) return [];
   const list = emails.map((e) => e.toLowerCase());
-  const everyone = proxyAuthEnabled(rt.config) ? " OR u.proxy_role = 'member' OR (u.is_admin = 1 AND COALESCE(u.proxy_role, '') <> 'removed')" : "";
+  const everyone = proxyAuthEnabled(rt.config) ? " OR u.proxy_role = 'member' OR (u.is_admin = 1 AND COALESCE(u.proxy_role, '') <> 'removed')" : " OR u.is_admin = 1";
   const rows = await rt.db.all<{ email: string }>(
     `SELECT u.email FROM users u WHERE LOWER(u.email) IN (${list.map(() => "?").join(", ")})
        AND (EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = ? AND m.user_id = u.id)${everyone})`,
@@ -440,6 +440,22 @@ export async function recipientRemovals(db: Database, siteId: string, userId: st
 }
 
 /**
+ * Takes someone who just stopped being a member out of the website's email alerts. The batch that removed them has
+ * `recipientRemovals` in it, but not what changed while it ran: an alert saved again, or the person's own address.
+ */
+export async function removeRecipient(db: Database, siteId: string, userId: string, email: string): Promise<void> {
+  const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [userId]);
+  for (const address of new Set([email, now?.email ?? email])) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const left = await recipientRemovals(db, siteId, userId, address);
+      if (!left.length) break;
+      await db.batch(left);
+    }
+  }
+  invalidateAlerts(siteId);
+}
+
+/**
  * Sends an alert and logs it. Slack, Discord, Telegram and webhooks get `msg`. So do email recipients, except members
  * who can't see revenue when the alert has some: they get `restricted` instead, or nothing when it's null (payment
  * alerts). Leave `restricted` out for alerts without revenue: everyone gets `msg`. Returns false when there was no one
@@ -457,20 +473,19 @@ async function trigger(
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
   // after, never an old recipient next to the new member address, which would make it an outsider that gets revenue.
-  // With proxy sign-in, people of the proxy without a row see every website: admins as owners, and members as viewers,
+  // Instance admins without a row see every website as owners. With proxy sign-in so do the proxy's members, as viewers
   // who see revenue when the proxy says so. They're matched too, and so are the ones it removed, who get nothing.
-  const proxyMembers = proxyAuthEnabled(rt.config)
-    ? ` UNION ALL SELECT a.config, u.email,
-         CASE WHEN u.proxy_role = 'removed' THEN 'removed' WHEN u.is_admin = 1 THEN 'owner' ELSE 'viewer' END AS role, u.proxy_revenue AS can_see_revenue
-       FROM alerts a JOIN users u ON u.proxy_role IN ('member', 'removed') OR u.is_admin = 1
-       WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = a.site_id AND m.user_id = u.id)`
-    : "";
+  const [withoutRow, role] = proxyAuthEnabled(rt.config)
+    ? ["u.is_admin = 1 OR u.proxy_role IN ('member', 'removed')", "CASE WHEN u.proxy_role = 'removed' THEN 'removed' WHEN u.is_admin = 1 THEN 'owner' ELSE 'viewer' END"]
+    : ["u.is_admin = 1", "'owner'"];
   const audience =
     alert.channel === "email"
       ? await rt.db.all<Member & { config: string }>(
           `SELECT a.config, u.email, m.role, m.can_see_revenue FROM alerts a
-           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?${proxyMembers}`,
-          proxyMembers ? [alert.id, alert.id] : [alert.id],
+           LEFT JOIN site_members m ON m.site_id = a.site_id LEFT JOIN users u ON u.id = m.user_id WHERE a.id = ?
+           UNION ALL SELECT a.config, u.email, ${role} AS role, u.proxy_revenue AS can_see_revenue FROM alerts a JOIN users u ON ${withoutRow}
+           WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = a.site_id AND m.user_id = u.id)`,
+          [alert.id, alert.id],
         )
       : [];
   if (alert.channel === "email" && !audience.length) {
@@ -805,6 +820,7 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
   const title = "✅ OpenRev test alert";
   const slot = await reserveSend(rt, alert, now, title, windowMs, limit);
   if (!slot) return false;
+  let sent: boolean;
   if (alert.type === "digest") {
     const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
     const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
@@ -816,18 +832,18 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
       await rt.db.run("DELETE FROM alert_history WHERE id = ?", [slot.id]).catch(() => {});
       throw err;
     }
-    await trigger(rt, alert, site, msg, () => digestMessage(rt, site, frequency, now, { revenue: false }), slot.id);
-    return true;
+    sent = await trigger(rt, alert, site, msg, () => digestMessage(rt, site, frequency, now, { revenue: false }), slot.id);
+  } else {
+    const msg: Message = {
+      title,
+      lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
+      url: dashboardUrl(rt, site),
+      event: "test",
+      data: { alert_id: alert.id, type: alert.type },
+    };
+    // Like the real thing, a payment alert's test skips members who can't see revenue.
+    sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
   }
-  const msg: Message = {
-    title,
-    lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
-    url: dashboardUrl(rt, site),
-    event: "test",
-    data: { alert_id: alert.id, type: alert.type },
-  };
-  // Like the real thing, a payment alert's test skips members who can't see revenue.
-  const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
   if (!sent) {
     throw new Error(
       alert.type === "payment"

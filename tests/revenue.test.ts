@@ -492,6 +492,53 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       for (const id of [shared, alone]) await owner(`${alerts}/${id}`, { method: "DELETE" });
     });
 
+    it.each(["removed from the website", "whose account is deleted"])("stop for someone %s while an alert or their address changes", async (how) => {
+      const n = how.startsWith("removed") ? 1 : 2;
+      const alerts = `/api/sites/${siteId}/alerts`;
+      const recipients = async (id: string) => JSON.parse((await rt.db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [id]))!.config).email as string;
+      const remove = async (id: string) => (await (n === 1 ? owner(`/api/sites/${siteId}/members/${id}`, { method: "DELETE" }) : owner(`/api/admin/users/${id}`, { method: "DELETE" }))).status;
+      const batch = rt.db.batch.bind(rt.db);
+
+      // The alert is saved again, with the address still in it, right before each of the first writes that take it out.
+      const saved = await join(app, owner, siteId, `saved-${n}@example.com`, { role: "viewer" });
+      const busy = (await owner(alerts, { body: { type: "payment", channel: "email", config: { email: `owner@example.com, saved-${n}@example.com` } } })).json.alert.id as string;
+      let saves = 0;
+      rt.db.batch = async (statements) => {
+        if (saves < 3 && statements.some((st) => st.sql.startsWith("UPDATE alerts"))) {
+          await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: `owner@example.com, saved-${n}@example.com, other-${++saves}@example.org` }), busy]);
+        }
+        return batch(statements);
+      };
+      try {
+        expect(await remove(saved.id)).toBe(200);
+      } finally {
+        rt.db.batch = batch;
+      }
+      expect(saves).toBe(3);
+      expect(await recipients(busy)).toBe("owner@example.com, other-3@example.org");
+
+      // Their address changes, in the alert too, after the removal read it.
+      const moved = await join(app, owner, siteId, `before-${n}@example.com`, { role: "viewer" });
+      const follows = (await owner(alerts, { body: { type: "payment", channel: "email", config: { email: `owner@example.com, before-${n}@example.com` } } })).json.alert.id as string;
+      let changed = 0;
+      rt.db.batch = async (statements) => {
+        if (!changed && statements.some((st) => st.sql.startsWith("DELETE FROM site_members"))) {
+          changed = 1;
+          changed = (await moved.call("/api/account", { method: "PATCH", body: { email: `after-${n}@example.com`, current: "supersecret" } })).status;
+          expect(await recipients(follows)).toBe(`owner@example.com, after-${n}@example.com`);
+        }
+        return batch(statements);
+      };
+      try {
+        expect(await remove(moved.id)).toBe(200);
+      } finally {
+        rt.db.batch = batch;
+      }
+      expect(changed).toBe(200);
+      expect(await recipients(follows)).toBe("owner@example.com");
+      for (const id of [busy, follows]) await owner(`${alerts}/${id}`, { method: "DELETE" });
+    });
+
     it("go only to members with ALERT_EMAILS_MEMBERS_ONLY", async () => {
       await join(app, owner, siteId, "only-viewer@example.com", { role: "viewer" });
       const alerts = `/api/sites/${siteId}/alerts`;
@@ -526,6 +573,25 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
         const members = await owner(alerts, body("goal", "OWNER@example.com, only-viewer@example.com", { goal: "signup" }));
         expect(members.status).toBe(200);
         await owner(`${alerts}/${members.json.alert.id}`, { method: "DELETE" });
+        // So can an instance admin, who sees every website without being a member. Once deleted, they're out of the alerts.
+        const root = await createUser(rt.db, { email: "root@example.com", password: "supersecret", isAdmin: true });
+        const digest = await owner(alerts, body("digest", "root@example.com", { frequency: "daily" }));
+        expect(digest.status).toBe(200);
+        stubFetch();
+        expect((await owner(`${alerts}/${digest.json.alert.id}/test`, { body: {} })).status).toBe(200);
+        expect(emails().map((e) => e.to)).toEqual([["root@example.com"]]);
+        expect(emails()[0].text).toContain("Revenue");
+        expect((await owner(`/api/admin/users/${root.id}`, { method: "DELETE" })).status).toBe(200);
+        const row = await rt.db.first<{ config: string; enabled: number }>("SELECT config, enabled FROM alerts WHERE id = ?", [digest.json.alert.id]);
+        expect(JSON.parse(row!.config).email).toBe("");
+        expect(Number(row!.enabled)).toBe(0);
+        // A digest's test says so too when no one gets it.
+        await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: "investor@example.org", frequency: "daily" }), digest.json.alert.id]);
+        const unsent = await owner(`${alerts}/${digest.json.alert.id}/test`, { body: {} });
+        expect(unsent.status).toBe(400);
+        expect(unsent.json.error).toContain("can see this website");
+        expect(emails()).toHaveLength(1);
+        await owner(`${alerts}/${digest.json.alert.id}`, { method: "DELETE" });
         // Other channels aren't email.
         const hook = await owner(alerts, { body: { type: "goal", channel: "webhook", config: { url: "https://hooks.example.com/x", goal: "signup" } } });
         expect(hook.status).toBe(200);
