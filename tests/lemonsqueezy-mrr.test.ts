@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -51,25 +51,33 @@ const ORDERS: Name[][] = [
 ];
 
 describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, makeDb) => {
-  async function setUp() {
-    const rt: Runtime = await testRuntime(await makeDb());
-    const app = createApp(() => rt);
-    let cookie = "";
-    const call = async (path: string, init: { body?: unknown; raw?: string; headers?: Record<string, string> } = {}) => {
-      const headers: Record<string, string> = { "User-Agent": UA, ...(init.headers ?? {}) };
-      if (cookie) headers.Cookie = cookie;
-      let body = init.raw;
-      if (init.body !== undefined) {
-        body = JSON.stringify(init.body);
-        headers["Content-Type"] = "application/json";
-      }
-      const res = await app.request(`http://openrev.test${path}`, { method: body !== undefined ? "POST" : "GET", headers, body });
-      const setCookie = res.headers.get("set-cookie");
-      if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
-      return { status: res.status, json: (await res.json().catch(() => null)) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
-    };
+  // One database for the block (a pool of connections on PostgreSQL), one website per test.
+  let rt: Runtime;
+  let app: ReturnType<typeof createApp>;
+  let cookie = "";
+  let sites = 0;
+  const call = async (path: string, init: { body?: unknown; raw?: string; headers?: Record<string, string> } = {}) => {
+    const headers: Record<string, string> = { "User-Agent": UA, ...(init.headers ?? {}) };
+    if (cookie) headers.Cookie = cookie;
+    let body = init.raw;
+    if (init.body !== undefined) {
+      body = JSON.stringify(init.body);
+      headers["Content-Type"] = "application/json";
+    }
+    const res = await app.request(`http://openrev.test${path}`, { method: body !== undefined ? "POST" : "GET", headers, body });
+    const setCookie = res.headers.get("set-cookie");
+    if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
+    return { status: res.status, json: (await res.json().catch(() => null)) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+
+  beforeAll(async () => {
+    rt = await testRuntime(await makeDb());
+    app = createApp(() => rt);
     await call("/api/auth/signup", { body: { email: "owner@example.com", password: "supersecret" } });
-    const siteId = (await call("/api/sites", { body: { domain: "example.com" } })).json.site.id as string;
+  });
+
+  async function setUp() {
+    const siteId = (await call("/api/sites", { body: { domain: `shop${++sites}.example.com` } })).json.site.id as string;
     const integrationId = (await call(`/api/sites/${siteId}/integrations`, { body: { provider: "lemonsqueezy", config: { webhookSecret: SECRET } } })).json.integration.id as string;
     const send = async (name: Name) => {
       const raw = JSON.stringify(events[name]);
