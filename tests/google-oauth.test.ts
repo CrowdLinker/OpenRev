@@ -447,6 +447,17 @@ describe.each([
       match: "222222",
     });
 
+    // Google's quota is used up: the message says what to do, and nothing is created.
+    const busy = async () => Response.json({ error: { code: 429, message: "Exhausted property tokens per day.", status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (/analyticsdata|webmasters|searchconsole/.test(String(url)) ? busy() : google.fetchFn(url, init)));
+    const full = await call(`/api/sites/${siteId}/imports`, { body: { source: "ga4", oauth: true, property_id: "222222", date_from: "2024-06-01", date_to: "2024-06-30" } });
+    expect(full).toMatchObject({ status: 429, json: { error: "Google Analytics is busy (Exhausted property tokens per day.). Try again later." } });
+    await connect(google, siteId, "search-console");
+    const search = await call(`/api/sites/${siteId}/search-console`, { body: { oauth: true } });
+    expect(search).toMatchObject({ status: 429, json: { error: "Search Console is busy (Exhausted property tokens per day.). Try again later." } });
+    vi.stubGlobal("fetch", google.fetchFn);
+    expect((await call(`/api/sites/${siteId}/imports`)).json.imports).toEqual([]);
+
     const created = await call(`/api/sites/${siteId}/imports`, { body: { source: "ga4", oauth: true, property_id: "222222", date_from: "2024-06-01", date_to: "2024-06-30" } });
     expect(created.status).toBe(200);
     const id = created.json.import.id;
