@@ -83,6 +83,10 @@ server {
 }
 ```
 
+On a port other than 80 or 443 (say `https://analytics.example.com:8443`), set `PUBLIC_URL` to that address, port
+included. nginx's `$host` leaves the port out, and the dashboard refuses to save anything from an address that is
+neither the forwarded host nor `PUBLIC_URL` ("Cross-origin request blocked").
+
 OpenRev reads the visitor IP from `X-Forwarded-For` (set `TRUST_PROXY=false` if the container is exposed directly to the internet without a proxy). Behind Cloudflare's proxy, the `CF-Connecting-IP` and `CF-IPCountry` headers are used automatically. Login rate limits use the connection's address, or, when the connection comes from a private or loopback address (a proxy on the same host or Docker network), the address that proxy appends (the last `X-Forwarded-For` entry). If untrusted clients can also reach the container from the same private network, set `TRUST_PROXY` to the address your proxy connects from (for example `TRUST_PROXY=172.18.0.1`, or a CIDR such as `10.0.0.0/24`; separate several with commas) so only that proxy is trusted. If another proxy such as Cloudflare sits in front of Nginx, set up Nginx's `realip` module so that address is the visitor's.
 
 ## Geolocation
