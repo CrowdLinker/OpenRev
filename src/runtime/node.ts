@@ -9,7 +9,7 @@
 import { serve } from "@hono/node-server";
 import { createWriteStream, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,11 @@ async function openDatabase(): Promise<Database> {
   }
   const path = url.replace(/^sqlite:(\/\/)?/, "").replace(/^file:/, "");
   log(`Using SQLite database at ${resolve(path)}`);
+  // In Docker, DATA_DIR is the volume: a database file elsewhere (a DATABASE_URL from a Node.js set-up, say) is lost
+  // when the container is recreated.
+  if (env.DATA_DIR && path !== ":memory:" && !resolve(path).startsWith(DATA_DIR + sep)) {
+    log(`Warning: DATABASE_URL puts the SQLite database outside DATA_DIR (${DATA_DIR}). In Docker, only DATA_DIR is kept in the volume: unset DATABASE_URL, or point it inside DATA_DIR.`);
+  }
   return nodeSqliteDatabase(path);
 }
 

@@ -101,6 +101,18 @@ docker compose pull && docker compose up -d     # or: npm run update
 
 Migrations run automatically at startup.
 
+**Compose files before 0.2.3 ignored some settings.** They only passed part of `.env` to the container. If you update
+your copy of `docker-compose.yml` or `docker-compose.postgres.yml` (`git pull`, or `npm run update`), these now take
+effect too: `DATABASE_URL` (SQLite file only), `DATABASE_POOL_SIZE`, `DATABASE_STATEMENT_TIMEOUT`,
+`ALERT_EMAILS_MEMBERS_ONLY`, `RETENTION_DAYS`, `TRUST_PROXY`, `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL`,
+the `PROXY_AUTH_*` settings, `GEOIP_DB` and `GEOIP_AUTO_DOWNLOAD`. Look through your `.env` before you update:
+
+- `RETENTION_DAYS` starts deleting raw events and sessions older than that many days.
+- `DATABASE_URL` set to a `postgres://` address moves OpenRev to that database, which starts empty; your data stays in
+  the SQLite file in the volume. Set to a file path, it puts the database outside the `/data` volume (the startup log
+  warns). Remove the line to keep using the database you have.
+- `BASE_PATH`, `TRUST_PROXY` and `PROXY_AUTH_SECRET` change how the dashboard is reached and who can sign in.
+
 ## Health check
 
 `GET /api/health` returns `{"ok":true}`. The image defines a Docker `HEALTHCHECK`.

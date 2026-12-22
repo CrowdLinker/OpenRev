@@ -12,6 +12,16 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.2.2: Docker Compose passes every setting in `.env`
+
+The compose files used to pass only part of `.env` to the container, so settings such as `RETENTION_DAYS`,
+`ALERT_EMAILS_MEMBERS_ONLY`, `BASE_PATH` or `DATABASE_URL` did nothing there. Once you update your copy of the compose
+file they all apply: [check your `.env` first](docker.md#updating), above all `RETENTION_DAYS` (deletes old raw data)
+and `DATABASE_URL` (another database).
+
+The dashboard no longer loads the `image` a website sends with [`identify`](../tracking/identify.md): visitors show
+their initials. The image is still stored and returned by the API.
+
 ### Upgrading to 0.2.2: removed people leave email alerts, and the dashboard has a page policy
 
 Removing a member now takes their address out of the website's email alerts, and deleting an account takes it out of
