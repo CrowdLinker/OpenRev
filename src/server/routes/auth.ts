@@ -134,7 +134,7 @@ export function authRoutes() {
   app.post("/auth/login", async (c) => {
     const rt = c.get("rt");
     const body = await readJson<{ email?: string; password?: string }>(c);
-    if (!body.email || !body.password) fail(400, "Email and password are required");
+    if (!body.email || !body.password || typeof body.email !== "string" || typeof body.password !== "string") fail(400, "Email and password are required");
     // Failed attempts are limited per network peer and per account, so rotating addresses doesn't help guessing.
     const ipKey = "login-ip:" + (getPeerIp(c) ?? "unknown");
     const emailKey = "login-email:" + String(body.email).trim().toLowerCase();
@@ -228,7 +228,7 @@ export function authRoutes() {
     const body = await readJson<{ current?: string; password?: string }>(c);
     const db = c.get("rt").db;
     if (!(await checkCurrentPassword(db, user.id, body.current))) fail(400, "Current password is incorrect");
-    if (!body.password || body.password.length < 8) fail(400, "New password must be at least 8 characters");
+    if (typeof body.password !== "string" || body.password.length < 8) fail(400, "New password must be at least 8 characters");
     // Signs out every other session: a password change is how users cut off someone who got in. Unused reset links stop
     // working too.
     await db.batch([

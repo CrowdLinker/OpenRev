@@ -190,7 +190,7 @@ curl -X POST "$OPENREV/api/v1/payments" \
 
 | Field | Required | Notes |
 |---|---|---|
-| `amount` | ✓ | Major units (`29.99`). |
+| `amount` | ✓ | Major units (`29.99`), as a number or a number in text, up to 1,000,000,000. |
 | `currency` | ✓ | ISO 4217. Converted to the website currency. |
 | `transaction_id` | ✓ | Unique per payment; re-sending is a no-op (`200` instead of `201`). |
 | `openrev_visitor_id` | | Value of the `openrev_visitor_id` cookie. `visitor_id` and `datafast_visitor_id` are accepted. Without it, OpenRev tries the customer id and email. |

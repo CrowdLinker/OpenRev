@@ -236,6 +236,11 @@ interface RpcRequest {
 }
 
 async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
+  // Anything that isn't a request object with a method (`{}`, `null`, a number in a batch) is an invalid request.
+  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof req.method !== "string") {
+    const id = typeof req === "object" && req !== null && (typeof req.id === "string" || typeof req.id === "number") ? req.id : null;
+    return { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid Request" } };
+  }
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: req.id ?? null, result });
   const error = (code: number, message: string) => ({ jsonrpc: "2.0", id: req.id ?? null, error: { code, message } });
   switch (req.method) {

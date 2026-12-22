@@ -63,14 +63,22 @@ function visitorFrom(body: Record<string, unknown>): string | null {
   return null;
 }
 
+/** The largest `amount` the Payments API takes, in major units. */
+export const MAX_PAYMENT_AMOUNT = 1_000_000_000;
+
 /** Converts a Payments API body (DataFast-compatible) into a recorded payment. */
 export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body: Record<string, unknown>) {
   const rt = c.get("rt");
-  const amount = Number(body.amount);
+  // Only a number, or a number as text: Number() would read null, true and [] as 0 or 1.
+  const raw = body.amount;
+  const amount = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
   if (!Number.isFinite(amount) || amount < 0) fail(422, "`amount` must be a positive number (e.g. 29.99)");
+  // Larger amounts don't fit the integer the database stores, and every revenue report of the website then fails.
+  if (amount > MAX_PAYMENT_AMOUNT) fail(422, "`amount` is too large");
   const currency = String(body.currency ?? site.currency).toUpperCase();
   if (!isValidCurrency(currency)) fail(422, "`currency` must be an ISO 4217 code like USD");
-  const transactionId = clampString(body.transaction_id ?? body.transactionId, 200);
+  const rawId = body.transaction_id ?? body.transactionId;
+  const transactionId = typeof rawId === "string" || typeof rawId === "number" ? clampString(String(rawId), 200) : null;
   if (!transactionId) fail(422, "`transaction_id` is required");
   const refunded = body.refunded === true || body.type === "refund";
   const renewal = body.renewal === true || body.type === "renewal";

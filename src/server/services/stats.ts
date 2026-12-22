@@ -109,8 +109,9 @@ interface SqlPart {
 function valueCondition(column: string, f: Filter): SqlPart {
   const col = `COALESCE(${column}, '')`;
   if (f.op === "contains" || f.op === "not_contains") {
-    const parts = f.values.map(() => `LOWER(${col}) LIKE ?`);
-    const params = f.values.map((v) => `%${v.toLowerCase().replace(/[%_]/g, "")}%`);
+    // `%` and `_` in the text are matched as themselves, not as LIKE wildcards.
+    const parts = f.values.map(() => `LOWER(${col}) LIKE ? ESCAPE '\\'`);
+    const params = f.values.map((v) => `%${v.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`);
     const sql = `(${parts.join(" OR ")})`;
     return { sql: f.op === "contains" ? sql : `NOT ${sql}`, params };
   }
