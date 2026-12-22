@@ -50,8 +50,10 @@ export interface IncomingEvent {
   ref?: string;
   /** hash-based routing: include location.hash in the path */
   hash?: boolean;
-  /** Sent by the mobile SDK with app://<app id>/<screen> URLs. */
+  /** Sent by the app SDKs with app://<app id>/<screen> URLs. */
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
+  /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
+  id?: string;
 }
 
 export interface RequestMeta {
@@ -101,13 +103,14 @@ async function cookielessVisitorId(rt: Runtime, site: Site, meta: RequestMeta, n
   return "h" + hash.slice(0, 31);
 }
 
-/** Device details the mobile SDK reports, in the shape the user agent parser returns. The app version is the "browser" version. */
+/** Device details the app SDKs report, in the shape the user agent parser returns. The app version is the "browser" version. */
 function appClient(app: IncomingEvent["app"]): UserAgentInfo {
   const str = (v: unknown, n: number) => (typeof v === "string" || typeof v === "number" ? String(v).slice(0, n) : null);
   const platform = str(app?.os, 20)?.toLowerCase();
-  const tablet = app?.device === "tablet";
-  const os = platform === "ios" ? (tablet ? "iPadOS" : "iOS") : platform === "android" ? "Android" : (str(app?.os, 20) ?? "Unknown");
-  return { browser: "App", browserVersion: str(app?.version, 20), os, osVersion: str(app?.osVersion, 20)?.split(".")[0] ?? null, device: tablet ? "tablet" : "mobile", inApp: null };
+  const device = app?.device === "tablet" || app?.device === "desktop" ? app.device : platform === "macos" ? "desktop" : "mobile";
+  const os =
+    platform === "ios" ? (device === "tablet" ? "iPadOS" : "iOS") : platform === "android" ? "Android" : platform === "macos" ? "macOS" : (str(app?.os, 20) ?? "Unknown");
+  return { browser: "App", browserVersion: str(app?.version, 20), os, osVersion: str(app?.osVersion, 20)?.split(".")[0] ?? null, device, inApp: null };
 }
 
 function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
@@ -192,7 +195,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
 
   const site = await getSiteCached(rt.db, body.websiteId);
   if (!site) return { ok: false, reason: "unknown_website" };
-  // The mobile SDK's requests carry the HTTP client's user agent (okhttp, CFNetwork), not a browser's.
+  // The app SDKs' requests carry the HTTP client's user agent (okhttp, CFNetwork), not a browser's.
   const isApp = typeof body.href === "string" && body.href.startsWith("app://");
   if (!meta.trusted && !isApp && isBot(meta.userAgent)) return { ok: false, reason: "bot" };
 
@@ -227,15 +230,19 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   else visitorId = await cookielessVisitorId(rt, site, meta, now);
 
   let sessionId = isValidClientId(body.sessionId) ? body.sessionId : null;
+  const eventId = isApp && isValidClientId(body.id) ? body.id : null;
 
-  const lookup = await db.first<{ s_site: string | null; s_visitor: string | null; v_first: number | null; recent: string | null }>(
+  const lookup = await db.first<{ s_site: string | null; s_visitor: string | null; v_first: number | null; recent: string | null; seen: string | null }>(
     `SELECT
       (SELECT site_id FROM sessions WHERE id = ?) AS s_site,
       (SELECT visitor_id FROM sessions WHERE id = ?) AS s_visitor,
       (SELECT first_seen FROM visitors WHERE site_id = ? AND id = ?) AS v_first,
-      (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? AND last_seen_at > ? ORDER BY last_seen_at DESC LIMIT 1) AS recent`,
-    [sessionId ?? "", sessionId ?? "", site.id, visitorId, site.id, visitorId, now - SESSION_TIMEOUT],
+      (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? AND last_seen_at > ? ORDER BY last_seen_at DESC LIMIT 1) AS recent,
+      (SELECT id FROM events WHERE id = ?) AS seen`,
+    [sessionId ?? "", sessionId ?? "", site.id, visitorId, site.id, visitorId, now - SESSION_TIMEOUT, eventId ?? ""],
   );
+  // The app sent this event before and didn't get the answer: it's recorded already.
+  if (eventId && lookup?.seen) return { ok: true, visitorId, sessionId: sessionId ?? lookup.recent ?? "" };
 
   if (sessionId && lookup?.s_site && (lookup.s_site !== site.id || lookup.s_visitor !== visitorId)) {
     // Session id belongs to someone else (forged or collided): start a fresh one.
@@ -346,14 +353,14 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId));
       break;
     }
     case "goal": {
       const name = sanitizeGoalName(body.name);
       if (!name) return { ok: false, reason: "invalid_goal_name" };
       const props = sanitizeProps(body.props);
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId));
       const sid = sessionId;
       afterCommit = async () => rt.waitUntil(notifyGoal(rt, site, name, visitorId, sid).catch(() => {}));
       break;
@@ -361,7 +368,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     case "outbound": {
       const dest = clampString(body.url, 500);
       if (!dest) return { ok: false, reason: "missing_url" };
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "outbound", dest, path, hostname, null));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "outbound", dest, path, hostname, null, eventId));
       break;
     }
     case "identify": {
@@ -435,10 +442,11 @@ function eventInsert(
   path: string,
   hostname: string,
   props: Record<string, string> | null,
+  id: string | null = null,
 ): Statement {
   return {
     sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null],
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null],
   };
 }
 

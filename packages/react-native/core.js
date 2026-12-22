@@ -1,4 +1,5 @@
 // OpenRev for mobile apps: the platform-agnostic client. index.js wires it to React Native; tests use it directly.
+// The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
 export const VERSION = "0.1.0";
@@ -77,7 +78,7 @@ export function createClient(options) {
   let session = null; // { id, last }
   let optedOut = false;
   let screen = "/";
-  let campaign = null; // campaign params from the link that opened the app, for the next session's first screen
+  let campaign = null; // campaign params from the link that opened the app, for the next session's first event
   let foregroundAt = now();
   const retry = [];
 
@@ -132,9 +133,11 @@ export function createClient(options) {
         headers: { "Content-Type": "text/plain", "User-Agent": `openrev-react-native/${VERSION}` },
         body: JSON.stringify(payload),
       });
-      if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+      if (res.status >= 500 || res.status === 429 || res.status === 408) throw new Error(`HTTP ${res.status}`);
       const body = await res.json().catch(() => null);
-      if (body && body.ok === false) log("ignored by the server:", body.reason);
+      // A Wi-Fi sign-in page answers 200 too, but with HTML.
+      if (!body || typeof body !== "object") throw new Error("the answer isn't from OpenRev");
+      if (body.ok === false) log("ignored by the server:", body.reason);
       return true;
     } catch (err) {
       log("send failed, will retry:", err?.message ?? err);
@@ -161,11 +164,13 @@ export function createClient(options) {
     }
     const sid = sessionId();
     let query = "";
-    if (type === "pageview" && campaign) {
+    if (type !== "engagement" && campaign) {
       query = `?${new URLSearchParams(campaign)}`;
       campaign = null;
     }
     const payload = {
+      // Lets the server count an event once when it's sent again because the answer got lost.
+      id: uuid(),
       type,
       websiteId,
       href: `app://${appId}${path}${query}`,
@@ -214,16 +219,19 @@ export function createClient(options) {
       writeJson(storage, KEYS.referrer, true);
       let text = String(referrer);
       try {
-        text = decodeURIComponent(text);
+        // Some installs get it encoded a second time.
+        if (!text.includes("=")) text = decodeURIComponent(text);
       } catch {
-        /* not encoded (a lone "%"): use it as it is */
+        /* a lone "%": use it as it is */
       }
       applyLink(queryOf(text), "the install referrer");
     },
     /** Engaged time: call when the app goes to the background and comes back (index.js does it). */
     background() {
       const ms = now() - foregroundAt;
-      if (ms > 1000 && session) send("engagement", { engagedMs: Math.min(ms, SESSION_TIMEOUT) });
+      foregroundAt = now();
+      // The server ignores engaged time for a session that is over.
+      if (ms > 1000 && session && now() - session.last <= SESSION_TIMEOUT) send("engagement", { engagedMs: Math.min(ms, SESSION_TIMEOUT) });
     },
     foreground() {
       foregroundAt = now();
@@ -232,6 +240,7 @@ export function createClient(options) {
     async optOut(value = true) {
       await ready;
       optedOut = !!value;
+      if (optedOut) retry.length = 0;
       writeJson(storage, KEYS.optOut, optedOut);
     },
     /** The visitor id, to pass to your backend (Payments API, checkout metadata). */
