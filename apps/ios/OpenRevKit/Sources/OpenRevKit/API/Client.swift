@@ -1,0 +1,107 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// An answer, and when the server gave it.
+public struct Loaded<Value: Decodable & Sendable>: Sendable {
+    public let report: Report<Value>
+    public let date: Date
+    public var value: Value { report.data }
+}
+
+/// Reads one OpenRev with one key. Answers are saved, so they show at once next time, and offline.
+public struct Client: Sendable {
+    public let address: ServerAddress
+    /// Which saved answers are this client's.
+    public let cacheID: String
+    let token: String
+    let transport: any Transport
+    let cache: ResponseCache?
+    let retryDelay: @Sendable (Double) async throws -> Void
+
+    public init(
+        address: ServerAddress, token: String, cacheID: String = "", transport: any Transport = NetworkTransport(), cache: ResponseCache? = nil,
+        retryDelay: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.address = address
+        self.token = token
+        self.cacheID = cacheID
+        self.transport = transport
+        self.cache = cache
+        self.retryDelay = retryDelay
+    }
+
+    /// The last answer to this read, however old.
+    public func saved<Value>(_ endpoint: Endpoint<Value>) async -> Loaded<Value>? {
+        guard let entry = await cache?.read(key(endpoint)), let report = try? Self.decode(Report<Value>.self, entry.data) else { return nil }
+        return Loaded(report: report, date: entry.date)
+    }
+
+    public func load<Value>(_ endpoint: Endpoint<Value>) async throws -> Loaded<Value> {
+        let data = try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query)
+        guard let report = try? Self.decode(Report<Value>.self, data) else { throw LoadProblem.unreadable }
+        let now = Date.now
+        await cache?.write(data, for: key(endpoint), date: now)
+        return Loaded(report: report, date: now)
+    }
+
+    /// Deletes this client's token on the server. Only for tokens the app got by pairing, which nothing else uses.
+    public func signOut() async throws {
+        _ = try await send("DELETE", "api/v1/pair")
+    }
+
+    private func key<Value>(_ endpoint: Endpoint<Value>) -> ResponseCache.Key {
+        ResponseCache.Key(owner: cacheID, request: endpoint.path + "?" + endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&"))
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T { try JSONDecoder().decode(type, from: data) }
+
+    private struct ErrorBody: Decodable {
+        struct Detail: Decodable { let message: String? }
+        let error: Detail?
+    }
+
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        var request = URLRequest(url: address.appending(path, query: query))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        var attempt = 0
+        while true {
+            let (data, response): (Data, HTTPURLResponse)
+            do {
+                (data, response) = try await transport.send(request)
+            } catch {
+                throw Self.problem(for: error)
+            }
+            let message = (try? Self.decode(ErrorBody.self, data))?.error?.message
+            switch response.statusCode {
+            case 200..<300: return data
+            case 401: throw message == nil ? LoadProblem.unreachable : LoadProblem.signedOut
+            case 403: throw LoadProblem.notAllowed(message: message ?? "")
+            case 404: throw LoadProblem.notFound(message: message ?? "")
+            case 429, 503:
+                // The server says when to come back. It's usually seconds: a busy database, not an outage.
+                let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2
+                guard attempt < 2, wait <= 10 else { throw LoadProblem.busy }
+                attempt += 1
+                try await retryDelay(max(0.5, wait))
+            case 502, 504, 520...530: throw LoadProblem.unreachable
+            default: throw LoadProblem.server(message: message ?? "HTTP \(response.statusCode)")
+            }
+        }
+    }
+
+    static func problem(for error: any Error) -> any Error {
+        if error is CancellationError { return error }
+        guard let error = error as? URLError else { return LoadProblem.unreachable }
+        switch error.code {
+        case .cancelled: return CancellationError()
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff: return LoadProblem.offline
+        case .timedOut: return LoadProblem.timedOut
+        default: return LoadProblem.unreachable
+        }
+    }
+}

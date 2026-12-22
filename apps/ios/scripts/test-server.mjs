@@ -1,0 +1,173 @@
+// A real OpenRev for the app's tests: builds nothing, starts dist/server/node.js on a new database, fills it with the
+// demo's visits and payments (OpenRevKit's openrev-demo-data), and writes what tests need to know to a file.
+//
+//   npm run build && node apps/ios/scripts/test-server.mjs            # stays up until Ctrl+C
+//   node apps/ios/scripts/test-server.mjs --run "swift test"          # runs a command against it, then stops
+//
+// It listens on one port:
+//   /             OpenRev
+//   /workspace    the same OpenRev under a path, as behind a reverse proxy
+//   /slow         the same, answering after 4 seconds
+import { spawn, spawnSync } from "node:child_process";
+import { createReadStream, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../../..");
+const kit = resolve(here, "../OpenRevKit");
+const option = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+};
+const port = Number(option("port", 4100));
+const innerPort = port + 1;
+const folder = resolve(option("data", join(here, "../.test-server")));
+const infoFile = join(folder, "server.json");
+const run = option("run", null);
+const base = `http://localhost:${port}`;
+
+if (!existsSync(join(root, "dist/server/node.js"))) {
+  console.error("Build OpenRev first: npm ci && npm run build");
+  process.exit(1);
+}
+rmSync(folder, { recursive: true, force: true });
+mkdirSync(folder, { recursive: true });
+
+const server = spawn(process.execPath, [join(root, "dist/server/node.js")], {
+  cwd: root,
+  env: { ...process.env, PORT: String(innerPort), DATA_DIR: folder, GEOIP_AUTO_DOWNLOAD: "false", OPENREV_SECRET: "test-only", DATABASE_URL: "" },
+  stdio: ["ignore", openSync(join(folder, "server.log"), "w"), "inherit"],
+});
+const proxy = http.createServer((req, res) => {
+  const slow = req.url.startsWith("/slow/");
+  const prefix = ["/workspace", "/slow"].find((p) => req.url === p || req.url.startsWith(p + "/")) ?? "";
+  const headers = { ...req.headers, "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http", ...(prefix ? { "x-forwarded-prefix": prefix } : {}) };
+  const forward = () =>
+    req.pipe(
+      http
+        .request({ host: "127.0.0.1", port: innerPort, method: req.method, path: req.url.slice(prefix.length) || "/", headers }, (answer) => {
+          res.writeHead(answer.statusCode, answer.headers);
+          answer.pipe(res);
+        })
+        .on("error", () => res.writeHead(502).end()),
+    );
+  // The address check stays quick, so the app gets to the slow part.
+  if (slow && !req.url.endsWith("/api/health")) setTimeout(forward, 4000);
+  else forward();
+});
+proxy.listen(port);
+
+let timer;
+function stop(code) {
+  clearInterval(timer);
+  proxy.close();
+  server.kill();
+  process.exit(code);
+}
+process.on("SIGINT", () => stop(0));
+process.on("SIGTERM", () => stop(0));
+
+async function call(path, { body, cookie, method } = {}) {
+  const res = await fetch(`http://127.0.0.1:${innerPort}${path}`, {
+    method: method ?? (body ? "POST" : "GET"),
+    headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return { json: await res.json(), cookie: res.headers.get("set-cookie")?.split(";")[0] };
+}
+
+for (let i = 0; ; i++) {
+  if (await fetch(`http://127.0.0.1:${innerPort}/api/health`).then((r) => r.ok, () => false)) break;
+  if (i > 60) throw new Error("OpenRev didn't start");
+  await new Promise((r) => setTimeout(r, 250));
+}
+
+// The owner sees everything; the viewer is a member of the first website without "Can see revenue".
+const owner = await call("/api/auth/signup", { body: { email: "owner@example.com", password: "test-password", name: "Olive Owner" } });
+const ownerID = owner.json.user.id;
+
+console.log("Writing demo data…");
+const rowsFile = join(folder, "rows.ndjson");
+const swift = process.env.SWIFT ?? "swift";
+const exported = spawnSync(swift, ["run", "-c", "release", "--package-path", kit, "openrev-demo-data", String(3 * 3600)], {
+  stdio: ["ignore", openSync(rowsFile, "w"), "inherit"],
+  // Inside `xcodebuild` or `swift test`, the parent's build settings would leak in.
+  env: { ...process.env, SDKROOT: undefined },
+});
+if (exported.status !== 0) stop(1);
+
+const db = new DatabaseSync(join(folder, option("database", "openrev.db")), { timeout: 10_000 });
+const statements = new Map();
+function insert({ table, row }) {
+  const columns = Object.keys(row);
+  const key = table + columns.join();
+  let statement = statements.get(key);
+  if (!statement) {
+    statement = db.prepare(`INSERT OR REPLACE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`);
+    statements.set(key, statement);
+  }
+  statement.run(...Object.values(row));
+}
+
+const later = [];
+db.exec("BEGIN");
+const now = Date.now();
+for await (const line of createInterface({ input: createReadStream(rowsFile) })) {
+  const item = JSON.parse(line);
+  if (item.at <= now) insert(item);
+  else later.push(item);
+}
+// A website nobody visited, and one with figures too large for most layouts (as imported history: daily totals).
+const site = (id, name, currency) => ({ id, name, domain: `${id}.example`, timezone: "Asia/Tokyo", currency, settings: "{}", created_at: now });
+insert({ table: "sites", row: site("test-empty", "Blank Slate", "USD") });
+insert({ table: "sites", row: site("test-huge", "Colossal Conglomerate International", "JPY") });
+insert({
+  table: "imports",
+  row: { id: "huge", site_id: "test-huge", source: "plausible", status: "done", date_from: "2026-01-01", date_to: "2026-12-31", created_at: now, updated_at: now },
+});
+for (let day = 0; day < 60; day++) {
+  const ts = Math.floor((now - day * 86_400_000 + 9 * 3_600_000) / 86_400_000) * 86_400_000 - 9 * 3_600_000;
+  const totals = { visitors: 48_213_977, visits: 73_120_554, pageviews: 391_882_004, bounces: 20_000_000, duration: 9_000_000_000, events: 0 };
+  insert({ table: "imported_stats", row: { site_id: "test-huge", import_id: "huge", ts, dim: "", value: "", meta: "", ...totals } });
+  for (const [dim, value] of [["source", "A referrer with a name that goes on for much longer than any screen is wide"], ["channel", "Organic Search"], ["country", "JP"], ["page", "/an/extremely/long/path/that/never/seems/to/end/and/keeps/going/on/and/on"], ["device", "mobile"]]) {
+    insert({ table: "imported_stats", row: { site_id: "test-huge", import_id: "huge", ts, dim, value, meta: "", ...totals } });
+  }
+  const payment = { id: `huge-${day}`, site_id: "test-huge", provider: "api", transaction_id: `huge-${day}`, type: "new", amount: 987_654_321_012, currency: "JPY" };
+  insert({ table: "payments", row: { ...payment, revenue: 987_654_321_012, revenue_currency: "JPY", ts: Math.min(ts + 3_600_000, now), created_at: now } });
+}
+for (const { id } of db.prepare("SELECT id FROM sites").all()) {
+  insert({ table: "site_members", row: { site_id: id, user_id: ownerID, role: "owner", can_see_revenue: 1, created_at: now } });
+}
+db.exec("COMMIT");
+rmSync(rowsFile);
+db.exec("ANALYZE");
+
+// Visits go on while tests run: each row is added when its time comes.
+later.sort((a, b) => a.at - b.at);
+timer = setInterval(() => {
+  while (later.length && later[0].at <= Date.now()) insert(later.shift());
+}, 2000);
+
+const invite = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "viewer@example.com", role: "viewer" } });
+const inviteToken = new URL(invite.json.url).pathname.split("/").pop();
+const viewer = await call("/api/auth/signup", { body: { email: "viewer@example.com", password: "test-password", name: "Vic Viewer", invite: inviteToken } });
+const token = async (cookie, name) => (await call("/api/account/tokens", { cookie, body: { name } })).json.key;
+const info = {
+  url: base,
+  ownerToken: await token(owner.cookie, "tests"),
+  viewerToken: await token(viewer.cookie, "tests"),
+  websiteKey: (await call("/api/sites/demo-lumen/keys", { cookie: owner.cookie, body: { name: "tests" } })).json.key,
+  ownerCookie: owner.cookie,
+};
+writeFileSync(infoFile, JSON.stringify(info, null, 2));
+console.log(`OpenRev is ready at ${base} (owner@example.com / test-password). Keys are in ${infoFile}`);
+
+if (run) {
+  const child = spawn(run, { shell: true, stdio: "inherit", env: { ...process.env, OPENREV_TEST_SERVER: infoFile } });
+  child.on("exit", (code) => stop(code ?? 1));
+}

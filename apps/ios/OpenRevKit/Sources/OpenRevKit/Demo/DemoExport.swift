@@ -1,0 +1,108 @@
+import Foundation
+
+/// The demo's visits and payments as rows of a real OpenRev database, so the app's tests run against a server with
+/// something in it, and the demo's figures can be checked against the server's.
+package enum DemoExport {
+    /// Calls `write` with one JSON object per row: its table, when it comes to exist, and its columns. Rows up to
+    /// `ahead` seconds from now are included, for a server that should look alive while tests run.
+    package static func rows(now date: Date, ahead: TimeInterval, write: (Data) throws -> Void) throws {
+        let now = DemoWorld.milliseconds(date)
+        let end = now + Int64(ahead * 1000)
+        func row(_ table: String, _ at: Int64, _ columns: [String: Any]) throws {
+var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
+            for (index, column) in columns.enumerated() {
+                line.append(contentsOf: (index == 0 ? "\"" : ",\"").utf8)
+                line.append(contentsOf: column.key.utf8)
+                line.append(contentsOf: "\":".utf8)
+                append(column.value, to: &line)
+            }
+            line.append(contentsOf: "}}".utf8)
+            try write(line)
+        }
+
+        for catalog in DemoCatalog.all {
+            let world = DemoWorld(catalog, now: date)
+            let site = catalog.id
+            let end = min(end, world.horizon - 1)
+            let settings = try JSONSerialization.data(withJSONObject: ["kpiGoal": catalog.kpiGoal])
+            try row("sites", 0, [
+                "id": site, "domain": catalog.domain, "name": catalog.name, "timezone": catalog.timeZone.identifier, "currency": catalog.currency,
+                "settings": String(decoding: settings, as: UTF8.self), "created_at": world.visits.first?.start ?? now,
+            ])
+            for funnel in catalog.funnels {
+                let steps = try JSONSerialization.data(withJSONObject: funnel.steps.map(DemoReports.json))
+                try row("funnels", 0, ["id": funnel.id, "site_id": site, "name": funnel.name, "steps": String(decoding: steps, as: UTF8.self), "created_at": now])
+            }
+
+            // Asked as of the end, so visits are complete: the loader adds each row when its time comes.
+            let reports = DemoReports(world: world, now: end + DemoWorld.dayLength, query: [:])
+            let names = Names(catalog)
+            func visitID(_ index: Int32) -> Any { index < 0 ? NSNull() : DemoWorld.id("visit", site, Int(index)) }
+
+            for (index, visit) in world.visits.enumerated() {
+                guard visit.start <= end else { break }
+                let place = catalog.places[Int(visit.place)]
+                let source = catalog.sources[Int(visit.source)]
+                func text(_ value: String) -> Any { value.isEmpty ? NSNull() : value }
+                try row("sessions", visit.start, names.origin(visit).merging([
+                    "id": visitID(Int32(index)), "site_id": site, "visitor_id": DemoWorld.id("visitor", site, Int(visit.visitor)), "started_at": visit.start,
+                    "last_seen_at": visit.end, "duration": Int(visit.duration), "pageviews": Int(visit.pageCount), "goals": visit.goals.nonzeroBitCount,
+                    "is_new": visit.isNew ? 1 : 0, "exit_page": names.value(.exitPage, visit), "hostname": catalog.domain, "utm_source": text(source.utmSource),
+                    "utm_medium": text(source.utmMedium), "ref": text(source.ref), "latitude": place.latitude, "longitude": place.longitude, "language": "en",
+                ]) { _, new in new })
+                for event in reports.events(index, visit) {
+                    var event = event
+                    event["site_id"] = site
+                    if let props = event["props"] as? [String: Any] {
+                        event["props"] = String(decoding: try JSONSerialization.data(withJSONObject: props), as: UTF8.self)
+                    }
+                    try row("events", event["ts"] as? Int64 ?? visit.start, event)
+                }
+                // One row per visitor, written again with each visit after now.
+                let own = world.visits(of: visit.visitor)
+                let past = own.filter { world.visits[Int($0)].start <= max(now, visit.start) }
+                guard past.last == Int32(index) else { continue }
+                let person = world.people[visit.visitor].flatMap { $0.since > 0 && $0.since <= max(now, visit.end) ? $0 : nil }
+                try row("visitors", visit.start, [
+                    "site_id": site, "id": DemoWorld.id("visitor", site, Int(visit.visitor)), "first_seen": world.visits[Int(own.first ?? 0)].start,
+                    "last_seen": visit.start, "sessions": past.count, "user_id": person.map { "user_\($0.index)" } ?? NSNull(), "name": person?.name ?? NSNull(),
+                    "email": person?.email ?? NSNull(), "props": person == nil ? NSNull() : #"{"newsletter":"yes"}"#,
+                ])
+            }
+
+            for sale in world.sales {
+                guard sale.time <= end else { break }
+                var payment = reports.paymentJSON(sale)
+                for key in ["source", "channel", "referrer_domain", "country", "region", "city", "device", "browser", "os", "utm_campaign", "entry_page", "visitor_name"] {
+                    payment[key] = nil
+                }
+                payment["site_id"] = site
+                payment["first_session_id"] = visitID(sale.firstVisit)
+                payment["last_session_id"] = visitID(sale.lastVisit)
+                payment["touch_session_id"] = visitID(sale.touchVisit)
+                payment["billing_interval_count"] = sale.subscription == nil ? NSNull() : 1
+                payment["created_at"] = sale.time
+                try row("payments", sale.time, payment)
+            }
+        }
+    }
+
+    /// Rows hold only text, numbers and null. JSONSerialization takes minutes for all of them on Linux.
+    private static func append(_ value: Any, to line: inout Data) {
+        switch value {
+        case let text as String:
+            line.append(UInt8(ascii: "\""))
+            for byte in text.utf8 {
+                switch byte {
+                case UInt8(ascii: "\""), UInt8(ascii: "\\"): line.append(contentsOf: [UInt8(ascii: "\\"), byte])
+                case ..<32: line.append(contentsOf: "\\u00\(byte < 16 ? "0" : "")\(String(byte, radix: 16))".utf8)
+                default: line.append(byte)
+                }
+            }
+            line.append(UInt8(ascii: "\""))
+        case let number as any BinaryInteger: line.append(contentsOf: number.description.utf8)
+        case let number as Double: line.append(contentsOf: number.description.utf8)
+        default: line.append(contentsOf: "null".utf8)
+        }
+    }
+}
