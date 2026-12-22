@@ -11,7 +11,7 @@ import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRev
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, recipientRemovals, removeRecipient, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, removeFromAlerts, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -547,9 +547,7 @@ export function siteRoutes() {
     // their own row too. Checked by the delete itself, so a sync that turns the default's revenue on meanwhile can't
     // slip through. Their invitations go only with the row.
     const guard = proxy && !canSeeRevenue;
-    // Their address leaves the website's email alerts too. With proxy sign-in they still see the website, so it stays.
-    const leaver = proxy ? null : await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [target]);
-    const [removed] = await db.batch([
+    const removal = [
       {
         sql: `DELETE FROM site_members WHERE site_id = ? AND user_id = ?${guard ? " AND (role = 'owner' OR can_see_revenue = 1 OR NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role = 'member' AND proxy_revenue = 1))" : ""}`,
         params: [site.id, target, ...(guard ? [target] : [])],
@@ -558,10 +556,14 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
-      ...(leaver ? await recipientRemovals(db, site.id, target, leaver.email) : []),
-    ]);
-    if (leaver) await removeRecipient(db, site.id, target, leaver.email);
-    if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
+    ];
+    if (proxy) {
+      // They still see the website, so their address stays in its email alerts.
+      const [removed] = await db.batch(removal);
+      if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
+    } else if (!(await removeFromAlerts(db, removal, target, site.id))) {
+      fail(409, "They were removed, but an email alert with their address kept changing. Try again to take it out.");
+    }
     return c.json({ ok: true });
   });
 

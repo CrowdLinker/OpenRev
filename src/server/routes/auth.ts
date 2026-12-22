@@ -20,7 +20,7 @@ import {
   userCount,
 } from "../services/auth";
 import { memberAlertScope, moveAccountEmail } from "../services/account-email";
-import { recipientRemovals, removeRecipient } from "../services/alerts";
+import { removeFromAlerts } from "../services/alerts";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -321,21 +321,14 @@ export function authRoutes() {
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
     const db = c.get("rt").db;
-    // First they leave their websites, and their address leaves the email alerts of the ones they could see. That's on
-    // its own because it takes the alerts' rows, which an email change takes before the account's row: in one
-    // transaction with the rest, the two could deadlock on PostgreSQL. The account is still there afterwards, to read
-    // the address it has by then.
-    const target = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [id]);
-    if (target) {
-      const sites = await db.all<{ site_id: string }>(
-        `SELECT site_id FROM site_members WHERE user_id = ?
-         UNION SELECT a.site_id FROM alerts a JOIN users u ON u.id = ? WHERE a.channel = 'email' AND (u.is_admin = 1 OR u.proxy_role = 'member')`,
-        [id, id],
-      );
-      const recipients = (await Promise.all(sites.map((s) => recipientRemovals(db, s.site_id, id, target.email)))).flat();
-      await db.batch([{ sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] }, { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] }, ...recipients]);
-      for (const s of sites) await removeRecipient(db, s.site_id, id, target.email);
-    }
+    // First they leave every website, and their address leaves every email alert. That's on its own because it takes the
+    // alerts' rows, which an email change takes before the account's row: in one transaction with the rest, the two
+    // could deadlock on PostgreSQL. The account is still there afterwards, to read the address it has by then.
+    const leaving = [
+      { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
+      { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
+    ];
+    if (!(await removeFromAlerts(db, leaving, id))) fail(409, "An email alert with their address kept changing, so the account isn't deleted yet. Try again.");
     await db.batch([
       // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
       // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.

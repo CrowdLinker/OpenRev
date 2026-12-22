@@ -414,13 +414,16 @@ export async function notMembers(rt: Runtime, siteId: string, emails: string[]):
 }
 
 /**
- * Updates that take `email` out of the website's email alerts, for a batch that removes `userId` from it: they apply
- * only once the person is no longer a member, and only to alerts unchanged since this read them. Left in, the address
- * would count as an outsider's, which gets revenue. An alert with no one left is turned off.
+ * Updates that take `emails` (lowercase) out of the website's email alerts, or of every website's without `siteId`.
+ * They apply only where `userId` is no longer a member, and only to alerts unchanged since this read them. An alert
+ * with no one left is turned off.
  */
-export async function recipientRemovals(db: Database, siteId: string, userId: string, email: string): Promise<Statement[]> {
-  const rows = await db.all<{ id: string; config: string }>("SELECT id, config FROM alerts WHERE site_id = ? AND channel = 'email'", [siteId]);
-  const statements: Statement[] = [];
+async function recipientRemovals(db: Database, userId: string, emails: Set<string>, siteId?: string): Promise<{ siteId: string; statement: Statement }[]> {
+  const rows = await db.all<{ id: string; site_id: string; config: string }>(
+    `SELECT id, site_id, config FROM alerts WHERE channel = 'email'${siteId ? " AND site_id = ?" : ""}`,
+    siteId ? [siteId] : [],
+  );
+  const removals: { siteId: string; statement: Statement }[] = [];
   for (const row of rows) {
     let cfg: AlertConfig;
     try {
@@ -429,30 +432,47 @@ export async function recipientRemovals(db: Database, siteId: string, userId: st
       continue;
     }
     const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-    const left = list.filter((e) => e.toLowerCase() !== email.toLowerCase());
+    const left = list.filter((e) => !emails.has(e.toLowerCase()));
     if (left.length === list.length) continue;
-    statements.push({
-      sql: `UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ? AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)`,
-      params: [JSON.stringify({ ...cfg, email: left.join(", ") }), row.id, row.config, siteId, userId],
+    removals.push({
+      siteId: row.site_id,
+      statement: {
+        sql: `UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ? AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)`,
+        params: [JSON.stringify({ ...cfg, email: left.join(", ") }), row.id, row.config, row.site_id, userId],
+      },
     });
   }
-  return statements;
+  return removals;
 }
 
 /**
- * Takes someone who just stopped being a member out of the website's email alerts. The batch that removed them has
- * `recipientRemovals` in it, but not what changed while it ran: an alert saved again, or the person's own address.
+ * Runs `removal`, which ends someone's membership of a website (or of every website, without `siteId`), and takes their
+ * address out of its email alerts in the same transaction. Left in, it would count as an outsider's, which gets
+ * revenue. What changed while that ran is taken out after it: an alert saved again, or the person's own address.
+ * Returns false when their address is still in an alert, as it kept changing. Asking again carries on from there.
  */
-export async function removeRecipient(db: Database, siteId: string, userId: string, email: string): Promise<void> {
-  const now = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [userId]);
-  for (const address of new Set([email, now?.email ?? email])) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const left = await recipientRemovals(db, siteId, userId, address);
-      if (!left.length) break;
-      await db.batch(left);
-    }
+export async function removeFromAlerts(db: Database, removal: Statement[], userId: string, siteId?: string): Promise<boolean> {
+  const emails = new Set<string>();
+  const sites = new Set<string>();
+  const readAddress = async () => {
+    const user = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [userId]);
+    if (user) emails.add(user.email.toLowerCase());
+  };
+  const removals = async () => {
+    const found = await recipientRemovals(db, userId, emails, siteId);
+    for (const r of found) sites.add(r.siteId);
+    return found.map((r) => r.statement);
+  };
+  await readAddress();
+  await db.batch([...removal, ...(await removals())]);
+  await readAddress();
+  let left = await removals();
+  for (let attempt = 0; left.length && attempt < 5; attempt++) {
+    await db.batch(left);
+    left = await removals();
   }
-  invalidateAlerts(siteId);
+  for (const id of sites) invalidateAlerts(id);
+  return !left.length;
 }
 
 /**

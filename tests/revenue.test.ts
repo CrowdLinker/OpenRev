@@ -499,23 +499,28 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       const remove = async (id: string) => (await (n === 1 ? owner(`/api/sites/${siteId}/members/${id}`, { method: "DELETE" }) : owner(`/api/admin/users/${id}`, { method: "DELETE" }))).status;
       const batch = rt.db.batch.bind(rt.db);
 
-      // The alert is saved again, with the address still in it, right before each of the first writes that take it out.
+      // The alert is saved again, with the address still in it, right before each write that takes it out.
       const saved = await join(app, owner, siteId, `saved-${n}@example.com`, { role: "viewer" });
       const busy = (await owner(alerts, { body: { type: "payment", channel: "email", config: { email: `owner@example.com, saved-${n}@example.com` } } })).json.alert.id as string;
       let saves = 0;
+      let until = Infinity;
       rt.db.batch = async (statements) => {
-        if (saves < 3 && statements.some((st) => st.sql.startsWith("UPDATE alerts"))) {
+        if (saves < until && statements.some((st) => st.sql.startsWith("UPDATE alerts"))) {
           await rt.db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ email: `owner@example.com, saved-${n}@example.com, other-${++saves}@example.org` }), busy]);
         }
         return batch(statements);
       };
       try {
+        // It never stops: the removal says so instead of leaving the address there, and asking again finishes it.
+        expect(await remove(saved.id)).toBe(409);
+        expect(await recipients(busy)).toContain(`saved-${n}@example.com`);
+        until = saves + 3;
         expect(await remove(saved.id)).toBe(200);
       } finally {
         rt.db.batch = batch;
       }
-      expect(saves).toBe(3);
-      expect(await recipients(busy)).toBe("owner@example.com, other-3@example.org");
+      expect(saves).toBe(until);
+      expect(await recipients(busy)).toBe(`owner@example.com, other-${until}@example.org`);
 
       // Their address changes, in the alert too, after the removal read it.
       const moved = await join(app, owner, siteId, `before-${n}@example.com`, { role: "viewer" });
