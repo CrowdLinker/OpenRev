@@ -17,3 +17,15 @@ coverage/
 
 # Internal notes are kept outside this public repository.
 DECISIONS.md
+
+# Swift and Android builds
+.build/
+.swiftpm/
+Package.resolved
+xcuserdata/
+DerivedData/
+.gradle/
+.kotlin/
+local.properties
+/packages/android/**/build/
+/packages/swift/**/build/
