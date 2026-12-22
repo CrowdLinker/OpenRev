@@ -10,7 +10,7 @@ import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
 import type { Site } from "./services/sites";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.2";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
