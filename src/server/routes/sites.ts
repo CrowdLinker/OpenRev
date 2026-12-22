@@ -973,7 +973,9 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
-    await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    // The record of a digest's last scheduled send goes with it.
+    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name = ?", [`digest:${c.req.param("alertId")}`]);
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });
