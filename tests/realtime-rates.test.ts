@@ -134,6 +134,9 @@ describe.each([
     await vi.waitFor(() => expect(state.customers).toBe(1));
     expect((await scores(T0 + 5000)).Search).toBeCloseTo(0.01);
     expect(state.customers).toBe(1);
+    // Also when the read is slow.
+    expect((await scores(T0 + 3 * MINUTE)).Search).toBeCloseTo(0.01);
+    expect(state.customers).toBe(1);
     release();
     expect((await first).Search).toBeCloseTo(8 / 40);
     expect((await scores(T0 + 10_000)).Search).toBeCloseTo(8 / 40);
@@ -150,6 +153,36 @@ describe.each([
     await scores(T0 + 30_000);
     expect(state.customers).toBe(1);
     expect((await scores(T0 + 61_000)).Search).toBeCloseTo(8 / 40);
+    expect(state.customers).toBe(2);
+  });
+
+  it("waits a minute from the failure, not from the start of a slow read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { scores, state } = await setup();
+    let release = () => {};
+    state.hold = new Promise<void>((resolve) => (release = resolve));
+    state.fail = true;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(T0);
+    const first = scores(T0);
+    await vi.waitFor(() => expect(state.customers).toBe(1));
+    clock.mockReturnValue(T0 + 45_000);
+    release();
+    await first;
+    state.fail = false;
+    await scores(T0 + 61_000);
+    expect(state.customers).toBe(1);
+    await scores(T0 + 106_000);
+    expect(state.customers).toBe(2);
+  });
+
+  it("reads them again when a read never ends", async () => {
+    const { db, site, scores, state } = await setup();
+    state.hold = new Promise<void>(() => {});
+    void scores(T0);
+    await vi.waitFor(() => expect(state.customers).toBe(1));
+    state.hold = null;
+    await db.run("UPDATE sessions SET last_seen_at = ? WHERE site_id = ? AND visitor_id = 'search-live'", [T0 + 5 * MINUTE, site.id]);
+    expect((await scores(T0 + 5 * MINUTE)).Search).toBeCloseTo(8 / 40);
     expect(state.customers).toBe(2);
   });
 });

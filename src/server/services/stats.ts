@@ -732,9 +732,15 @@ interface BuyRates {
   byChannel: Map<string, number>;
 }
 
-const buyRates = new Map<string, { at: number; rates: BuyRates | null }>();
+/** `until`: when a request may read them again. */
+const buyRates = new Map<string, { until: number; rates: BuyRates | null }>();
 const BUY_RATES_TTL = 60 * 60 * 1000;
-/** How long the other requests go without the rates while one reads them, and after a read that failed. */
+/**
+ * How long the other requests leave a read to the one that started it. Longer than any read should take, but not
+ * forever: on Workers, a request whose visitor leaves can stop halfway, and its read then never ends.
+ */
+const BUY_RATES_READING = 5 * 60 * 1000;
+/** How long nobody tries again after a read that failed. */
 const BUY_RATES_RETRY = 60 * 1000;
 
 /**
@@ -744,18 +750,20 @@ const BUY_RATES_RETRY = 60 * 1000;
  */
 async function buyRatesOf(db: Database, siteId: string, now: number): Promise<BuyRates | null> {
   const hit = buyRates.get(siteId);
-  if (hit && now < hit.at + BUY_RATES_TTL) return hit.rates;
+  if (hit && now < hit.until) return hit.rates;
   if (buyRates.size > 5000) buyRates.clear();
-  // Until this read ends, the entry counts as fresh for BUY_RATES_RETRY.
-  const placeholder = { at: now - BUY_RATES_TTL + BUY_RATES_RETRY, rates: hit?.rates ?? null };
-  buyRates.set(siteId, placeholder);
+  const last = hit?.rates ?? null;
+  buyRates.set(siteId, { until: now + BUY_RATES_READING, rates: last });
+  const started = Date.now();
   try {
     const rates = await readBuyRates(db, siteId, now - 90 * 24 * 60 * 60 * 1000);
-    buyRates.set(siteId, { at: now, rates });
+    buyRates.set(siteId, { until: now + BUY_RATES_TTL, rates });
     return rates;
   } catch (e) {
     console.error("Couldn't read the conversion rates for the realtime feed:", e);
-    return placeholder.rates;
+    // Counted from the failure, not from the start: a busy database can take a long time to refuse.
+    buyRates.set(siteId, { until: now + (Date.now() - started) + BUY_RATES_RETRY, rates: last });
+    return last;
   }
 }
 
