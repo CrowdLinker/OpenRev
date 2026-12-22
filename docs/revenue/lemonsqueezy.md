@@ -27,7 +27,8 @@ Optional: add an **API key** (Lemon Squeezy → Settings → API) and click **Im
    | `order_refunded` | Order refunds (full and partial) |
    | `subscription_payment_success` | Subscription renewals |
    | `subscription_payment_refunded` | Refunds of renewal payments |
-   | `subscription_created`, `subscription_cancelled`, `subscription_expired` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional) |
+   | `subscription_created` | Puts a subscription's first payment in [MRR](../features/mrr.md); also the `trial_started` goal |
+   | `subscription_cancelled`, `subscription_expired` | Goals: `subscription_cancel_scheduled`, `subscription_ended` (optional) |
 
 5. Save. Webhooks created in test mode only receive test-mode events — create a separate webhook (and OpenRev integration) for live mode.
 
@@ -84,6 +85,7 @@ await fetch("https://api.lemonsqueezy.com/v1/checkouts", {
 
 - Amount: the order/invoice `total` (cents, including tax) in the order currency, converted to your site currency.
 - A subscription's first payment triggers both `order_created` and `subscription_payment_success` (`billing_reason: initial`). OpenRev counts the order and skips the initial invoice, so nothing is double counted. Invoices with `billing_reason` `renewal` or `updated` are **renewals**.
+- The order doesn't say which subscription it started; `subscription_created` does. With that event selected, the first payment counts toward MRR from the day it was paid, whichever of the two webhooks arrives first. Without it, MRR starts at the first renewal. Subscriptions that started before 0.2.3 are linked when you import past orders again (the import reads subscriptions too).
 - Renewals usually carry the same custom data; if not, they inherit the attribution of the customer's first order (same Lemon Squeezy `customer_id`).
 - `refunded_amount` is cumulative, so partial refunds followed by a full refund are handled correctly. Refunds link to the original order or invoice.
 - Only orders with status `paid` (or later `refunded` / `partial_refund`) are recorded; `pending` and `failed` orders are ignored.

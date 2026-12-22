@@ -1,4 +1,4 @@
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -14,6 +14,8 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  * Double counting: a subscription's first payment produces both `order_created` and
  * `subscription_payment_success` (billing_reason `initial`). The order counts as the new payment and
  * initial invoices are skipped; only `renewal`/`updated` invoices are recorded as renewals.
+ * An order doesn't name its subscription, and the initial invoice doesn't name its order: `subscription_created`
+ * names both, so it links the order's payment to the subscription and MRR starts at the first payment.
  * Orders and subscription invoices have separate numeric id sequences, hence the `order_` / `invoice_` prefixes.
  */
 
@@ -100,6 +102,12 @@ function invoiceRefund(id: string, a: Obj, custom: Obj | null): NormalizedPaymen
   };
 }
 
+/** The order that started a subscription: its payment is the subscription's first. */
+function subscriptionLink(id: string, a: Obj): PaymentLink | null {
+  const order = str(a.order_id);
+  return order ? { transactionId: `order_${order}`, subscriptionId: id } : null;
+}
+
 export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): ProviderResult {
   const name = String(event.meta?.event_name || eventName || "");
   const data: Obj = event.data ?? {};
@@ -108,6 +116,7 @@ export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): P
   const custom: Obj | null = event.meta?.custom_data && typeof event.meta.custom_data === "object" ? event.meta.custom_data : null;
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
   if (!id) return { payments, ignored: `event ${name || "(unknown)"} without data.id` };
 
   switch (name) {
@@ -143,6 +152,8 @@ export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): P
       break;
     }
     case "subscription_created": {
+      const link = subscriptionLink(id, a);
+      if (link) links.push(link);
       if (a.status === "on_trial") {
         goals.push({ name: "trial_started", visitorId: pickVisitorId(custom), customerId: str(a.customer_id), email: a.user_email ?? null });
       }
@@ -159,7 +170,7 @@ export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): P
     default:
       return { payments, ignored: `unhandled event ${name || "(missing meta.event_name)"}` };
   }
-  return { payments, goals };
+  return { payments, goals, links };
 }
 
 const API = "https://api.lemonsqueezy.com/v1";
@@ -235,18 +246,22 @@ export const lemonsqueezy: PaymentProvider = {
   async importHistory(config, cursor): Promise<ImportPage> {
     const key = config.apiKey;
     if (!key) throw new Error("A Lemon Squeezy API key is required to import past orders.");
-    // cursor format: "<phase>:<page>" where phase is orders | invoices
+    // cursor format: "<phase>:<page>" where phase is orders | invoices | subscriptions
     const [phase, pageStr] = (cursor ?? "orders:1").split(":");
     const page = Math.max(1, Number(pageStr) || 1);
     const store = config.storeId?.trim() ? `&filter[store_id]=${encodeURIComponent(config.storeId.trim())}` : "";
-    const resource = phase === "invoices" ? "subscription-invoices" : "orders";
+    const resource = phase === "invoices" ? "subscription-invoices" : phase === "subscriptions" ? "subscriptions" : "orders";
     const list = await lsGet(key, `${resource}?page[number]=${page}&page[size]=100${store}`);
     const payments: NormalizedPayment[] = [];
+    const links: PaymentLink[] = [];
     for (const row of (list.data ?? []) as Obj[]) {
       const id = str(row.id);
       const a: Obj = row.attributes ?? {};
       if (!id) continue;
-      if (phase === "invoices") {
+      if (phase === "subscriptions") {
+        const link = subscriptionLink(id, a);
+        if (link) links.push(link);
+      } else if (phase === "invoices") {
         const p = invoicePayment(id, a, null);
         if (p) payments.push(p);
         const r = invoiceRefund(id, a, null);
@@ -261,7 +276,8 @@ export const lemonsqueezy: PaymentProvider = {
     const lastPage = num(list.meta?.page?.lastPage) ?? page;
     let next: string | null = null;
     if (page < lastPage) next = `${phase}:${page + 1}`;
-    else if (phase !== "invoices") next = "invoices:1";
-    return { payments, nextCursor: next };
+    else if (phase === "orders") next = "invoices:1";
+    else if (phase === "invoices") next = "subscriptions:1";
+    return { payments, links, nextCursor: next };
   },
 };

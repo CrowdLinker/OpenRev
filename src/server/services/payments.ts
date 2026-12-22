@@ -306,6 +306,16 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     });
   }
   await db.batch(statements);
+  // A link the provider sent before the payment (linkSubscription). Run once the payment is stored, not with it:
+  // whichever of the two writes is stored second then sees the other's.
+  if (!input.subscriptionId && !existing?.subscription_id && input.type !== "refund") {
+    await db.run(
+      `UPDATE payments SET subscription_id = (SELECT l.subscription_id FROM payment_links l
+                                               WHERE l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id)
+        WHERE site_id = ? AND provider = ? AND transaction_id = ? AND subscription_id IS NULL`,
+      [site.id, input.provider, txId],
+    );
+  }
 
   // Re-read by the unique key: a concurrent delivery of the same transaction may have inserted the row first.
   const payment = (await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?", [
@@ -314,6 +324,34 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     txId,
   ])) as PaymentRow;
   return { payment, created: !existing && payment.id === id };
+}
+
+/** A provider's statement that a payment belongs to a subscription, sent apart from the payment itself. */
+export interface PaymentLink {
+  transactionId: string;
+  subscriptionId: string;
+}
+
+/**
+ * Sets the subscription of a payment that is stored without one, and remembers the link for a payment that hasn't
+ * arrived yet (recordPayment applies it). The first link for a payment is kept, so a replay changes nothing.
+ */
+export async function linkSubscription(db: Database, siteId: string, provider: string, link: PaymentLink): Promise<void> {
+  const txId = link.transactionId.slice(0, 200);
+  const subscriptionId = link.subscriptionId.slice(0, 200);
+  if (!txId || !subscriptionId) return;
+  // Two writes, not one batch: the payment's own look-up (recordPayment) must be able to see the link once it's stored.
+  await db.run(
+    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (site_id, provider, transaction_id) DO NOTHING`,
+    [siteId, provider, txId, subscriptionId, Date.now()],
+  );
+  await db.run(
+    `UPDATE payments SET subscription_id = (SELECT l.subscription_id FROM payment_links l
+                                             WHERE l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id)
+      WHERE site_id = ? AND provider = ? AND transaction_id = ? AND subscription_id IS NULL AND type <> 'refund'`,
+    [siteId, provider, txId],
+  );
 }
 
 /** How far back an unauthenticated (tracker) claim can reach: the checkout success-page visit. */
