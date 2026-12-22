@@ -37,6 +37,15 @@ Responses use an envelope:
 
 Request bodies are limited to 2 MB; larger ones get `413`.
 
+### Pairing a phone
+
+**Account → Phone app** in the dashboard (until the app is in the App Store: `/account#phone-app`) shows a QR code with this instance's address and a one-time code, so a phone app
+can sign in without anyone typing a token. The code works once, for 10 minutes, and a new one replaces it.
+
+- `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
+  `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
+- `DELETE /pair` deletes the account token that makes the call, to sign the phone out.
+
 ## Keys without revenue
 
 Keys also follow their user's **Can see revenue** on each website
@@ -106,6 +115,8 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 ```
 
 `conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
+
+By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
 ### `GET /analytics/timeseries`
 

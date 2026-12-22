@@ -72,7 +72,33 @@ export function openApiSpec(base: string) {
     },
     paths: {
       "/websites": { get: { summary: "List websites accessible with this key", responses: ok("Websites") } },
-      "/analytics/overview": { get: { summary: "Visitors, revenue, conversion rate, bounce rate... with previous-period comparison", parameters: rangeParams, responses: ok("Overview metrics") } },
+      "/pair": {
+        post: {
+          summary: "Exchange a one-time code from the dashboard (Account → Phone app) for an account token. Needs no key.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", required: ["code"], properties: { code: { type: "string" }, device: { type: "string", description: "Name of the new token" } } } } },
+          },
+          responses: { 201: { description: "The new account token, in `data.token`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
+        },
+        delete: { summary: "Delete the account token that makes this call (signs a phone out)", responses: ok("Deleted") },
+      },
+      "/analytics/overview": {
+        get: {
+          summary: "Visitors, revenue, conversion rate, bounce rate... with previous-period comparison",
+          parameters: [
+            ...rangeParams,
+            {
+              name: "compare",
+              in: "query",
+              schema: { type: "string", enum: ["0", "elapsed"] },
+              description: "`0` leaves the previous period out. `elapsed` compares a period that isn't over with the same part of the previous one, returned in `previous_range`.",
+            },
+          ],
+          responses: ok("Overview metrics"),
+        },
+      },
       "/analytics/timeseries": {
         get: {
           summary: "Metrics over time",
