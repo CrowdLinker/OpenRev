@@ -26,7 +26,7 @@ const ERRORS: Record<string, string> = {
   denied: "Google access wasn't granted. Connect again when you're ready.",
   scope: "Google didn't give OpenRev read access. Connect again and tick the box on Google's page.",
   exchange: "Google didn't complete the sign-in. Try again.",
-  client: "Google rejected this instance's OAuth client. Its operator should check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
+  client: "Google sign-in is set up wrong on this instance: its OAuth client was rejected. Its operator should check the Google settings.",
   not_configured: "Connect with Google isn't set up on this instance.",
 };
 
@@ -56,6 +56,16 @@ export function useGoogleReturn(purpose: GooglePurpose | null): { connected: boo
   return result;
 }
 
+/** Google's consent page, or the instance's OAuth proxy: a web address, and http only for a proxy on this machine. */
+export function isSignInAddress(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname));
+  } catch {
+    return false;
+  }
+}
+
 /** Opens Google's consent page for the website and purpose. Google sends the browser back to this settings page. */
 export function ConnectGoogleButton({
   siteId,
@@ -83,7 +93,7 @@ export function ConnectGoogleButton({
         onError(null);
         try {
           const { url } = await api<{ url: string }>(`/api/sites/${siteId}/google/${purpose}/authorize`, { body: {} });
-          if (!url.startsWith("https://accounts.google.com/")) throw new Error("Unexpected sign-in address");
+          if (!isSignInAddress(url)) throw new Error("Unexpected sign-in address");
           window.location.assign(url);
         } catch (err) {
           onError(err);

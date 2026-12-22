@@ -10,6 +10,7 @@ import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import type { ResponseCache } from "../server/lib/share-cache";
+import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
@@ -39,6 +40,9 @@ export interface Env {
   ALERT_EMAILS_MEMBERS_ONLY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_PROXY_URL?: string;
+  GOOGLE_OAUTH_PROXY_CLIENT_ID?: string;
+  GOOGLE_OAUTH_PROXY_CLIENT_SECRET?: string;
   /**
    * Turns on POST /api/cron, which runs the scheduled jobs for a caller that sends `Authorization: Bearer <secret>`.
    * For Workers that can't have Cron Triggers, such as user Workers in a Workers for Platforms namespace: the
@@ -99,8 +103,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
       shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
-      googleClientId: env.GOOGLE_CLIENT_ID || undefined,
-      googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+      ...googleOAuthConfigFromEnv(env as unknown as Record<string, unknown>),
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env as unknown as Record<string, string | undefined>),
       proxyAuth: proxyAuthConfigFromEnv(env as unknown as Record<string, string | undefined>),

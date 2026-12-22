@@ -21,6 +21,7 @@ import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
+import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
@@ -156,8 +157,7 @@ async function main() {
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
-      googleClientId: env.GOOGLE_CLIENT_ID || undefined,
-      googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+      ...googleOAuthConfigFromEnv(env),
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env),
       proxyAuth: proxyAuthConfigFromEnv(env),

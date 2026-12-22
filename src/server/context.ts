@@ -28,6 +28,13 @@ export interface AppConfig extends BasePathConfig {
    */
   googleClientId?: string;
   googleClientSecret?: string;
+  /**
+   * Or an OAuth proxy for "Connect with Google": a service with Google's authorize, token and revoke endpoints that
+   * holds the Google client, and the ID and secret this instance has there. Used only without a Google client.
+   */
+  googleOAuthProxyUrl?: string;
+  googleOAuthProxyClientId?: string;
+  googleOAuthProxyClientSecret?: string;
   /** Resend API key used for emails (invites, alerts, digests). Takes precedence over `smtp` when both are set. */
   resendApiKey?: string;
   /** The operator's SMTP server, for emails without Resend (needs `emailFrom` and the runtime's `smtpConnect`). */

@@ -6,7 +6,8 @@
  *   access token, so no OAuth app or Google review is needed.
  * - **OAuth ("Connect with Google").** When the instance has an OAuth client (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET),
  *   a site admin signs in with Google and OpenRev keeps a refresh token for one read-only scope
- *   (services/google-oauth.ts runs the sign-in).
+ *   (services/google-oauth.ts runs the sign-in). The client can also belong to an OAuth proxy
+ *   (GOOGLE_OAUTH_PROXY_URL), which holds the Google client itself and speaks the same protocol.
  *
  * Works on Workers and Node (Web Crypto only).
  */
@@ -18,10 +19,12 @@ export interface ServiceAccountKey {
   project_id?: string;
 }
 
-/** The instance's OAuth client, from Google Cloud → APIs & Services → Credentials. */
+/** The instance's OAuth client, from Google Cloud → APIs & Services → Credentials, or its client at an OAuth proxy. */
 export interface OAuthClient {
   clientId: string;
   clientSecret: string;
+  /** The proxy's base URL, without a trailing slash. Unset: OpenRev talks to Google itself. */
+  proxyUrl?: string;
 }
 
 /** What OpenRev signs in to Google with. */
@@ -164,14 +167,16 @@ async function serviceAccountToken(key: ServiceAccountKey, scope: string, fetchF
 const scopesOf = (scope: string | undefined) => (scope ?? "").split(/\s+/).filter(Boolean);
 
 /** The error for a failed refresh or code exchange. Google's own description never holds a token. */
-function oauthError(res: { status: number; body: TokenResponse }, refreshing: boolean): GoogleError {
+function oauthError(res: { status: number; body: TokenResponse }, refreshing: boolean, client: OAuthClient): GoogleError {
   const { error, error_description } = res.body;
   if (error === "invalid_grant") {
     return new GoogleError(refreshing ? RECONNECT_MESSAGE : "Google refused the sign-in: it took too long or was already used. Try again.", res.status, "invalid_grant");
   }
   if (error === "invalid_client" || error === "unauthorized_client") {
     return new GoogleError(
-      "Google rejected this OpenRev instance's OAuth client. Its operator should check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
+      client.proxyUrl
+        ? "The OAuth proxy rejected this OpenRev instance. Its operator should check GOOGLE_OAUTH_PROXY_CLIENT_ID and GOOGLE_OAUTH_PROXY_CLIENT_SECRET."
+        : "Google rejected this OpenRev instance's OAuth client. Its operator should check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
       res.status,
       "invalid_client",
     );
@@ -185,11 +190,11 @@ async function oauthToken(creds: Extract<GoogleCredentials, { type: "oauth" }>, 
   const cached = tokens.get(cacheKey);
   if (cached && cached.expires > now + 60_000) return cached.token;
   const res = await postToken(
-    GOOGLE_TOKEN_URL,
+    endpoints(creds.client).token,
     { grant_type: "refresh_token", refresh_token: creds.refreshToken, client_id: creds.client.clientId, client_secret: creds.client.clientSecret },
     fetchFn,
   );
-  if (!res.ok || !res.body.access_token) throw oauthError(res, true);
+  if (!res.ok || !res.body.access_token) throw oauthError(res, true, creds.client);
   // Google lists the scopes the token carries. Without the one asked for, every call would fail with a 403.
   if (res.body.scope && !scopesOf(res.body.scope).includes(scope)) {
     throw new GoogleError("The Google account didn't give OpenRev read access to this data. Connect with Google again and allow it.", 403, "insufficient_scope");
@@ -208,11 +213,60 @@ export async function accessToken(creds: GoogleCredentials | ServiceAccountKey, 
 // OAuth: the authorization code flow with PKCE
 // ---------------------------------------------------------------------------
 
-/** The instance's OAuth client, or null when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET aren't both set. */
-export function oauthClient(config: { googleClientId?: string; googleClientSecret?: string }): OAuthClient | null {
+/** The settings that decide the instance's OAuth client (AppConfig). */
+export interface GoogleOAuthConfig {
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleOAuthProxyUrl?: string;
+  googleOAuthProxyClientId?: string;
+  googleOAuthProxyClientSecret?: string;
+}
+
+/** The "Connect with Google" settings from the environment, for every runtime. */
+export function googleOAuthConfigFromEnv(env: Record<string, unknown>): GoogleOAuthConfig {
+  const read = (name: string) => (typeof env[name] === "string" && env[name] ? (env[name] as string) : undefined);
+  return {
+    googleClientId: read("GOOGLE_CLIENT_ID"),
+    googleClientSecret: read("GOOGLE_CLIENT_SECRET"),
+    googleOAuthProxyUrl: read("GOOGLE_OAUTH_PROXY_URL"),
+    googleOAuthProxyClientId: read("GOOGLE_OAUTH_PROXY_CLIENT_ID"),
+    googleOAuthProxyClientSecret: read("GOOGLE_OAUTH_PROXY_CLIENT_SECRET"),
+  };
+}
+
+/** The proxy's base URL, or null when it isn't one: https (http only on this machine), without credentials or a query. */
+function proxyBase(value: string | undefined): string | null {
+  let url: URL;
+  try {
+    url = new URL(value?.trim() ?? "");
+  } catch {
+    return null;
+  }
+  const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !local) || url.username || url.password || url.search || url.hash) return null;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+/**
+ * The instance's OAuth client: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, else its client at the OAuth proxy
+ * (GOOGLE_OAUTH_PROXY_URL, _CLIENT_ID and _CLIENT_SECRET). Null when neither set is complete.
+ */
+export function oauthClient(config: GoogleOAuthConfig): OAuthClient | null {
   const clientId = config.googleClientId?.trim();
   const clientSecret = config.googleClientSecret?.trim();
-  return clientId && clientSecret ? { clientId, clientSecret } : null;
+  if (clientId && clientSecret) return { clientId, clientSecret };
+  const proxyUrl = proxyBase(config.googleOAuthProxyUrl);
+  const proxyId = config.googleOAuthProxyClientId?.trim();
+  const proxySecret = config.googleOAuthProxyClientSecret?.trim();
+  return proxyUrl && proxyId && proxySecret ? { clientId: proxyId, clientSecret: proxySecret, proxyUrl } : null;
+}
+
+/** Google's OAuth addresses, or the proxy's. */
+function endpoints(client: OAuthClient | null): { authorize: string; token: string; revoke: string } {
+  const base = client?.proxyUrl;
+  return base
+    ? { authorize: `${base}/authorize`, token: `${base}/token`, revoke: `${base}/revoke` }
+    : { authorize: GOOGLE_AUTH_URL, token: GOOGLE_TOKEN_URL, revoke: GOOGLE_REVOKE_URL };
 }
 
 /** The S256 PKCE challenge of a code verifier. */
@@ -227,7 +281,7 @@ export async function pkcePair(): Promise<{ verifier: string; challenge: string 
 }
 
 /**
- * Google's consent page for one scope. `access_type=offline` and `prompt=consent` make Google return a refresh token
+ * Google's consent page for one scope, or the proxy's address that leads to it. `access_type=offline` and `prompt=consent` make Google return a refresh token
  * every time, and `include_granted_scopes=false` keeps the token to that scope even if the account granted others.
  */
 export function authorizeUrl(client: OAuthClient, opts: { redirectUri: string; scope: string; state: string; codeChallenge: string }): string {
@@ -243,7 +297,7 @@ export function authorizeUrl(client: OAuthClient, opts: { redirectUri: string; s
     code_challenge: opts.codeChallenge,
     code_challenge_method: "S256",
   });
-  return `${GOOGLE_AUTH_URL}?${params}`;
+  return `${endpoints(client).authorize}?${params}`;
 }
 
 /**
@@ -257,7 +311,7 @@ export async function exchangeCode(
   now = Date.now(),
 ): Promise<{ refreshToken: string; scopes: string[] }> {
   const res = await postToken(
-    GOOGLE_TOKEN_URL,
+    endpoints(client).token,
     {
       grant_type: "authorization_code",
       code: opts.code,
@@ -268,7 +322,7 @@ export async function exchangeCode(
     },
     fetchFn,
   );
-  if (!res.ok || !res.body.access_token) throw oauthError(res, false);
+  if (!res.ok || !res.body.access_token) throw oauthError(res, false, client);
   if (!res.body.refresh_token) throw new GoogleError("Google didn't return a refresh token. Try connecting again.", res.status);
   const scopes = scopesOf(res.body.scope);
   const prefix = await oauthCachePrefix(res.body.refresh_token);
@@ -278,16 +332,17 @@ export async function exchangeCode(
 
 /**
  * Revokes a refresh token at Google, best effort: returns false when Google can't be reached or refuses (the token may
- * already be revoked). Its cached access tokens are dropped either way.
+ * already be revoked). Its cached access tokens are dropped either way. A proxy also gets the client's ID and secret:
+ * Google doesn't ask for them, but only this instance may revoke its tokens there.
  */
-export async function revokeToken(refreshToken: string, fetchFn: FetchFn = fetch): Promise<boolean> {
+export async function revokeToken(refreshToken: string, client: OAuthClient | null, fetchFn: FetchFn = fetch): Promise<boolean> {
   const prefix = await oauthCachePrefix(refreshToken);
   for (const k of [...tokens.keys()]) if (k.startsWith(prefix)) tokens.delete(k);
   try {
-    const res = await fetchFn(GOOGLE_REVOKE_URL, {
+    const res = await fetchFn(endpoints(client).revoke, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: refreshToken }).toString(),
+      body: new URLSearchParams({ token: refreshToken, ...(client?.proxyUrl ? { client_id: client.clientId, client_secret: client.clientSecret } : {}) }).toString(),
       signal: AbortSignal.timeout(5000),
     });
     return res.ok;
