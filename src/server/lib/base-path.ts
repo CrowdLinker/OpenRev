@@ -5,6 +5,8 @@
  * back: the dashboard's <base href>, cookie paths, Location headers and absolute links.
  */
 
+import { pagePolicy } from "./page-policy";
+
 /** One or more path segments of unreserved characters, e.g. "/analytics" or "/t/or_k7x2m9qp4d". */
 const PREFIX = /^(\/[A-Za-z0-9._~-]+)+$/;
 const MAX_PREFIX_LENGTH = 200;
@@ -145,6 +147,8 @@ export async function serveAsset(assets: AssetsBinding, request: Request, basePa
   const headers = new Headers(res.headers);
   headers.delete("content-length");
   headers.delete("etag");
-  const body = request.method === "HEAD" ? null : withBaseHref(await res.text(), basePath);
+  const html = request.method === "HEAD" ? null : await res.text();
+  if (html !== null) headers.set("Content-Security-Policy", await pagePolicy(html, url.pathname));
+  const body = html === null ? null : withBaseHref(html, basePath);
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }

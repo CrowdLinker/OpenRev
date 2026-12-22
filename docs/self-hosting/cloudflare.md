@@ -85,6 +85,7 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_SECURE` | var | Sends emails through your own SMTP server instead ([email](configuration.md#email)). Port 25 is blocked on Workers: use 587 (STARTTLS) or 465 (TLS). |
 | `SMTP_PASSWORD` | secret | The SMTP password. |
 | `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
+| `ALERT_EMAILS_MEMBERS_ONLY` | var | `true`: email alerts only go to people who can see the website ([email](configuration.md#email)). |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
 | `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |

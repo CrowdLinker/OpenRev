@@ -152,6 +152,7 @@ async function main() {
       resendApiKey: env.RESEND_API_KEY || undefined,
       smtp: smtpConfigFromEnv(env),
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
+      alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),

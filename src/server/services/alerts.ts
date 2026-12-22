@@ -1,5 +1,5 @@
 import type { Runtime } from "../context";
-import type { Statement } from "../db/types";
+import type { Database, Statement } from "../db/types";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
@@ -377,21 +377,73 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
   }
 }
 
+/** The role of someone the sign-in proxy removed: their account stays, but they see nothing any more. */
+const REMOVED = "removed";
+
 /**
  * Splits an email alert's recipients by "Can see revenue": members of the website who can't see it are `restricted`.
- * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up.
+ * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up. People
+ * the sign-in proxy removed get nothing, and neither does anyone who isn't a member with `membersOnly`.
  */
 type Member = { email: string | null; role: string | null; can_see_revenue: number | null };
-function emailRecipients(config: AlertConfig, members: Member[]): { full: string[]; restricted: string[] } {
+function emailRecipients(config: AlertConfig, members: Member[], membersOnly: boolean): { full: string[]; restricted: string[]; everyone: string[] } {
+  const known = new Map<string, "full" | "restricted" | "none">();
+  for (const m of members) {
+    if (m.email && m.role) known.set(m.email.toLowerCase(), m.role === REMOVED ? "none" : seesRevenue(m.role, m.can_see_revenue) ? "full" : "restricted");
+  }
   const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
-  const hidden = new Set(members.filter((m) => m.email && !seesRevenue(m.role, m.can_see_revenue)).map((m) => m.email!.toLowerCase()));
-  return { full: to.filter((e) => !hidden.has(e.toLowerCase())), restricted: to.filter((e) => hidden.has(e.toLowerCase())) };
+  const kind = (e: string) => known.get(e.toLowerCase()) ?? (membersOnly ? "none" : "full");
+  return { full: to.filter((e) => kind(e) === "full"), restricted: to.filter((e) => kind(e) === "restricted"), everyone: to.filter((e) => kind(e) !== "none") };
+}
+
+/**
+ * The addresses in `emails` that belong to no one who can see the website: its members and, with proxy sign-in,
+ * everyone the proxy signs in.
+ */
+export async function notMembers(rt: Runtime, siteId: string, emails: string[]): Promise<string[]> {
+  if (!emails.length) return [];
+  const list = emails.map((e) => e.toLowerCase());
+  const everyone = proxyAuthEnabled(rt.config) ? " OR u.proxy_role = 'member' OR (u.is_admin = 1 AND COALESCE(u.proxy_role, '') <> 'removed')" : "";
+  const rows = await rt.db.all<{ email: string }>(
+    `SELECT u.email FROM users u WHERE LOWER(u.email) IN (${list.map(() => "?").join(", ")})
+       AND (EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = ? AND m.user_id = u.id)${everyone})`,
+    [...list, siteId],
+  );
+  const members = new Set(rows.map((r) => r.email.toLowerCase()));
+  return emails.filter((e) => !members.has(e.toLowerCase()));
+}
+
+/**
+ * Updates that take `email` out of the website's email alerts, for a batch that removes `userId` from it: they apply
+ * only once the person is no longer a member, and only to alerts unchanged since this read them. Left in, the address
+ * would count as an outsider's, which gets revenue. An alert with no one left is turned off.
+ */
+export async function recipientRemovals(db: Database, siteId: string, userId: string, email: string): Promise<Statement[]> {
+  const rows = await db.all<{ id: string; config: string }>("SELECT id, config FROM alerts WHERE site_id = ? AND channel = 'email'", [siteId]);
+  const statements: Statement[] = [];
+  for (const row of rows) {
+    let cfg: AlertConfig;
+    try {
+      cfg = JSON.parse(row.config || "{}") as AlertConfig;
+    } catch {
+      continue;
+    }
+    const list = String(cfg.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+    const left = list.filter((e) => e.toLowerCase() !== email.toLowerCase());
+    if (left.length === list.length) continue;
+    statements.push({
+      sql: `UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ? AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)`,
+      params: [JSON.stringify({ ...cfg, email: left.join(", ") }), row.id, row.config, siteId, userId],
+    });
+  }
+  return statements;
 }
 
 /**
  * Sends an alert and logs it. Slack, Discord, Telegram and webhooks get `msg`. So do email recipients, except members
  * who can't see revenue when the alert has some: they get `restricted` instead, or nothing when it's null (payment
- * alerts). Leave `restricted` out for alerts without revenue. Returns false when there was no one to send to.
+ * alerts). Leave `restricted` out for alerts without revenue: everyone gets `msg`. Returns false when there was no one
+ * to send to.
  * `historyId` is a log row reserved before the send (goal alerts); it's filled in instead of adding one.
  */
 async function trigger(
@@ -405,11 +457,12 @@ async function trigger(
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
   // after, never an old recipient next to the new member address, which would make it an outsider that gets revenue.
-  // With proxy sign-in, members of the proxy without a row are viewers of every website, who see revenue when the
-  // proxy says so: they're matched too.
+  // With proxy sign-in, people of the proxy without a row see every website: admins as owners, and members as viewers,
+  // who see revenue when the proxy says so. They're matched too, and so are the ones it removed, who get nothing.
   const proxyMembers = proxyAuthEnabled(rt.config)
-    ? ` UNION ALL SELECT a.config, u.email, 'viewer' AS role, u.proxy_revenue AS can_see_revenue FROM alerts a
-       JOIN users u ON u.proxy_role = 'member' AND u.is_admin = 0
+    ? ` UNION ALL SELECT a.config, u.email,
+         CASE WHEN u.proxy_role = 'removed' THEN 'removed' WHEN u.is_admin = 1 THEN 'owner' ELSE 'viewer' END AS role, u.proxy_revenue AS can_see_revenue
+       FROM alerts a JOIN users u ON u.proxy_role IN ('member', 'removed') OR u.is_admin = 1
        WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = a.site_id AND m.user_id = u.id)`
     : "";
   const audience =
@@ -430,8 +483,10 @@ async function trigger(
   let error: string | null = null;
   try {
     const config = await openAlertConfig(rt, stored, alert.channel);
-    if (alert.channel === "email" && restricted !== undefined) {
-      const to = emailRecipients(config, audience);
+    if (alert.channel === "email") {
+      const split = emailRecipients(config, audience, rt.config.alertEmailsMembersOnly === true);
+      // Without revenue in it, everyone gets the same email.
+      const to = restricted === undefined ? { full: split.everyone, restricted: [] } : split;
       // Built before any send starts, so a failure here can't leave a send running unobserved.
       const restrictedMsg = to.restricted.length && restricted ? await restricted() : null;
       const sends: Promise<unknown>[] = [];
@@ -773,6 +828,12 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
   };
   // Like the real thing, a payment alert's test skips members who can't see revenue.
   const sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
-  if (!sent) throw new Error("None of these recipients can see revenue on this website, so they don't get payment alerts");
+  if (!sent) {
+    throw new Error(
+      alert.type === "payment"
+        ? "None of these recipients can see revenue on this website, so they don't get payment alerts"
+        : "None of these recipients can see this website, so they don't get its alerts",
+    );
+  }
   return true;
 }

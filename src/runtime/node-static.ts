@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../server/context";
 import { isDashboardRoute, withBaseHref } from "../server/lib/base-path";
+import { pagePolicy } from "../server/lib/page-policy";
 
 export function staticFiles(root: string): MiddlewareHandler<AppEnv> {
   const assets = serveStatic({
@@ -21,9 +22,11 @@ export function staticFiles(root: string): MiddlewareHandler<AppEnv> {
     },
   });
   const indexPath = join(root, "index.html");
-  const dashboard = (c: Context<AppEnv>) => {
+  const dashboard = async (c: Context<AppEnv>) => {
     if (!existsSync(indexPath)) return c.text("Not found", 404);
-    return c.html(withBaseHref(readFileSync(indexPath, "utf8"), c.get("basePath") ?? ""));
+    const html = readFileSync(indexPath, "utf8");
+    c.header("Content-Security-Policy", await pagePolicy(html, c.req.path));
+    return c.html(withBaseHref(html, c.get("basePath") ?? ""));
   };
   return async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();

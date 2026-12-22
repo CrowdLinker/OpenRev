@@ -20,6 +20,7 @@ import {
   userCount,
 } from "../services/auth";
 import { memberAlertScope, moveAccountEmail } from "../services/account-email";
+import { invalidateAlerts, recipientRemovals } from "../services/alerts";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -319,17 +320,24 @@ export function authRoutes() {
     if (!user.is_admin) fail(403, "Admins only");
     const id = c.req.param("id");
     if (id === user.id) fail(400, "You can't delete your own account here");
-    await c.get("rt").db.batch([
+    const db = c.get("rt").db;
+    // Their address leaves the email alerts of the websites they were a member of, like when they're removed from one.
+    const target = await db.first<{ email: string }>("SELECT email FROM users WHERE id = ?", [id]);
+    const sites = target ? await db.all<{ site_id: string }>("SELECT site_id FROM site_members WHERE user_id = ?", [id]) : [];
+    const recipients = (await Promise.all(sites.map((s) => recipientRemovals(db, s.site_id, id, target!.email)))).flat();
+    await db.batch([
       // Changes nothing: it locks the account's row before its sessions and links, the order a password-link
       // confirmation takes them in, so on PostgreSQL the two queue instead of deadlocking.
       { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [id] },
       { sql: "DELETE FROM invites WHERE created_by = ?", params: [id] },
       { sql: "DELETE FROM site_members WHERE user_id = ?", params: [id] },
+      ...recipients,
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);
+    for (const s of sites) invalidateAlerts(s.site_id);
     return c.json({ ok: true });
   });
 

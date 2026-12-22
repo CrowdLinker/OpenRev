@@ -34,6 +34,11 @@ export interface AppConfig extends BasePathConfig {
   smtp?: SmtpSettings;
   /** Sender of every email, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. */
   emailFrom?: string;
+  /**
+   * ALERT_EMAILS_MEMBERS_ONLY: email alerts only go to people who can see the website in this instance, whatever
+   * addresses are saved. For instances where the people who manage websites aren't the ones who own the email account.
+   */
+  alertEmailsMembersOnly?: boolean;
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
   /**
