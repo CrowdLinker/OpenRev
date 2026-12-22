@@ -19,7 +19,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
-import { allAlertScope, memberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
+import { allAlertScope, memberAlertScope, nonMemberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -309,7 +309,14 @@ export function authRoutes() {
         const target = await rt.db.first<{ external_id: string | null }>("SELECT external_id FROM users WHERE id = ?", [c.req.param("id")]);
         if (target?.external_id) fail(400, "This person's role comes from the sign-in proxy. Change it there.");
       }
-      await rt.db.run("UPDATE users SET is_admin = ? WHERE id = ?", [body.is_admin ? 1 : 0, c.req.param("id")]);
+      const id = c.req.param("id");
+      if (body.is_admin) await rt.db.run("UPDATE users SET is_admin = 1 WHERE id = ?", [id]);
+      else {
+        // Someone who stops being an instance admin no longer sees the websites they aren't a member of: their address
+        // leaves those websites' email alerts in the same transaction, as it does when a member is removed.
+        const changed = await removeWithAlerts(rt.db, id, nonMemberAlertScope(id), [{ sql: "UPDATE users SET is_admin = 0 WHERE id = ?", params: [id] }]);
+        if (!changed) fail(409, "The email alerts kept changing, so the role wasn't changed. Try again.");
+      }
     }
     return c.json({ ok: true });
   });
