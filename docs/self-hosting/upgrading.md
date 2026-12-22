@@ -22,6 +22,16 @@ and `DATABASE_URL` (another database).
 The dashboard no longer loads the `image` a website sends with [`identify`](../tracking/identify.md): visitors show
 their initials. The image is still stored and returned by the API.
 
+### After 0.2.2: Lemon Squeezy MRR, account tokens over MCP
+
+- **Lemon Squeezy:** a subscription's first payment now counts toward MRR, where it used to start at the first
+  renewal. Select the `subscription_created` event on your Lemon Squeezy webhook if it isn't selected yet. For
+  subscriptions that started earlier, click **Import history** again: it reads subscriptions too and links their
+  first payments. Nothing is counted twice.
+- **MCP:** an instance admin's account token reaches the websites the admin is a member of, as it already did over the
+  REST API. If an assistant used such a token for other websites, add the admin to those websites.
+- The database gets one new table (`payment_links`) on the first start; there is nothing to do.
+
 ### Upgrading to 0.2.2: removed people leave email alerts, and the dashboard has a page policy
 
 Removing a member now takes their address out of the website's email alerts, and deleting an account takes it out of

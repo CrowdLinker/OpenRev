@@ -72,7 +72,7 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
   // Only a number, or a number as text: Number() would read null, true and [] as 0 or 1.
   const raw = body.amount;
   const amount = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
-  if (!Number.isFinite(amount) || amount < 0) fail(422, "`amount` must be a positive number (e.g. 29.99)");
+  if (!Number.isFinite(amount) || amount < 0) fail(422, "`amount` must be a number, zero or more (e.g. 29.99)");
   // Larger amounts don't fit the integer the database stores, and every revenue report of the website then fails.
   if (amount > MAX_PAYMENT_AMOUNT) fail(422, "`amount` is too large");
   const currency = String(body.currency ?? site.currency).toUpperCase();
