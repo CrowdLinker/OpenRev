@@ -33,7 +33,7 @@ import {
   usePasswordLink,
 } from "../services/password-reset";
 import { claimInvite, findInvite, INVALID_INVITE, inviteForAnotherEmail, inviteIsFor, joinStatement } from "../services/sites";
-import { fail, readJson, requireUser } from "./helpers";
+import { fail, optionalText, readJson, requireUser } from "./helpers";
 
 // Best-effort, per-isolate throttling of login and signup attempts, in 15-minute windows.
 const attempts = new RateLimiter(15 * 60 * 1000);
@@ -203,6 +203,7 @@ export function authRoutes() {
   app.patch("/account", async (c) => {
     const user = requireUser(c);
     const body = await readJson<{ name?: string; email?: string; current?: string }>(c);
+    if (body.email !== undefined && typeof body.email !== "string") fail(400, "Invalid email");
     const db = c.get("rt").db;
     if (body.email !== undefined && body.email.toLowerCase() !== user.email) {
       if (!isEmail(body.email)) fail(400, "Invalid email");
@@ -213,11 +214,11 @@ export function authRoutes() {
     }
     const email = body.email?.toLowerCase();
     if (email === undefined || email === user.email) {
-      await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [body.name?.trim() ?? null, user.id]);
+      await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [optionalText(body.name) ?? null, user.id]);
       return c.json({ ok: true });
     }
     // The address moves in the email alerts on the member's websites too (see moveAccountEmail).
-    if (!(await moveAccountEmail(db, user, email, { name: body.name?.trim() ?? null, scope: memberAlertScope(user.id) }))) {
+    if (!(await moveAccountEmail(db, user, email, { name: optionalText(body.name) ?? null, scope: memberAlertScope(user.id) }))) {
       fail(409, "Your account changed while saving. Reload and try again.");
     }
     return c.json({ ok: true });
@@ -251,7 +252,7 @@ export function authRoutes() {
   app.post("/account/tokens", async (c) => {
     const user = requireUser(c);
     const body = await readJson<{ name?: string }>(c);
-    const created = await createApiKey(c.get("rt").db, { userId: user.id, siteId: null, name: body.name?.trim() || "Account token" });
+    const created = await createApiKey(c.get("rt").db, { userId: user.id, siteId: null, name: optionalText(body.name) || "Account token" });
     return c.json(created);
   });
 

@@ -29,6 +29,13 @@ export async function readJson<T = Record<string, unknown>>(c: Context): Promise
   return body as T;
 }
 
+/** An optional text field, trimmed. Anything but text is a 400 (calling `.trim()` on a number was a 500). */
+export function optionalText(v: unknown, label = "name"): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") fail(400, `The ${label} must be text`);
+  return v.trim();
+}
+
 export function requireUser(c: Context<AppEnv>) {
   const user = c.get("user");
   if (!user) fail(401, "Not signed in");

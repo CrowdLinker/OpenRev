@@ -124,8 +124,9 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
     // With proxy sign-in, members of the proxy see every website (effectiveAccess).
     member = await proxySiteAccess(rt.db, id, key.userId);
   } else {
-    const user = await rt.db.first<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [key.userId]);
-    member = (await getMembership(rt.db, id, key.userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+    // As with the REST API: a token reaches the websites its creator is a member of. An instance admin's view of
+    // every website is for the signed-in dashboard, not for their tokens.
+    member = await getMembership(rt.db, id, key.userId);
   }
   if (!member) throw new Error("Website not found");
   return { site, ...member };
