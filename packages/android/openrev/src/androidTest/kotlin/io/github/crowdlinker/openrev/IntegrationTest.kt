@@ -1,0 +1,185 @@
+package io.github.crowdlinker.openrev
+
+import android.content.Intent
+import android.net.Uri
+import android.os.StrictMode
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * Runs the SDK on a device against a real OpenRev, and reads the events back from its reports. Needs the instrumentation
+ * argument `openrevUrl`: see scripts/sdk-e2e.mjs.
+ */
+@RunWith(AndroidJUnit4::class)
+class IntegrationTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+    private var base = ""
+
+    @Before
+    fun setUp() {
+        base = InstrumentationRegistry.getArguments().getString("openrevUrl").orEmpty()
+        assumeTrue("the argument openrevUrl isn't set", base.isNotEmpty())
+        get("network?mode=ok")
+    }
+
+    @Test
+    fun thePublicFunctionsReachTheReports() {
+        val user = "usr-" + UUID.randomUUID().toString().take(8)
+        val site = JSONObject(get("site")).getString("websiteId")
+        get("web-visit?visitor=web-$user")
+
+        OpenRev.track("too_early") // before start: ignored
+        var broken: Throwable? = null
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        instrumentation.runOnMainSync {
+            // Touching the disk or the network on the main thread would crash here.
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyDeath().build())
+            try {
+                OpenRev.start(app, base, site, appId = APP_ID, appVersion = "3.2.1", debug = true)
+                OpenRev.start(app, "https://other.example.com", "other") // twice: ignored
+            } catch (e: Throwable) {
+                broken = e
+            }
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
+        }
+        assertEquals(null, broken)
+        assertEquals("the app's crash handler is left alone", before, Thread.getDefaultUncaughtExceptionHandler())
+
+        val link = Uri.parse("https://example.com/open?_or_vid=web-$user&utm_source=website&utm_campaign=download-page")
+        val first = Intent(app, FirstActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link)
+        ActivityScenario.launch<FirstActivity>(first).use { activity ->
+            OpenRev.identify(userId = user, email = "$user@example.com", name = "Ada", properties = mapOf("plan" to "free"))
+            activity.recreate() // a rotation: the screen and the link must not count twice
+            ActivityScenario.launch(SecondActivity::class.java).use { second ->
+                OpenRev.track("subscribed", mapOf("plan" to "pro", "seats" to 3, "none" to null))
+                Thread.sleep(1500)
+                second.moveToState(Lifecycle.State.CREATED) // the home button
+            }
+        }
+        val latch = CountDownLatch(1)
+        var id: String? = null
+        OpenRev.visitorId { id = it; latch.countDown() }
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        assertEquals("a new install takes the website's visitor", "web-$user", id)
+
+        eventually(user) { it.strings("goals") == listOf("subscribed") }
+        get("pay?user=$user")
+        val seen = eventually(user) { it.getJSONArray("payments").length() == 1 }
+        assertEquals("$user@example.com", seen.getString("email"))
+        assertEquals(listOf("/", "/download", "/First", "/Second"), seen.strings("pages").take(4))
+        val session = seen.getJSONArray("sessions").objects().filter { it.getString("hostname") == APP_ID }.also { assertEquals(1, it.size) }.single()
+        assertEquals("download-page", session.getString("campaign"))
+        assertEquals("Android", session.getString("os"))
+        assertEquals("App", session.getString("browser"))
+        assertEquals("3.2.1", session.getString("version"))
+        assertTrue(session.getString("device") in listOf("mobile", "tablet"))
+        eventually(user) { it.getJSONArray("sessions").objects().any { s -> s.getString("hostname") == APP_ID && s.getDouble("duration") > 1000 } }
+    }
+
+    /** The network goes away, comes back without answers, and the app is killed in between: every event counts once. */
+    @Test
+    fun aBadNetworkAndAKilledAppLoseAndDoubleNothing() {
+        val user = "usr-" + UUID.randomUUID().toString().take(8)
+        val site = JSONObject(get("site")).getString("websiteId")
+        val folder = app.noBackupFilesDir.resolve("openrev-$user")
+
+        /** A process: after `kill`, nothing more happens in it. */
+        class Process {
+            private val loop = ThreadLoop { throw it }
+            @Volatile private var dead = false
+            private val waiting = java.util.concurrent.atomic.AtomicInteger()
+            private val http = HttpTransport(endpointOf(base)!!, "openrev-android/test")
+            val client = Client(
+                AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"),
+                Store { folder },
+                { body, done -> waiting.incrementAndGet(); http.send(body) { if (!dead) done(it); waiting.decrementAndGet() } },
+                object : Loop by loop {
+                    override fun post(block: () -> Unit) = loop.post { if (!dead) block() }
+                    override fun postDelayed(ms: Long, block: () -> Unit) = loop.postDelayed(ms) { if (!dead) block() }
+                },
+            )
+
+            /** Waits until it has nothing to send, or can't. */
+            fun settle() {
+                var quiet = 0
+                while (quiet < 10) {
+                    Thread.sleep(50)
+                    quiet = if (waiting.get() == 0) quiet + 1 else 0
+                }
+            }
+
+            fun kill() {
+                settle()
+                dead = true
+            }
+        }
+
+        var process = Process()
+        process.client.start()
+        process.client.identify(user, null, null, null, null)
+        process.client.screen("One")
+        process.settle()
+        get("network?mode=down")
+        process.client.screen("Two")
+        process.client.track("offline", null)
+        process.kill()
+        process = Process()
+        process.client.start()
+        get("network?mode=lose")
+        process.client.screen("Three")
+        process.kill()
+        get("network?mode=ok")
+        process = Process()
+        process.client.start()
+        process.client.screen("Four")
+
+        val seen = eventually(user) { it.strings("pages").lastOrNull() == "/Four" }
+        assertEquals(listOf("/One", "/Two", "/Three", "/Four"), seen.strings("pages"))
+        assertEquals(listOf("offline"), seen.strings("goals"))
+        assertEquals(1, seen.getJSONArray("sessions").length())
+        folder.deleteRecursively()
+    }
+
+    private fun eventually(user: String, ready: (JSONObject) -> Boolean): JSONObject {
+        var last: JSONObject? = null
+        repeat(75) {
+            last = get("visitor?user=$user").takeIf { it != "null" }?.let(::JSONObject)
+            last?.let { if (ready(it)) return it }
+            Thread.sleep(200)
+        }
+        assertNotNull("OpenRev has no visitor $user", last)
+        throw AssertionError("The reports never showed what was expected: $last")
+    }
+
+    /** Not on the test's thread, which some Android versions treat as the main one. */
+    private fun get(path: String): String {
+        var text = ""
+        thread { text = URL("$base/e2e/$path").readText() }.join()
+        return text
+    }
+
+    private fun JSONObject.strings(key: String): List<String> = getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) } }
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+
+    private companion object {
+        const val APP_ID = "io.github.crowdlinker.openrev.test"
+    }
+}

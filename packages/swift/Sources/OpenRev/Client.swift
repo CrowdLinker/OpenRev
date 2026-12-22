@@ -415,16 +415,18 @@ final class Client: @unchecked Sendable {
             if events.contains(where: { $0.key == key && $0.isEngagement }) { remove(key) } else { keep(key) }
         }
         failures += 1
+        // An idle connection the server had closed looks the same: worth another try right away.
+        let soon = failures == 1 && delay == 0 && answer.isLost
         for event in events.dropFirst(Self.maxQueued) { store.removeEvent(event.key) }
         events = Array(events.prefix(Self.maxQueued))
         if delay > 0 { notBefore = clock.now() + delay }
-        retry(after: delay)
+        retry(after: soon ? 1000 : max(delay, Self.retryDelays[min(failures, Self.retryDelays.count) - 1]))
         endRound()
     }
 
     private func endRound() {
         // Only events the server failed on are left.
-        if !skipped.isEmpty && failures == 0 { retry(after: 0) }
+        if !skipped.isEmpty && failures == 0 { retry(after: Self.retryDelays[0]) }
         skipped = []
         countedRound = []
         let blocks = whenIdle
@@ -436,8 +438,7 @@ final class Client: @unchecked Sendable {
         guard !events.isEmpty else { return }
         timer += 1
         let id = timer
-        let wait = max(delay, Self.retryDelays[min(max(failures - 1, 0), Self.retryDelays.count - 1)])
-        clock.after(wait, queue) { [weak self] in
+        clock.after(delay, queue) { [weak self] in
             guard let self, self.timer == id else { return }
             self.pump()
         }

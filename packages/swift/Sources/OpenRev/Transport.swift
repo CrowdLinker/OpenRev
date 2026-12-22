@@ -10,6 +10,8 @@ enum Answer: Sendable {
     case offline
     /// The connection broke or timed out: the server may have the event.
     case lost
+
+    var isLost: Bool { if case .lost = self { return true } else { return false } }
 }
 
 protocol Transport: Sendable {

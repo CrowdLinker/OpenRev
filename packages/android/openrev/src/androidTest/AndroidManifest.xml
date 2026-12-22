@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The test server is on http://10.0.2.2 -->
+    <application android:usesCleartextTraffic="true">
+        <activity android:name="io.github.crowdlinker.openrev.FirstActivity" android:exported="false" />
+        <activity android:name="io.github.crowdlinker.openrev.SecondActivity" android:exported="false" />
+    </application>
+</manifest>
