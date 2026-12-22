@@ -18,12 +18,13 @@
  * Lock order, so that two requests never wait on each other: the person's row in proxy_versions, then their removal
  * note, then email alerts, then the account, then the rows that hang off it.
  */
-import type { AuthUser } from "../context";
+import type { AuthUser, Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { uuid } from "../lib/ids";
 import type { ProxyIdentity, ProxyRole } from "../lib/proxy-auth";
-import { allAlertScope, moveAccountEmail } from "./account-email";
+import { allAlertScope, moveAccountEmail, removeWithAlerts } from "./account-email";
 import { NO_PASSWORD } from "./auth";
+import { disconnectGoogle, isGooglePurpose } from "./google-oauth";
 
 export interface ProxyUserRow {
   id: string;
@@ -578,6 +579,50 @@ async function removedMeanwhile(db: Database, sub: string): Promise<boolean> {
   if (!linked) return true;
   const removed = await removeUser(db, normalize(linked), { onlyIfNoted: sub });
   return !!removed?.ok && removed.user?.proxy_role === "removed";
+}
+
+/** The address of an account whose person was forgotten. It isn't an email address, so nobody can have it. */
+const forgottenEmail = (userId: string) => `removed:${userId}`;
+
+/**
+ * Erases what still names a person the proxy removed: their name and address on the account, their address in email
+ * alerts (one with no one left is turned off) and in invitations, and the Google connections they made, which are
+ * revoked at Google. The account's row stays, linked to their `sub`, for the records that point at it. The address is
+ * free again for another person.
+ *
+ * Only while they're removed, checked in the same transaction: a sync with a role that lands first keeps everything.
+ * Erasing twice changes nothing. Returns the account as it is now, or null when there's none.
+ */
+export async function forgetProxyUser(rt: Runtime, sub: string, fetchFn: typeof fetch = fetch): Promise<{ user: ProxyUserRow; changed: boolean } | null> {
+  const read = async () => {
+    const row = await rt.db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
+    return row && normalize(row);
+  };
+  const before = await read();
+  if (!before || before.proxy_role !== "removed") return before && { user: before, changed: false };
+  const forgotten = forgottenEmail(before.id);
+  let changed = before.email !== forgotten || before.name !== null;
+  if (changed) {
+    const done = await removeWithAlerts(
+      rt.db,
+      before.id,
+      allAlertScope,
+      [
+        { sql: "DELETE FROM invites WHERE LOWER(email) = ?", params: [before.email] },
+        // Last: the rest of the transaction depends on the address the account has while it runs.
+        { sql: "UPDATE users SET email = ?, name = NULL WHERE id = ?", params: [forgotten, before.id] },
+      ],
+      { check: REMOVED, params: [] },
+    );
+    if (!done && (await read())?.proxy_role === "removed") throw new Error("The account kept changing while it was being erased");
+  }
+  const user = await read();
+  if (!user || user.email !== forgotten) return user && { user, changed: false };
+  const connections = await rt.db.all<{ site_id: string; purpose: string }>("SELECT site_id, purpose FROM google_connections WHERE created_by = ?", [user.id]);
+  for (const { site_id, purpose } of connections) {
+    if (isGooglePurpose(purpose) && (await disconnectGoogle(rt, site_id, purpose, fetchFn))) changed = true;
+  }
+  return { user, changed };
 }
 
 /** The signed-in user for a verified token, or null (the proxy removed them, or their email is another person's). */

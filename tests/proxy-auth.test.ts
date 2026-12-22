@@ -1018,6 +1018,51 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     for (const email of ["gone@example.com", "investor@example.org"]) expect((await as(OWNER)(alerts, body(email))).status, email).toBe(400);
     rt.config.resendApiKey = undefined;
   });
+
+  it("forgets a removed person: their name, address, alerts and Google connections", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    await as(MEMBER)("/api/auth/me");
+    const mia = (await user(MEMBER.sub))!;
+    const alerts = `/api/sites/${site.id}/alerts`;
+    const alert = async (email: string) => (await as(OWNER)(alerts, { body: { type: "payment", channel: "email", config: { email } } })).json;
+    await alert("owner@example.com, member@example.com");
+    await alert("Member@example.com");
+    const connect = (purpose: string, by: string) =>
+      rt.db.run("INSERT INTO google_connections (site_id, purpose, config, created_by, created_at) VALUES (?, ?, 'unreadable', ?, CAST(? AS BIGINT))", [site.id, purpose, by, Date.now()]);
+    await connect("ga4", mia.id);
+    await connect("search-console", (await user(OWNER.sub))!.id);
+
+    for (const bad of [{ ...MEMBER, forget: true }, { sub: MEMBER.sub, role: "removed", forget: "yes" }]) expect((await sync(bad)).status).toBe(400);
+    const res = await sync({ sub: MEMBER.sub, role: "removed", forget: true });
+    expect(res.json).toMatchObject({ ok: true, changed: true, user: { id: mia.id, email: `removed:${mia.id}`, name: null, role: "removed" } });
+    const configs = await rt.db.all<{ config: string; enabled: number }>("SELECT config, enabled FROM alerts ORDER BY config DESC");
+    expect(configs.map((r) => [JSON.parse(r.config).email, Number(r.enabled)]).sort()).toEqual([["", 0], ["owner@example.com", 1]]);
+    expect((await rt.db.all<{ purpose: string }>("SELECT purpose FROM google_connections")).map((r) => r.purpose)).toEqual(["search-console"]);
+    // Again changes nothing, and neither does someone OpenRev never knew.
+    expect((await sync({ sub: MEMBER.sub, role: "removed", forget: true })).json).toMatchObject({ ok: true, changed: false });
+    expect((await sync({ sub: "nobody", role: "removed", forget: true })).json).toMatchObject({ ok: true, user: null });
+
+    // The address is free for someone else, and she can come back with another one.
+    expect((await sync({ sub: "member-9", email: MEMBER.email, role: "member" })).json).toMatchObject({ ok: true, user: { email: MEMBER.email } });
+    expect((await sync({ sub: MEMBER.sub, email: "mia@example.net", name: "Mia", role: "member" })).json).toMatchObject({ user: { id: mia.id, email: "mia@example.net", name: "Mia" } });
+  });
+
+  it("forgets someone removed before, but not someone let in again meanwhile", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    await as(OWNER)("/api/auth/me");
+    await as(MEMBER)("/api/auth/me");
+    await sync({ sub: MEMBER.sub, role: "removed", version: 5 });
+    // A stale call changes nothing.
+    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 4, forget: true })).json).toMatchObject({ stale: true, user: { email: MEMBER.email } });
+    // Let in again just as the erasing starts: everything stays.
+    const restore = interleave(rt.db, "SELECT id, email FROM users WHERE id", () => sync({ ...MEMBER, version: 7 }));
+    const res = await sync({ sub: MEMBER.sub, role: "removed", version: 6, forget: true });
+    restore();
+    expect(res.status).toBe(200);
+    expect(await user(MEMBER.sub)).toMatchObject({ email: MEMBER.email, name: MEMBER.name, proxy_role: "member" });
+    expect((await sync({ sub: MEMBER.sub, role: "removed", version: 8, forget: true })).json).toMatchObject({ changed: true, user: { name: null } });
+  });
 });
 
 describe.each(DATABASES)("proxy versions (%s)", (name, makeDb) => {
