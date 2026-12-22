@@ -52,7 +52,7 @@ describe.each(RUNTIMES)("the dashboard's page policy (%s)", (_name, makeGet) => 
     expect(res.status).toBe(200);
     const policy = res.headers.get("content-security-policy");
     // The page's one inline script (the theme) is allowed by its hash, as sent.
-    const inline = [...(await res.text()).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const inline = [...(await res.text()).matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
     expect(inline).toHaveLength(1);
     expect(directive(policy, "script-src")).toBe(`script-src 'self' 'sha256-${createHash("sha256").update(inline[0]).digest("base64")}'`);
     expect(directive(policy, "connect-src")).toBe("connect-src 'self'");
