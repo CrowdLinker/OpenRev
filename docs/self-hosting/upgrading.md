@@ -12,6 +12,15 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading to 0.2.2: removed people leave email alerts, and the dashboard has a page policy
+
+Removing a member now takes their address out of the website's email alerts, and deleting an account takes it out of
+every website's. An alert with no one left is turned off. Addresses of people removed before the update stay where they
+are: check the recipients in **Settings → Alerts**.
+
+The dashboard's pages now have a Content-Security-Policy that only lets OpenRev's own scripts run. If a proxy in front
+of OpenRev adds scripts to them, the browser blocks those.
+
 ### Upgrading to 0.2.1: PostgreSQL reads time out
 
 On PostgreSQL, a read query now has `DATABASE_STATEMENT_TIMEOUT` seconds to finish (default `30`; `0` turns the limit
