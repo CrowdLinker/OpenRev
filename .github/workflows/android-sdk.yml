@@ -108,14 +108,19 @@ jobs:
           adb shell input keyevent 82
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
       - name: Tests on the device
+        timeout-minutes: 8
         working-directory: packages/android
         run: |
           ./gradlew :openrev:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.openrevUrl=http://10.0.2.2:3999
           grep -ho '<testsuite [^>]*' openrev/build/outputs/androidTest-results/connected/debug/*.xml
           # A green run must have run the integration tests, not skipped them.
           grep -q 'tests="2" failures="0" errors="0" skipped="0"' openrev/build/outputs/androidTest-results/connected/debug/*.xml
+      - name: The device's log
+        if: ${{ !cancelled() }}
+        run: timeout 30 adb logcat -d > "$RUNNER_TEMP/device.log"
       - name: Sample app
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: packages/android/sample/run-demo.sh "$RUNNER_TEMP/shots"
       - name: Pictures of the dashboard
         if: ${{ !cancelled() }}
