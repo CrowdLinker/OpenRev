@@ -114,10 +114,17 @@ export interface AppDetails {
 
 const MAX_REDIRECTS = 10;
 
-/** The name an app gives itself, for the consent page: one short line, without characters that hide or reorder text. */
+/**
+ * The name an app gives itself, for the consent page: one short line, without quotes, piles of accents, or characters
+ * that are invisible or reorder text.
+ */
 function appName(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const name = value.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
+  const name = value
+    .replace(/["\u201c-\u201f\u00ab\u00bb]/g, "")
+    .replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\s\u2800]+/gu, " ")
+    .replace(/(\p{M}{2})\p{M}+/gu, "$1")
+    .trim();
   return name ? [...name].slice(0, 60).join("") : null;
 }
 

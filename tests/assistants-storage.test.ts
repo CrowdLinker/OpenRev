@@ -208,7 +208,9 @@ describe("apps that describe themselves at an address", () => {
     const name = (client_name: unknown) => appFromRegistration({ redirect_uris: ["https://a.example/cb"], client_name }).name;
     expect(name("  Chat\u202eGPT\n\u200b app ")).toBe("Chat GPT app");
     expect(name("x".repeat(200))).toHaveLength(60);
-    for (const none of [undefined, "", "\u200b", 3, { a: 1 }]) expect(name(none)).toBe("a.example");
+    expect(name("Claude\u201d, checked. \u201c")).toBe("Claude, checked.");
+    expect(name(`Cla\u0301${"\u0302".repeat(50)}ude`)).toBe("Cla\u0301\u0302ude");
+    for (const none of [undefined, "", "\u200b", "\u3164", "\u2800", "\u115f", 3, { a: 1 }]) expect(name(none)).toBe("a.example");
   });
 
   it("refuses registrations it can't serve", () => {
