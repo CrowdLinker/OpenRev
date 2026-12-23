@@ -3,6 +3,7 @@ import type { Database } from "../../src/server/db/types";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { SESSION, VISITOR } from "./_helpers";
+import { settleTrials } from "../../src/server/services/payments";
 import managed from "./fixtures/stripe-managed-payments.json";
 import realEvents from "./fixtures/stripe-subscriptions.json";
 import { replay } from "./replay";
@@ -171,6 +172,27 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
   ])("shows an upgrade invoiced at once in full: %s", async (_label, events, expected) => {
     const r = await run(events);
     for (const [day, mrr] of Object.entries(expected)) expect([day, await r.mrr(Number(day))]).toEqual([day, mrr]);
+  });
+
+  it("keeps a renewal whose first lines are all small changes", async () => {
+    const cycle = START + 30 * DAY;
+    const changes = Array.from({ length: 5 }, () => [bill(-1000, cycle - DAY, 1, true), bill(1100, cycle - DAY, 1, true)]).flat();
+    const renewal = paid("in_2", "subscription_cycle", cycle, changes);
+    Object.assign(renewal.data.object, { amount_paid: 4000, total: 4000, lines: { data: changes, has_more: true } });
+    const r = await run([paid("in_1", "subscription_create", START, [bill(2000, START, 30)]), updated(cycle, "in_2", 4000, "month"), renewal]);
+    expect([await r.mrr(31), await r.mrr(50)]).toEqual([4000, 4000]);
+  });
+
+  it("looks up a subscription's payments by its index", async () => {
+    const r = await replay("stripe", makeDb, { start: START * 1000 });
+    if (_name !== "sqlite") return;
+    const sql: string[] = [];
+    const spy = { ...r.rt.db, run: async (q: string) => void sql.push(q) } as unknown as Database;
+    await settleTrials(spy, r.siteId, "stripe", "sub_1");
+    const plan = await r.rt.db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql[0]}`, [r.siteId, "stripe", "sub_1"]);
+    const onPayments = plan.map((p) => p.detail).filter((d) => /^(SEARCH|SCAN) (f|payments)\b/.test(d));
+    expect(onPayments.length).toBeGreaterThan(1);
+    for (const d of onPayments) expect(d).toContain("payments_subscription");
   });
 
   // A real sale through Managed Payments, where Stripe is the seller and adds the tax: $20 plus $2.60. Its next cycle was

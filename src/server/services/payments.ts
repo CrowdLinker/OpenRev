@@ -441,9 +441,10 @@ const APPLY_SUBSCRIPTION_LINKS_SQL = applyLinkSql(
 export async function settleTrials(db: Database, siteId: string, provider: string, subscriptionId?: string): Promise<void> {
   const trial = (and = "") => `EXISTS (SELECT 1 FROM payment_links l WHERE l.site_id = payments.site_id AND l.provider = payments.provider
       AND l.subscription_id = payments.subscription_id AND l.trial_ended_at IS NOT NULL${and})`;
+  // "+ 0" keeps SQLite on the subscription's index: it would otherwise read all of the website's earlier payments.
   const earlier = `EXISTS (SELECT 1 FROM payments f WHERE f.site_id = payments.site_id AND f.provider = payments.provider
       AND f.subscription_id = payments.subscription_id AND f.type <> 'refund'
-      AND (f.ts < payments.ts OR (f.ts = payments.ts AND f.transaction_id < payments.transaction_id)))`;
+      AND (f.ts + 0 < payments.ts OR (f.ts + 0 = payments.ts AND f.transaction_id < payments.transaction_id)))`;
   await db.run(
     `UPDATE payments SET
        type = CASE WHEN type = 'new' THEN 'renewal' ELSE 'new' END,
