@@ -175,9 +175,12 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
 
   it("filters customer lifetime value by the customer's first session", async () => {
     const day = 86_400_000;
-    const visit = (n: string, path: string, country: string, referrer: string) =>
-      ingestEvent(rt, { type: "pageview", websiteId: site.id, href: `https://example.com${path}`, referrer, visitorId: `visitor-ltv-${n}`, sessionId: `session-ltv-${n}` }, meta(CHROME, country));
+    const visit = (n: string, path: string, country: string, referrer: string, session = n) =>
+      ingestEvent(rt, { type: "pageview", websiteId: site.id, href: `https://example.com${path}`, referrer, visitorId: `visitor-ltv-${n}`, sessionId: `session-ltv-${session}` }, meta(CHROME, country));
     await visit("aaaa", "/pricing", "US", "https://news.ycombinator.com/");
+    // The same person again, an hour later and from Canada, just before paying: the first session still decides.
+    await rt.db.run("UPDATE sessions SET started_at = started_at - 3600000 WHERE id = ?", ["session-ltv-aaaa"]);
+    await visit("aaaa", "/", "CA", "https://www.google.com/", "aaaa-2");
     await visit("bbbb", "/", "CA", "https://www.google.com/");
     const pay = (id: string, amount: number, type: "new" | "renewal", who: { visitorId?: string; email?: string }) =>
       recordPayment(rt, site, { provider: "stripe", transactionId: id, type, amount, currency: "USD", ...who });

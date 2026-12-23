@@ -237,6 +237,17 @@ Goal names: lowercase letters, numbers, `_`, `-`, `:` (max 64). Up to 10 metadat
 
 Goals with visitors, completions, conversion rate and revenue from visitors who completed them.
 
+### `GET /goals/{goal}/properties`
+
+The properties sent with a goal, such as the plan of each `trial_started`. `data` lists each property as `key` with its
+`values`: `value`, `completions` and `visitors`, up to 100 values with the most visitors first. It reads the latest
+20,000 completions in the range. A goal without properties, or without completions, gives an empty list.
+
+## Notes
+
+`GET /notes` — the notes on the website's chart in the range, oldest first: `id`, `ts` (epoch ms), `text` and `url` (or
+`null`). Filters don't change them. Add notes on the dashboard, or with `add_note` over [MCP](#mcp-server).
+
 ## Identify
 
 ### `POST /identify`
