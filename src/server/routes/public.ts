@@ -6,6 +6,7 @@ import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
+import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
@@ -49,7 +50,7 @@ export function publicRoutes() {
     }
     const result = await ingestEvent(rt, body, await requestMeta(c));
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
-    return c.json(result.ok ? { ok: true } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
