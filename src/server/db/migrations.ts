@@ -711,6 +711,20 @@ CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
 `,
   },
   {
+    id: 23,
+    name: "who ended or opened an assistant",
+    // assistants.ended_by: 'app' when the app ended its own connection, 'openrev' when a code or refresh token was used
+    // twice. Empty on rows that ended before this, all of them by OpenRev. assistant_clients.opened_by: who last
+    // opened the app's consent page, so that only the last few they never allowed are kept. assistant_tokens_recent: for
+    // counting a connection's latest refreshes.
+    sql: `
+ALTER TABLE assistants ADD COLUMN ended_by TEXT;
+ALTER TABLE assistant_clients ADD COLUMN opened_by TEXT;
+CREATE INDEX IF NOT EXISTS assistant_clients_opened ON assistant_clients (opened_by, opened_at) WHERE used_at IS NULL AND opened_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS assistant_tokens_recent ON assistant_tokens (assistant_id, kind, expires_at);
+`,
+  },
+  {
     id: 24,
     name: "costs",
     // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
@@ -782,6 +796,36 @@ CREATE TABLE IF NOT EXISTS speed_stats (
 ${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => `  ${m}${i} INTEGER NOT NULL DEFAULT 0,`)).join("\n")}
   PRIMARY KEY (site_id, dim, ts, value, device)
 ) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 30,
+    name: "trials and plan prices on payment links",
+    // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
+    // trial ended. plan_amount: the plan's full price per billing period, before tax, in the payment's minor units.
+    // plan_interval: how often it bills. partial_tax: only set when the payment is for just part of a billing period, its
+    // total divided by its total before tax.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN trial_ended_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN plan_amount BIGINT;
+ALTER TABLE payment_links ADD COLUMN partial_tax DOUBLE PRECISION;
+ALTER TABLE payment_links ADD COLUMN plan_interval TEXT;
+ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
+`,
+  },
+  {
+    id: 31,
+    name: "other ids of payments",
+    // Another id that a provider's refunds use for a payment: a Stripe invoice's PaymentIntent.
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_refs (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, ref)
+);
 `,
   },
   {

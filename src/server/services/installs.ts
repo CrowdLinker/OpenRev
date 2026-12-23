@@ -351,9 +351,12 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
   // Whether the payment a refund is for was made after the install. Looked up here, as it can arrive after its refund.
   const sale = (id: string) => `EXISTS (SELECT 1 FROM payments s WHERE s.site_id = p.site_id AND s.provider = p.provider AND s.${id} = p.refund_of
               AND s.type <> 'refund' AND s.ts >= i.ts)`;
+  // Stripe's refunds of a subscription name another id than its payments have (payment_refs).
+  const saleByRef = `EXISTS (SELECT 1 FROM payment_refs o JOIN payments s ON s.site_id = o.site_id AND s.provider = o.provider AND s.transaction_id = o.transaction_id
+            WHERE o.site_id = p.site_id AND o.provider = p.provider AND o.ref = p.refund_of AND s.type <> 'refund' AND s.ts >= i.ts)`;
   // Someone with the app on two devices counts once, for the first. A refund counts if its sale does.
   const payments = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
-             AND p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")})
+             AND p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")} OR ${saleByRef})
             WHERE ${range} AND i.kind = 'install' AND NOT EXISTS (
               SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
                 AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))`;
