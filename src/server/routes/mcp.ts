@@ -68,7 +68,7 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, search: { type: "string" }, customers_only: { type: "boolean" }, goal: { type: "string" } } },
   },
   { name: "get_visitor", description: "Full journey of one visitor: sessions, pages, goals and payments.", inputSchema: { type: "object", required: ["visitor_id"], properties: { ...websiteProp, visitor_id: { type: "string" } } } },
-  { name: "list_payments", description: "Payments in a period with their attributed source.", inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, limit: { type: "number" } } } },
+  { name: "list_payments", description: "Payments in a period with their attributed source, how each was traced (match_method), and why one has no source (match_reason).", inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, limit: { type: "number" } } } },
   {
     name: "get_ltv",
     description: "Customers acquired in a period grouped by first-touch source with lifetime value, renewals and repeat purchase rate.",

@@ -586,13 +586,27 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
 `,
   },
   {
+    id: 19,
+    name: "why a payment has no source",
+    // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
+    // provider says it was sold. Their values are in services/match.ts. The index holds the payments stored before
+    // this, until explainOldPayments has filled them in, so it's empty most of the time.
+    sql: `
+ALTER TABLE payments ADD COLUMN match_method TEXT;
+ALTER TABLE payments ADD COLUMN match_reason TEXT;
+ALTER TABLE payments ADD COLUMN origin TEXT;
+CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
+  WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
+`,
+  },
+  {
     id: 24,
     name: "costs",
     // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
     // website's timezone: `day_from` to `day_to` (inclusive), or with `monthly` one `amount` for every month that
     // starts on `day_from`, until `day_to` if there is one. `cost` is the amount in the website's currency, at the rate
-    // of its first day. `channel_auto`: nobody chose the channel, it was taken from the visits. `cost_key` is what makes a cost the same one when it arrives again: the sender's own id, or
-    // what it was for and when (services/costs.ts).
+    // of its first day. `channel_auto`: nobody chose the channel, it was taken from the visits. `cost_key` is what makes a
+    // cost the same one when it arrives again: the sender's own id, or what it was for and when (services/costs.ts).
     sql: `
 CREATE TABLE IF NOT EXISTS costs (
   id TEXT PRIMARY KEY,
