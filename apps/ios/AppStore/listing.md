@@ -28,14 +28,14 @@ OpenRev shows which channels, pages and campaigns actually bring in money. This 
 HOW IS TODAY GOING?
 Open the app and you know: revenue, visitors, conversion and revenue per visitor, next to yesterday at the same time. See who's on your website right now, and the latest sales with where each one came from.
 
-EVERY REPORT, MADE FOR TOUCH
+YOUR REPORTS, MADE FOR TOUCH
 • Drag across any chart to read a day or an hour
 • Channels, sources, campaigns, pages, countries, devices and goals, each with its visitors and its revenue
 • Funnels: where people drop out on the way to paying, and what each step is worth
 • Google searches, posts on X and Hacker News, and AI crawlers, for websites that follow them
 • A map of your visitors' countries, and your own notes on the chart
 • Payments, renewals and refunds
-• MRR, subscribers, churn and customer value
+• MRR, subscribers, churn and customer value, and which sources your recurring revenue comes from
 • Visitors one by one, with their whole journey from the first visit to the sale
 • Any period, compared with the one before, and filters you can combine with one thumb
 
@@ -44,6 +44,9 @@ Put a website's day on your home screen or lock screen. Ask Siri for your visito
 
 MADE FOR IPAD TOO
 A sidebar with all your websites, reports side by side, keyboard shortcuts, and several windows at once.
+
+CONNECT IN A MINUTE
+Scan the code your OpenRev shows under Account, or type its address and a token. The app only shows your reports: it never changes them.
 
 ALL YOUR WEBSITES
 Connect more than one OpenRev and switch between websites with a tap. Every website keeps its own currency and time zone.
@@ -56,7 +59,7 @@ Choose the demo and look around. It works without an account and without a conne
 
 OpenRev is open source: github.com/CrowdLinker/OpenRev
 
-The app needs OpenRev 0.2.0 or later.
+The app needs OpenRev 0.2.0 or later. Older versions connect with an address and a token instead of a code.
 ```
 
 ## Keywords [100]
