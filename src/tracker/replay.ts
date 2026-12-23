@@ -6,6 +6,7 @@
  */
 import { record } from "@rrweb/record";
 import { matchPath } from "../server/lib/validate";
+import { optedOut, paths, watchClicks } from "./clicks";
 import { BadSelector, createMasker, typed, type Masker, type MaskRules, type RecordedEvent } from "./mask";
 
 interface OptionalApi {
@@ -17,7 +18,9 @@ interface OptionalApi {
   recorder?: boolean;
 }
 
-type Answer = ({ ok: true; id: string; excludedPaths: string[] } & MaskRules) | { ok: false; reason?: string };
+/** `picture`: the page's heatmap needs a picture of it (services/heat-pictures.ts), also when the visit isn't recorded. */
+type Rules = { excludedPaths: string[] } & MaskRules;
+type Answer = ({ ok: true; id: string; picture?: string } & Rules) | ({ ok: false; reason?: string; picture: string } & Rules) | { ok: false; reason?: string; picture?: undefined };
 
 const FIRST_PART_MS = 4000;
 const PART_MS = 25_000;
@@ -29,8 +32,6 @@ const PAGE_SIZE = 20_000_000;
 const LAST_SIZE = 40_000;
 /** Some apps draw an excluded page a moment before the address changes: what's this fresh isn't sent yet. */
 const HOLD_MS = 1000;
-/** A click without any effect for this long is a dead one. */
-const DEAD_MS = 2500;
 
 (function () {
   const w = window;
@@ -38,8 +39,6 @@ const DEAD_MS = 2500;
   const tracker = (w as unknown as { openrev?: OptionalApi }).openrev;
   if (!tracker || !tracker.pages || !tracker.pages.length || tracker.recorder || !("CompressionStream" in w)) return;
   tracker.recorder = true;
-  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
-  const optedOut = () => nav.globalPrivacyControl === true || nav.doNotTrack === "1" || (w as unknown as { doNotTrack?: string }).doNotTrack === "1";
   const url = new URL("replay", tracker.api).href;
   const session = () => tracker.pages[tracker.pages.length - 1][2];
 
@@ -69,17 +68,6 @@ const DEAD_MS = 2500;
   /** A part that didn't get through, for one more try. */
   let again: { body: Blob; query: string } | null = null;
 
-  /** The page's path as OpenRev counts it. A path in the hash (#/account) counts too. */
-  function paths(at: { pathname: string; hash: string } = location): string[] {
-    let path = at.pathname;
-    try {
-      path = decodeURI(path);
-    } catch {
-      /* stays encoded */
-    }
-    if (path.length > 1 && path.slice(-1) === "/") path = path.slice(0, -1);
-    return /^#!?\//.test(at.hash) ? [path + at.hash, path] : [path];
-  }
   let checked = "";
   let isOut = false;
   function isExcluded() {
@@ -146,7 +134,7 @@ const DEAD_MS = 2500;
     if (!next) return;
     const body = new Blob([next.text], { type: "text/plain" });
     // Too big, or the browser won't take it.
-    if (body.size >= LAST_SIZE || !nav.sendBeacon(`${url}/${id}?${next.query}`, body)) void pack(next, true);
+    if (body.size >= LAST_SIZE || !navigator.sendBeacon(`${url}/${id}?${next.query}`, body)) void pack(next, true);
   }
 
   // ---- recording ----------------------------------------------------------------
@@ -186,6 +174,7 @@ const DEAD_MS = 2500;
     d.querySelectorAll("input,textarea").forEach((field, i) => i < 500 && masker.sawTyped(field));
     let alive = true;
     const end = record({
+      ...options(),
       emit(event) {
         if (!alive) return;
         try {
@@ -196,17 +185,6 @@ const DEAD_MS = 2500;
           stop();
         }
       },
-      blockSelector: masker.blockSelector,
-      // mask.ts does this again, and more. Here it keeps rrweb from making an event of every key.
-      maskAllInputs: true,
-      maskInputOptions: { input: true, textarea: true, select: true, password: true } as object,
-      maskInputFn: typed,
-      slimDOMOptions: "all",
-      recordCanvas: false,
-      recordCrossOriginIframes: false,
-      inlineImages: false,
-      collectFonts: false,
-      sampling: { mousemove: 100, scroll: 150, media: 1000, input: "last" },
     });
     stopRecording = () => {
       alive = false;
@@ -214,6 +192,50 @@ const DEAD_MS = 2500;
     };
     counts.p++;
     timer = setTimeout(flush, FIRST_PART_MS);
+  }
+
+  function options() {
+    return {
+      blockSelector: masker.blockSelector,
+      // mask.ts does this again, and more. Here it keeps rrweb from making an event of every key.
+      maskAllInputs: true,
+      maskInputOptions: { input: true, textarea: true, select: true, password: true } as object,
+      maskInputFn: typed,
+      slimDOMOptions: "all" as const,
+      recordCanvas: false,
+      recordCrossOriginIframes: false,
+      inlineImages: false,
+      collectFonts: false,
+      sampling: { mousemove: 100, scroll: 150, media: 1000, input: "last" as const },
+    };
+  }
+
+  /** Sends the page as it is now, with the same things hidden as in a recording. */
+  function takePicture(to: string, path: string) {
+    if (left || isExcluded() || paths()[0] !== path) return;
+    const events: string[] = [];
+    try {
+      d.querySelectorAll("input,textarea").forEach((field, i) => i < 500 && masker.sawTyped(field));
+      record({
+        ...options(),
+        emit(event) {
+          if (event.type !== 4 && event.type !== 2) return;
+          const kept = masker.maskEvent(event as unknown as RecordedEvent);
+          if (kept) events.push(JSON.stringify(kept));
+        },
+      })?.();
+    } catch {
+      return;
+    }
+    const mine = run;
+    // Some apps draw an excluded page a moment before the address changes.
+    setTimeout(async () => {
+      if (mine !== run || left || isExcluded() || paths()[0] !== path) return;
+      const text = `{"v":1,"page":"${page}","n":0,"events":[${events.join(",")}]}`;
+      if (events.length < 2 || text.length > PAGE_SIZE) return;
+      const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+      if (mine === run) fetch(new URL(`heat/${to}`, tracker!.api).href, { method: "POST", body, signal: requests.signal, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+    }, HOLD_MS);
   }
 
   function pause() {
@@ -256,19 +278,20 @@ const DEAD_MS = 2500;
         busy = false;
         return void start();
       }
-      if (answer.ok) {
+      reason = answer.ok ? "" : answer.reason || "";
+      left ||= reason === "excluded";
+      if (answer.ok || answer.picture) {
         masker = createMasker(answer, (node) => record.mirror.getNode(node));
         excluded = answer.excludedPaths;
-        id = answer.id;
+        if (answer.ok) id = answer.id;
         // What an excluded page showed can still be there.
         left ||= tracker!.pages.some(([href]) => isOutside(new URL(href, location.href)));
         // Copying a big page takes a slow phone some tenths of a second: not while it's busy.
         await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
         // Unless consent was withdrawn meanwhile.
-        if (mine === run) resume();
-      } else {
-        reason = answer.reason || "";
-        left ||= reason === "excluded";
+        if (mine !== run) return;
+        if (answer.picture) takePicture(answer.picture, path);
+        if (answer.ok) resume();
       }
     } catch (err) {
       if (mine !== run) return;
@@ -282,39 +305,19 @@ const DEAD_MS = 2500;
   // ---- what happened ------------------------------------------------------------
 
   let effects = 0;
-  let clicks: { x: number; y: number; at: number }[] = [];
-  let raged = 0;
-  /** Through the prototype: a form's fields can have any name, such as "closest". */
-  const closest = (el: Element, selector: string) => Element.prototype.closest.call(el, selector);
-  const CLICKABLE = 'a,button,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[onclick]';
-
-  d.addEventListener(
-    "click",
-    (e) => {
-      if (!stopRecording || !e.isTrusted) return;
-      counts.c++;
-      const at = Date.now();
-      const { clientX: x, clientY: y } = e;
-      clicks = clicks.filter((c) => at - c.at < 1000 && Math.abs(c.x - x) < 30 && Math.abs(c.y - y) < 30).concat({ x, y, at });
-      const target = e.composedPath()[0] as Element;
-      const el = target instanceof Element ? target : null;
-      // Three quick clicks in one place, except where that's how it's used: steppers, players, selecting text.
-      if (clicks.length >= 3 && at - raged > 2000 && !(el && closest(el, "input,textarea,select,video,audio,canvas,[contenteditable]")) && !String(getSelection())) {
-        raged = at;
-        counts.r++;
-        add("rage", { x, y });
-      }
-      if (!el || !(closest(el, CLICKABLE) || getComputedStyle(el).cursor === "pointer") || closest(el, "label,input,select,textarea,[download],[target=_blank],a[href^='mailto:'],a[href^='tel:']")) return;
-      const before = effects;
-      const href = location.href;
-      setTimeout(() => {
-        if (!stopRecording || effects !== before || location.href !== href || d.visibilityState !== "visible") return;
-        counts.d++;
-        add("dead", { x, y });
-      }, DEAD_MS);
+  watchClicks({
+    active: () => !!stopRecording,
+    effects: () => effects,
+    click: () => counts.c++,
+    rage: ({ clientX: x, clientY: y }) => {
+      counts.r++;
+      add("rage", { x, y });
     },
-    true,
-  );
+    dead: ({ clientX: x, clientY: y }) => {
+      counts.d++;
+      add("dead", { x, y });
+    },
+  });
   let errors = 0;
   function onError(message: unknown) {
     // "Script error." is all a browser tells about other websites' scripts.

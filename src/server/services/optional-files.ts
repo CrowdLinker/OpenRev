@@ -1,5 +1,7 @@
 import type { Runtime } from "../context";
 import type { IncomingEvent } from "./ingest";
+import { parseUserAgent } from "../lib/ua";
+import { heatWanted } from "./heatmap";
 import { replayWanted } from "./replay";
 import { getSiteCached } from "./sites";
 import { speedSampled } from "./speed";
@@ -11,13 +13,18 @@ import { speedSampled } from "./speed";
  * the snippet. Clicks counted as the page closes (goals and outbound links in the markup) are sent without waiting for
  * an answer: what they'd ask for has to come with the next event.
  */
-export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: boolean): Promise<{ load?: string[] }> {
+export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: boolean, userAgent = ""): Promise<{ load?: string[] }> {
   if (typeof body.websiteId !== "string" || String(body.href).startsWith("app://")) return {};
   const site = await getSiteCached(rt.db, body.websiteId);
   if (!site) return {};
   const load: string[] = [];
   // Decided per pageview: a visit is measured from its start or not at all.
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
-  if (!optedOut && (await replayWanted(rt, site, body))) load.push("replay");
+  if (!optedOut) {
+    const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device);
+    if (heat) load.push("heatmap");
+    // The recorder also takes the pictures heatmaps are drawn on.
+    if ((await replayWanted(rt, site, body)) || picture) load.push("replay");
+  }
   return load.length ? { load } : {};
 }

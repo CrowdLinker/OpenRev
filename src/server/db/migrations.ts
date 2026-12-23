@@ -744,6 +744,65 @@ CREATE TABLE IF NOT EXISTS replay_days (
 `,
   },
   {
+    id: 33,
+    name: "heatmaps",
+    // heat_views: what one page view did, for a week, until it's known who bought. Then it goes into heat_totals, which
+    // names nobody: per day (its start in the website's timezone), page, device, `kind` (view, depth, click, rage, dead)
+    // and `target` (a place on the page, or a tenth of its height), how many by buyers and by others. heat_days: page views
+    // taken in per day, the share of visits asked (percent), and when the day was full. heat_pictures: the pages they're
+    // drawn on, kept in object storage; `taken_at` is 0 until the picture has arrived (services/heat-pictures.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS heat_views (
+  session_id TEXT NOT NULL,
+  view_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  day BIGINT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (session_id, view_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS heat_views_ts ON heat_views (ts);
+CREATE INDEX IF NOT EXISTS heat_views_page ON heat_views (site_id, day, path);
+CREATE INDEX IF NOT EXISTS heat_views_visitor ON heat_views (site_id, visitor_id);
+CREATE TABLE IF NOT EXISTS heat_totals (
+  site_id TEXT NOT NULL,
+  day BIGINT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  buyers INTEGER NOT NULL DEFAULT 0,
+  others INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day, path, device, kind, target)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS heat_totals_page ON heat_totals (site_id, path, day);
+CREATE TABLE IF NOT EXISTS heat_days (
+  site_id TEXT NOT NULL,
+  day BIGINT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  rate DOUBLE PRECISION NOT NULL DEFAULT 100,
+  full_at BIGINT,
+  PRIMARY KEY (site_id, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS heat_pictures (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  asked_at BIGINT NOT NULL,
+  taken_at BIGINT NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  deleted_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS heat_pictures_page ON heat_pictures (site_id, path, device);
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as

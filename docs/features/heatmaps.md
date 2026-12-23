@@ -1,0 +1,65 @@
+# Heatmaps
+
+A heatmap shows where people click on a page and how far down they get. In OpenRev you can compare the visitors who
+bought with those who didn't.
+
+Heatmaps are off until you turn them on, for each website on its own, under **Settings → Session replay**. They work with
+or without [session replay](session-replay.md), and the tracking code stays as it is. They need the same
+[storage](session-replay.md#storage), because the picture of a page is kept there.
+
+## Reading one
+
+Open the **Heatmaps** tab, or filter the dashboard to a page and choose **Heatmap of this page**. Pick the page, the
+time, and desktop, phone or tablet.
+
+| | |
+|---|---|
+| Clicks | Every click and tap. |
+| Scrolling | The share of page views that saw each tenth of the page. |
+| Rage clicks | Three or more quick clicks in one place: something didn't work as people thought. |
+| Dead clicks | Clicks on a button or link after which nothing happened. |
+
+- The list beside the picture has the same numbers. Choose a row to see where it is.
+- **Visitors who bought** are those with a payment up to 7 days after the page view, or before it. A refund alone isn't a purchase.
+  You need the right to see revenue for this.
+- The page is shown as it was when the picture was made. A new picture is made after two weeks. Clicks on something that isn't on the
+  picture, such as a closed menu, count as "elsewhere".
+- Pictures and styles come from your website, as in [recordings](session-replay.md#watching).
+
+Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links and API keys can't.
+
+## What's measured
+
+- **Up to 1,000 page views per website and day.** With more visitors, OpenRev measures a share of the visits, spread over
+  the day. It finds the share from the day before, so the first busy day can be full early. The numbers in a heatmap are therefore
+  not all clicks. Compare places with each other.
+- A place is an element of the page and which part of it was clicked. That's why heatmaps still fit when the
+  window has another size.
+- The 5,000 busiest places per website and day are kept apart, the others are added up as "elsewhere".
+- In a single-page app, each page counts on its own. Pages you exclude, and those under "Pages never to record", are
+  left out.
+- Visits are counted as always, also when nothing is measured.
+
+## Privacy
+
+- **No text and nothing typed is sent**, only places such as "the second button in `#plans`" and how often. An id with three
+  or more digits in a row is left out, because it can belong to a customer.
+- Who gets measured follows the same rules as recordings: nobody with Do Not Track or Global Privacy Control, nobody
+  after `openrev.consent(false)`, and nobody tracked without cookies unless you turn that on.
+- What a page view did is kept with its visitor for 7 days, to see who buys. Then it's added to the page's totals for the
+  day, which hold no visitor, and deleted. If you delete a visitor's recordings, these page views go too. Totals can't be taken apart, so
+  they stay.
+- **The picture of a page is made in the browser of one visitor**, with
+  [the same things hidden](session-replay.md#what-is-hidden) as in a recording. Names in the page's text are visible unless you
+  hide them. If your pages show them, hide all text or those places first.
+- Totals are deleted after a year, or after `RETENTION_DAYS` if that's shorter. Pictures are deleted when a newer one is there, after 90 days, or with
+  the website.
+
+## Speed and size
+
+`script.heatmap.js` is 2 KB compressed. It loads after the page is done and sends one small message when the page is left. The visit that makes the
+picture also loads the recorder, once: [what that costs](session-replay.md#what-visitors-notice).
+
+A picture is 12–120 KB for most pages. The database keeps at most 1,000 rows a day for a week, then the totals.
+
+If you [proxy](../tracking/proxy.md) the script, forward `script.heatmap.js`, `script.replay.js`, `/api/heat` and `/api/replay` too.

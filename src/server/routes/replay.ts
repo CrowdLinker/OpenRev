@@ -22,7 +22,7 @@ import type { FunnelStep } from "../services/stats";
 import { buildStatsQuery, fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 
-const cors = {
+export const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
@@ -79,10 +79,21 @@ export function replayUploadRoutes() {
   return app;
 }
 
+const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
+
+/** Owners and admins can watch, viewers only when the owner lets them. Share links and API keys never can. */
+export async function watcher(c: Context<AppEnv>, what = "watch recordings") {
+  if (c.get("apiKey")) fail(403, `You can't ${what} with an API key`);
+  const access = await siteForUser(c, siteId(c));
+  if (access.role === "viewer" && !replaySettings(access.site.settings).viewers) fail(403, `Only owners and admins can ${what} of this website`);
+  // Recordings show people: nothing between the server and the browser keeps them.
+  c.header("Cache-Control", "no-store");
+  return access;
+}
+
 /** Replay settings and deleting recordings, under /api/sites/:siteId/replay. */
 export function replayRoutes() {
   const app = new Hono<AppEnv>();
-  const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
 
   app.get("/", async (c) => {
     const { site } = await siteForUser(c, siteId(c), "admin");
@@ -108,7 +119,7 @@ export function replayRoutes() {
       const current = parseSettings(stored.settings);
       const next = changeReplaySettings(replaySettings(current), body);
       if ("error" in next) fail(400, next.error);
-      if (body.enabled === true && !replay?.store) {
+      if ((body.enabled === true || body.heatmaps === true) && !replay?.store) {
         fail(409, replay?.problem ? `Session replay needs storage for recordings: ${replay.problem}` : "Session replay needs storage for recordings. The session replay guide says how to set it up.");
       }
       const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
@@ -118,16 +129,6 @@ export function replayRoutes() {
     }
     fail(409, "The settings changed while saving. Reload and try again.");
   });
-
-  /** Owners and admins can watch, viewers only when the owner lets them. Share links and API keys never can. */
-  const watcher = async (c: Context<AppEnv>) => {
-    if (c.get("apiKey")) fail(403, "Recordings can't be read with an API key");
-    const access = await siteForUser(c, siteId(c));
-    if (access.role === "viewer" && !replaySettings(access.site.settings).viewers) fail(403, "Only owners and admins can watch recordings of this website");
-    // Recordings show people: nothing between the server and the browser keeps them.
-    c.header("Cache-Control", "no-store");
-    return access;
-  };
 
   app.get("/recordings", async (c) => {
     const { site, canSeeRevenue } = await watcher(c);

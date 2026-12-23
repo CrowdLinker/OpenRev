@@ -1,0 +1,171 @@
+import { Replayer } from "@rrweb/replay";
+import "@rrweb/replay/dist/style.css";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { url } from "../lib/base";
+import { num, pct } from "../lib/format";
+import { drawSpots, heatColor, reached, spotsOf, type Place, type Spot, type Who } from "../lib/heat";
+import { readPart, toPlayable, type Playable } from "../lib/recording";
+import { cx, Empty, Loading } from "./ui";
+
+/**
+ * A page's picture with a heatmap over it. The picture is made like a recording's (lib/recording.ts): everything in it
+ * is hostile, and it's drawn in a frame that runs nothing. Loaded only on the heatmaps page.
+ */
+export default function HeatPicture({ src, places, depth, map, who, selected, onSpots }: { src: string; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: { spots: Spot[]; elsewhere: number }) => void }) {
+  const [page, setPage] = useState<Playable | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const stop = new AbortController();
+    setPage(null);
+    setError("");
+    (async () => {
+      const res = await fetch(url(src), { credentials: "same-origin", signal: stop.signal });
+      const part = res.ok ? await readPart(new Uint8Array(await res.arrayBuffer())) : null;
+      const playable = part && toPlayable([part]);
+      if (stop.signal.aborted) return;
+      if (playable && playable.events.length > 1) setPage({ ...playable, events: playable.events.slice(0, 2) });
+      else setError("The next visit to this page makes a new one.");
+    })().catch((err) => !stop.signal.aborted && setError((err as Error).message));
+    return () => stop.abort();
+  }, [src]);
+  if (error) return <Empty title="The picture of this page couldn't be shown">{error}</Empty>;
+  return page ? <Picture key={src} {...{ page, places, depth, map, who, selected, onSpots }} /> : <Loading />;
+}
+
+function Picture({ page, places, depth, map, who, selected, onSpots }: { page: Playable; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: { spots: Spot[]; elsewhere: number }) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const [size, setSize] = useState({ width: 1280, height: 800 });
+  const [scale, setScale] = useState(0);
+  const [tall, setTall] = useState(800);
+  const [spots, setSpots] = useState<Spot[]>([]);
+  const [top, setTop] = useState(0);
+  const [hover, setHover] = useState<Spot | null>(null);
+
+  useEffect(() => {
+    // Pictures come from the website. Its server needn't learn where this dashboard is.
+    const referrer = document.createElement("meta");
+    referrer.name = "referrer";
+    referrer.content = "no-referrer";
+    document.head.append(referrer);
+    const quiet = () => {};
+    const replayer = new Replayer(page.events.map((e) => ({ ...e, timestamp: e.timestamp + 1 })) as never, {
+      root: root.current!,
+      UNSAFE_replayCanvas: false,
+      triggerFocus: false,
+      mouseTail: false,
+      showWarning: false,
+      logger: { log: quiet, warn: quiet },
+    });
+    frame.current = replayer.iframe;
+    replayer.iframe.title = "The page";
+    replayer.iframe.tabIndex = -1;
+    replayer.iframe.setAttribute("aria-hidden", "true");
+    replayer.iframe.inert = true;
+    replayer.on("resize", (d) => setSize(d as { width: number; height: number }));
+    replayer.pause(1);
+    return () => {
+      frame.current = null;
+      replayer.destroy();
+      referrer.remove();
+    };
+  }, [page]);
+
+  useEffect(() => {
+    const el = box.current!;
+    const fit = () => setScale(Math.min(1, el.clientWidth / size.width, Math.max(320, window.innerHeight * 0.72) / Math.min(size.height, size.width * 1.6)));
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    window.addEventListener("resize", fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [size]);
+
+  // Styles, fonts and pictures come in after the page: places move until they're there.
+  const find = useCallback(() => {
+    const doc = frame.current?.contentDocument;
+    if (!doc?.body) return;
+    setTall(Math.min(50_000, Math.max(size.height, doc.documentElement.scrollHeight, doc.body.scrollHeight)));
+    const found = spotsOf(doc, places, map, who);
+    setSpots(found.spots);
+    onSpots(found);
+  }, [places, map, who, size, onSpots]);
+  useEffect(() => {
+    find();
+    const timers = [100, 500, 1500, 4000].map((ms) => setTimeout(find, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [find]);
+
+  const height = Math.round(size.height * scale);
+  const width = Math.round(size.width * scale);
+  useEffect(() => {
+    if (!scale) return;
+    const el = scroller.current!;
+    const move = () => {
+      frame.current?.contentWindow?.scrollTo({ top: el.scrollTop / scale, behavior: "instant" });
+      setTop(el.scrollTop / scale);
+      setHover(null);
+    };
+    move();
+    el.addEventListener("scroll", move, { passive: true });
+    return () => el.removeEventListener("scroll", move);
+  }, [scale, tall]);
+
+  const drawn = map === "scroll" ? null : spots;
+  useEffect(() => {
+    if (canvas.current && drawn) drawSpots(canvas.current, drawn, { x: 0, y: top }, size.width, size.height, scale, selected);
+  }, [drawn, top, size, scale, selected]);
+  useEffect(() => {
+    const spot = selected ? spots.find((s) => s.target === selected) : null;
+    if (spot) scroller.current?.scrollTo({ top: (spot.y - size.height / 2) * scale, behavior: "smooth" });
+    // Only when another one is picked, not when places are found anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  const near = (e: MouseEvent) => {
+    const at = e.currentTarget.getBoundingClientRect();
+    const [x, y] = [(e.clientX - at.left) / scale, (e.clientY - at.top) / scale + top];
+    const close = spots.map((s) => ({ s, d: Math.hypot(s.x - x, s.y - y) })).filter(({ d }) => d * scale < 24);
+    setHover(close.sort((a, b) => a.d - b.d)[0]?.s ?? null);
+  };
+  const share = reached(depth, who);
+
+  return (
+    <div ref={box} className="flex justify-center">
+      <div ref={scroller} tabIndex={0} role="group" aria-label="The page with the heatmap. The list has the same numbers." className="scrollbar-thin overflow-y-auto overflow-x-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-700" style={{ width: width + 2, height: height + 2 }}>
+        <div style={{ height: tall * scale }}>
+          <div className="sticky top-0 overflow-hidden" style={{ width, height }} onMouseMove={drawn ? near : undefined} onMouseLeave={() => setHover(null)}>
+            <div ref={root} className="[&_.replayer-mouse]:hidden" style={{ width: size.width, height: size.height, transform: `scale(${scale})`, transformOrigin: "0 0" }} />
+            {/* A little dimmed, so that the colours stand out from the page's own. */}
+            <div className="absolute inset-0 bg-white/40" />
+            {drawn ? (
+              <canvas ref={canvas} width={width} height={height} className="absolute inset-0" />
+            ) : (
+              share.map((s, i) => (
+                <div
+                  key={i}
+                  className={cx("absolute inset-x-0", pct(s) !== pct(share[i - 1] ?? -1) && "border-t border-dashed border-zinc-700/60")}
+                  style={{ top: ((tall / 10) * i - top) * scale, height: (tall / 10) * scale, background: `rgba(${heatColor(s).join(",")},${0.05 + 0.35 * s})` }}
+                >
+                  {/* Only where it changes. */}
+                  {pct(s) !== pct(share[i - 1] ?? -1) && <span className="ml-2 mt-1 inline-block rounded bg-white px-1.5 py-0.5 text-xs font-medium text-zinc-900 shadow">{pct(s)} saw this</span>}
+                </div>
+              ))
+            )}
+            {hover && (
+              <div className="pointer-events-none absolute z-10 max-w-60 rounded-md bg-zinc-900 px-2 py-1 text-xs text-white shadow-lg" style={{ left: Math.max(4, Math.min(width - 200, hover.x * scale + 14)), top: Math.max(4, (hover.y - top) * scale - 34) }}>
+                <b>{num(hover.n, false)}</b> · {hover.label}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

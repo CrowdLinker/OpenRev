@@ -26,11 +26,11 @@ function inlineScripts(html: string): Promise<string[]> {
  * pages may be embedded in other sites, like X-Frame-Options says.
  *
  * A recording is drawn in a frame without scripts, which has its page's policy. Recorded pages take styles and fonts
- * from other servers, so the page of a recording may load those too. Scripts stay as strict as everywhere.
+ * from other servers, so the pages of a recording and of heatmaps may load those too. Scripts stay as strict as everywhere.
  */
 export async function pagePolicy(html: string, path: string): Promise<string> {
   const scripts = (await inlineScripts(html)).map((hash) => ` 'sha256-${hash}'`).join("");
-  const elsewhere = /\/sites\/[^/]+\/recordings\/[^/]+$/.test(path) ? " https:" : "";
+  const elsewhere = /\/sites\/[^/]+\/(recordings\/[^/]+|heatmaps)$/.test(path) ? " https:" : "";
   return [
     "default-src 'self'",
     `script-src 'self'${scripts}`,

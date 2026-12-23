@@ -1,7 +1,7 @@
 import { History, StickyNote, Star, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { WatchLink } from "../components/RecordingsLink";
+import { HeatmapLink, WatchLink } from "../components/RecordingsLink";
 import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { SearchKeywords } from "../components/SearchConsole";
@@ -392,6 +392,7 @@ export function DashboardPage() {
   const notes = useApi<{ notes: Note[] }>(`${statsBase}/notes?${search}`);
   const realtime = useApi<{ visitors: number }>(`${statsBase}/live`, { poll: 15000 });
   const currency = overview.data?.currency ?? meta?.site.currency ?? "USD";
+  const page = q.filters.find((f) => f.dim === "page" && f.op === "is");
   const effectiveMetric = !showRevenue && (metric === "conversion_rate" || metric === "revenue_per_visitor") ? "visitors" : metric === "conversions" && !overview.data?.current.kpi ? "visitors" : metric;
 
   return (
@@ -400,6 +401,7 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-center gap-3">
           <FilterBar />
           {q.filters.length > 0 && <WatchLink find={{}} label="Watch these visits" />}
+          {page && <HeatmapLink path={page.values[0]} />}
         </div>
         <div className="flex items-center gap-2">
           {!isPublic && canEdit(role) && (

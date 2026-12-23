@@ -51,7 +51,7 @@ export function publicRoutes() {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
     const result = await ingestEvent(rt, body, await requestMeta(c));
-    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c))) } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent"))) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
