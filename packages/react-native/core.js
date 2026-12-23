@@ -2,11 +2,16 @@
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
-const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer" };
+const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", queue: "openrev:queue" };
+/** Events kept while they can't be sent: the first ones. */
+const MAX_QUEUED = 50;
+const REQUEST_TIMEOUT = 30_000;
+/** Waits before sending again what couldn't be sent. */
+const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 const CAMPAIGN_PARAMS = /^(utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -33,19 +38,35 @@ async function readJson(storage, key) {
     return null;
   }
 }
-function writeJson(storage, key, value) {
+
+// Query strings are read and written by hand: before 0.80, React Native's own URLSearchParams can't parse a string.
+
+/** Decodes what it can and leaves the rest as it is ("100%"), as a browser does. */
+function decode(text) {
+  return text.replace(/\+/g, " ").replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+}
+function encode(text) {
   try {
-    const p = storage.setItem(key, JSON.stringify(value));
-    if (p && p.catch) p.catch(() => {});
+    return encodeURIComponent(text).replace(/%20/g, "+");
   } catch {
-    /* storage unavailable */
+    return ""; // half of an emoji
   }
 }
 
 /** "utm_source=x&_or_vid=…" as a map. */
 function paramsOf(query) {
   const out = {};
-  new URLSearchParams(query).forEach((v, k) => (out[k] = v));
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const at = part.indexOf("=");
+    out[decode(at < 0 ? part : part.slice(0, at))] = at < 0 ? "" : decode(part.slice(at + 1));
+  }
   return out;
 }
 
@@ -83,9 +104,23 @@ export function createClient(options) {
   let screen = "/";
   let campaign = null; // campaign params from the link that opened the app, for the next session's first event
   let foregroundAt = now();
-  const retry = [];
+  let away = false; // in the background
+  const queue = []; // events OpenRev hasn't confirmed, oldest first
+  let sending = null;
+  let retryTimer = null;
+  let failedRounds = 0; // rounds in a row that left something in the queue
+  const failures = new Map(); // event id → rounds in which the server failed on it, but took others
 
-  const persistSession = () => writeJson(storage, KEYS.session, session);
+  let writes = Promise.resolve();
+  /** One write at a time, so an older value never lands last. */
+  function save(key, value) {
+    const text = JSON.stringify(value);
+    // Without storage, everything still works until the app closes.
+    writes = writes.then(() => storage.setItem(key, text)).catch(() => {});
+    return writes;
+  }
+  // Engaged time that's being sent isn't kept: better lost than counted twice if the app is closed before the answer.
+  const saveQueue = () => save(KEYS.queue, queue.filter((e) => e !== sending || e.type !== "engagement"));
 
   function applyLink(params, from) {
     if (optedOut) return;
@@ -93,7 +128,7 @@ export function createClient(options) {
     if (vid && ID.test(vid) && visitor && vid !== visitor.id && now() - visitor.createdAt < ADOPT_WINDOW) {
       // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
       visitor = { id: vid, createdAt: visitor.createdAt };
-      writeJson(storage, KEYS.visitor, visitor);
+      save(KEYS.visitor, visitor);
       session = null;
       log(`visitor id from ${from}`, vid);
     }
@@ -109,9 +144,11 @@ export function createClient(options) {
     visitor = await readJson(storage, KEYS.visitor);
     if (!visitor || !ID.test(visitor.id)) {
       visitor = { id: uuid(), createdAt: now() };
-      writeJson(storage, KEYS.visitor, visitor);
+      save(KEYS.visitor, visitor);
     }
     session = await readJson(storage, KEYS.session);
+    const left = await readJson(storage, KEYS.queue);
+    if (Array.isArray(left)) queue.push(...left.filter((e) => e && ID.test(e.id)));
     optedOut = (await readJson(storage, KEYS.optOut)) === true;
     // The link that opened the app comes before the first screen, so that screen already carries it.
     try {
@@ -126,56 +163,128 @@ export function createClient(options) {
     const t = now();
     if (!session || !ID.test(session.id) || t - session.last > SESSION_TIMEOUT) session = { id: uuid(), last: t };
     else session.last = t;
-    persistSession();
+    save(KEYS.session, session);
     return session.id;
   }
 
-  async function post(payload) {
-    let res = null;
-    try {
-      res = await fetchFn(endpoint, {
+  /**
+   * "done": OpenRev has it, or refuses it. "failed": the server fails on this event, or something in front of it (a
+   * firewall) blocks it. "busy": it has no time, or something else answered. "lost": no answer.
+   */
+  async function post(event) {
+    let timer;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const request = async () => {
+      const res = await fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "text/plain", "User-Agent": `openrev-react-native/${VERSION}` },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(event),
+        signal: controller?.signal,
       });
-      if (res.status >= 500 || res.status === 429 || res.status === 408) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json().catch(() => null);
+      return { status: res.status, body: await res.json().catch(() => null) };
+    };
+    // React Native has no time limit of its own on Android, and one request without an answer would hold up the rest.
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("no answer in time"));
+        controller?.abort();
+      }, REQUEST_TIMEOUT);
+    });
+    try {
+      const { status, body } = await Promise.race([request(), timeout]);
       // A Wi-Fi sign-in page answers 200 too, but with HTML.
-      if (!body || typeof body !== "object") throw new Error("the answer isn't from OpenRev");
-      if (body.ok === false) log("ignored by the server:", body.reason);
-      return true;
+      const fromOpenRev = !!body && typeof body === "object";
+      if (status < 500 && status !== 429 && status !== 408 && fromOpenRev) {
+        if (body.ok === false) log("ignored by the server:", body.reason);
+        return "done";
+      }
+      log(`the server answered ${status}, will retry`);
+      return status === 500 || (status >= 400 && status < 500 && status !== 429 && status !== 408) ? "failed" : "busy";
     } catch (err) {
-      // Without an answer, the server may have it, and it can't tell engaged time it gets twice from more of it.
-      if (!res && payload.type === "engagement") return true;
       log("send failed, will retry:", err?.message ?? err);
-      return false;
+      return "lost";
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  /** Sends what's in the queue, and tries again later what's left. */
+  async function flush() {
+    clearTimeout(retryTimer);
+    if (!queue.length) return;
+    const lost = (await round()) === "lost";
+    if (!queue.length) {
+      failedRounds = 0;
+      return;
+    }
+    // An idle connection that was closed meanwhile, or a phone changing networks: worth another try right away.
+    const delay = lost && failedRounds === 0 ? 1000 : RETRY_DELAYS[Math.min(failedRounds, RETRY_DELAYS.length - 1)];
+    failedRounds++;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(flushSoon, delay);
+  }
+
+  /** Sends what's in the queue, in order, until the server can't be reached. Gives the last result. */
+  async function round() {
+    const failed = [];
+    let sentAfterFailure = false;
+    let result;
+    while (failed.length < queue.length) {
+      const event = queue[failed.length];
+      sending = event;
+      if (event.type === "engagement") saveQueue();
+      result = await post(event);
+      sending = null;
+      if (queue[failed.length] !== event) return result; // opted out meanwhile
+      if (result === "failed" && failed.length < 3) {
+        // One event the server fails on must not hold back the others.
+        failed.push(event);
+        continue;
+      }
+      // Without an answer, the server may have it, and it can't tell engaged time it gets twice from more of it.
+      if (result === "done" || (result === "lost" && event.type === "engagement")) queue.splice(failed.length, 1);
+      if (result !== "done") {
+        queue.length = Math.min(queue.length, MAX_QUEUED);
+        break;
+      }
+      if (failed.length) sentAfterFailure = true;
+    }
+    if (sentAfterFailure) {
+      for (const event of failed) {
+        failures.set(event.id, (failures.get(event.id) ?? 0) + 1);
+        // Three rounds in which the server took other events, but not this one.
+        if (failures.get(event.id) >= 3) queue.splice(queue.indexOf(event), 1);
+      }
+    }
+    saveQueue();
+    return result;
   }
 
   let chain = Promise.resolve();
-  // One send at a time: the retry queue is flushed in order, and no event is posted twice or dropped. The screen is
-  // read when the call is made.
-  function send(type, data = {}, path = screen) {
-    const run = chain.then(() => sendNow(type, data, path));
-    chain = run.catch(() => {});
-    return run;
+  /** One round at a time, so no event is posted twice or out of order. */
+  function flushSoon() {
+    chain = chain.then(flush).catch(() => {});
+    return chain;
   }
 
-  async function sendNow(type, data, path) {
+  // The screen and the properties are read when the call is made.
+  async function send(type, data = {}, path = screen) {
+    let fields;
+    try {
+      fields = JSON.parse(JSON.stringify(data));
+    } catch {
+      log(`${type} ignored: its properties can't be sent as JSON`);
+      return;
+    }
     await ready;
     if (optedOut) return;
-    // Events that couldn't be sent go first, in order.
-    while (retry.length) {
-      if (!(await post(retry[0]))) break;
-      retry.shift();
-    }
     const sid = sessionId();
     let query = "";
     if (type !== "engagement" && campaign) {
-      query = `?${new URLSearchParams(campaign)}`;
+      query = `?${Object.keys(campaign).map((k) => `${encode(k)}=${encode(campaign[k])}`).join("&")}`;
       campaign = null;
     }
-    const payload = {
+    const event = {
       // Lets the server count an event once when it's sent again because the answer got lost.
       id: uuid(),
       type,
@@ -187,10 +296,12 @@ export function createClient(options) {
       screenWidth: platform.screenWidth,
       language: platform.language,
       app: { version: appVersion, os: platform.os, osVersion: platform.osVersion, device: platform.device === "tablet" ? "tablet" : "phone" },
-      ...data,
+      ...fields,
     };
-    log(type, payload.href, data.name ?? "");
-    if (!(await post(payload)) && retry.length < 50) retry.push(payload);
+    log(type, event.href, fields.name ?? "");
+    queue.push(event);
+    saveQueue();
+    await flushSoon();
   }
 
   return {
@@ -207,8 +318,8 @@ export function createClient(options) {
       return send("goal", { name: String(name), props });
     },
     /** Attaches a user to this visitor: { user_id, email, name, image, ...props }. */
-    identify(user = {}) {
-      const { user_id, userId, email, name, image, ...rest } = user;
+    identify(user) {
+      const { user_id, userId, email, name, image, ...rest } = user ?? {};
       if (!String(user_id ?? userId ?? "").trim() && !email) {
         log("identify needs a user_id or an email: ignored");
         return Promise.resolve();
@@ -216,8 +327,9 @@ export function createClient(options) {
       return send("identify", { userId: user_id ?? userId, email, name, image, props: { ...rest, name, image } });
     },
     /** Tells OpenRev this visitor just paid with this email (or checkout ref), so the provider's payment can be matched. */
-    payment(hint = {}) {
-      return send("payment", { email: hint.email, ref: hint.ref ?? hint.transaction_id, provider: hint.provider });
+    payment(hint) {
+      const { email, ref, transaction_id, provider } = hint ?? {};
+      return send("payment", { email, ref: ref ?? transaction_id, provider });
     },
     /** A deep link (universal link, app link or custom scheme): its visitor id and campaign parameters. */
     async handleURL(url) {
@@ -228,7 +340,7 @@ export function createClient(options) {
     async setInstallReferrer(referrer) {
       await ready;
       if (!referrer || (await readJson(storage, KEYS.referrer))) return;
-      writeJson(storage, KEYS.referrer, true);
+      save(KEYS.referrer, true);
       let text = String(referrer);
       try {
         // Some installs get it encoded a second time.
@@ -240,13 +352,19 @@ export function createClient(options) {
     },
     /** Engaged time: call when the app goes to the background and comes back (index.js does it). */
     background() {
+      if (away) return;
+      away = true;
       const ms = now() - foregroundAt;
       foregroundAt = now();
       // The server ignores engaged time for a session that is over.
       if (ms > 1000 && session && now() - session.last <= SESSION_TIMEOUT) send("engagement", { engagedMs: Math.min(ms, SESSION_TIMEOUT) });
     },
     foreground() {
+      // iOS also reports "active" after a look at Control Center or a call banner: that isn't coming back.
+      if (!away) return;
+      away = false;
       foregroundAt = now();
+      ready.then(flushSoon);
     },
     /** Stops (true) or resumes (false) tracking on this device. */
     async optOut(value = true) {
@@ -254,8 +372,11 @@ export function createClient(options) {
       // Time from before the choice doesn't count after it.
       if (optedOut !== !!value) foregroundAt = now();
       optedOut = !!value;
-      if (optedOut) retry.length = 0;
-      writeJson(storage, KEYS.optOut, optedOut);
+      if (optedOut) {
+        queue.length = 0;
+        saveQueue();
+      }
+      await save(KEYS.optOut, optedOut);
     },
     /** The visitor id, to pass to your backend (Payments API, checkout metadata). */
     async visitorId() {

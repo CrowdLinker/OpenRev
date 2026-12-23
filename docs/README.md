@@ -22,6 +22,7 @@
 
 ## Revenue
 - [How revenue attribution works](revenue/README.md)
+- [Marketing costs](revenue/costs.md): type them in, upload a file, or let an AI assistant copy them
 - Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md)
 - [Any other provider (custom webhook) & writing an adapter](revenue/custom-provider.md)
 
@@ -33,6 +34,7 @@
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)
 - [Alerts & digests](features/alerts.md)
 - [Team, access & public dashboards](features/team-and-sharing.md)
+- [Seller's report](features/seller-report.md) (a frozen link that shows a possible buyer your revenue by channel)
 - [Live badge](features/live-badge.md) (visitors online and today, linking to your public dashboard)
 
 ## Developers

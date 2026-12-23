@@ -34,10 +34,10 @@ export interface TracedReport extends TracedShare {
   };
 }
 
-type LeftOut = keyof TracedReport["left_out"];
+export type LeftOut = keyof TracedReport["left_out"];
 
 /** Whether the share leaves a sale without a visit out, and as what. It should say how well the set-up works, not how old the business is. */
-function leftOut(reason: MatchReason | null): LeftOut | null {
+export function leftOut(reason: MatchReason | null): LeftOut | null {
   if (!reason) return "not_checked";
   if (reason === "outside_website") return "outside_website";
   if (reason === "before_script") return "before_openrev";

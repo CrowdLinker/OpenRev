@@ -15,6 +15,7 @@ import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
+import { SellerReportSettings } from "./SellerReports";
 
 const TABS = [
   { value: "general", label: "General" },
@@ -24,6 +25,7 @@ const TABS = [
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
+  { value: "report", label: "Seller's report" },
   { value: "data", label: "Data" },
 ];
 
@@ -54,6 +56,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
+        {tab === "report" && <SellerReportSettings site={site} />}
         {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
@@ -1499,17 +1502,19 @@ function DataSettings({ site }: { site: Site }) {
   return (
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
-      <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-        <div className="flex flex-wrap gap-2">
-          {["sessions", "events", ...(canSeeRevenue ? ["payments"] : []), "visitors"].map((k) => (
-            <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-              <Button>
-                <Download className="h-4 w-4" /> {k}.csv
-              </Button>
-            </a>
-          ))}
-        </div>
-      </Section>
+      {(role === "owner" || role === "admin") && (
+        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
+          <div className="flex flex-wrap gap-2">
+            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
+              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
+                <Button>
+                  <Download className="h-4 w-4" /> {k}.csv
+                </Button>
+              </a>
+            ))}
+          </div>
+        </Section>
+      )}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>

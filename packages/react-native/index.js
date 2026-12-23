@@ -8,6 +8,8 @@ import { createClient, VERSION } from "./core.js";
 export { VERSION };
 
 let client = null;
+/** The last screen recorded for each navigation ref. */
+const screens = new WeakMap();
 const warn = () => console.warn("[OpenRev] Call OpenRev.init() first");
 
 function locale() {
@@ -45,7 +47,9 @@ const OpenRev = {
       initialURL: deepLinks ? Linking.getInitialURL().catch(() => null) : null,
       ...options,
     });
-    if (deepLinks) Linking.addEventListener("url", ({ url }) => client.handleURL(url));
+    if (deepLinks) Linking.addEventListener("url", ({ url }) => void client.handleURL(url).catch(() => {}));
+    // Started in the background, by a push notification for example: that isn't time in the app.
+    if (AppState.currentState === "background") client.background();
     AppState.addEventListener("change", (state) => {
       if (state === "active") client.foreground();
       else if (state === "background") client.background();
@@ -66,11 +70,11 @@ const OpenRev = {
    *   <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
    */
   navigation(navigationRef) {
-    let last = null;
+    // Called again on every render, so the last screen is kept outside.
     const record = () => {
       const route = navigationRef.current?.getCurrentRoute?.() ?? navigationRef.getCurrentRoute?.();
-      if (route && route.name !== last) {
-        last = route.name;
+      if (route && route.name !== screens.get(navigationRef)) {
+        screens.set(navigationRef, route.name);
         OpenRev.screen(route.name);
       }
     };
