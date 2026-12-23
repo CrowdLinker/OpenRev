@@ -177,7 +177,7 @@ Crawler requests in the range, as [reported by the website's server](../features
 
 ### `GET /analytics/health`
 
-What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`), `target` (the page's path, or empty), `level` (`high` or `medium`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` those that ended in the last 30 days, with `ended_at`. `data.status_share` is the share of the last 7 days' pageviews whose page's status is known. `data.checked_at` is null until the first check. No date range or filters.
+What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`), `target` (the page's path, with its host when that isn't the website's domain, or a reason, or empty), `level` (`high` or `medium`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. No date range or filters.
 
 ### `GET /analytics/speed`
 

@@ -830,10 +830,10 @@ export function siteRoutes() {
   // ---- Site Health -------------------------------------------------------------------------
 
   app.post("/sites/:siteId/health/ignore", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const body = await readJson(c);
     if (typeof body.kind !== "string" || typeof body.target !== "string") fail(400, "kind and target are required");
-    if (!(await ignoreProblem(c.get("rt").db, site.id, { kind: body.kind, target: body.target, ignored: body.ignored !== false }))) fail(404, "That problem is over, or doesn't exist");
+    if (!(await ignoreProblem(c.get("rt").db, site.id, { kind: body.kind, target: body.target, ignored: body.ignored !== false, revenue: canSeeRevenue }))) fail(404, "That problem is over, or doesn't exist");
     return c.json({ ok: true });
   });
 

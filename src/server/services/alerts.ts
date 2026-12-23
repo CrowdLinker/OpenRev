@@ -672,7 +672,9 @@ const MAX_HEALTH_LINES = 5;
 export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return;
-  const shown = problems.slice(0, MAX_HEALTH_LINES);
+  // Chat apps make a link of any address: the ones in here can come from anyone's browser.
+  const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//");
+  const shown = problems.slice(0, MAX_HEALTH_LINES).map((p) => ({ ...p, title: plain(p.title), text: plain(p.text) }));
   const more = problems.length - shown.length;
   const msg: Message = {
     title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,

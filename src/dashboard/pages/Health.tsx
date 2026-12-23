@@ -30,6 +30,9 @@ interface Problem {
 interface HealthResponse {
   currency: string;
   checked_at: number | null;
+  last_pageview: number | null;
+  pageviews: number;
+  enough: boolean;
   status_share: number | null;
   problems: Problem[];
   ignored: Problem[];
@@ -51,7 +54,7 @@ function Sources({ from }: { from: From[] }) {
           <span className="w-16 shrink-0 text-right tabular-nums">
             {num(f.visits)} {f.visits === 1 ? "visit" : "visits"}
           </span>
-          <span className="min-w-0 break-all">{f.page !== undefined ? <>a link on {f.page}</> : (f.address ?? (f.source === "Direct" ? "opened directly" : f.source))}</span>
+          <span className="min-w-0 break-all">{f.page !== undefined ? <>from {f.page}, on your website</> : (f.address ?? (f.source === "Direct" ? "opened directly" : f.source))}</span>
         </li>
       ))}
     </ul>
@@ -145,10 +148,17 @@ export function HealthPage() {
             OpenRev checks your website from its own visits, a few hours after the first ones come in.
           </Empty>
         </Card>
+      ) : !d.problems.length && !d.enough ? (
+        <Card className="p-4">
+          <Empty title="Too few visits to tell" icon={<HeartPulse className="h-6 w-6" />}>
+            {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : `The last pageview came in on ${day(d.last_pageview!)}.`} OpenRev needs more to tell
+            what's normal.
+          </Empty>
+        </Card>
       ) : !d.problems.length ? (
         <Card className="p-4">
           <Empty title="No problems found" icon={<CheckCircle2 className="h-6 w-6 text-money-500" />}>
-            Visits come in as usual, and OpenRev sees no broken or slow pages.
+            Visits keep coming in, and OpenRev found nothing wrong among them.
           </Empty>
         </Card>
       ) : (
@@ -168,11 +178,10 @@ export function HealthPage() {
 
       {!!d.ended.length && (
         <Card className="p-4">
-          <h2 className="font-semibold">Over in the last 30 days</h2>
+          <h2 className="font-semibold">No longer there</h2>
           <ul className="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
             {d.ended.map((p) => (
               <li key={`${p.kind} ${p.target} ${p.started_at}`} className="flex flex-wrap items-center gap-x-3 py-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-money-500" />
                 <span className="min-w-0 flex-1 break-words">{p.title}</span>
                 <span className="text-xs text-zinc-500">
                   {day(p.started_at)} to {day(p.ended_at!)}

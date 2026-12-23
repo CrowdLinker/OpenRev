@@ -121,7 +121,7 @@ const TOOLS = [
   {
     name: "get_site_health",
     description:
-      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus what was fixed in the last 30 days.",
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
     inputSchema: { type: "object", properties: { ...websiteProp } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
