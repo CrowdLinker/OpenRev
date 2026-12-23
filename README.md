@@ -12,7 +12,7 @@ See which channels, pages and campaigns actually make you money, on infrastructu
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![npm: create-openrev](https://img.shields.io/npm/v/create-openrev?label=npm%20create%20openrev&color=cb3837)](https://www.npmjs.com/package/create-openrev)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 4.4 kB gzipped](https://img.shields.io/badge/tracker-4.4%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -40,7 +40,7 @@ It is a free, MIT-licensed alternative to [DataFast](https://datafa.st) and [Dat
       Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
-      <h4>🪶 A 4.4 kB script</h4>
+      <h4>🪶 A 4.5 kB script</h4>
       No third-party trackers. Cookie or cookieless mode, SPA and hash routing, outbound links, scroll goals and bot filtering.
     </td>
     <td width="33%" valign="top">
@@ -322,7 +322,7 @@ Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Movi
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.4 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
     S --> UI["React dashboard"]

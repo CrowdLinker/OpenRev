@@ -24,7 +24,7 @@ const tick = async () => {
 
 // ---- loading ----------------------------------------------------------------------------------------------
 
-async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string; http?: boolean; status?: number } = {}) {
+async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string; http?: boolean; loaded?: string; status?: number } = {}) {
   class HTMLScriptElement {
     src: unknown = "";
     nonce = "";
@@ -71,7 +71,7 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     crypto: opts.http ? { getRandomValues: (a: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(a) } : { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
     Uint8Array,
-    performance: { now: () => 12, ...(opts.status === undefined ? {} : { getEntriesByType: () => [{ responseStatus: opts.status }] }) },
+    performance: { now: () => 12, ...(opts.status === undefined ? {} : { getEntriesByType: () => [{ name: opts.loaded ?? "https://shop.test/pricing?x=1", responseStatus: opts.status }] }) },
     fetch: async (_url: string, init: { body: string }) => (bodies.push(JSON.parse(init.body)), new Response(typeof answer === "string" ? answer : JSON.stringify(answer))),
     console: { log() {} },
     URL,
@@ -106,6 +106,8 @@ describe("the page's status", () => {
     expect((await track({ ok: true })).bodies[0]).toMatchObject({ type: "pageview" });
     // Safari, and pages from its cache.
     expect((await track({ ok: true }, { status: 0 })).bodies[0]).not.toHaveProperty("status");
+    // An app moved on before the script ran.
+    expect((await track({ ok: true }, { status: 404, loaded: "https://shop.test/old" })).bodies[0]).not.toHaveProperty("status");
   });
 });
 

@@ -673,16 +673,17 @@ const MAX_HEALTH_LINES = 5;
 export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return;
-  // Chat apps make a link of any address: the ones in here can come from anyone's browser.
-  const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//");
-  const shown = problems.slice(0, MAX_HEALTH_LINES).map((p) => ({ ...p, title: plain(p.title), text: plain(p.text) }));
+  // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
+  const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//").replace(/\.(?=[^\s.])/g, ".\u200b");
+  const listed = problems.slice(0, MAX_HEALTH_LINES);
+  const shown = listed.map((p) => ({ ...p, title: plain(p.title), text: plain(p.text) }));
   const more = problems.length - shown.length;
   const msg: Message = {
     title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,
     lines: [...shown.flatMap((p) => (problems.length === 1 ? [p.text, p.fix] : [`• ${p.title}. ${p.text}`])).map((l) => l.slice(0, 500)), ...(more > 0 ? [`And ${more} more.`] : [])],
     url: dashboardUrl(rt, site, "/health"),
     event: "health.problems",
-    data: { problems: shown.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
+    data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
   await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
 }

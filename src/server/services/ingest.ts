@@ -216,6 +216,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (!url && !meta.trusted) return { ok: false, reason: "invalid_url" };
   if (url && url.protocol === "file:") url = new URL("http://localhost" + url.pathname);
   const hostname = url ? url.hostname.toLowerCase().replace(/^www\./, "") : site.domain;
+  // No name is longer, and it's part of a key elsewhere.
+  if (hostname.length > 253) return { ok: false, reason: "hostname_not_allowed" };
   if (url && !meta.trusted && !(isApp ? appAllowed(site, hostname) : hostAllowed(site, hostname))) {
     return { ok: false, reason: isApp ? "app_not_allowed" : "hostname_not_allowed" };
   }
