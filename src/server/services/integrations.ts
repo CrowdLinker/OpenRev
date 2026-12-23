@@ -5,7 +5,7 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
-import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
@@ -176,6 +176,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     const counted = !test || !!site.settings.countTestPayments;
     const goals = counted ? (result.goals ?? []) : [];
     if (counted) for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
+    if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of goals) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
       if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
@@ -215,7 +216,12 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
     imported++;
   }
   await unnamePayments(rt.db, site.id, sent);
-  for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
+  for (const l of page.links ?? []) {
+    // A test payment that isn't counted leaves nothing behind for real ones.
+    if ((l.test || row.test_mode) && !site.settings.countTestPayments) continue;
+    await linkSubscription(rt.db, site.id, provider.id, l);
+  }
+  if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
   return { imported, tests, nextCursor: page.nextCursor };
 }

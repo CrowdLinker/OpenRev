@@ -88,9 +88,11 @@ export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckS
  * Whether the stored payment is the one the provider lists: type, amount, currency, date, the converted amount, and
  * what customers and MRR are counted by.
  */
-function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<string, number>): boolean {
+function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<string, number>, trials: Set<string>): boolean {
   const amount = p.type === "refund" ? -Math.abs(Math.round(p.amount)) : Math.abs(Math.round(p.amount));
-  if (row.type !== p.type || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
+  // Providers list the first charge after a free trial as a renewal; OpenRev counts it as the new sale (settleTrials).
+  const settled = p.type === "renewal" && row.type === "new" && !!row.subscription_id && trials.has(row.subscription_id);
+  if ((row.type !== p.type && !settled) || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
   // Refunds are dated differently by webhooks and lists, so only payments must be from the same days.
   if (p.type !== "refund" && p.timestamp && Math.abs(Number(row.ts) - p.timestamp) > DATE_TOLERANCE) return false;
   // By id when both have one, else by email.
@@ -129,6 +131,16 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
     );
     for (const r of rows) stored.set(r.transaction_id, r);
   }
+  const retyped = [...stored.values()].filter((r) => r.subscription_id && r.type === "new" && listed.get(r.transaction_id)?.type === "renewal").map((r) => r.subscription_id!);
+  const trials = new Set<string>();
+  for (let i = 0; i < retyped.length; i += CHUNK) {
+    const chunk = retyped.slice(i, i + CHUNK);
+    const rows = await rt.db.all<{ subscription_id: string }>(
+      `SELECT subscription_id FROM payment_links WHERE site_id = ? AND provider = ? AND trial_ended_at IS NOT NULL AND subscription_id IN (${chunk.map(() => "?").join(",")})`,
+      [site.id, row.provider, ...chunk],
+    );
+    for (const r of rows) trials.add(r.subscription_id);
+  }
   const foreign = [...stored.values()].some((r) => r.currency !== site.currency);
   const rates = foreign ? await getRates(rt.db) : {};
 
@@ -151,7 +163,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
       if (!inPeriod(p.timestamp ?? now)) continue;
       next.missing++;
       if (p.type === "refund") next.missingRefunds++;
-    } else if (!same(p, r, site, rates)) {
+    } else if (!same(p, r, site, rates, trials)) {
       marks[isTest(p) ? "test" : "different"].push(r.id);
       if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
     } else marks[isTest(p) ? "test" : isTest(p) === undefined ? "unknown" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);

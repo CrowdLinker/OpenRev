@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
-import { getPeerIp, type AppEnv, type AuthUser } from "../context";
+import { getPeerIp, requestProto, type AppEnv, type AuthUser } from "../context";
 import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
 import { configuredPublicUrl } from "../lib/base-path";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -49,11 +49,7 @@ const NEEDS_HTTPS = "Connecting by signing in needs https. If OpenRev is on http
  */
 export function assistantBase(c: Context<AppEnv>): string {
   const basePath = c.get("basePath") ?? "";
-  const url = new URL(c.req.url);
-  // The first one, when several proxies added theirs.
-  const sent = c.req.header("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
-  const proto = sent === "http" || sent === "https" ? sent : url.protocol.replace(":", "");
-  return configuredPublicUrl(c.get("rt").config.publicUrl, basePath) ?? `${proto}://${url.host}${basePath}`;
+  return configuredPublicUrl(c.get("rt").config.publicUrl, basePath) ?? `${requestProto(c)}://${new URL(c.req.url).host}${basePath}`;
 }
 
 /** The address of the MCP server: what people paste into the assistant, and what tokens are made for. */
@@ -146,7 +142,7 @@ async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promis
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
-    return answer(c, err.code === "invalid_client" ? 401 : 400, { error: err.code, error_description: err.message });
+    return answer(c, err.code === "invalid_client" ? 401 : err.code === "temporarily_unavailable" ? 429 : 400, { error: err.code, error_description: err.message });
   }
 }
 
@@ -276,7 +272,7 @@ async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): 
   if (!clientId || !redirectUri) throw new OAuthError("invalid_request", "This page is for connecting an app. Start from the app you want to connect.");
   if (attempts.limited(`consent:${user.id}`, MAX_REQUESTS)) fail(429, TOO_MANY);
   attempts.record(`consent:${user.id}`);
-  const app = await findApp(c.get("rt"), clientId);
+  const app = await findApp(c.get("rt"), clientId, user.id);
   if (!redirectAllowed(redirectUri, app.redirectUris)) throw new OAuthError("invalid_request", "The app asked to return to an address it hasn't registered. Nothing was connected.");
 
   // Who answers (`iss`) goes with every answer, so an app that talks to several servers can't mix them up (RFC 9207).

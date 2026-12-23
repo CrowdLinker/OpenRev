@@ -237,6 +237,11 @@ export interface RecordResult {
  */
 export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPayment, opts: { explain?: boolean; checked?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
+  // An import has the ids the payments are stored under, and few queries to spare.
+  if (sent.type === "refund" && sent.relatedTransactionId && opts.explain !== false) {
+    // Before the check for erased people: it knows their payments by the stored id.
+    sent = { ...sent, relatedTransactionId: await refundedPayment(db, site.id, sent.provider, sent.relatedTransactionId) };
+  }
   const input = opts.checked ? sent : (await withoutErased(db, site.id, [sent]))[0];
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
@@ -394,6 +399,8 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   if (!existing && input.subscriptionId && input.type === "renewal") {
     await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
   }
+  // An import does this once, at its end (settleTrials).
+  if (input.subscriptionId && input.type !== "refund" && opts.explain !== false) await settleTrials(db, site.id, input.provider, input.subscriptionId.slice(0, 200));
 
   if (!opts.checked) await unnamePayments(db, site.id, [sent]);
 
@@ -413,12 +420,49 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   return { payment, created };
 }
 
+/** Another id of a payment, which its refunds use. */
+export interface PaymentRef {
+  ref: string;
+  transactionId: string;
+}
+
+/** Remembers another id of a payment. The first one stays, so a replay changes nothing. */
+export async function saveRef(db: Database, siteId: string, provider: string, r: PaymentRef): Promise<void> {
+  await db.run(
+    `INSERT INTO payment_refs (site_id, provider, ref, transaction_id, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (site_id, provider, ref) DO NOTHING`,
+    [siteId, provider, r.ref.slice(0, 200), r.transactionId.slice(0, 200), Date.now()],
+  );
+}
+
+/** The stored payment that a refund's id stands for: the one with that id, or else the one it's another id of. */
+async function refundedPayment(db: Database, siteId: string, provider: string, id: string): Promise<string> {
+  const r = await db.first<{ transaction_id: string }>(
+    `SELECT r.transaction_id FROM payment_refs r
+       JOIN payments p ON p.site_id = r.site_id AND p.provider = r.provider AND p.transaction_id = r.transaction_id
+      WHERE r.site_id = ? AND r.provider = ? AND r.ref = ?
+        AND NOT EXISTS (SELECT 1 FROM payments d WHERE d.site_id = r.site_id AND d.provider = r.provider AND d.transaction_id = r.ref)`,
+    [siteId, provider, id.slice(0, 200)],
+  );
+  return r?.transaction_id ?? id;
+}
+
 /** A provider's statement that a payment belongs to a subscription, sent apart from the payment itself. */
 export interface PaymentLink {
   transactionId: string;
   subscriptionId: string;
   /** How often the subscription bills, when the statement tells. */
   interval?: BillingInterval | null;
+  /** When the subscription's free trial ended (ms). Its first charge is then a new customer's, not a renewal. */
+  trialEndedAt?: number | null;
+  /** The plan's full price per billing period, before tax (minor units of the payment's currency), for a partial charge. */
+  planAmount?: number | null;
+  /** How often the plan bills, for a partial charge. Unlike `interval`, it isn't given to the payment. */
+  planInterval?: BillingInterval | null;
+  /** Set when the payment is for only part of a billing period: its total divided by its total before tax. */
+  partialTax?: number | null;
+  /** From the provider's test mode (history import). A webhook says it for the whole event. */
+  test?: boolean;
 }
 
 const LINK_OF_PAYMENT = "l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id";
@@ -452,9 +496,39 @@ const APPLY_SUBSCRIPTION_LINKS_SQL = applyLinkSql(
 );
 
 /**
+ * Of a subscription whose free trial ended, the first charge is the new sale and the later ones are renewals, whichever
+ * was stored first: providers bill the end of a trial like any renewal. A first charge from before the trial's end isn't
+ * made new: the trial then only moved a paying subscription's billing date. A changed payment's match_reason was for its
+ * old type, so it's worked out again.
+ */
+export async function settleTrials(db: Database, siteId: string, provider: string, subscriptionId?: string): Promise<void> {
+  const trial = (and = "") => `EXISTS (SELECT 1 FROM payment_links l WHERE l.site_id = payments.site_id AND l.provider = payments.provider
+      AND l.subscription_id = payments.subscription_id AND l.trial_ended_at IS NOT NULL${and})`;
+  // "+ 0" keeps SQLite on the subscription's index: it would otherwise read all of the website's earlier payments.
+  const earlier = `EXISTS (SELECT 1 FROM payments f WHERE f.site_id = payments.site_id AND f.provider = payments.provider
+      AND f.subscription_id = payments.subscription_id AND f.type <> 'refund'
+      AND (f.ts + 0 < payments.ts OR (f.ts + 0 = payments.ts AND f.transaction_id < payments.transaction_id)))`;
+  const statement = {
+    sql: `UPDATE payments SET
+       type = CASE WHEN type = 'new' THEN 'renewal' ELSE 'new' END,
+       match_reason = CASE WHEN last_session_id IS NULL AND match_set_by IS NULL THEN NULL ELSE match_reason END
+     WHERE site_id = ? AND provider = ? AND ${subscriptionId ? "subscription_id = ?" : "subscription_id IS NOT NULL"}
+       AND ((type = 'new' AND ${trial()} AND ${earlier})
+         OR (type = 'renewal' AND ${trial(` AND l.trial_ended_at <= payments.ts + ${TRIAL_SLACK_MS}`)} AND NOT ${earlier}))`,
+    params: subscriptionId ? [siteId, provider, subscriptionId] : [siteId, provider],
+  };
+  // Two charges stored at once on PostgreSQL wouldn't see each other, and could both become new: one waits for the other.
+  const lock = { sql: "SELECT pg_advisory_xact_lock(hashtext(?))", params: [`trial ${siteId} ${provider} ${subscriptionId}`] };
+  await db.batch(db.dialect === "postgres" && subscriptionId ? [lock, statement] : [statement]);
+}
+
+/** A trial ended by hand is charged at once, so the two times can be seconds apart in either order. */
+const TRIAL_SLACK_MS = 60 * 60 * 1000;
+
+/**
  * Sets the subscription of a payment that is stored without one, and remembers the link for a payment that hasn't
  * arrived yet (recordPayment applies it). The first link for a payment is kept, so a replay changes nothing; a later
- * one only adds the billing interval when the first didn't tell it. Without an interval the link is stored, and
+ * one only adds what the first didn't tell. Without an interval the link is stored, and
  * applies once the subscription has a renewal (applyLinkSql).
  */
 export async function linkSubscription(db: Database, siteId: string, provider: string, link: PaymentLink): Promise<void> {
@@ -464,15 +538,37 @@ export async function linkSubscription(db: Database, siteId: string, provider: s
   const interval = link.interval && isBillingUnit(link.interval.unit) ? link.interval : null;
   // Two writes, not one batch: the payment's own look-up (recordPayment) must be able to see the link once it's stored.
   await db.run(
-    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, trial_ended_at, plan_amount, partial_tax,
+                                plan_interval, plan_interval_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
-       billing_interval = excluded.billing_interval, billing_interval_count = excluded.billing_interval_count
-       WHERE payment_links.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL
-         AND payment_links.subscription_id = excluded.subscription_id`,
-    [siteId, provider, txId, subscriptionId, interval?.unit ?? null, interval?.count ?? null, Date.now()],
+       billing_interval_count = CASE WHEN payment_links.billing_interval IS NULL THEN excluded.billing_interval_count
+                                     ELSE payment_links.billing_interval_count END,
+       billing_interval = COALESCE(payment_links.billing_interval, excluded.billing_interval),
+       trial_ended_at = COALESCE(payment_links.trial_ended_at, excluded.trial_ended_at),
+       plan_amount = COALESCE(payment_links.plan_amount, excluded.plan_amount),
+       partial_tax = COALESCE(payment_links.partial_tax, excluded.partial_tax),
+       plan_interval = COALESCE(payment_links.plan_interval, excluded.plan_interval),
+       plan_interval_count = COALESCE(payment_links.plan_interval_count, excluded.plan_interval_count)
+       WHERE payment_links.subscription_id = excluded.subscription_id`,
+    [
+      siteId,
+      provider,
+      txId,
+      subscriptionId,
+      interval?.unit ?? null,
+      interval?.count ?? null,
+      link.trialEndedAt ? Math.round(link.trialEndedAt) : null,
+      link.planAmount && link.planAmount > 0 ? Math.round(link.planAmount) : null,
+      link.partialTax ?? null,
+      link.planInterval?.unit ?? null,
+      link.planInterval?.count ?? null,
+      Date.now(),
+    ],
   );
-  await db.run(APPLY_LINK_SQL, [siteId, provider, txId]);
+  // A partial payment's link comes with the payment, which has its subscription already.
+  if (!link.partialTax) await db.run(APPLY_LINK_SQL, [siteId, provider, txId]);
+  if (link.trialEndedAt) await settleTrials(db, siteId, provider, subscriptionId);
 }
 
 /** How far back an unauthenticated (tracker) claim can reach: the checkout success-page visit. */

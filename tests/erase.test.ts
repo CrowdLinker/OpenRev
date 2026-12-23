@@ -7,7 +7,7 @@ import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { setByHand, undoByHand } from "../src/server/services/by-hand";
 import { erasePerson, MANY, MaybePlaceholder, previewErase } from "../src/server/services/erase";
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
-import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
+import { recordPayment, saveRef, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -143,6 +143,14 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     for (const id of ["tx-1", "tx-2"]) expect(await payment(id)).toMatchObject({ ...NAMELESS, match_set_by: null, match_before: null });
     // The next renewal stays without a name and a source.
     expect(await pay("tx-3", { type: "renewal", customerId: "cus_jane", email: JANE })).toMatchObject({ email: null, last_session_id: null });
+  });
+
+  it("knows a refund as theirs by the payment's other id too", async () => {
+    await pay("in_1", { customerId: "cus_jane", email: JANE, name: "Jane Doe" });
+    await saveRef(db, site.id, "stripe", { ref: "pi_1", transactionId: "in_1" });
+    await erasePerson(rt, site, { email: JANE });
+    const refund = await pay("re_1", { type: "refund", amount: -1000, relatedTransactionId: "pi_1", customerId: "cus_new", email: "jane2@example.com", name: "Jane Doe" });
+    expect(refund).toMatchObject({ name: null, email: null, amount: -1000, customer_id: (await payment("in_1"))!.customer_id });
   });
 
   it("finds what's left of a visitor without a profile", async () => {
