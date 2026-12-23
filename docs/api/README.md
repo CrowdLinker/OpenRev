@@ -163,7 +163,7 @@ Current MRR, `subscribers`, `new_mrr`, `new_subscribers` and `churned_mrr` in th
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
 - `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`.
-- `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website` and `not_checked`.
+- `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
 

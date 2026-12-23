@@ -5,6 +5,7 @@ import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { SetupChecklist } from "../components/SetupChecklist";
 import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
 import { api, useApi, useLocalStorage } from "../lib/api";
@@ -393,6 +394,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-4">
+      <SetupChecklist />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FilterBar />
         <div className="flex items-center gap-2">
