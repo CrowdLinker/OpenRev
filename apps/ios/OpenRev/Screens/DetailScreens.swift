@@ -70,7 +70,7 @@ struct BreakdownScreen: View {
         Menu {
             if related.count > 1 {
                 Picker("Show", selection: Binding { dimension } set: { chosen = $0 }) {
-                    ForEach(related) { Label { Text($0.title) } icon: { Image(systemName: $0.symbol) }.tag($0) }
+                    ForEach(related) { item in Label { Text(item.title) } icon: { Image(systemName: item.symbol) }.tag(item) }
                 }
             }
             if showsMoney {
