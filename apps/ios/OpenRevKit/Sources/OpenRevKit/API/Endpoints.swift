@@ -22,7 +22,7 @@ public enum AcquisitionGroup: String, Sendable, Hashable, CaseIterable, Identifi
     case country
     public var id: String { rawValue }
 
-    public var dimension: Dimension {
+    public var dimension: ReportDimension {
         switch self {
         case .channel: .channel
         case .source: .source
@@ -46,7 +46,7 @@ extension Endpoint {
         .init("analytics/timeseries", scope.parameters + item("interval", granularity?.rawValue))
     }
 
-    public static func breakdown(_ dimension: Dimension, _ scope: Scope, sort: BreakdownSort = .visitors, limit: Int = 100) -> Endpoint
+    public static func breakdown(_ dimension: ReportDimension, _ scope: Scope, sort: BreakdownSort = .visitors, limit: Int = 100) -> Endpoint
     where Value == Rows<BreakdownRow> {
         .init("analytics/breakdowns/\(dimension.rawValue)", scope.parameters + item("sort", sort.rawValue) + item("limit", String(limit)))
     }

@@ -1,0 +1,107 @@
+import Foundation
+import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import OpenRevKit
+
+/// Answers with what the test says, in order.
+private actor Script: Transport {
+    enum Step: Sendable {
+        case answer(Int, String, [String: String] = [:])
+        case failure(URLError.Code)
+    }
+    private var steps: [Step]
+    private(set) var requests: [URLRequest] = []
+    init(_ steps: [Step]) { self.steps = steps }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        switch steps.isEmpty ? .failure(.cannotConnectToHost) : steps.removeFirst() {
+        case .answer(let status, let body, let headers):
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+        case .failure(let code): throw URLError(code)
+        }
+    }
+}
+
+@Suite struct ClientTests {
+    private let address = ServerAddress(scheme: "https", host: "example.com", port: nil, path: "/w")!
+    private let websites = #"{"status":"success","data":[{"id":"a","domain":"a.example","name":"A","timezone":"Europe/Paris","currency":"EUR"},{"odd":1}]}"#
+    private let refused = #"{"status":"error","error":{"code":401,"message":"No"}}"#
+
+    private func client(_ script: Script, cache: ResponseCache? = nil) -> Client {
+        Client(address: address, token: "secret", cacheID: "one", transport: script, cache: cache, retryDelay: { _ in })
+    }
+
+    @Test func sendsTheKeyOnlyInAHeader() async throws {
+        let script = Script([.answer(200, websites)])
+        let items = try await client(script).load(.websites()).value.items
+        #expect(items.map(\.id) == ["a"], "An unreadable website is skipped")
+        let request = try #require(await script.requests.first)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
+        #expect(request.url?.absoluteString == "https://example.com/w/api/v1/websites")
+    }
+
+    @Test func waitsWhenTheServerIsBusy() async throws {
+        let script = Script([.answer(503, "", ["Retry-After": "1"]), .answer(429, ""), .answer(200, websites)])
+        #expect(try await client(script).load(.websites()).value.items.count == 1)
+        #expect(await script.requests.count == 3)
+        await #expect(throws: LoadProblem.busy) { try await client(Script([.answer(503, "", ["Retry-After": "600"])])).load(.websites()) }
+        await #expect(throws: LoadProblem.busy) { try await client(Script([.answer(503, ""), .answer(503, ""), .answer(503, "")])).load(.websites()) }
+    }
+
+    @Test func problems() async {
+        for (step, problem) in [
+            (Script.Step.answer(401, refused), LoadProblem.signedOut), (.answer(401, "<html>"), .unreachable), (.answer(403, refused), .notAllowed(message: "No")),
+            (.answer(404, refused), .notFound(message: "No")), (.answer(500, refused), .server(message: "No")), (.answer(200, "<html>"), .unreadable),
+            (.answer(302, ""), .server(message: "HTTP 302")), (.failure(.notConnectedToInternet), .offline), (.failure(.timedOut), .timedOut),
+        ] {
+            await #expect(throws: problem) { try await client(Script([step])).load(.websites()) }
+        }
+        await #expect(throws: CancellationError.self) { try await client(Script([.failure(.cancelled)])).load(.websites()) }
+    }
+
+    @Test func savesAnswersPerOwner() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ResponseCache(folder: folder, limit: 3)
+        _ = try await client(Script([.answer(200, websites)]), cache: cache).load(.websites())
+        #expect(await client(Script([]), cache: cache).saved(.websites())?.value.items.count == 1)
+        let other = Client(address: address, token: "x", cacheID: "two", transport: Script([]), cache: cache)
+        #expect(await other.saved(.websites()) == nil)
+        await cache.removeAll(of: "one")
+        #expect(await client(Script([]), cache: cache).saved(.websites()) == nil)
+
+        for i in 0..<6 { await cache.write(Data(), for: .init(owner: "one", request: "\(i)"), date: Date(timeIntervalSince1970: Double(i + 1) * 1000)) }
+        await cache.prune("one")
+        #expect(await cache.read(.init(owner: "one", request: "2")) == nil)
+        #expect(await cache.read(.init(owner: "one", request: "3")) != nil)
+    }
+
+    // MARK: Finding a server
+
+    private let healthy = #"{"ok":true,"version":"0.2.3","platform":"node"}"#
+
+    @Test func looksUpThePath() async throws {
+        let script = Script([.answer(404, ""), .answer(200, healthy)])
+        #expect(try await Connector(transport: script).find("https://example.com/w/overview").address == address)
+    }
+
+    @Test func explainsWhatItFound() async {
+        for (steps, problem) in [
+            ([Script.Step.answer(200, "<html>")], ConnectionProblem.notOpenRev(host: "example.com")), ([.answer(403, "")], .behindSignIn(host: "example.com")),
+            ([.answer(302, "", ["Location": "https://login.example.com/?to=x"])], .behindSignIn(host: "example.com")),
+            ([.answer(302, "", ["Location": "http://example.com/api/health"])], .behindSignIn(host: "example.com")),
+            ([.answer(200, #"{"ok":true,"version":"0.1.4"}"#)], .tooOld(version: "0.1.4", needed: "0.2.0")), ([.failure(.notConnectedToInternet)], .offline),
+            ([.failure(.serverCertificateUntrusted)], .badCertificate(host: "example.com")), ([], .unreachable(host: "example.com")),
+        ] {
+            await #expect(throws: problem) { try await Connector(transport: Script(steps)).find("example.com") }
+        }
+    }
+
+    @Test func followsAMove() async throws {
+        let script = Script([.answer(301, "", ["Location": "https://www.example.com/w/api/health"]), .answer(200, healthy)])
+        #expect(try await Connector(transport: script).find("https://example.com/w").address.url.absoluteString == "https://www.example.com/w")
+    }
+}

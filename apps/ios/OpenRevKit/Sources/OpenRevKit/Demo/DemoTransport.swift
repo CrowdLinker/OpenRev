@@ -61,7 +61,7 @@ public actor DemoTransport: Transport {
         }
         let limit = min(1000, max(1, query["limit"].flatMap(Int.init) ?? 50))
         let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
-        let group = query["group"].flatMap(Dimension.init) ?? .channel
+        let group = query["group"].flatMap(ReportDimension.init) ?? .channel
 
         switch (path.first ?? "", path.dropFirst().first, path.count) {
         case ("analytics", "overview", 2):
@@ -78,7 +78,7 @@ public actor DemoTransport: Transport {
         case ("analytics", "mrr", 2): return ok(reports.mrr())
         case ("analytics", "mrr", 3): return ok(reports.mrrBreakdown(group))
         case ("analytics", "breakdowns", 3):
-            guard let dimension = Dimension(rawValue: path[2]) else { return problem(404, "Unknown breakdown") }
+            guard let dimension = ReportDimension(rawValue: path[2]) else { return problem(404, "Unknown breakdown") }
             return ok(reports.breakdown(dimension, sort: query["sort"] ?? "visitors", limit: limit))
         case ("ltv", nil, 1): return ok(reports.lifetimeValue(group))
         case ("payments", nil, 1): return ok(reports.payments(limit: min(limit, 200), offset: offset))

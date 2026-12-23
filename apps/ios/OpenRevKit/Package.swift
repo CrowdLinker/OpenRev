@@ -12,7 +12,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "OpenRevKit"),
-        // Writes the demo's visits and payments as rows for a real OpenRev database (scripts/seed.mjs loads them).
+        // Writes the demo's visits and payments as rows for a real OpenRev database (scripts/test-server.mjs loads them).
         .executableTarget(name: "openrev-demo-data", dependencies: ["OpenRevKit"]),
         .testTarget(name: "OpenRevKitTests", dependencies: ["OpenRevKit"]),
         // Runs against a real OpenRev when OPENREV_TEST_SERVER is set (scripts/test-server.mjs does that).

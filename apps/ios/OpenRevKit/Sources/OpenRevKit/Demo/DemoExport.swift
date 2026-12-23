@@ -37,6 +37,8 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
             // Asked as of the end, so visits are complete: the loader adds each row when its time comes.
             let reports = DemoReports(world: world, now: end + DemoWorld.dayLength, query: [:])
             let names = Names(catalog)
+            var plans: [Int32: String] = [:]
+            for sale in world.sales where sale.time <= now { if let visitor = sale.visitor { plans[visitor] = catalog.plans[sale.plan].name } }
             func visitID(_ index: Int32) -> Any { index < 0 ? NSNull() : DemoWorld.id("visit", site, Int(index)) }
 
             for (index, visit) in world.visits.enumerated() {
@@ -66,7 +68,7 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
                 try row("visitors", visit.start, [
                     "site_id": site, "id": DemoWorld.id("visitor", site, Int(visit.visitor)), "first_seen": world.visits[Int(own.first ?? 0)].start,
                     "last_seen": visit.start, "sessions": past.count, "user_id": person.map { "user_\($0.index)" } ?? NSNull(), "name": person?.name ?? NSNull(),
-                    "email": person?.email ?? NSNull(), "props": person == nil ? NSNull() : #"{"newsletter":"yes"}"#,
+                    "email": person?.email ?? NSNull(), "props": person == nil ? NSNull() : plans[visit.visitor].map { #"{"plan":"\#($0)","newsletter":"yes"}"# } ?? #"{"newsletter":"yes"}"#,
                 ])
             }
 

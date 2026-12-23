@@ -161,7 +161,7 @@ struct DemoReports {
 
     // MARK: Breakdowns
 
-    func breakdown(_ dimension: Dimension, sort: String, limit: Int) -> [JSON] {
+    func breakdown(_ dimension: ReportDimension, sort: String, limit: Int) -> [JSON] {
         struct Tally {
             var visitors = Set<Int32>()
             var (sessions, pageviews, bounces, completions, time) = (0, 0, 0, 0, Int64(0))
@@ -269,6 +269,8 @@ struct DemoReports {
             switch dimension {
             case .page: json["pageviews"] = t.pageviews
             case .goal, .outbound: json["completions"] = t.completions
+            // Money without a visit has no figures about visits.
+            case _ where t.sessions == 0: break
             default:
                 json["sessions"] = t.sessions
                 json["pageviews"] = t.pageviews
@@ -458,7 +460,7 @@ struct DemoReports {
         return ["summary": summary.merging(sums.json) { a, _ in a }, "timeseries": points]
     }
 
-    func mrrBreakdown(_ dimension: Dimension) -> [JSON] {
+    func mrrBreakdown(_ dimension: ReportDimension) -> [JSON] {
         struct Tally { var (mrr, subscribers, new, joined, churned) = (0.0, 0, 0.0, 0, 0.0) }
         let names = Names(catalog)
         let start = range.from - 1
@@ -492,7 +494,7 @@ struct DemoReports {
         }
     }
 
-    func lifetimeValue(_ dimension: Dimension) -> [JSON] {
+    func lifetimeValue(_ dimension: ReportDimension) -> [JSON] {
         struct Customer { var (first, value, renewals, orders, visit) = (Int64.max, 0.0, 0, 0, Int32(-1)) }
         var customers: [Int: Customer] = [:]
         for sale in world.sales {
@@ -557,9 +559,13 @@ struct DemoReports {
             "sessions": past.count, "revenue": sales.reduce(0) { $0 + $1.revenue }, "payments": sales.count { $0.kind != .refund },
         ]
         json.merge(identity(visitor)) { a, _ in a }
-        json.merge(Names(catalog).origin(firstVisit)) { a, _ in a }
+        json.merge(Names(catalog).origin(firstVisit).filter { Self.listed.contains($0.key) }) { a, _ in a }
         return json
     }
+
+    /// What the server's lists of people say about their visit. A visitor's own page has all of it, per visit.
+    private static let listed: Set = ["source", "channel", "referrer_domain", "country", "city", "device", "browser", "os", "entry_page"]
+    private static let onPayments: Set = ["source", "channel", "referrer_domain", "country", "city", "device", "utm_campaign"]
 
     private var salesByVisitor: [Int32: [DemoWorld.Sale]] {
         var sales: [Int32: [DemoWorld.Sale]] = [:]
@@ -592,7 +598,7 @@ struct DemoReports {
         let sales = world.sales.filter { $0.visitor == visitor && $0.time <= now }
         let names = Names(catalog)
         let visits = past(visitor).reversed().map { (Int($0), world.visits[Int($0)]) }
-        var person = visitorJSON(visitor, sales: sales)
+        var person = visitorJSON(visitor, sales: []).filter { !Self.listed.contains($0.key) && $0.key != "revenue" && $0.key != "payments" }
         if known(visitor) != nil {
             let plan = sales.last.map { catalog.plans[$0.plan].name }
             person["props"] = plan.map { ["plan": $0, "newsletter": "yes"] } ?? ["newsletter": "yes"]
@@ -605,8 +611,8 @@ struct DemoReports {
                     "pageviews": pages(visit), "goals": goals(visit).nonzeroBitCount,
                 ]) { a, _ in a }
             },
-            "events": visits.flatMap { events($0.0, $0.1) }.sorted { ($0["ts"] as? Int64 ?? 0) > ($1["ts"] as? Int64 ?? 0) },
-            "payments": sales.reversed().map(paymentJSON), "revenue": sales.reduce(0) { $0 + $1.revenue },
+            "events": visits.flatMap { events($0.0, $0.1) }.map { $0.filter { $0.key != "visitor_id" } }.sorted { ($0["ts"] as? Int64 ?? 0) > ($1["ts"] as? Int64 ?? 0) },
+            "payments": sales.reversed().map { paymentJSON($0).filter { !Self.onPayments.contains($0.key) && $0.key != "visitor_name" } }, "revenue": sales.reduce(0) { $0 + $1.revenue },
         ]
     }
 
@@ -645,7 +651,9 @@ struct DemoReports {
         } else {
             json["email"] = "customer\(sale.customer)@mail.example"
         }
-        if sale.touchVisit >= 0 { json.merge(Names(catalog).origin(world.visits[Int(sale.touchVisit)])) { a, _ in a } }
+        if sale.touchVisit >= 0 {
+            json.merge(Names(catalog).origin(world.visits[Int(sale.touchVisit)]).filter { Self.onPayments.contains($0.key) }) { a, _ in a }
+        }
         return json
     }
 
@@ -698,7 +706,7 @@ struct Names {
     let catalog: DemoCatalog
     init(_ catalog: DemoCatalog) { self.catalog = catalog }
 
-    func value(_ dimension: Dimension, _ visit: DemoWorld.Visit) -> String {
+    func value(_ dimension: ReportDimension, _ visit: DemoWorld.Visit) -> String {
         let source = catalog.sources[Int(visit.source)]
         let place = catalog.places[Int(visit.place)]
         let machine = catalog.machines[Int(visit.machine)]
@@ -723,7 +731,7 @@ struct Names {
         }
     }
 
-    func meta(_ dimension: Dimension, _ visit: DemoWorld.Visit) -> String {
+    func meta(_ dimension: ReportDimension, _ visit: DemoWorld.Visit) -> String {
         switch dimension {
         case .source: catalog.sources[Int(visit.source)].domain
         case .region, .city: catalog.places[Int(visit.place)].country
@@ -732,7 +740,7 @@ struct Names {
     }
 
     func origin(_ visit: DemoWorld.Visit) -> [String: Any] {
-        func text(_ dimension: Dimension) -> Any {
+        func text(_ dimension: ReportDimension) -> Any {
             let value = value(dimension, visit)
             return value.isEmpty ? NSNull() : value
         }

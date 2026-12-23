@@ -37,11 +37,19 @@ if (!existsSync(join(root, "dist/server/node.js"))) {
 rmSync(folder, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 
-const server = spawn(process.execPath, [join(root, "dist/server/node.js")], {
-  cwd: root,
-  env: { ...process.env, PORT: String(innerPort), DATA_DIR: folder, GEOIP_AUTO_DOWNLOAD: "false", OPENREV_SECRET: "test-only", DATABASE_URL: "" },
-  stdio: ["ignore", openSync(join(folder, "server.log"), "w"), "inherit"],
-});
+let server;
+async function startServer() {
+  server = spawn(process.execPath, [join(root, "dist/server/node.js")], {
+    cwd: root,
+    env: { ...process.env, PORT: String(innerPort), DATA_DIR: folder, GEOIP_AUTO_DOWNLOAD: "false", OPENREV_SECRET: "test-only", DATABASE_URL: "" },
+    stdio: ["ignore", openSync(join(folder, "server.log"), "a"), "inherit"],
+  });
+  for (let i = 0; ; i++) {
+    if (await fetch(`http://127.0.0.1:${innerPort}/api/health`).then((r) => r.ok, () => false)) return;
+    if (i > 60) throw new Error("OpenRev didn't start");
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
 const proxy = http.createServer((req, res) => {
   const slow = req.url.startsWith("/slow/");
   const prefix = ["/workspace", "/slow"].find((p) => req.url === p || req.url.startsWith(p + "/")) ?? "";
@@ -81,16 +89,17 @@ async function call(path, { body, cookie, method } = {}) {
   return { json: await res.json(), cookie: res.headers.get("set-cookie")?.split(";")[0] };
 }
 
-for (let i = 0; ; i++) {
-  if (await fetch(`http://127.0.0.1:${innerPort}/api/health`).then((r) => r.ok, () => false)) break;
-  if (i > 60) throw new Error("OpenRev didn't start");
-  await new Promise((r) => setTimeout(r, 250));
-}
+await startServer();
 
 // The owner sees everything; the viewer is a member of the first website without "Can see revenue".
 const owner = await call("/api/auth/signup", { body: { email: "owner@example.com", password: "test-password", name: "Olive Owner" } });
 const ownerID = owner.json.user.id;
 
+// The database is filled while nobody else uses it.
+await new Promise((done) => {
+  server.once("exit", done);
+  server.kill();
+});
 console.log("Writing demo data…");
 const rowsFile = join(folder, "rows.ndjson");
 const swift = process.env.SWIFT ?? "swift";
@@ -146,6 +155,8 @@ for (const { id } of db.prepare("SELECT id FROM sites").all()) {
 db.exec("COMMIT");
 rmSync(rowsFile);
 db.exec("ANALYZE");
+db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+await startServer();
 
 // Visits go on while tests run: each row is added when its time comes.
 later.sort((a, b) => a.at - b.at);

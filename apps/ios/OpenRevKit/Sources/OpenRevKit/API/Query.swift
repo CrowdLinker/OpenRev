@@ -111,7 +111,7 @@ public enum Period: Hashable, Codable, Sendable {
     }
 }
 
-public enum Dimension: String, Codable, Sendable, CaseIterable, Identifiable {
+public enum ReportDimension: String, Codable, Sendable, CaseIterable, Identifiable {
     case channel, source, referrer
     case campaign = "utm_campaign"
     case utmSource = "utm_source"
@@ -138,15 +138,17 @@ public struct Filter: Hashable, Codable, Sendable, Identifiable {
         case doesNotContain = "not_contains"
     }
 
-    public var dimension: Dimension
+    public var dimension: ReportDimension
     public var match: Match
     public var values: [String]
 
-    public init(_ dimension: Dimension, _ match: Match = .is, _ values: [String]) {
+    public init(_ dimension: ReportDimension, _ match: Match, _ values: [String]) {
         self.dimension = dimension
         self.match = match
         self.values = values
     }
+
+    public init(_ dimension: ReportDimension, _ values: [String]) { self.init(dimension, .is, values) }
 
     public var id: String { "\(dimension.rawValue) \(match.rawValue) \(values.joined(separator: "|"))" }
 
