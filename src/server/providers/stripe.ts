@@ -1,4 +1,4 @@
-import { intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
+import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
 import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
@@ -39,10 +39,11 @@ const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "inv
  *
  * Every line has a period, but only a whole one tells the interval. A mid-cycle change adds lines for the rest of the
  * old period, a trial a free line for its length, and a setup fee no period at all. When only such lines are there the
- * interval is unknown (null), and MRR uses that of the subscription's other payments.
+ * interval is unknown (null), and MRR uses that of the subscription's other payments. The longest line wins, because
+ * usage can be billed for part of the plan's period.
  *
  * A first invoice is the exception: with a fixed billing date its only line is marked as partial, but the amount is for
- * the period it covers, however long. Under a month that says little about the plan, so it stays unknown.
+ * the period it covers, however long.
  */
 function invoiceInterval(invoice: Obj): BillingInterval | null {
   const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
@@ -51,16 +52,16 @@ function invoiceInterval(invoice: Obj): BillingInterval | null {
     const r: Obj | undefined = l.price?.recurring ?? l.plan;
     return parseInterval(r?.interval, r?.interval_count);
   };
-  const whole = lines.filter((l) => !isProration(l) && !isOneOff(l) && l.amount !== 0);
+  const whole = lines.filter((l) => !isProration(l) && !isOneOff(l));
   const partial = lines.filter((l) => isProration(l) && !(l.amount < 0));
   const first = (from: Obj[], read: (l: Obj) => BillingInterval | null) => from.map(read).find(Boolean) ?? null;
-  const period = (l: Obj) => intervalFromPeriod(l.period?.start, l.period?.end);
-  const known = first(whole, recurring) ?? first(whole, period) ?? first(partial, recurring);
-  if (known || invoice.billing_reason !== "subscription_create") return known;
-  return first(partial, (l) => {
-    const i = period(l);
-    return i && (i.unit === "month" || i.unit === "year") ? i : null;
-  });
+  const longest = (from: Obj[]) =>
+    from
+      .filter((l) => l.amount !== 0)
+      .map((l) => intervalFromPeriod(l.period?.start, l.period?.end))
+      .reduce((a, b) => (a && (!b || intervalDays(a) >= intervalDays(b)) ? a : b), null);
+  const known = first(whole, recurring) ?? longest(whole) ?? first(partial, recurring);
+  return known ?? (invoice.billing_reason === "subscription_create" ? longest(partial) : null);
 }
 
 function invoiceSubscription(invoice: Obj): string | null {

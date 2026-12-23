@@ -172,6 +172,8 @@ describe("stripe.parse", () => {
       ["only prorations", [line(-1000, 15, partial), line(2500, 15, partial)], null],
       ["a paid setup fee and a free trial", [line(5000, 0, oneOff), line(0, 14, plan)], null],
       ["prorations before the plan, older API", [line(-1000, 15, old("month", true)), line(24_000, 365, old("year", false))], year],
+      ["a usage line before the plan", [line(1200, 16, plan), line(5000, 31, plan)], month],
+      ["a paid setup fee and a free trial, older API", [line(5000, 0, old("month", true)), line(0, 14, old("year", false))], year],
       ["only prorations, older API", [line(-1000, 200, old("year", true)), line(2500, 15, old("month", true))], month],
     ])("%s", (_label, lines, expected) => expect(interval("subscription_cycle", lines)).toEqual(expected));
 
@@ -179,7 +181,7 @@ describe("stripe.parse", () => {
     it.each([
       ["a whole month", [line(2000, 30, partial)], month],
       ["half a year of a yearly plan", [line(12_000, 183, partial)], { unit: "month", count: 6 }],
-      ["a week of a monthly plan", [line(467, 7, partial)], null],
+      ["a week of a monthly plan", [line(467, 7, partial)], { unit: "week", count: 1 }],
     ])("first invoice up to a fixed billing date: %s", (_label, lines, expected) => expect(interval("subscription_create", lines)).toEqual(expected));
   });
 

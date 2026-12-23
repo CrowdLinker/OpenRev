@@ -120,24 +120,28 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
   it("reads the interval of every real invoice", async () => {
     const start = realEvents[0].created;
     const r = await replay("stripe", makeDb, { start: (start - 3600) * 1000 });
-    const buyers = ["ann", "bob", "cat", "eve", "fay"];
+    const buyers = ["ann", "bob", "cat", "dan", "eve", "fay"];
     for (const b of buyers) await r.visit((start - 600) * 1000, `visitor-${b}`, `session-${b}`, `src-${b}`);
-    // Without the buyer who pays in euros, whose MRR depends on the exchange rate.
     let now = start;
-    for (const e of realEvents) if (!JSON.stringify(e).includes("cus_4")) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
+    for (const e of realEvents) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
 
     const paid = (await r.payments()).filter((p) => p.type !== "refund");
     expect(paid.map((p) => [p.visitor_id, p.source, Number(p.amount), p.billing_interval, p.billing_interval_count])).toEqual([
       ["visitor-ann", "src-ann", 2000, "month", 1],
       ["visitor-cat", "src-cat", 2000, "month", 1],
+      ["visitor-dan", "src-dan", 3000, "month", 1],
       ["visitor-eve", "src-eve", 2000, "month", 1],
       // An upgrade invoiced at once: only partial lines, so the interval is the plan's.
       ["visitor-eve", "src-eve", 3000, null, null],
       ["visitor-ann", "src-ann", 5000, "month", 1],
       ["visitor-bob", "src-bob", 2000, "month", 1],
       ["visitor-cat", "src-cat", 2000, "month", 1],
+      ["visitor-dan", "src-dan", 3000, "month", 1],
       ["visitor-fay", "src-fay", 2000, "month", 1],
     ]);
-    expect(await r.mrr((start + 10 * DAY) * 1000)).toMatchObject({ mrr: 14_000, subscribers: 5, new_subscribers: 5, assumed_interval: 0 });
+    // dan pays in euros; the website reports in dollars.
+    const euros = Number(paid.filter((p) => p.currency === "EUR")[1].revenue);
+    expect(euros).toBeGreaterThan(0);
+    expect(await r.mrr((start + 10 * DAY) * 1000)).toMatchObject({ mrr: 14_000 + euros, subscribers: 6, new_subscribers: 6, assumed_interval: 0 });
   });
 });

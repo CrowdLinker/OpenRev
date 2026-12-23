@@ -23,7 +23,7 @@ const SIGN: Record<string, (raw: string) => Promise<Record<string, string>>> = {
   lemonsqueezy: async (raw) => ({ "x-signature": await signHex("SHA-256", SECRET, raw) }),
 };
 
-/** Replays started so far. Each signs up in its own 15-minute window, since the app limits signups per window. */
+/** Replays started so far. Each comes from its own address, since the app limits signups per address. */
 let started = 0;
 
 /**
@@ -32,7 +32,8 @@ let started = 0;
  */
 export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<Database>, opts: { currency?: string; start: number }) {
   const at = (ms: number) => vi.setSystemTime(ms);
-  vi.useFakeTimers({ toFake: ["Date"], now: opts.start - ++started * 20 * 60_000 });
+  vi.useFakeTimers({ toFake: ["Date"], now: opts.start });
+  const ip = `10.0.${++started >> 8}.${started & 255}`;
   const rt = await testRuntime(await makeDb());
   const app = createApp(() => rt);
   let cookie = "";
@@ -40,7 +41,7 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
     const raw = body === undefined || typeof body === "string" ? (body as string | undefined) : JSON.stringify(body);
     const res = await app.request(`http://openrev.test${path}`, {
       method: raw === undefined ? "GET" : "POST",
-      headers: { "User-Agent": UA, "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      headers: { "User-Agent": UA, "Content-Type": "application/json", "X-Forwarded-For": ip, ...(cookie ? { Cookie: cookie } : {}), ...headers },
       body: raw,
     });
     const set = res.headers.get("set-cookie");

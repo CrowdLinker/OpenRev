@@ -65,6 +65,16 @@ describe("a charge without an interval", () => {
     expect(mrrAt(s, T0 + 299 * DAY)).toBe(500);
     expect(s.assumedInterval).toBe(false);
   });
+
+  it("doesn't extend the period that's already paid", () => {
+    const yearly = buildSubscription("stripe:sub_1", [charge(0, 24_000, { unit: "year", count: 1 }), charge(200, 6000, null)], T0 + 600 * DAY);
+    expect(mrrAt(yearly, T0 + 360 * DAY)).toBe(500);
+    expect(mrrAt(yearly, T0 + 370 * DAY)).toBe(0);
+    // A renewal that doesn't say its interval, on time or a little early, still pays for a whole period.
+    const renewed = buildSubscription("stripe:sub_1", [charge(0, 2000), charge(28, 2000, null)], T0 + 100 * DAY);
+    expect(mrrAt(renewed, T0 + 57 * DAY)).toBe(2000);
+    expect(mrrAt(renewed, T0 + 60 * DAY)).toBe(0);
+  });
 });
 
 describe("subscription coverage", () => {
