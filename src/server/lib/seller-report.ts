@@ -103,8 +103,8 @@ export interface SellerReport {
      *  sold elsewhere (an invoice, a point of sale), and not looked at yet. */
     before: Share;
     elsewhere: Share;
-    /** The owner named the source or picked the visit: that's their word, not OpenRev's. */
-    by_hand: Share;
+    /** The owner named the source or picked the visit: that's their word, not OpenRev's. Missing in reports from before that was possible. */
+    by_hand?: Share;
     not_checked: Share;
     /** Linked, as a share of everything but those. Null while some wasn't looked at: it would say more than is known. */
     of_traceable: Share;
