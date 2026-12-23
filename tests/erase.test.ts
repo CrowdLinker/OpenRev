@@ -4,6 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { sha256Hex } from "../src/server/lib/crypto";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
+import { setByHand, undoByHand } from "../src/server/services/by-hand";
 import { erasePerson, MANY, MaybePlaceholder, previewErase } from "../src/server/services/erase";
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
 import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
@@ -110,6 +111,38 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await previewErase(rt, site, { email: JANE })).toMatchObject({ visitors: 0, payments: 1, others: { visitors: [{ id: "visitor-work", email: "jane@work.example" }] } });
     expect(await erasePerson(rt, site, { email: JANE }, { also: { visitorIds: ["visitor-work"] } })).toMatchObject({ visitors: 1, payments: 1 });
     expect(await everything()).not.toMatch(/jane|visitor-work/i);
+  });
+
+  it("doesn't bring them back when a source set by hand is undone", async () => {
+    await event("visitor-old");
+    await event("visitor-new");
+    // Bob's sale was linked to Jane's browser, whose visit was deleted since. The owner then chose Bob's own visit.
+    await identify("visitor-old", { name: "Jane Doe", email: JANE });
+    await pay("tx-b", { visitorId: "visitor-old", customerId: "cus_b", email: "bob@example.com", name: "Bob" });
+    const sale = (await payment("tx-b"))!;
+    await db.run("DELETE FROM sessions WHERE site_id = ? AND visitor_id = 'visitor-old'", [site.id]);
+    const visit = (await db.first<{ id: string }>("SELECT id FROM sessions WHERE site_id = ? AND visitor_id = 'visitor-new'", [site.id]))!.id;
+    await db.run("UPDATE payments SET ts = ts + 60000 WHERE id = ?", [sale.id]);
+    await setByHand(rt, site, sale.id, { visit });
+    expect((await payment("tx-b"))!.match_before).toContain("visitor-old");
+    await erasePerson(rt, site, { visitorId: "visitor-old" });
+    expect(await everything()).not.toMatch(/visitor-old/);
+    expect(await payment("tx-b")).toMatchObject({ name: "Bob", visitor_id: "visitor-new" });
+    expect(await undoByHand(rt, site, sale.id)).toBe(1);
+    expect(await payment("tx-b")).toMatchObject({ name: "Bob", visitor_id: null, last_session_id: null });
+  });
+
+  it("deletes the source that was named by hand for their sale", async () => {
+    await pay("tx-1", { customerId: "cus_jane", email: JANE });
+    await pay("tx-2", { type: "renewal", customerId: "cus_jane", email: JANE });
+    await setByHand(rt, site, (await payment("tx-1"))!.id, { source: "Jane's podcast" });
+    const named = async () => Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE site_id = ?", [`by-hand:${site.id}`]))!.n);
+    expect([await named(), (await payment("tx-2"))!.match_method]).toEqual([1, "by_hand"]);
+    await erasePerson(rt, site, { email: JANE });
+    expect(await named()).toBe(0);
+    for (const id of ["tx-1", "tx-2"]) expect(await payment(id)).toMatchObject({ ...NAMELESS, match_set_by: null, match_before: null });
+    // The next renewal stays without a name and a source.
+    expect(await pay("tx-3", { type: "renewal", customerId: "cus_jane", email: JANE })).toMatchObject({ email: null, last_session_id: null });
   });
 
   it("finds what's left of a visitor without a profile", async () => {

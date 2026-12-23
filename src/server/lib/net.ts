@@ -56,6 +56,8 @@ function isPublicIpv6(groups: number[]): boolean {
   // Only global unicast (2000::/3) is public; also block NAT64 (64:ff9b::/96) and documentation (2001:db8::/32).
   if (groups[0] < 0x2000 || groups[0] > 0x3fff) return false;
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false;
+  // Tunnels to an IPv4 address inside the IPv6 one, which may be private: 6to4 (2002::/16) and Teredo (2001::/32).
+  if (groups[0] === 0x2002 || (groups[0] === 0x2001 && groups[1] === 0)) return false;
   return true;
 }
 
@@ -65,6 +67,18 @@ export function isPublicIp(address: string): boolean {
   if (v4) return isPublicIpv4(v4);
   const v6 = expandIpv6(address.replace(/^\[|\]$/g, ""));
   return v6 ? isPublicIpv6(v6) : false;
+}
+
+/**
+ * What to count an address by for a rate limit: an IPv6 address by its first 64 bits, since one connection usually gets
+ * all the addresses that share them.
+ */
+export function networkOf(address: string | null): string {
+  const v6 = address?.includes(":") ? expandIpv6(address.replace(/^\[|\]$/g, "")) : null;
+  if (!v6) return String(address);
+  // An IPv4 address written as IPv6.
+  if (v6.slice(0, 5).every((g) => g === 0)) return address!;
+  return v6.slice(0, 4).map((g) => g.toString(16)).join(":");
 }
 
 /**

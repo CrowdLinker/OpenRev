@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
 import { hmacHex } from "../lib/crypto";
 import { randomId, randomToken } from "../lib/ids";
+import { forgetBefore, handSessionId, handSiteId } from "./by-hand";
 import { getInstanceValue } from "./instance";
 import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
@@ -235,7 +236,7 @@ export async function previewErase(rt: Runtime, site: Site, who: Who, options: E
   return person && count(rt.db, site.id, person);
 }
 
-const NO_VISIT = "visitor_id = NULL, first_session_id = NULL, last_session_id = NULL, touch_session_id = NULL, match_method = NULL";
+const NO_VISIT = "visitor_id = NULL, first_session_id = NULL, last_session_id = NULL, touch_session_id = NULL, match_method = NULL, match_set_by = NULL, match_before = NULL";
 const NAMELESS = `${NO_VISIT}, email = NULL, name = NULL, ref = NULL, description = NULL, match_reason = 'erased', customer_id = ?`;
 
 /** Erases a person. Null when the website has nothing about them. */
@@ -266,6 +267,12 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
 
   for (const part of chunks(payments, 90)) {
     await db.run(`UPDATE payments SET ${NAMELESS} WHERE site_id = ? AND id IN (${marks(part)})`, [token, site.id, ...part.map((p) => p.id)]);
+    // A source that was named by hand for one of them, unless another payment has it too.
+    await db.run(`DELETE FROM sessions WHERE site_id = ? AND id IN (${marks(part)}) AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.site_id = ? AND p.last_session_id = sessions.id)`, [
+      handSiteId(site.id),
+      ...part.map((p) => handSessionId(p.id)),
+      site.id,
+    ]);
   }
   // The rest is found through the visitors, so they stay until the last payment is done.
   if (person.morePayments) return counts;
@@ -286,6 +293,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       // Payments that arrived while this ran. Someone else's from the same browser keeps its name and loses the visit.
       { sql: `UPDATE payments SET ${NAMELESS} WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [token, site.id, ...part, ...ownEmails] },
       { sql: `UPDATE payments SET ${NO_VISIT}, match_reason = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
+      // Undoing a source set by hand mustn't bring the visitor back.
+      ...forgetBefore(site.id, part),
       { sql: `DELETE FROM customers WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [site.id, ...part, ...ownEmails] },
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       own("test_payments"),

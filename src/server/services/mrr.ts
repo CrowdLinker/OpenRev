@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import { handSiteId } from "./by-hand";
 import { intervalFromDays, intervalMs, isBillingUnit, monthlyFactor, type BillingInterval } from "../lib/billing";
 import { planBuckets, type Interval } from "../lib/time";
 import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
@@ -160,8 +161,8 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     for (let i = 0; i < ids.length; i += CHUNK) {
       const chunk = ids.slice(i, i + CHUNK);
       const found = await db.all<{ id: string }>(
-        `SELECT s.id FROM sessions s WHERE s.site_id = ? AND s.id IN (${chunk.map(() => "?").join(",")})${f.sql}`,
-        [q.site.id, ...chunk, ...f.params],
+        `SELECT s.id FROM sessions s WHERE s.site_id IN (?, ?) AND s.id IN (${chunk.map(() => "?").join(",")})${f.sql}`,
+        [q.site.id, handSiteId(q.site.id), ...chunk, ...f.params],
       );
       for (const r of found) keep.add(r.id);
     }
@@ -260,8 +261,8 @@ export async function mrrBreakdown(db: Database, q: StatsQuery, group: MrrGroup,
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
     const rows = await db.all<{ id: string; value: string | null; referrer_domain: string | null }>(
-      `SELECT id, ${col} AS value, referrer_domain FROM sessions WHERE site_id = ? AND id IN (${chunk.map(() => "?").join(",")})`,
-      [q.site.id, ...chunk],
+      `SELECT id, ${col} AS value, referrer_domain FROM sessions WHERE site_id IN (?, ?) AND id IN (${chunk.map(() => "?").join(",")})`,
+      [q.site.id, handSiteId(q.site.id), ...chunk],
     );
     for (const r of rows) info.set(r.id, { value: r.value ?? "", meta: r.referrer_domain });
   }
