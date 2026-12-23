@@ -671,6 +671,27 @@ ALTER TABLE rollup_days ADD COLUMN cleared_at BIGINT;
 CREATE INDEX IF NOT EXISTS customers_visitor ON customers (site_id, visitor_id);
 `,
   },
+  {
+    id: 19,
+    name: "why a payment has no source",
+    // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
+    // provider says it was sold. Their values are in services/match.ts. The index holds the payments stored before
+    // this, until explainOldPayments has filled them in, so it's empty most of the time.
+    sql: `
+ALTER TABLE payments ADD COLUMN match_method TEXT;
+ALTER TABLE payments ADD COLUMN match_reason TEXT;
+ALTER TABLE payments ADD COLUMN origin TEXT;
+CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
+  WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
+`,
+  },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

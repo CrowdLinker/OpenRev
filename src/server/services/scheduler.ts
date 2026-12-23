@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom } from "./raw-rows";
@@ -99,5 +100,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await run("archive-delete", 60_000, () => deleteOldArchives(rt.db, archive));
     if (days && days > 0) await run("archive-retention", 24 * 3_600_000, () => deleteArchivedDays(rt.db, archive, now - days * 86_400_000));
   }
+
+  // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
+  // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
   return ran;
 }

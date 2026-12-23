@@ -74,10 +74,37 @@ const withCountry = (dim: SessionDimension) => dim === "region" || dim === "city
 // ---------------------------------------------------------------------------
 
 /**
- * The website id under which a day's totals are put together. They only become the website's own when the whole day is
- * there and right (rollUpDay), so a report never sees half a day, also when a day is added up again.
+ * A day's totals are put together under another website id, `draft`. They only become the website's own when the whole
+ * day is there and right (rollUpDay), so a report never sees half a day, also when a day is added up again. Each run has
+ * a draft of its own, since a slow one can still be busy when the next one starts. `instance` has a row for each draft,
+ * so what a run that was cut short left behind can be found.
  */
-export const draftId = (siteId: string) => `~${siteId}`;
+type Draft = Site & { draft: string };
+const DRAFT = "rollup-draft:";
+const DRAFT_TABLES = ["rollup_stats", "rollup_hours"];
+/** No run takes this long. */
+const DRAFT_AGE = HOUR;
+
+/** Deletes a website's drafts. */
+export function deleteDrafts(siteId: string): Statement[] {
+  const prefix = `${DRAFT}~${siteId}~`;
+  const mine = `SUBSTR(key, 1, ${prefix.length}) = ?`;
+  return [
+    ...DRAFT_TABLES.map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id IN (SELECT SUBSTR(key, ${DRAFT.length + 1}) FROM instance WHERE ${mine})`, params: [prefix] })),
+    { sql: `DELETE FROM instance WHERE ${mine}`, params: [prefix] },
+  ];
+}
+
+const deleteDraft = (draft: string): Statement[] => [
+  ...DRAFT_TABLES.map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id = ?`, params: [draft] })),
+  { sql: "DELETE FROM instance WHERE key = ?", params: [DRAFT + draft] },
+];
+
+/** Deletes what runs that were cut short left behind. */
+async function deleteOldDrafts(db: Database): Promise<void> {
+  const rows = await db.all<{ key: string; value: string }>(`SELECT key, value FROM instance WHERE key LIKE '${DRAFT}%'`);
+  for (const row of rows) if (Number(row.value) < Date.now() - DRAFT_AGE) await db.batch(deleteDraft(row.key.slice(DRAFT.length)));
+}
 
 /** One SUM per gap column, over the previous visit `p.t` (null for someone who wasn't seen before `start`). */
 function gapSums(start: number): string {
@@ -86,7 +113,7 @@ function gapSums(start: number): string {
 }
 
 /** `seen`: one row per visitor and value of the day. `prior`: the last time before the day that each was seen. Both have the columns visitor_id, value, meta. */
-function statsInsert(site: Site, dim: string, start: number, seen: string, prior: string, group: "value" | "value, meta", params: SqlValue[]): Statement {
+function statsInsert(site: Draft, dim: string, start: number, seen: string, prior: string, group: "value" | "value, meta", params: SqlValue[]): Statement {
   const meta = group === "value" ? "MAX(v.meta)" : "v.meta";
   const top = (column: string, other: string) => `CASE WHEN rn <= ${MAX_VALUES} THEN ${column} ELSE '${other}' END`;
   const sums = ["visitors", "visits", "pageviews", "bounces", "duration", "events", ...G];
@@ -104,7 +131,7 @@ function statsInsert(site: Site, dim: string, start: number, seen: string, prior
         ) x
       ) y
       GROUP BY ${top("value", OTHER)}, ${top("meta", "")}`,
-    params: [draftId(site.id), ...params],
+    params: [site.draft, ...params],
   };
 }
 
@@ -120,7 +147,7 @@ function priorSql(table: "sessions" | "events", time: string, start: number, end
     GROUP BY o.visitor_id${group}`;
 }
 
-function sessionStats(site: Site, dim: SessionDimension, start: number, end: number): Statement {
+function sessionStats(site: Draft, dim: SessionDimension, start: number, end: number): Statement {
   const value = `COALESCE(o.${SESSION_DIMENSIONS[dim]}, '')`;
   const country = withCountry(dim);
   // As in the reports: a source shows the icon of one of its domains, and a region or city belongs to its country.
@@ -133,7 +160,7 @@ function sessionStats(site: Site, dim: SessionDimension, start: number, end: num
   return statsInsert(site, dim, start, seen, prior, country ? "value, meta" : "value", [site.id, site.id, site.id]);
 }
 
-function eventStats(site: Site, dim: keyof typeof EVENT_DIMS, start: number, end: number): Statement {
+function eventStats(site: Draft, dim: keyof typeof EVENT_DIMS, start: number, end: number): Statement {
   const [type, column] = EVENT_DIMS[dim];
   const value = `COALESCE(o.${column}, '')`;
   const seen = `SELECT ${VISITOR} AS visitor_id, ${value} AS value, '' AS meta, 0 AS visits, ${dim === "page" ? "COUNT(*)" : "0"} AS pageviews,
@@ -161,7 +188,7 @@ function hourSql(col: string, tz: string, start: number, end: number): string {
   return start % HOUR ? `(${later(hour, String(start))})` : hour;
 }
 
-function hourStats(site: Site, start: number, end: number): Statement[] {
+function hourStats(site: Draft, start: number, end: number): Statement[] {
   const visit = hourSql("o.started_at", site.timezone, start, end);
   const event = hourSql("o.ts", site.timezone, start, end);
   return [
@@ -171,7 +198,7 @@ function hourStats(site: Site, start: number, end: number): Statement[] {
                COUNT(*), SUM(o.pageviews), SUM(${BOUNCE}), SUM(o.duration)
         FROM sessions o WHERE o.site_id = ? AND o.started_at >= ${start} AND o.started_at < ${end}
         GROUP BY ${visit}`,
-      params: [draftId(site.id), site.id],
+      params: [site.draft, site.id],
     },
     {
       sql: `INSERT INTO rollup_hours (site_id, ts, views)
@@ -179,13 +206,13 @@ function hourStats(site: Site, start: number, end: number): Statement[] {
         FROM events o WHERE o.site_id = ? AND o.type = 'pageview' AND o.ts >= ${start} AND o.ts < ${end}
         GROUP BY ${event}
         ON CONFLICT (site_id, ts) DO UPDATE SET views = excluded.views`,
-      params: [draftId(site.id), site.id],
+      params: [site.draft, site.id],
     },
   ];
 }
 
 /** Goals by the hour. Those beyond the MAX_VALUES biggest rows are added up per hour. */
-function goalHours(site: Site, start: number, end: number): Statement {
+function goalHours(site: Draft, start: number, end: number): Statement {
   const hour = `CAST(${hourSql("o.ts", site.timezone, start, end)} AS TEXT)`;
   const value = `CASE WHEN rn <= ${MAX_VALUES} THEN value ELSE '${OTHER}' END`;
   return {
@@ -200,12 +227,12 @@ function goalHours(site: Site, start: number, end: number): Statement {
         ) x
       ) y
       GROUP BY ${value}, meta`,
-    params: [draftId(site.id), site.id],
+    params: [site.draft, site.id],
   };
 }
 
 /** Goal properties are JSON, which the databases read in different ways, so they're added up here. */
-async function propStats(db: Database, site: Site, start: number, end: number): Promise<Statement[]> {
+async function propStats(db: Database, site: Draft, start: number, end: number): Promise<Statement[]> {
   const props = new Map<string, Map<string, { events: number; visitors: Set<string> }>>();
   const page = 10_000;
   for (let after = ""; ; ) {
@@ -243,7 +270,7 @@ async function propStats(db: Database, site: Site, start: number, end: number): 
     statements.push({
       sql: `INSERT INTO rollup_stats (site_id, dim, ts, value, meta, visitors, events) VALUES ${part.map(() => "(?, 'prop', ?, ?, ?, ?, ?)").join(", ")}
             ON CONFLICT (site_id, dim, ts, value, meta) DO UPDATE SET visitors = rollup_stats.visitors + excluded.visitors, events = rollup_stats.events + excluded.events`,
-      params: part.flatMap((r) => [draftId(site.id), start, r.value, r.meta, r.visitors, r.events]),
+      params: part.flatMap((r) => [site.draft, start, r.value, r.meta, r.visitors, r.events]),
     });
   }
   return statements;
@@ -371,10 +398,19 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
   const db = unlimitedReads(database);
   version ??= await versionOf(db, site.id);
   if (version === undefined) return ["the website is gone"];
-  const draft = draftId(site.id);
-  // Also whatever a run that was cut short left behind.
-  const discard = () => db.batch(["rollup_stats", "rollup_hours"].map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id = ?`, params: [draft] })));
-  await discard();
+  const draft = `~${site.id}~${randomId()}`;
+  await setInstanceValue(db, DRAFT + draft, String(Date.now()));
+  let wrong: string[] | null = null;
+  try {
+    wrong = await buildDay(db, { ...site, draft }, start, end, now, version);
+  } finally {
+    // If this fails too, a later run does it.
+    if (!wrong || wrong.length) await db.batch(deleteDraft(draft)).catch(() => {});
+  }
+  return wrong;
+}
+
+async function buildDay(db: Database, site: Draft, start: number, end: number, now: number, version: string): Promise<string[]> {
   const inserts = [
     ...SESSION_DIMS.map((dim) => sessionStats(site, dim, start, end)),
     ...(Object.keys(EVENT_DIMS) as (keyof typeof EVENT_DIMS)[]).map((dim) => eventStats(site, dim, start, end)),
@@ -390,11 +426,8 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
   for (let i = 0; i < props.length; i += 50) await db.batch(props.slice(i, i + 50));
 
   const raw = await rawTotals(db, site.id, start, end);
-  const wrong = await checkDay(db, draft, start, end, raw);
-  if (wrong.length) {
-    await discard();
-    return wrong;
-  }
+  const wrong = await checkDay(db, site.draft, start, end, raw);
+  if (wrong.length) return wrong;
   const gaps = await db.first<Record<string, number>>(`SELECT ${gapSums(start)} FROM (${priorSql("sessions", "started_at", start, end, "", "")}) p`, [site.id, site.id]);
   const row: Record<string, number> = { ts: start, ts_end: end, ...Object.fromEntries(TOTALS.map((k) => [k, raw[k]])), ...Object.fromEntries(G.map((g) => [g, Number(gaps?.[g] ?? 0)])), created_at: now };
   // The first statement makes the version this run's own, which the others look for. On PostgreSQL it also makes a goal
@@ -404,21 +437,20 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
   const [claimed] = await db.batch([
     {
       sql: `UPDATE sites SET rollup_version = ?, rolled_until = CASE WHEN COALESCE(rolled_until, 0) < ${end} THEN ${end} ELSE rolled_until END
-            WHERE id = ? AND COALESCE(rollup_version, '') = ?`,
-      params: [mine, site.id, version],
+            WHERE id = ? AND COALESCE(rollup_version, '') = ? AND EXISTS (SELECT 1 FROM instance WHERE key = ?)`,
+      params: [mine, site.id, version, DRAFT + site.draft],
     },
     { sql: `DELETE FROM rollup_stats WHERE site_id = ? AND dim IN (${inDims}) AND ts = ${start} AND ${ifMine}`, params: [site.id, site.id, mine] },
     { sql: `DELETE FROM rollup_hours WHERE site_id = ? AND ts >= ${start} AND ts < ${end} AND ${ifMine}`, params: [site.id, site.id, mine] },
     { sql: `DELETE FROM rollup_days WHERE site_id = ? AND ts = ${start} AND ${ifMine}`, params: [site.id, site.id, mine] },
-    ...["rollup_stats", "rollup_hours"].map((table) => ({ sql: `UPDATE ${table} SET site_id = ? WHERE site_id = ? AND ${ifMine}`, params: [site.id, draft, site.id, mine] })),
+    ...DRAFT_TABLES.map((table) => ({ sql: `UPDATE ${table} SET site_id = ? WHERE site_id = ? AND ${ifMine}`, params: [site.id, site.draft, site.id, mine] })),
     {
       sql: `INSERT INTO rollup_days (site_id, ${Object.keys(row).join(", ")}) SELECT CAST(? AS TEXT), ${Object.values(row).join(", ")} WHERE ${ifMine}`,
       params: [site.id, site.id, mine],
     },
+    { sql: `DELETE FROM instance WHERE key = ? AND ${ifMine}`, params: [DRAFT + site.draft, site.id, mine] },
   ]);
-  if (claimed.changes) return [];
-  await discard();
-  return [CHANGED];
+  return claimed.changes ? [] : [CHANGED];
 }
 
 // ---------------------------------------------------------------------------
@@ -462,8 +494,11 @@ export async function rollupProblems(db: Database, kind: ProblemKind = "rollup")
   return new Map(rows.map((r) => [r.key.slice(problemKey(kind).length), JSON.parse(r.value) as RollupProblem]));
 }
 
-/** Remembers what's wrong with a website's day, or that nothing is any more. `known` is what rollupProblems returned. */
-export async function noteProblem(db: Database, known: Map<string, RollupProblem>, siteId: string, day: number, wrong: string[], now: number, kind: ProblemKind = "rollup"): Promise<void> {
+/**
+ * Remembers what's wrong with a website's day, or that nothing is any more. `known` is what rollupProblems returned.
+ * `version` is the website's from before the day was looked at: after a reset there's nothing to remember.
+ */
+export async function noteProblem(db: Database, known: Map<string, RollupProblem>, siteId: string, day: number, wrong: string[], now: number, version: string | undefined, kind: ProblemKind = "rollup"): Promise<void> {
   const before = known.get(siteId);
   if (!wrong.length) {
     if (before) await db.run("DELETE FROM instance WHERE key = ?", [problemKey(kind, siteId)]);
@@ -473,7 +508,15 @@ export async function noteProblem(db: Database, known: Map<string, RollupProblem
   const same = before?.day === day ? before : null;
   const problem = { day, since: same?.since ?? now, tries: (same?.tries ?? 0) + 1, differs: wrong.slice(0, 5) };
   known.set(siteId, problem);
-  await setInstanceValue(db, problemKey(kind, siteId), JSON.stringify(problem));
+  await db.batch([
+    // Makes PostgreSQL wait for a reset that's going on.
+    { sql: "UPDATE sites SET rollup_version = rollup_version WHERE id = ?", params: [siteId] },
+    {
+      sql: `INSERT INTO instance (key, value) SELECT CAST(? AS TEXT), CAST(? AS TEXT) WHERE EXISTS (SELECT 1 FROM sites WHERE id = ? AND COALESCE(rollup_version, '') = ?)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+      params: [problemKey(kind, siteId), JSON.stringify(problem), siteId, version ?? ""],
+    },
+  ]);
 }
 
 /** The oldest day with visits or events that has no totals yet, once it's long enough over. Days without any are skipped. */
@@ -525,6 +568,7 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
   const db = unlimitedReads(rt.db);
   // A small database never needs totals, so it doesn't pay for them. Once begun they go on, or days would be missing.
   if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1")) && ((await db.size?.()) ?? 0) < (max * GB) / 2) return 0;
+  await deleteOldDrafts(db);
   const problems = await rollupProblems(db);
   let done = 0;
   let tried = 0;
@@ -547,7 +591,7 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
     // A goal or a reset came in between: the next run does the day, if it's still there.
     if (wrong.length && (await versionOf(db, site.id)) !== version) return false;
     // A day that's added up again has its totals from before, and no other day waits for it.
-    if (!again) await noteProblem(db, problems, site.id, day.start, wrong, now);
+    if (!again) await noteProblem(db, problems, site.id, day.start, wrong, now, version);
     if (wrong.length) console.error(`[openrev] The totals of ${site.id} for ${new Date(day.start).toISOString()} don't match its visits, so they aren't used: ${wrong.slice(0, 5).join("; ")}`);
     return !wrong.length;
   };

@@ -3,9 +3,18 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
+import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
 export type PaymentType = "new" | "renewal" | "refund";
+
+/**
+ * How a payment reached OpenRev, from the weakest evidence that it happened to the strongest. An import comes before a
+ * signed webhook: it is read from the provider's own address, while the owner has the webhook's secret and could sign.
+ * Neither proves anything for a provider the owner runs (`ownerRun` in providers/types.ts).
+ */
+export const RECEIVED_VIA = ["api", "webhook_token", "webhook", "import"] as const;
+export type ReceivedVia = (typeof RECEIVED_VIA)[number];
 
 /** A payment as understood by OpenRev, produced by provider adapters or the Payments API. */
 export interface NormalizedPayment {
@@ -30,11 +39,14 @@ export interface NormalizedPayment {
   /** How often a subscription payment recurs, when the provider reports it (used for MRR). */
   interval?: BillingInterval | null;
   description?: string | null;
+  /** Where the sale was made, when the provider tells: it explains sales that no visit led to. */
+  origin?: PaymentOrigin | null;
   /**
    * When true, a later event for the same transaction replaces the amount instead of being ignored
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
    */
   cumulative?: boolean;
+  receivedVia?: ReceivedVia;
 }
 
 /** Reserved goals emitted by payment providers (free_trial, subscription_started, ...). */
@@ -72,7 +84,31 @@ export interface PaymentRow {
   billing_interval_count: number | null;
   description: string | null;
   created_at: number;
+  /** Null for payments recorded before OpenRev kept this. */
+  received_via: ReceivedVia | null;
+  /** How it found its visitor, and why it has no source: services/match.ts. Both null: stored before they were kept. */
+  match_method: MatchMethod | null;
+  match_reason: MatchReason | null;
+  origin: PaymentOrigin | null;
 }
+
+const viaRank = (col: string) => `CASE ${col} ${RECEIVED_VIA.map((v, i) => `WHEN '${v}' THEN ${i + 1}`).join(" ")} ELSE 0 END`;
+/**
+ * On a repeat, the row says no more than what stands behind all of it. Stronger evidence replaces weaker only when it
+ * agrees with what is stored (a day apart at most: a webhook and an import can date a payment differently). Weaker
+ * evidence that adds the subscription or its interval, and so changes MRR, becomes the row's.
+ */
+const KEEP_STRONGEST = `CASE
+                WHEN ${viaRank("excluded.received_via")} > ${viaRank("payments.received_via")}
+                  AND payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
+                  AND payments.ts - excluded.ts BETWEEN -86400000 AND 86400000
+                  AND (payments.subscription_id IS NULL OR payments.subscription_id = excluded.subscription_id)
+                  AND (payments.billing_interval IS NULL OR (payments.billing_interval = excluded.billing_interval AND payments.billing_interval_count = excluded.billing_interval_count))
+                  THEN excluded.received_via
+                WHEN ${viaRank("excluded.received_via")} < ${viaRank("payments.received_via")}
+                  AND ((payments.subscription_id IS NULL AND excluded.subscription_id IS NOT NULL) OR (payments.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL))
+                  THEN excluded.received_via
+                ELSE payments.received_via END`;
 
 interface AttributionSessions {
   first: string | null;
@@ -116,37 +152,43 @@ export async function isKnownVisitor(db: Database, siteId: string, visitorId: st
   return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
 }
 
-async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<string | null> {
+/** The visitor a payment belongs to and what told; without a method, the id is only what the provider sent. */
+interface Match {
+  visitorId: string | null;
+  method: MatchMethod | null;
+}
+
+async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
   // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
   const given = isValidClientId(p.visitorId) ? p.visitorId : null;
-  if (given && (await isKnownVisitor(db, site.id, given))) return given;
+  if (given && (await isKnownVisitor(db, site.id, given))) return { visitorId: given, method: "checkout" };
   if (p.ref) {
     const hint = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [
       site.id,
       p.ref,
     ]);
-    if (hint) return hint.visitor_id;
+    if (hint) return { visitorId: hint.visitor_id, method: "success_page" };
   }
   if (p.relatedTransactionId) {
     const original = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${knownVisitorSql("payments")} LIMIT 1`,
       [site.id, p.provider, p.relatedTransactionId, p.relatedTransactionId],
     );
-    if (original?.visitor_id) return original.visitor_id;
+    if (original?.visitor_id) return { visitorId: original.visitor_id, method: "refund" };
   }
   if (p.customerId) {
     const c = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ? AND ${knownVisitorSql("customers")}`,
       [site.id, p.provider, p.customerId],
     );
-    if (c?.visitor_id) return c.visitor_id;
+    if (c?.visitor_id) return { visitorId: c.visitor_id, method: "customer" };
     const prev = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.customerId],
     );
-    if (prev?.visitor_id) return prev.visitor_id;
+    if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "customer" };
   }
   if (p.email) {
     // Anyone can claim an email from the tracker, so prefer a link an earlier payment already made, and
@@ -156,16 +198,16 @@ async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): P
       `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, email],
     );
-    if (prev?.visitor_id) return prev.visitor_id;
+    if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "earlier_sale" };
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND (LOWER(email) = ? OR LOWER(user_id) = ?) LIMIT 2", [
       site.id,
       email,
       email,
     ]);
-    if (vs.length === 1) return vs[0].id;
+    if (vs.length === 1) return { visitorId: vs[0].id, method: "email" };
   }
   // Nothing identifies a visitor this website has seen: keep the id the provider sent, as before.
-  return given;
+  return { visitorId: given, method: null };
 }
 
 export interface RecordResult {
@@ -173,8 +215,11 @@ export interface RecordResult {
   created: boolean;
 }
 
-/** Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id. */
-export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment): Promise<RecordResult> {
+/**
+ * Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id.
+ * `explain: false` leaves the reason of one without a source to `explainOldPayments`.
+ */
+export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
@@ -190,9 +235,15 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   );
 
   let visitorId = existing?.visitor_id ?? null;
+  let method: MatchMethod | null = null;
   // A redelivered payment that is still unattributed gets another chance: a success-page hint may have arrived since.
   if (!existing?.last_session_id && !(await isKnownVisitor(db, site.id, visitorId))) {
-    visitorId = (await resolveVisitor(db, site, input)) ?? visitorId;
+    const found = await resolveVisitor(db, site, input);
+    visitorId = found.visitorId ?? visitorId;
+    method = found.method;
+  } else if (existing && !existing.last_session_id && visitorId === input.visitorId) {
+    // The website hadn't seen this visitor when the payment came first, and has since.
+    method = "checkout";
   }
   // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
   // (below). Sessions are credited from it, not from when the webhook was replayed.
@@ -229,8 +280,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin, received_via)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
@@ -243,7 +294,11 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               subscription_id = COALESCE(payments.subscription_id, excluded.subscription_id),
               description = COALESCE(payments.description, excluded.description),
               billing_interval = COALESCE(payments.billing_interval, excluded.billing_interval),
-              billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count)`,
+              billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
+              match_method = COALESCE(payments.match_method, excluded.match_method),
+              match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
+              origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
+              received_via = ${KEEP_STRONGEST}`,
       params: [
         id,
         site.id,
@@ -269,6 +324,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         now,
         interval?.unit ?? null,
         interval?.count ?? null,
+        newVisitor ? null : method,
+        input.origin ?? null,
+        input.receivedVia ?? null,
       ],
     },
   ];
@@ -278,9 +336,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     // unless the stored one changed since it was read (the daily re-link may have attributed it meanwhile) or the
     // website has seen it since (as the claims and the re-link check too).
     statements.unshift({
-      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?
              WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
-      params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id, existing.visitor_id ?? ""],
+      params: [visitorId, sessions.first, sessions.last, sessions.touch, method, existing.id, existing.visitor_id ?? ""],
     });
   }
   if (input.customerId) {
@@ -301,8 +359,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   }
   if (existing && input.cumulative && Number(existing.amount) !== signed) {
     statements.push({
-      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ? WHERE id = ?",
-      params: [signed, revenue, ts, existing.id],
+      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END WHERE id = ?",
+      params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],
     });
   }
   await db.batch(statements);
@@ -322,6 +380,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     input.provider,
     txId,
   ])) as PaymentRow;
+  if (!payment.last_session_id && opts.explain !== false) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
   return { payment, created: !existing && payment.id === id };
 }
 
@@ -439,17 +498,21 @@ export async function attachVisitorToPayments(
   );
   for (const p of rows) {
     const s = await attributionSessions(db, site.id, link.visitorId, Number(p.ts), link.sessionId);
-    const bindCustomer = p.customer_id && (link.trusted || (link.ref && p.ref === link.ref));
+    const byRef = !!link.ref && p.ref === link.ref;
+    const bindCustomer = p.customer_id && (link.trusted || byRef);
+    const method: MatchMethod = byRef ? "success_page" : link.email && p.email?.toLowerCase() === link.email.toLowerCase() ? "email" : "customer";
     await db.batch([
       {
         // Checked again at write time: the stored visitor is unchanged since it was read (so concurrent claims can't
         // overwrite each other), and is still none or one the website hasn't seen.
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = NULL
                WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
-        params: [link.visitorId, s.first, s.last, s.touch, p.id, p.visitor_id ?? ""],
+        params: [link.visitorId, s.first, s.last, s.touch, method, p.id, p.visitor_id ?? ""],
       },
       ...(bindCustomer ? [bindCustomerStatement(site.id, p.provider, p.customer_id as string, link.visitorId)] : []),
     ]);
+    // Identified from the server without a visit: still no source, for another reason.
+    if (!s.last) await keepReason(rt, site, { ...p, visitor_id: link.visitorId });
   }
   return rows.length;
 }
@@ -486,7 +549,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
     await db.batch([
       {
         // Checked again at write time: the stored visitor is unchanged, and still none or one the website hasn't seen.
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = 'success_page', match_reason = NULL
                WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
         params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
       },
