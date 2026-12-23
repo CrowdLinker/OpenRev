@@ -520,10 +520,9 @@ export const deleteVisitorRecordings = (rt: Runtime, siteId: string, visitorId: 
 /** An upload that began before the row was marked has ended by then. */
 const UPLOAD_MS = 2 * 60_000;
 
-/** Deletes the files of marked recordings, and a day later their rows. Returns how many recordings lost their last file. */
+/** Deletes the files of marked recordings. Returns how many recordings lost their last file. */
 export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<number> {
   const { db } = rt;
-  await db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
   const store = rt.replay?.store;
   if (!store) return 0;
   const rows = await db.all<Marked>("SELECT id, site_id, parts FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts > 0 ORDER BY deleted_at LIMIT 500", [now - UPLOAD_MS]);
@@ -548,7 +547,10 @@ export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<nu
   return whole.length;
 }
 
-/** Marks recent visits, and recordings older than their website keeps them (or than RETENTION_DAYS). */
+/**
+ * Marks recent visits, and recordings older than their website keeps them (or than RETENTION_DAYS), and deletes the
+ * rows of those without files. Also runs without storage, when it was set up once.
+ */
 export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise<void> {
   // Only websites that ever saved replay settings can have recordings.
   const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%'`);
@@ -558,6 +560,7 @@ export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise
     await rt.db.run(`UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL AND started_at < ?`, [now, row.id, now - days * 86_400_000]);
     if (settings.enabled) await markVisits(rt.db, row.id, settings, now - 3 * 86_400_000, now);
   }
+  await rt.db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
   await rt.db.run("DELETE FROM jobs WHERE name LIKE 'replay-full:%' AND last_run_at < ?", [now - FULL_MS]);
   await rt.db.run("DELETE FROM replay_days WHERE day < ?", [dayOf(now - 62 * 86_400_000)]);
 }

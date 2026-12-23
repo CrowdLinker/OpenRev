@@ -274,7 +274,7 @@ describe.each([
     expect(files.size).toBe(0);
     // The visit may go on after the files went: its recording must not start again.
     expect(await start("session-1", { now: NOW + 1000 })).toEqual({ ok: false, reason: "deleted" });
-    expect(await purgeRecordings(rt, NOW + 2 * DAY)).toBe(0);
+    await maintainRecordings(rt, NOW + 2 * DAY);
     expect(await row(id)).toBeNull();
   });
 
