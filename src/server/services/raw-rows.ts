@@ -113,12 +113,13 @@ interface Day {
   ts_end: number;
   created_at: number;
   redo: number;
+  erased: number;
 }
 
 /** The oldest day of each website that still has all its raw rows, if it's old enough to go. Oldest first. */
 async function oldestDays(db: Database, now: number): Promise<Day[]> {
   return db.all<Day>(
-    `SELECT d.site_id, d.ts, d.ts_end, d.created_at, d.redo FROM rollup_days d
+    `SELECT d.site_id, d.ts, d.ts_end, d.created_at, d.redo, d.erased FROM rollup_days d
      JOIN (SELECT s.id AS id, MIN(x.ts) AS ts FROM sites s JOIN rollup_days x ON x.site_id = s.id AND x.ts >= COALESCE(s.raw_from, 0) AND x.ts_end <= s.rolled_until GROUP BY s.id) o
        ON d.site_id = o.id AND d.ts = o.ts
      WHERE d.ts_end <= ? ORDER BY d.ts, d.site_id`,
@@ -232,7 +233,7 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
   ).map((row) => Number(row?.n ?? 0));
   const found = await compareDay(db, site.id, start, end);
   if (!found) return null;
-  if (found.state === "differs" || (found.state === "right" && Number(day.redo))) {
+  if (found.state === "differs" || (found.state === "right" && Number(day.redo)) || (found.state === "missing" && Number(day.erased))) {
     if (found.wrong.length) console.error(`[openrev] The totals of ${label} changed since they were added up, so they're added up again: ${found.wrong.slice(0, 5).join("; ")}`);
     // Its new totals have to be there for a while too (BACKUP_GAP), so it goes in a later run.
     const wrong = await rollUpDay(db, site, start, end, now, version);

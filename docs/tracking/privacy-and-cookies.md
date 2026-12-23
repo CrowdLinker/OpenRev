@@ -167,6 +167,7 @@ DELETE FROM sessions WHERE visitor_id = '<visitor id>';
 DELETE FROM payments WHERE visitor_id = '<visitor id>';
 DELETE FROM customers WHERE visitor_id = '<visitor id>';
 DELETE FROM checkout_refs WHERE visitor_id = '<visitor id>';
+DELETE FROM test_payments WHERE visitor_id = '<visitor id>';
 DELETE FROM visitors WHERE id = '<visitor id>';
 ```
 

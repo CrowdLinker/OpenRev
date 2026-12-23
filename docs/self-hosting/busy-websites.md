@@ -115,7 +115,13 @@ Resetting or deleting a website deletes its archive too, within about ten minute
 ## Together with RETENTION_DAYS
 
 `RETENTION_DAYS` deletes by age, `RAW_MAX_GB` by size. You can set both. `RETENTION_DAYS` deletes everything older, also of
-people who paid. With both, the days it deletes keep their daily totals: a day waits for those, but at most three days.
+people who paid. With both, the days it deletes keep their daily totals:
+once OpenRev has begun to add up days, a day waits until its totals are two days old. So `RETENTION_DAYS` below 5 works
+like 5. When you set it on a big database, the days that are old enough wait until they're added up, which can take
+hours or days. The **Usage** card says how many are left.
+
+`RETENTION_DAYS` is a promise to delete. So a day that can't be added up for three days goes without totals, and only
+that day. The log says which one.
 
 ## Backups
 

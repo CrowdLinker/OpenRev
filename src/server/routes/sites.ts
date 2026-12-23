@@ -47,9 +47,11 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { importRoutes } from "./imports";
+import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
@@ -225,6 +227,7 @@ export function siteRoutes() {
       if (s.excludedHostnames !== undefined) next.excludedHostnames = stringList(s.excludedHostnames).map((h) => h.toLowerCase().replace(/^www\./, ""));
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
+      if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
@@ -353,6 +356,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/imports", importRoutes());
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
+  app.route("/sites/:siteId/reports", sellerReportRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -632,13 +636,15 @@ export function siteRoutes() {
     const rt = c.get("rt");
     const rows = await rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]);
     const base = publicUrl(c);
-    return c.json({ integrations: await Promise.all(rows.map((r) => publicIntegration(rt, r, base))), providers: providerCatalog() });
+    const tests = await lastTestPayments(rt, site.id);
+    const integrations = await Promise.all(rows.map(async (r) => ({ ...(await publicIntegration(rt, r, base)), last_test: tests.get(r.id) ?? null })));
+    return c.json({ integrations, providers: providerCatalog() });
   });
 
   app.post("/sites/:siteId/integrations", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
-    const body = await readJson<{ provider?: string; name?: string; config?: Record<string, string> }>(c);
+    const body = await readJson<{ provider?: string; name?: string; config?: Record<string, string>; test_mode?: boolean }>(c);
     const provider = getProvider(body.provider ?? "");
     if (!provider) fail(400, "Unknown provider");
     const config: Record<string, string> = {};
@@ -651,13 +657,14 @@ export function siteRoutes() {
       else if (f.required && !f.secret) fail(400, `${f.label} is required`);
     }
     const id = randomId(24);
-    await rt.db.run("INSERT INTO integrations (id, site_id, provider, name, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
+    await rt.db.run("INSERT INTO integrations (id, site_id, provider, name, config, enabled, created_at, test_mode) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", [
       id,
       site.id,
       provider.id,
       optionalText(body.name) || provider.name,
       await encryptConfig(rt, config),
       Date.now(),
+      body.test_mode ? 1 : 0,
     ]);
     const row = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [id]))!;
     return c.json({ integration: await publicIntegration(rt, row, publicUrl(c)) });
@@ -669,7 +676,7 @@ export function siteRoutes() {
     const row = await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [c.req.param("integrationId"), site.id]);
     if (!row) fail(404, "Integration not found");
     const provider = getProvider(row.provider);
-    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string> }>(c);
+    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string>; test_mode?: boolean }>(c);
     // Unreadable settings (OPENREV_SECRET changed) start empty, so re-entering the keys repairs the integration.
     const decrypted = await decryptConfig(rt, row);
     const config = { ...decrypted };
@@ -688,9 +695,10 @@ export function siteRoutes() {
     const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
     const fixed = row.last_error !== null && !unchanged;
     // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
-    await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
+    await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
       optionalText(body.name) || row.name,
       body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0,
+      body.test_mode === undefined ? row.test_mode : body.test_mode ? 1 : 0,
       await encryptConfig(rt, config),
       row.id,
     ]);
@@ -1048,14 +1056,15 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "rollup_days", "rollup_hours", "rollup_stats", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
+  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     // First, so a day that's being added up right now isn't used (rollups.ts).
     { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     ...deleteDrafts(siteId),
     { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },
   ];
