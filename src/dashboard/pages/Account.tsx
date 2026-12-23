@@ -369,6 +369,7 @@ interface UsageMonth {
 interface UsageReport {
   months: UsageMonth[];
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
+  problems?: { site: string; day: string; since: string; differs: string[] }[];
 }
 
 /** "2026-12" → "Dec 2026" */
@@ -419,6 +420,15 @@ function UsageSection() {
         <Loading />
       ) : (
         <div className="space-y-6">
+          {data?.problems?.map((p) => (
+            <div key={p.site} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              <p>
+                The visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on {p.day.slice(0, 10)} can't be added up since {p.since.slice(0, 10)}. Until that's
+                solved, its old visits stay and the database keeps growing.
+              </p>
+              <p className="mt-1 break-words text-xs">{p.differs.join("; ")}</p>
+            </div>
+          ))}
           <div className="grid gap-3 sm:grid-cols-2">
             <UsageTile label="This month so far" month={current} />
             <UsageTile label="Last month" month={previous} />

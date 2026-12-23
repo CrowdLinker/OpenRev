@@ -335,6 +335,11 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 }
 ```
 
+With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, the answer has `problems` when a day of a website can't be
+added up after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "…", "since": "…", "differs": ["goal events: 11 instead of 12"] }]`.
+That website's later days wait for it, so the database keeps growing. It's a good thing to have an alert on. Without
+problems the field isn't there.
+
 - Months run oldest first. The last one is the current month, counted up to `to`. They're calendar months in UTC,
   whatever each website's timezone.
 - `sites` lists every website, in the order they were added, including those without pageviews. The top-level
