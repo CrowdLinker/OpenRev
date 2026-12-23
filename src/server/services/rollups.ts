@@ -10,7 +10,7 @@ import { parseSite, type Site } from "./sites";
  * Once the database is half as big as RAW_MAX_GB, every day that is over is added up: per hour (rollup_hours), per
  * source, page, country and so on (rollup_stats), and as a whole (rollup_days). A day counts only once its totals were
  * checked against the raw rows; the row in rollup_days and `sites.rolled_until` are written last, together, so a run can
- * stop anywhere and the next one does that day again. Nothing is deleted here.
+ * stop anywhere and the next one does that day again. Nothing is deleted here: raw-rows.ts does that, much later.
  *
  * Totals add up exactly. Visitors don't: someone who came on two days is one visitor. So each row also says how many of
  * its visitors had been there before, and how long ago (g1 to g8, see GAPS). A visitor counts on their first day in a
@@ -359,7 +359,8 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
       sql: `INSERT INTO rollup_days (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
       params: [site.id, start, end, ...TOTALS.map((k) => raw[k]), ...G.map((g) => Number(gaps?.[g] ?? 0)), now],
     },
-    { sql: "UPDATE sites SET rolled_until = ? WHERE id = ?", params: [end, site.id] },
+    // A day can be added up again later, when days after it have totals already.
+    { sql: "UPDATE sites SET rolled_until = ? WHERE id = ? AND COALESCE(rolled_until, 0) < ?", params: [end, site.id, end] },
   ]);
   return [];
 }
@@ -392,14 +393,14 @@ async function nextDay(db: Database, site: Site, now: number): Promise<{ start: 
 }
 
 export interface RollUpBudget {
-  /** Days this run may still add up. Each takes about 12 D1 queries, of the 1,000 one Worker invocation may run. */
+  /** Days this run may still add up. Each takes about 16 D1 queries, of the 1,000 one Worker invocation may run. */
   days: number;
   /** When to stop, on the clock of `Date.now()`. */
   until: number;
 }
 
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
-export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 12, until: Date.now() + 20_000 }): Promise<number> {
+export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
   const max = rt.config.rawMaxGb;
   if (!max) return 0;
   const db = unlimitedReads(rt.db);

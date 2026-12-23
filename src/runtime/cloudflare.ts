@@ -13,6 +13,7 @@ import type { ResponseCache } from "../server/lib/share-cache";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
+import type { ArchiveStore } from "../server/services/archive";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
@@ -33,6 +34,8 @@ export interface Env {
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
   RAW_MAX_GB?: string | number;
+  /** Optional R2 bucket for raw rows before RAW_MAX_GB deletes them. */
+  ARCHIVE?: R2BucketBinding;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -66,6 +69,36 @@ export interface Env {
   PROXY_LOGIN_URL?: string;
   PROXY_LOGOUT_URL?: string;
   PROXY_ACCOUNT_URL?: string;
+}
+
+/** The parts of an R2 bucket the archive uses. */
+export interface R2BucketBinding {
+  put(key: string, value: Uint8Array): Promise<unknown>;
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+  delete(keys: string[]): Promise<void>;
+}
+
+export function r2Archive(bucket: R2BucketBinding): ArchiveStore {
+  return {
+    async put(key, data) {
+      await bucket.put(key, data);
+    },
+    async get(key) {
+      const object = await bucket.get(key);
+      return object ? new Uint8Array(await object.arrayBuffer()) : null;
+    },
+    async list(prefix) {
+      const keys: string[] = [];
+      for (let cursor: string | undefined; ; ) {
+        const page = await bucket.list({ prefix, cursor });
+        keys.push(...page.objects.map((o) => o.key));
+        if (!page.truncated) return keys;
+        cursor = page.cursor;
+      }
+    },
+    delete: (keys) => bucket.delete(keys),
+  };
 }
 
 interface ExecutionContextLike {
@@ -124,6 +157,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    archive: env.ARCHIVE ? r2Archive(env.ARCHIVE) : undefined,
     responseCache: workersCache(),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),

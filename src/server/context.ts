@@ -8,6 +8,7 @@ import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
+import type { ArchiveStore } from "./services/archive";
 import type { Site } from "./services/sites";
 
 export const VERSION = "0.2.3";
@@ -49,7 +50,8 @@ export interface AppConfig extends BasePathConfig {
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
   /**
-   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts).
+   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts and
+   * services/raw-rows.ts).
    * 0 / unset = every visit is kept for ever.
    */
   rawMaxGb?: number;
@@ -107,6 +109,8 @@ export interface Runtime {
   smtpConnect?: SmtpConnect;
   /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
   responseCache?: ResponseCache;
+  /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
+  archive?: ArchiveStore;
 }
 
 export type AppEnv = {

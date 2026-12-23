@@ -27,6 +27,7 @@ import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
+import { folderArchive } from "./archive-node";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
 import { postPublic } from "./public-post";
@@ -172,6 +173,7 @@ async function main() {
       ...basePathConfigFromEnv(env),
       proxyAuth: proxyAuthConfigFromEnv(env),
     },
+    archive: env.ARCHIVE_DIR ? folderArchive(env.ARCHIVE_DIR) : undefined,
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,
     waitUntil: (p) => {

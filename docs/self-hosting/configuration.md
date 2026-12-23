@@ -21,7 +21,8 @@
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | `false` | `true`: email alerts and digests only go to people who can see the website in OpenRev, and other addresses are refused when an alert is saved. See [Email](#email). |
 | `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. |
-| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. Reports over more than about three months then read the totals, which is much faster: visitors are an estimate there, everything else is exact. Nothing is deleted yet. On PostgreSQL the size is an estimate. |
+| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. Reports over more than about three months then read the totals, which is much faster: visitors are an estimate there, everything else is exact. Once the database is bigger than `RAW_MAX_GB`, the visits of the oldest days are deleted, a day at a time: their daily totals are checked once more first, and the day is archived if you set up an archive (`ARCHIVE_DIR`, or an R2 bucket on Cloudflare). The last 35 days always stay, and so does everything of people who paid, so revenue keeps its sources. Funnels, visitor profiles and filters then only cover the visits that are left, and the dashboard says from which date. This can't be undone. On PostgreSQL the size is an estimate. |
+| `ARCHIVE_DIR` | — | Node and Docker only: a folder for copies of the visits and events that `RAW_MAX_GB` deletes, as gzipped lines of JSON, one folder per website and day. A day is only deleted after its copy was written and read back. On Cloudflare, bind an R2 bucket as `ARCHIVE` instead. |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
@@ -52,6 +53,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `OPENREV_EMAIL_FROM` | var |
 | `RETENTION_DAYS` | var |
 | `RAW_MAX_GB` | var |
+| `ARCHIVE` | R2 bucket binding, optional: where `RAW_MAX_GB` keeps copies of what it deletes |
 | `GOOGLE_CLIENT_ID` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |

@@ -1,3 +1,4 @@
+import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 
 /** Rows deleted per statement. Cloudflare advises about 1,000: D1 stops a statement after 30 seconds, and other requests wait for it. */
@@ -51,23 +52,44 @@ async function batchEnd(db: Database, table: "events" | "sessions", time: string
 }
 
 /**
+ * For websites with daily totals (rollups.ts): moves `raw_from` past the days that RETENTION_DAYS deletes, so reports
+ * read their totals. Returns until when each website's rows may go: not before their day is added up. Null when there
+ * are no daily totals.
+ */
+export async function passDays(rt: Runtime, cutoff: number): Promise<((siteId: string) => number) | null> {
+  await rt.db.run(
+    `UPDATE sites SET raw_from = (SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ?)
+     WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < (SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ?)`,
+    [cutoff, cutoff],
+  );
+  if (!rt.config.rawMaxGb) return null;
+  const sites = await rt.db.all<{ id: string; rolled_until: number | null }>("SELECT id, rolled_until FROM sites");
+  if (!sites.some((s) => s.rolled_until)) return null;
+  const rolled = new Map(sites.map((s) => [s.id, Number(s.rolled_until ?? 0)]));
+  return (siteId) => rolled.get(siteId) ?? Infinity;
+}
+
+/**
  * Deletes events and sessions older than `cutoff` (RETENTION_DAYS), oldest first, in small batches. A run that reaches
  * its budget returns false, and the next one goes on from there: each batch stands on its own, so it can stop anywhere.
+ * `until`: a website's rows from this time on stay for now (passDays).
  */
-export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget()): Promise<boolean> {
+export async function deleteOldRows(db: Database, before: number, budget: DeleteBudget = deleteBudget(), until: ((siteId: string) => number) | null = null): Promise<boolean> {
   const rows = budget.rows ?? BATCH_ROWS;
-  for (const { id } of await sitesWithOldRows(db, "events", "ts", cutoff)) {
+  for (const { id } of await sitesWithOldRows(db, "events", "ts", before)) {
+    const cutoff = Math.min(before, until?.(id) ?? before);
     for (let end: number | null = 0; end !== null; ) {
       if (!(await takeBatch(budget))) return false;
       end = await batchEnd(db, "events", "ts", id, cutoff, rows);
       await db.run("DELETE FROM events WHERE site_id = ? AND ts < ?", [id, end === null ? cutoff : end + 1]);
     }
   }
-  for (const { id } of await sitesWithOldRows(db, "sessions", "started_at", cutoff)) {
+  for (const { id } of await sitesWithOldRows(db, "sessions", "started_at", before)) {
+    const cutoff = Math.min(before, until?.(id) ?? before);
     for (let end: number | null = 0; end !== null; ) {
       if (!(await takeBatch(budget))) return false;
       end = await batchEnd(db, "sessions", "started_at", id, cutoff, rows);
-      const before = end === null ? cutoff : end + 1;
+      const last = end === null ? cutoff : end + 1;
       await db.batch([
         // A visitor's row keeps the start of their latest session (ingest.ts); before old sessions go, it takes their
         // last activity, so "last seen" stays right for visitors whose sessions are all deleted.
@@ -78,9 +100,9 @@ export async function deleteOldRows(db: Database, cutoff: number, budget: Delete
                 WHERE site_id = ? AND id IN (SELECT o.visitor_id FROM sessions o WHERE o.site_id = ? AND o.started_at < ?)
                   AND EXISTS (SELECT 1 FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id
                     AND s.started_at < ? AND s.last_seen_at > visitors.last_seen)`,
-          params: [id, id, before, before],
+          params: [id, id, last, last],
         },
-        { sql: "DELETE FROM sessions WHERE site_id = ? AND started_at < ?", params: [id, before] },
+        { sql: "DELETE FROM sessions WHERE site_id = ? AND started_at < ?", params: [id, last] },
       ]);
     }
   }

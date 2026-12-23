@@ -658,6 +658,16 @@ CREATE TABLE IF NOT EXISTS rollup_stats (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    id: 18,
+    name: "deleting raw rows",
+    // cleared_at: when a day's raw rows were deleted, after sites.raw_from moved past it (services/raw-rows.ts). The
+    // index finds out whether a visitor is a customer.
+    sql: `
+ALTER TABLE rollup_days ADD COLUMN cleared_at BIGINT;
+CREATE INDEX IF NOT EXISTS customers_visitor ON customers (site_id, visitor_id);
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */
