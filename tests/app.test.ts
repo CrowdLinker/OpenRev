@@ -71,6 +71,15 @@ describe.each(DATABASES)("HTTP API (%s)", (_name, makeDb) => {
     siteId = site.json.site.id;
   });
 
+  it("knows that the script was installed when only a day's totals are left", async () => {
+    const installed = async () => (await call(`/api/sites/${siteId}/verify`)).json.installed;
+    expect(await installed()).toBe(false);
+    const totals = ["visitors", "new_visitors", "visits", "pageviews", "bounces", "duration", "views", "goals", "outbounds"];
+    await rt.db.run(`INSERT INTO rollup_days (site_id, ts, ts_end, ${totals.join(", ")}, created_at) VALUES (?, 0, 86400000, ${totals.map(() => 1).join(", ")}, 1)`, [siteId]);
+    expect(await installed()).toBe(true);
+    await rt.db.run("DELETE FROM rollup_days");
+  });
+
   it("blocks cross-origin cookie requests", async () => {
     const r = await call("/api/sites", { body: { domain: "evil.com" }, headers: { Origin: "https://evil.com" } });
     expect(r.status).toBe(403);
