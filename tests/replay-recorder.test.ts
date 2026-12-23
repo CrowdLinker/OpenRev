@@ -163,6 +163,38 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     expect(events().filter((e) => e.type === 3 && (e.data.source as unknown) === 0).length).toBeLessThan(3);
   });
 
+  it("shows what was chosen, but not under a rule that hides", async () => {
+    // Real fields, one that's ticked from the start, and buttons as component libraries make them.
+    const form = (yes: boolean) => `<form id="health">
+      <input type="radio" name="r" id="yes"${yes ? " checked" : ""}><input type="radio" name="r" id="no"${yes ? "" : " checked"}><input type="checkbox" id="box"${yes ? " checked" : ""}>
+      <div role="radio" id="own" aria-checked="${yes}" data-state="${yes ? "checked" : "unchecked"}">Diabetes</div><button type="button" id="toggle" aria-pressed="false">Smoker</button></form>`;
+    const record = async (yes: boolean) => {
+      await open(form(yes));
+      // Without the mouse: where it clicks is recorded either way.
+      await page.evaluate((yes) => {
+        const $ = (id: string) => document.getElementById(id)!;
+        for (const id of yes ? ["no", "box", "yes"] : ["yes", "no"]) $(id).click();
+        $("own").setAttribute("aria-checked", String(!yes));
+        $("own").setAttribute("data-state", yes ? "unchecked" : "checked");
+        if (yes) $("toggle").setAttribute("aria-pressed", "true");
+        else $("toggle").removeAttribute("aria-pressed");
+      }, yes);
+      await leave();
+      const kept = events().filter((e) => [2, 3].includes(e.type) && (e.data.source as unknown) !== 2);
+      await page.context().close();
+      sent = [];
+      return JSON.stringify(kept.map((e) => e.data));
+    };
+    const shown = [await record(true), await record(false)];
+    expect(shown[0]).toMatch(/"isChecked":true/);
+    expect(shown[0]).toMatch(/"checked":true/);
+    expect(shown[0]).not.toBe(shown[1]);
+    rules = { mask: ["#health"] };
+    const hidden = [await record(true), await record(false)];
+    expect(hidden[0]).toBe(hidden[1]);
+    expect(leaks(hidden[0], /isChecked|"checked"|aria-(checked|pressed)|data-state/)).toEqual([]);
+  });
+
   it("hides typed words wherever the page repeats them", async () => {
     await open(`<div id="grow"><textarea id="t"></textarea></div><input id="q" value="Prefilled"><p id="results"></p><div id="mirror"></div><div id="boxes"></div>
       <div role="searchbox" id="role">Zebra</div><div class="monaco-editor"><span id="code"></span></div><div id="edit" contenteditable></div><p id="late"></p>`);

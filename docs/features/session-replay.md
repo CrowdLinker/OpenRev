@@ -35,6 +35,7 @@ Everything here happens in the visitor's browser. What's hidden never reaches yo
 |---|---|
 | What people type | Always hidden. You only see that there is something, not even how long it is. |
 | Passwords, cards, one-time codes | Not even that something was typed. |
+| What people choose | In a list to choose from (`select`): hidden. Ticked checkboxes, radio buttons and switches: shown, unless they're under "Also hide". |
 | Frames: payment forms, chats, videos | Left out, also those from your own website. |
 | The same words elsewhere on the page | Hidden too: "No results for …", a preview, a copy in an attribute. Words of three letters or more, until the next page loads. In Chinese, Japanese, Thai and others written without spaces, two characters or more. Part of a longer word isn't found: after typing "jane", "janedoe" is shown. |
 | Emails, digits and long keys in the page's text | Shown as `***`: "Order 4815" becomes "Order ****". That includes descriptions of pictures, error messages, goals and text in styles. |
@@ -57,6 +58,8 @@ selector under "Also hide" or "Leave out" is wrong, nothing is recorded, and the
 
 What OpenRev can't know, hide yourself with `data-openrev-block`:
 
+- **A question whose answer is private**, about health, religion or income for example. "Also hide" hides which box is
+  ticked, but clicks show where somebody clicked, and some pages mark the choice with a class name.
 - **A keypad on the screen** for a PIN or code. Clicks are recorded, and where they were tells which key it was.
 - **An editor that draws its own text.** Monaco, CodeMirror, Ace and xterm are known, and so is everything the browser
   sees as editable or that has the role of a text box. Others show what's in them, except for words typed in this page.

@@ -142,7 +142,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
         <div className="space-y-4 text-sm">
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
-              <b>Never recorded:</b> what people type, password and card fields, and other websites' frames.
+              <b>Never recorded:</b> what people type, password and card fields, and other websites' frames. Ticked boxes and chosen buttons are visible, unless you hide them.
             </li>
             <li>
               <b>Hidden in the page's text:</b> {form.maskText === "all" ? "everything." : "email addresses and all digits."}
