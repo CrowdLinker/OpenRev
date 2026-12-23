@@ -15,6 +15,7 @@ struct VisitorsScreen: View {
     @State private var search = ""
     @State private var customersOnly = false
     @State private var showsEveryone = false
+    @State private var showsAllActivity = false
 
     private struct Trigger: Hashable {
         let scope: Scope
@@ -34,7 +35,10 @@ struct VisitorsScreen: View {
     var body: some View {
         @Bindable var window = window
         List {
-            if search.isEmpty { now }
+            if search.isEmpty {
+                now
+                activity
+            }
             everyone
         }
         .searchable(text: $search, isPresented: $window.isSearching, prompt: Text("Name, email or user id"))
@@ -48,6 +52,26 @@ struct VisitorsScreen: View {
         }
         .environment(\.currency, list.currency)
         .accessibilityIdentifier("visitors")
+    }
+
+    @ViewBuilder private var activity: some View {
+        if let now = live.value {
+            let all = Activity.recent(now, since: .now.addingTimeInterval(-30 * 60), formats, currency: live.currency ?? site.currency)
+            if !all.isEmpty {
+                Section("Last 30 minutes") {
+                    ForEach(all.prefix(showsAllActivity ? 80 : 4)) { item in
+                        if let id = item.visitorID {
+                            NavigationLink(value: Route.visitor(id: id, name: item.who)) { ActivityRow(activity: item) }.accessibilityIdentifier("activity")
+                        } else {
+                            ActivityRow(activity: item)
+                        }
+                    }
+                    if all.count > 4 {
+                        Button(showsAllActivity ? "Show fewer" : "Show all") { withAnimation { showsAllActivity.toggle() } }.accessibilityIdentifier("all-activity")
+                    }
+                }
+            }
+        }
     }
 
     private var everyone: some View {
@@ -105,62 +129,59 @@ struct VisitorsScreen: View {
     }
 }
 
-/// Where people are, on the same map as the dashboard's. It's drawn here: nobody else gets to know that it's looked at.
-struct LiveMap: View {
-    let sessions: [LiveSession]
+/// Something that just happened: a page, a goal, a link out, or a payment.
+struct Activity: Identifiable {
+    let id: String
+    let date: Date
+    let visitorID: String?
+    let who: String
+    let symbol: String
+    let color: Color
+    let what: String
+    let origin: Origin
 
-    /// Rings of x, y, x, y… in thousandths of the projection's units.
-    private static let land: [[Double]] = {
-        guard let url = Bundle.main.url(forResource: "World", withExtension: "json"), let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([[Double]].self, from: data)) ?? []
-    }()
-
-    private struct Spot {
-        let x: Double
-        let y: Double
-        var count = 0
-    }
-
-    /// One dot per place, larger where more people are.
-    private var spots: [Spot] {
-        var spots: [String: Spot] = [:]
-        for session in sessions {
-            guard let latitude = session.latitude, let longitude = session.longitude, let point = WorldMap.point(latitude: latitude, longitude: longitude) else { continue }
-            spots["\((point.x * 200).rounded())/\((point.y * 100).rounded())", default: Spot(x: point.x, y: point.y)].count += 1
-        }
-        return spots.values.sorted { $0.count > $1.count }
-    }
-
-    nonisolated private struct Land: Shape {
-        let rings: [[Double]]
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            for ring in rings where ring.count >= 6 {
-                path.addLines(stride(from: 0, to: ring.count - 1, by: 2).map { index in
-                    let point = WorldMap.unit(x: ring[index] / 1000, y: ring[index + 1] / 1000)
-                    return CGPoint(x: rect.minX + point.x * rect.width, y: rect.minY + point.y * rect.height)
-                })
-                path.closeSubpath()
+    /// The newest first. Events only know who did them by number: names are those of the people who are online.
+    static func recent(_ now: Realtime, since: Date, _ formats: Formats, currency: String) -> [Activity] {
+        let names = Dictionary(now.sessions.map { ($0.visitorID, $0.displayName) }) { a, _ in a }
+        let events = now.events.compactMap { event -> Activity? in
+            let id = event.visitorID ?? event.id
+            let (symbol, color, what): (String, Color, String)
+            switch event.kind {
+            case .goal: (symbol, color, what) = ("flag.fill", .brand, String(localized: "Completed \(event.name ?? String(localized: "a goal"))"))
+            case .outbound: (symbol, color, what) = ("arrow.up.right", .secondary, String(localized: "Left for \(event.name ?? String(localized: "another site"))"))
+            case .pageview: (symbol, color, what) = ("doc.text", .secondary, String(localized: "Viewed \(event.path ?? "/")"))
+            case .other: return nil
             }
-            return path
+            return Activity(
+                id: event.id, date: event.date, visitorID: event.visitorID, who: names[id] ?? VisitorName.of(id: id, name: nil, email: nil), symbol: symbol, color: color, what: what,
+                origin: event.origin)
         }
+        let payments = (now.payments ?? []).map { payment in
+            Activity(
+                id: payment.id, date: payment.date, visitorID: payment.visitorID, who: payment.customer ?? String(localized: "Someone"),
+                symbol: payment.kind == .refund ? "arrow.uturn.backward" : "banknote.fill", color: payment.kind == .refund ? .red : .money, what: payment.title(formats, currency: currency),
+                origin: payment.origin)
+        }
+        return (events + payments).filter { $0.date > since }.sorted { $0.date > $1.date }
     }
+}
+
+struct ActivityRow: View {
+    let activity: Activity
+    @Environment(\.formats) private var formats
 
     var body: some View {
-        Land(rings: Self.land).fill(Color.secondary.opacity(0.22), style: FillStyle(eoFill: true))
-            .overlay {
-                GeometryReader { space in
-                    ForEach(Array(spots.enumerated()), id: \.offset) { _, spot in
-                        let size = 10 + min(14, Double(spot.count) * 2)
-                        Circle().fill(Color.brand.opacity(0.85)).overlay(Circle().strokeBorder(Color.card, lineWidth: 1.5)).frame(width: size, height: size)
-                            .position(x: spot.x * space.size.width, y: spot.y * space.size.height)
-                    }
-                }
+        HStack(spacing: 12) {
+            Image(systemName: activity.symbol).font(.subheadline).foregroundStyle(activity.color).frame(width: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activity.what).font(.subheadline.weight(activity.color == .secondary ? .regular : .semibold))
+                    .foregroundStyle(activity.color == .secondary ? .primary : activity.color).lineLimit(1).truncationMode(.middle)
+                Text([activity.who, activity.origin.source].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
-            .aspectRatio(WorldMap.aspectRatio, contentMode: .fit)
-            .accessibilityElement()
-            .accessibilityLabel(Text("Map of where people are"))
-            .accessibilityIdentifier("map")
+            Spacer(minLength: 8)
+            Text(activity.date, format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -176,7 +197,14 @@ struct LiveRow: View {
                     Text(session.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
                     // The same mark as in the dashboard, for people who behave like past buyers.
                     if session.buyerScore >= 0.15 {
-                        Image(systemName: "flame.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel(Text("Likely to buy"))
+                        let share = formats.percent(session.buyerScore, decimals: 0)
+                        HStack(spacing: 2) {
+                            Image(systemName: "flame.fill")
+                            Text(share).monospacedDigit()
+                        }
+                        .font(.caption.weight(.medium)).foregroundStyle(.orange).fixedSize()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text("Likely to buy: \(share)"))
                     }
                 }
                 Text([session.page, session.origin.source].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

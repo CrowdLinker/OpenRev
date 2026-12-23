@@ -24,6 +24,12 @@ extension KeyedDecodingContainer {
         return nil
     }
 
+    /// A web address that a browser can open. Anything else, such as another app's, isn't one.
+    func link(_ key: Key) -> URL? {
+        guard let url = text(key).flatMap(URL.init(string:)), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme), url.host() != nil else { return nil }
+        return url
+    }
+
     /// Epoch milliseconds.
     func date(_ key: Key) -> Date? {
         number(key).map { Date(timeIntervalSince1970: $0 / 1000) }

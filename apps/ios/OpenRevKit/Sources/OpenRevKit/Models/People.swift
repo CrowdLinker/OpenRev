@@ -233,6 +233,12 @@ public struct VisitorProfile: Decodable, Sendable {
         payments = c.list(.payments)
         revenue = c.number(.revenue)
     }
+
+    /// Whole days between the first visit and the first payment. Nil for people who haven't paid.
+    public var daysToPay: Int? {
+        guard let paid = payments.filter({ $0.kind != .refund }).map(\.date).min(), let first = sessions.map(\.startedAt).min(), paid >= first else { return nil }
+        return Int(paid.timeIntervalSince(first) / 86400)
+    }
 }
 
 // MARK: - Right now

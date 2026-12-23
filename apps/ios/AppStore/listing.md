@@ -31,7 +31,9 @@ Open the app and you know: revenue, visitors, conversion and revenue per visitor
 EVERY REPORT, MADE FOR TOUCH
 • Drag across any chart to read a day or an hour
 • Channels, sources, campaigns, pages, countries, devices and goals, each with its visitors and its revenue
-• Funnels: where people drop out on the way to paying
+• Funnels: where people drop out on the way to paying, and what each step is worth
+• Google searches, posts on X and Hacker News, and AI crawlers, for websites that follow them
+• A map of your visitors' countries, and your own notes on the chart
 • Payments, renewals and refunds
 • MRR, subscribers, churn and customer value
 • Visitors one by one, with their whole journey from the first visit to the sale

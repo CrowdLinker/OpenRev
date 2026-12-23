@@ -227,6 +227,95 @@ final class ReportsUITests: AppTestCase {
         XCTAssertFalse(element("problem").exists)
     }
 
+    /// Searches, posts and crawlers are at the end of the reports, and gone while filtering, which they can't be.
+    func testHowTheWebsiteIsFound() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        wait(text(containing: "Launched on Product Hunt"), 70)
+        shot("notes")
+        for _ in 0..<12 where !element("all-keywords").exists { app.swipeUp() }
+        settled(scroll(to: element("all-keywords")))
+        shot("discovery")
+        element("all-keywords").tap()
+        wait(text(containing: "stripe analytics dashboard"), 70)
+        XCTAssertFalse(element("filter").exists)
+        shot("keywords")
+        back()
+
+        settled(scroll(to: element("all-social"))).tap()
+        wait(text(containing: "which of my blog posts"), 70)
+        shot("social")
+        app.buttons["Hacker News"].firstMatch.tap()
+        XCTAssertTrue(text(containing: "which of my blog posts").waitForNonExistence(timeout: 10))
+        back()
+
+        settled(scroll(to: element("all-crawlers"))).tap()
+        wait(element("crawler-chart"), 70)
+        wait(text(containing: "GPTBot"), 70)
+        shot("crawlers")
+        settled(scroll(to: element("kind-search"))).tap()
+        XCTAssertTrue(text(containing: "GPTBot").waitForNonExistence(timeout: 70))
+        shot("crawlers-search")
+    }
+
+    /// The goal its owner follows is among the figures, and a goal's own reports begin with what it brought.
+    func testGoals() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        settled(scroll(to: element("metric-goal"))).tap()
+        shot("goal-chart")
+        let all = scroll(to: element("all-goal"))
+        settled(all).tap()
+        let goal = app.buttons.matching(NSPredicate(format: "label == 'signup'")).firstMatch
+        settled(wait(goal, 70)).tap()
+        wait(text(containing: "placement"), 70)
+        shot("goal")
+        for _ in 0..<12 { app.swipeUp() }
+        XCTAssertFalse(element("all-keywords").exists)
+    }
+
+    /// A piece of a value filters too, and what it matches shows before it's used.
+    func testFiltersByAPiece() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        element("filter").tap()
+        scroll(to: app.buttons["Page"]).tap()
+        wait(app.navigationBars["Pages"])
+        wait(app.buttons.matching(NSPredicate(format: "identifier == 'value'")).firstMatch, 70)
+        element("match").tap()
+        wait(app.buttons["contains"]).tap()
+        let part = wait(element("part"))
+        XCTAssertFalse(app.navigationBars["Pages"].buttons["Use"].isEnabled)
+        part.tap()
+        part.typeText("/blog")
+        wait(text(containing: "/blog/stripe-analytics"))
+        shot("filter-part")
+        app.navigationBars["Pages"].buttons["Use"].tap()
+        wait(app.buttons["Filters: 1"], 15)
+        wait(element("chart"), 70)
+        XCTAssertFalse(element("problem").exists)
+    }
+
+    func testCountriesAndRecurringRevenue() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        settled(scroll(to: element("all-country"))).tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'United States'")).firstMatch, 70)
+        shot("countries")
+        go(to: "revenue")
+        wait(element("revenue"), 70)
+        scroll(to: text(containing: "Recurring revenue by"))
+        wait(text(containing: "subscribers"), 70)
+        shot("recurring-by")
+        go(to: "visitors")
+        wait(element("activity"), 70)
+        shot("activity")
+    }
+
     func testSwitchesWebsites() throws {
         try open(as: key("OWNER_TOKEN"))
         wait(element("headline"), 70)

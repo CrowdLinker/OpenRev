@@ -55,6 +55,14 @@ nonisolated enum Phrase {
     static func visitors(_ count: Int, _ formats: Formats, compact: Bool = true) -> String {
         count == 1 ? String(localized: "1 visitor") : String(localized: "\(formats.count(count, compact: compact)) visitors")
     }
+
+    static func customers(_ count: Int, _ formats: Formats) -> String {
+        count == 1 ? String(localized: "1 customer") : String(localized: "\(formats.count(count)) customers")
+    }
+
+    static func visits(_ count: Int, _ formats: Formats) -> String {
+        count == 1 ? String(localized: "1 visit") : String(localized: "\(formats.count(count)) visits")
+    }
 }
 
 nonisolated extension Color {

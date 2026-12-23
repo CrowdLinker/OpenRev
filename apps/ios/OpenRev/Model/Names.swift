@@ -178,7 +178,8 @@ extension AcquisitionGroup {
 
 /// A figure of the reports.
 enum Metric: String, CaseIterable, Identifiable, Hashable {
-    case visitors, revenue, conversionRate, revenuePerVisitor, visits, pageviews, bounceRate, visitDuration
+    /// `goal` is the website's "#1 KPI": the goal its owner chose to follow, if any.
+    case visitors, revenue, conversionRate, revenuePerVisitor, goal, visits, pageviews, bounceRate, visitDuration
     var id: String { rawValue }
 
     var title: LocalizedStringResource {
@@ -187,12 +188,16 @@ enum Metric: String, CaseIterable, Identifiable, Hashable {
         case .revenue: "Revenue"
         case .conversionRate: "Conversion"
         case .revenuePerVisitor: "Revenue per visitor"
+        case .goal: "Goal"
         case .visits: "Visits"
         case .pageviews: "Page views"
         case .bounceRate: "Bounce rate"
         case .visitDuration: "Visit duration"
         }
     }
+
+    /// The goal goes by its own name.
+    func name(_ metrics: Metrics?) -> String { self == .goal ? metrics?.kpi?.goal ?? String(localized: title) : String(localized: title) }
 
     var isMoney: Bool { self == .revenue || self == .revenuePerVisitor || self == .conversionRate }
     var isBetterWhenLower: Bool { self == .bounceRate }
@@ -205,6 +210,7 @@ enum Metric: String, CaseIterable, Identifiable, Hashable {
         case .revenue: metrics.revenue
         case .conversionRate: metrics.conversionRate
         case .revenuePerVisitor: metrics.revenuePerVisitor
+        case .goal: metrics.kpi?.conversionRate
         case .visits: Double(metrics.sessions)
         case .pageviews: Double(metrics.pageviews)
         case .bounceRate: metrics.bounceRate
@@ -219,6 +225,7 @@ enum Metric: String, CaseIterable, Identifiable, Hashable {
         case .conversionRate:
             point.customers.map { point.visitors > 0 ? min(1, Double($0) / Double(point.visitors)) : 0 }
         case .revenuePerVisitor: point.revenue.map { point.visitors > 0 ? $0 / Double(point.visitors) : 0 }
+        case .goal: point.conversions.map { point.visitors > 0 ? min(1, Double($0) / Double(point.visitors)) : 0 }
         case .visits: Double(point.sessions)
         case .pageviews: Double(point.pageviews)
         case .bounceRate: point.bounceRate
@@ -232,8 +239,42 @@ enum Metric: String, CaseIterable, Identifiable, Hashable {
         case .visitors, .visits, .pageviews: return formats.count(Int(value))
         case .revenue: return formats.money(value, currency)
         case .revenuePerVisitor: return formats.money(value, currency, .regular)
-        case .conversionRate, .bounceRate: return formats.percent(value)
+        case .conversionRate, .goal, .bounceRate: return formats.percent(value)
         case .visitDuration: return formats.duration(value)
+        }
+    }
+}
+
+extension SocialPost.Platform {
+    var title: String { self == .x ? "X" : "Hacker News" }
+}
+
+extension CrawlerCategory {
+    var title: LocalizedStringResource {
+        switch self {
+        case .training: "AI training"
+        case .search: "AI search"
+        case .assistant: "AI assistants"
+        case .searchEngine: "Search engines"
+        }
+    }
+
+    /// What they come for.
+    var purpose: LocalizedStringResource {
+        switch self {
+        case .training: "to train models"
+        case .search: "for AI answers"
+        case .assistant: "because someone asked"
+        case .searchEngine: "for comparison"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .training: .brand
+        case .search: .cyan
+        case .assistant: .orange
+        case .searchEngine: .gray
         }
     }
 }

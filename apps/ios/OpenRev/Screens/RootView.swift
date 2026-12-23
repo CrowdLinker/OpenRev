@@ -209,6 +209,9 @@ struct SectionStack: View {
         case .funnel(let funnel, let filters): FunnelScreen(funnel: funnel, filters: filters).modifier(PeriodControls(route: filters)).navigationBarTitleDisplayMode(.inline)
         case .payments(let filters): PaymentsScreen(filters: filters, isFromToday: section == .today).modifier(PeriodControls(isShown: section != .today, route: filters)).navigationBarTitleDisplayMode(.inline)
         case .visitor(let id, let name): VisitorScreen(id: id, name: name)
+        case .keywords: KeywordsScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
+        case .social: SocialScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
+        case .crawlers: CrawlersScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
         }
     }
 

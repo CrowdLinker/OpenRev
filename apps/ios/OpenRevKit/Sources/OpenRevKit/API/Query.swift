@@ -191,6 +191,12 @@ public struct Scope: Hashable, Sendable {
         return copy
     }
 
+    /// For what filters don't apply to.
+    public var unfiltered: Scope { Scope(websiteID: websiteID, period: period) }
+
+    /// The same without a filter, for the report of just that filter's value.
+    public func without(_ filter: Filter) -> Scope { Scope(websiteID: websiteID, period: period, filters: filters.filter { $0 != filter }) }
+
     var parameters: [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let websiteID { items.append(URLQueryItem(name: "websiteId", value: websiteID)) }

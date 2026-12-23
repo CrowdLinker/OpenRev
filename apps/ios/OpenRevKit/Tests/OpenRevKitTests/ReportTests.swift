@@ -113,4 +113,45 @@ import Testing
         #expect(try Client.decode(Report<Metrics>.self, Data(#"{"data":{"visitors":1,"currency":"EUR"}}"#.utf8)).currency == "EUR")
         #expect(try Client.decode(Report<Rows<Point>>.self, Data(#"{"data":[],"currency":"JPY"}"#.utf8)).currency == "JPY")
     }
+
+    /// A goal's name can have a colon, and an address has to survive it.
+    @Test func goalsInPaths() {
+        let scope = Scope(websiteID: "a", period: .today, filters: [Filter(.country, ["DE"]), Filter(.goal, ["trial:pro"])])
+        #expect(Endpoint<Rows<GoalProperty>>.goalProperties("trial:pro/ä", scope).path == "goals/trial%3Apro%2F%C3%A4/properties")
+        #expect(scope.without(Filter(.goal, ["trial:pro"])).filters == [Filter(.country, ["DE"])])
+        #expect(!Endpoint<Rows<Note>>.notes(scope).query.contains { $0.name == "filters" })
+    }
+
+    /// A newer server may know platforms and crawlers this app doesn't.
+    @Test func discoveryFromAnotherVersion() throws {
+        let social: SocialReport = try read(
+            #"""
+            {"summary":{"mentions":2,"x":{"mentions":1,"visits":"9","credited_visits":4,"revenue":100,"credited_revenue":50}},
+             "posts":[{"platform":"myspace","id":"1"},{"platform":"x","id":2,"url":"javascript:alert(1)","created_at":1700000000000,"links":["/"],"views":null}],"profiles":[]}
+            """#)
+        #expect(social.posts.count == 1 && social.posts[0].url == nil && social.posts[0].id == "x:2" && social.posts[0].views == nil && social.posts[0].revenue == nil)
+        #expect(social.summary.x?.visits == 9 && social.summary.hackerNews == nil && social.summary.creditedRevenue == 50)
+        let crawlers: CrawlerReport = try read(
+            #"{"summary":{"hits":3,"ai_training":3},"timeseries":[],"crawlers":[{"name":"NewBot","category":"ai_shopping","hits":3}],"pages":[]}"#)
+        #expect(crawlers.crawlers[0].category == nil && crawlers.summary.byCategory[.training] == 3 && crawlers.summary.revenueFromAI == nil)
+        let note: Note = try read(#"{"id":"n","ts":1700000000000,"text":"Hi","url":"https://example.com/post"}"#)
+        #expect(note.url?.host() == "example.com")
+    }
+
+    @Test func daysToPay() throws {
+        func days(_ payments: String) throws -> Int? {
+            let profile: VisitorProfile = try read(
+                #"{"visitor":{"id":"v"},"sessions":[{"id":"b","started_at":200000000},{"id":"a","started_at":100000000}],"payments":[\#(payments)],"events":[]}"#)
+            return profile.daysToPay
+        }
+        #expect(try days("") == nil)
+        #expect(try days(#"{"id":"r","ts":390000000,"kind":"renewal","revenue":1},{"id":"p","ts":300000000,"kind":"new","revenue":1}"#) == 2)
+        #expect(try days(#"{"id":"p","ts":100000001,"kind":"new","revenue":1}"#) == 0)
+    }
+
+    @Test func notesOnTheChart() throws {
+        let points: [Point] = try read(#"[{"date":"2026-01-01","start":1000,"visitors":1},{"date":"2026-01-02","start":2000,"visitors":1}]"#)
+        func index(_ time: Double) -> Int? { points.index(of: Date(timeIntervalSince1970: time), until: Date(timeIntervalSince1970: 3)) }
+        #expect(index(0.5) == nil && index(1) == 0 && index(1.9) == 0 && index(2.5) == 1 && index(3) == nil)
+    }
 }

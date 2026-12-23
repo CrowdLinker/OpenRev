@@ -31,6 +31,8 @@ public enum BreakdownSort: String, Sendable, Hashable, CaseIterable {
     case conversionRate = "conversion_rate"
 }
 
+public enum KeywordSort: String, Sendable, Hashable, CaseIterable { case clicks, impressions, revenue }
+
 public enum AcquisitionGroup: String, Sendable, Hashable, CaseIterable, Identifiable {
     case channel, source
     case campaign = "utm_campaign"
@@ -106,5 +108,35 @@ extension Endpoint {
 
     public static func realtime(websiteID: String?) -> Endpoint where Value == Realtime {
         .init("analytics/realtime", item("websiteId", websiteID))
+    }
+
+    // MARK: Reports without filters
+
+    /// The notes on the chart. Older servers only have them in the dashboard, and answer 404.
+    public static func notes(_ scope: Scope) -> Endpoint where Value == Rows<Note> { .init("notes", scope.unfiltered.parameters) }
+
+    /// What was sent with a goal. Older servers only have it in the dashboard, and answer 404.
+    public static func goalProperties(_ goal: String, _ scope: Scope) -> Endpoint where Value == Rows<GoalProperty> {
+        .init("goals/\(Self.segment(goal))/properties", scope.parameters)
+    }
+
+    /// Searches on Google that brought people, for websites connected to Search Console.
+    public static func searchKeywords(_ scope: Scope, sort: KeywordSort = .clicks, limit: Int = 50) -> Endpoint where Value == Rows<Keyword> {
+        .init("analytics/search-keywords", scope.unfiltered.parameters + item("sort", sort.rawValue) + item("limit", String(limit)))
+    }
+
+    /// Requests of AI crawlers and search engines, for websites whose server reports them.
+    public static func crawlers(_ scope: Scope, category: CrawlerCategory? = nil) -> Endpoint where Value == CrawlerReport {
+        .init("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.rawValue))
+    }
+
+    /// Posts that mention the website, and what they brought.
+    public static func social(_ scope: Scope, platform: SocialPost.Platform? = nil) -> Endpoint where Value == SocialReport {
+        .init("analytics/social", scope.unfiltered.parameters + item("platform", platform?.rawValue))
+    }
+
+    /// A name as one part of a path.
+    private static func segment(_ name: String) -> String {
+        name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? name
     }
 }

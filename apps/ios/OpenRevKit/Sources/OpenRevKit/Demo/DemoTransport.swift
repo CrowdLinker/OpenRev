@@ -87,6 +87,11 @@ public actor DemoTransport: Transport {
         case ("analytics", "breakdowns", 3):
             guard let dimension = ReportDimension(rawValue: path[2]) else { return problem(404, "Unknown breakdown") }
             return ok(reports.breakdown(dimension, sort: query["sort"] ?? "visitors", limit: limit))
+        case ("analytics", "search-keywords", 2): return ok(reports.searchKeywords(sort: query["sort"] ?? "clicks", limit: limit))
+        case ("analytics", "crawlers", 2): return ok(reports.crawlers(category: query["category"]))
+        case ("analytics", "social", 2): return ok(reports.social(platform: query["platform"], limit: min(500, query["limit"] == nil ? 100 : limit)))
+        case ("notes", nil, 1): return ok(reports.notes())
+        case ("goals", let goal?, 3) where path[2] == "properties": return ok(reports.goalProperties(goal.removingPercentEncoding ?? goal))
         case ("ltv", nil, 1): return ok(reports.lifetimeValue(group))
         case ("payments", nil, 1): return ok(reports.payments(limit: min(limit, 200), offset: offset))
         case ("visitors", nil, 1):

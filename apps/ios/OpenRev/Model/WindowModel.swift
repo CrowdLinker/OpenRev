@@ -34,6 +34,7 @@ enum Route: Hashable {
     case funnel(Funnel, [Filter])
     case payments([Filter])
     case visitor(id: String, name: String)
+    case keywords, social, crawlers
 }
 
 /// The period and filters of a stack of screens.

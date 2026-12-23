@@ -78,6 +78,35 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
                 if isLast { try writeVisitor(visit.visitor, at: visit.start, visit.end) }
             }
 
+            for day in world.days(from: 0, to: end + 1) {
+                for searches in world.searches(on: day) {
+                    try row("search_stats", 0, [
+                        "site_id": site, "ts": day, "query": searches.keyword.query, "page": searches.keyword.page, "clicks": searches.clicks, "impressions": searches.impressions,
+                        "position": searches.positions,
+                    ])
+                }
+                for crawl in world.crawls(on: day) {
+                    try row("crawler_stats", 0, ["site_id": site, "ts": day, "bot": crawl.crawler.name, "path": crawl.path, "hits": crawl.hits])
+                }
+            }
+            for note in world.notes {
+                try row("notes", 0, ["id": note.id, "site_id": site, "ts": note.time, "text": note.text, "created_at": note.time])
+            }
+            for mention in world.mentions {
+                let post = mention.post
+                let kind = post.isProfile ? "bio" : "post"
+                try row("social_posts", 0, [
+                    "site_id": site, "platform": post.platform, "id": mention.id, "kind": kind, "url": mention.url, "author": post.author, "author_name": (post.name as Any?) ?? NSNull(),
+                    "text": (post.text as Any?) ?? NSNull(), "created_at": mention.time, "likes": post.likes, "reposts": post.reposts, "replies": post.replies, "views": (post.views as Any?) ?? NSNull(),
+                    "links": String(decoding: try JSONSerialization.data(withJSONObject: post.links, options: .withoutEscapingSlashes), as: UTF8.self), "updated_at": now,
+                ])
+                for path in post.links {
+                    try row("social_links", 0, [
+                        "site_id": site, "platform": post.platform, "post_id": mention.id, "path": path, "kind": kind, "created_at": mention.time,
+                    ])
+                }
+            }
+
             for sale in world.sales {
                 guard sale.time <= end else { break }
                 if sale.time > now, let visitor = sale.visitor { try writeVisitor(visitor, at: sale.time, sale.time) }

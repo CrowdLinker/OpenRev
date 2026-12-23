@@ -158,6 +158,7 @@ public struct Metrics: Decodable, Sendable, Hashable {
     public struct KPI: Decodable, Sendable, Hashable {
         public let goal: String
         public let conversions: Int
+        /// The share of visitors who did it.
         public let conversionRate: Double
 
         enum CodingKeys: String, CodingKey {
@@ -523,5 +524,64 @@ public struct LifetimeValueRow: Decodable, Sendable, Hashable, Identifiable {
         revenue = c.number(.revenue) ?? 0
         averageValue = c.number(.averageValue) ?? 0
         repeatRate = c.number(.repeatRate) ?? 0
+    }
+}
+
+// MARK: - Notes and goals
+
+/// A note that someone wrote on the chart in the dashboard.
+public struct Note: Decodable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let date: Date
+    public let text: String
+    public let url: URL?
+
+    enum CodingKeys: String, CodingKey { case id, ts, text, url }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        date = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .ts) / 1000)
+        text = c.text(.text) ?? ""
+        url = c.link(.url)
+    }
+}
+
+extension [Point] {
+    /// The chart's bucket that a moment is in.
+    public func index(of date: Date, until end: Date?) -> Int? {
+        guard let index = lastIndex(where: { $0.start <= date }), end.map({ date < $0 }) ?? true else { return nil }
+        return index
+    }
+}
+
+/// Something sent along with a goal, such as a plan's name, and how often each value was.
+public struct GoalProperty: Decodable, Sendable, Hashable, Identifiable {
+    public struct Entry: Decodable, Sendable, Hashable, Identifiable {
+        public let value: String
+        public let completions: Int
+        public let visitors: Int
+        public var id: String { value }
+
+        enum CodingKeys: String, CodingKey { case value, completions, visitors }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            value = c.text(.value) ?? ""
+            completions = c.count(.completions) ?? 0
+            visitors = c.count(.visitors) ?? 0
+        }
+    }
+
+    public let key: String
+    public let values: [Entry]
+    public var id: String { key }
+
+    enum CodingKeys: String, CodingKey { case key, values }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        values = c.list(.values)
     }
 }

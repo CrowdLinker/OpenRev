@@ -66,11 +66,14 @@ struct VisitorScreen: View {
         }
     }
 
-    private func facts(_ profile: VisitorProfile) -> [(LocalizedStringResource, String)] {
-        var facts: [(LocalizedStringResource, String)] = []
-        if let revenue = profile.revenue { facts.append(("Paid", formats.money(revenue, reading.currency ?? site.currency, .regular))) }
-        facts.append(("Visits", formats.count(profile.sessions.count)))
-        facts.append(("Pages", formats.count(profile.sessions.reduce(0) { $0 + $1.pageviews })))
+    private func facts(_ profile: VisitorProfile) -> [Fact] {
+        var facts: [Fact] = []
+        if let revenue = profile.revenue { facts.append(Fact("Paid", formats.money(revenue, reading.currency ?? site.currency, .regular))) }
+        if let days = profile.daysToPay {
+            facts.append(Fact("Paid after", days == 0 ? String(localized: "Same day") : days == 1 ? String(localized: "1 day") : String(localized: "\(formats.count(days)) days")))
+        }
+        facts.append(Fact("Visits", formats.count(profile.sessions.count)))
+        facts.append(Fact("Pages", formats.count(profile.sessions.reduce(0) { $0 + $1.pageviews })))
         return facts
     }
 

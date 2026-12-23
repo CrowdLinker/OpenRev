@@ -103,10 +103,29 @@ struct BreakdownRowView: View {
     let largest: Double
     var sort: BreakdownSort = .visitors
     let showsMoney: Bool
+    /// A second line with everything else that's known.
+    var showsDetails = false
     @Environment(\.formats) private var formats
     @Environment(\.site) private var site
     @Environment(\.currency) private var currency
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var details: [String] {
+        guard showsDetails else { return [] }
+        var parts: [String] = []
+        if dimension == .goal, let completions = row.completions { parts.append(completions == 1 ? String(localized: "Once") : String(localized: "\(formats.count(completions)) times")) }
+        if dimension != .goal, dimension != .outbound, !row.isUnattributed {
+            if let rate = row.bounceRate { parts.append(String(localized: "\(formats.percent(rate, decimals: 0)) bounce")) }
+            if let duration = row.sessionDuration, duration > 0 { parts.append(formats.duration(duration)) }
+        }
+        if showsMoney {
+            if let customers = row.customers, customers > 0 { parts.append(Phrase.customers(customers, formats)) }
+            if let value = row.revenuePerVisitor, value > 0, !row.isUnattributed {
+                parts.append(String(localized: "\(formats.money(value, currency ?? site.currency)) per visitor"))
+            }
+        }
+        return parts
+    }
 
     private var amount: Double {
         switch sort {
@@ -138,7 +157,7 @@ struct BreakdownRowView: View {
     }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 2) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) { name; figures }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -147,6 +166,11 @@ struct BreakdownRowView: View {
                     Spacer(minLength: 8)
                     figures.layoutPriority(1)
                 }
+            }
+            if !details.isEmpty {
+                Text(details.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 1).minimumScaleFactor(0.8)
+                    .padding(.leading, RowIcon.exists(for: dimension) && !typeSize.isAccessibilitySize ? 34 : 0)
             }
         }
         .font(.subheadline)
@@ -169,7 +193,7 @@ struct BreakdownRowView: View {
         var parts = [String(localized: "\(row.visitors) visitors")]
         if sort == .conversionRate, let rate = row.conversionRate { parts.insert(String(localized: "\(formats.percent(rate)) conversion"), at: 0) }
         if showsMoney, let revenue = row.revenue { parts.append(formats.money(revenue, currency ?? site.currency)) }
-        return parts.formatted(.list(type: .and, width: .narrow))
+        return (parts + details).formatted(.list(type: .and, width: .narrow))
     }
 }
 
@@ -180,13 +204,14 @@ struct BreakdownRows: View {
     let filters: [Filter]
     var sort: BreakdownSort = .visitors
     let showsMoney: Bool
+    var showsDetails = false
     @Environment(ReportSettings.self) private var settings
 
     var body: some View {
         let largest = rows.map { sort == .visitors ? Double($0.visitors) : sort == .revenue ? $0.revenue ?? 0 : $0.conversionRate ?? 0 }.max() ?? 0
         VStack(spacing: 2) {
             ForEach(rows) { row in
-                let view = BreakdownRowView(dimension: dimension, row: row, largest: largest, sort: sort, showsMoney: showsMoney)
+                let view = BreakdownRowView(dimension: dimension, row: row, largest: largest, sort: sort, showsMoney: showsMoney, showsDetails: showsDetails)
                 let filter = Filter(dimension, [row.value])
                 // The server takes ten filters: a row that would be the eleventh leads nowhere.
                 if row.isUnattributed || settings.filters(with: filters + [filter]).count > Scope.maximumFilters {

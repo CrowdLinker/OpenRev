@@ -150,11 +150,26 @@ struct ParityTests {
         for customer in customers { try await compare(.visitor(customer.id, websiteID: "demo-lumen")) }
     }
 
+    @Test(arguments: periods) func discovery(period: Period) async throws {
+        let scope = scope("demo-lumen", period)
+        for sort in KeywordSort.allCases { try await compare(.searchKeywords(scope, sort: sort), sorted: true) }
+        try await compare(.searchKeywords(scope, limit: 3))
+        for category in [nil] + CrawlerCategory.allCases.map(Optional.some) { try await compare(.crawlers(scope, category: category), sorted: true) }
+        for platform in [nil] + SocialPost.Platform.allCases.map(Optional.some) { try await compare(.social(scope, platform: platform)) }
+        try await compare(.notes(scope))
+        for filters in Self.filters { try await compare(.goalProperties("signup", self.scope("demo-lumen", period, filters)), sorted: true) }
+        try await compare(.goalProperties("no such: goal/1", scope))
+    }
+
     @Test func shop() async throws {
         for period in Self.periods.dropFirst() {
             try await compare(.overview(scope("demo-fable", period)))
             try await compare(.timeseries(scope("demo-fable", period), by: .week))
             try await compare(.breakdown(.country, scope("demo-fable", period)), sorted: true)
+            try await compare(.searchKeywords(scope("demo-fable", period)), sorted: true)
+            try await compare(.crawlers(scope("demo-fable", period)), sorted: true)
+            try await compare(.social(scope("demo-fable", period)))
+            try await compare(.notes(scope("demo-fable", period)))
         }
     }
 }

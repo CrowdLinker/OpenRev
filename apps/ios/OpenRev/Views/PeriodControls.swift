@@ -6,6 +6,8 @@ struct PeriodControls: ViewModifier {
     var isShown = true
     /// Where there's a chart, its steps can be chosen.
     var hasChart = false
+    /// Some reports can't be filtered.
+    var hasFilters = true
     /// What led to the screen: the server counts these filters too.
     var route: [Filter] = []
     @Environment(\.horizontalSizeClass) private var width
@@ -25,7 +27,7 @@ struct PeriodControls: ViewModifier {
                     if width == .compact {
                         HStack(spacing: 10) {
                             PeriodMenu(hasChart: hasChart) { sheet = .period }
-                            FilterButton { sheet = .filters }
+                            if hasFilters { FilterButton { sheet = .filters } }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)
                     }
@@ -33,7 +35,7 @@ struct PeriodControls: ViewModifier {
                 .toolbar {
                     if width != .compact {
                         ToolbarItemGroup(placement: .primaryAction) {
-                            FilterButton { sheet = .filters }
+                            if hasFilters { FilterButton { sheet = .filters } }
                             PeriodMenu(hasChart: hasChart) { sheet = .period }
                         }
                     }
@@ -238,59 +240,100 @@ private struct FilterValues: View {
     @State private var reading = Reading<Rows<BreakdownRow>>()
     @State private var chosen: Set<String> = []
     @State private var match: Filter.Match = .is
+    @State private var text = ""
     @State private var search = ""
 
+    /// Looks for a piece of the value instead of choosing whole ones.
+    private var isPartial: Bool { match == .contains || match == .doesNotContain }
+    private var part: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Countries and devices come as codes, which nobody types.
+    private var matches: [Filter.Match] { [.country, .device].contains(dimension) ? [.is, .isNot] : Filter.Match.allCases }
+
+    private func isListed(_ row: BreakdownRow) -> Bool {
+        if row.isUnattributed { return false }
+        if isPartial { return !part.isEmpty && row.value.localizedCaseInsensitiveContains(part) }
+        return search.isEmpty || dimension.display(row.value, formats).localizedStandardContains(search)
+    }
+
     var body: some View {
-        let rows = (reading.value?.items ?? []).filter { !$0.isUnattributed && (search.isEmpty || dimension.display($0.value, formats).localizedStandardContains(search)) }
+        let rows = (reading.value?.items ?? []).filter(isListed)
         List {
-            Picker("Filter", selection: $match) {
-                Text("is").tag(Filter.Match.is)
-                Text("is not").tag(Filter.Match.isNot)
+            Section {
+                Picker(selection: $match) {
+                    ForEach(matches, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text(dimension.singular)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("match")
+                if isPartial {
+                    TextField("Part of it, like \(dimension == .page || dimension == .entryPage ? "/blog" : "news")", text: $text)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                        .accessibilityIdentifier("part")
+                }
             }
-            .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             Section {
                 ForEach(rows) { row in
                     let isFull = chosen.count >= Scope.maximumValues && !chosen.contains(row.value)
-                    Button {
-                        if chosen.remove(row.value) == nil { chosen.insert(row.value) }
-                    } label: {
+                    if isPartial {
                         HStack {
-                            if RowIcon.exists(for: dimension) { RowIcon(dimension: dimension, row: row).frame(width: 24, height: 24) }
                             Text(dimension.display(row.value, formats)).lineLimit(1)
                             Spacer()
                             Text(formats.count(row.visitors)).foregroundStyle(.secondary).monospacedDigit()
-                            Image(systemName: chosen.contains(row.value) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(chosen.contains(row.value) ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                         }
-                        .contentShape(.rect)
+                        .accessibilityElement(children: .combine)
+                    } else {
+                        Button {
+                            if chosen.remove(row.value) == nil { chosen.insert(row.value) }
+                        } label: {
+                            HStack {
+                                if RowIcon.exists(for: dimension) { RowIcon(dimension: dimension, row: row).frame(width: 24, height: 24) }
+                                Text(dimension.display(row.value, formats)).lineLimit(1)
+                                Spacer()
+                                Text(formats.count(row.visitors)).foregroundStyle(.secondary).monospacedDigit()
+                                Image(systemName: chosen.contains(row.value) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(chosen.contains(row.value) ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isFull)
+                        .opacity(isFull ? 0.4 : 1)
+                        .accessibilityAddTraits(chosen.contains(row.value) ? .isSelected : [])
+                        .accessibilityIdentifier("value")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isFull)
-                    .opacity(isFull ? 0.4 : 1)
-                    .accessibilityAddTraits(chosen.contains(row.value) ? .isSelected : [])
-                    .accessibilityIdentifier("value")
                 }
+            } header: {
+                if isPartial, !rows.isEmpty { match == .contains ? Text("Shows only") : Text("Leaves out") }
             } footer: {
-                if chosen.count >= Scope.maximumValues { Text("A filter can have \(Scope.maximumValues) values.") }
+                if !isPartial, chosen.count >= Scope.maximumValues { Text("A filter can have \(Scope.maximumValues) values.") }
             }
         }
         .overlay {
-            if rows.isEmpty {
+            if rows.isEmpty, !isPartial {
                 if let problem = reading.problem { ProblemView(problem: problem) } else if reading.isFirstLoad { ProgressView() } else { ContentUnavailableView.search }
             }
         }
-        .searchable(text: $search)
+        .modifier(SearchField(text: $search, isShown: !isPartial))
         .navigationTitle(Text(dimension.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Use") {
-                    settings.filters.append(Filter(dimension, match, chosen.sorted()))
+                    settings.filters.append(Filter(dimension, match, isPartial ? [part] : chosen.sorted()))
                     done()
                 }
-                .disabled(chosen.isEmpty)
+                .disabled(isPartial ? part.isEmpty : chosen.isEmpty)
             }
         }
         .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters), limit: 300))
+    }
+}
+
+private struct SearchField: ViewModifier {
+    @Binding var text: String
+    let isShown: Bool
+    func body(content: Content) -> some View {
+        if isShown { content.searchable(text: $text) } else { content }
     }
 }

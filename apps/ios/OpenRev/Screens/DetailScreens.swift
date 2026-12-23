@@ -37,6 +37,9 @@ struct BreakdownScreen: View {
             VStack(spacing: 16) {
                 if !filters.isEmpty { FilterTitle(filters: filters) }
                 StatusBanner(reading: reading)
+                if dimension == .country, search.isEmpty, let rows = reading.value?.items, !rows.isEmpty {
+                    Card { CountryMap(rows: rows).outdated(reading.isOutdated) }
+                }
                 list
             }
             .pageLayout()
@@ -60,7 +63,7 @@ struct BreakdownScreen: View {
                 if shown.isEmpty {
                     EmptyNote(search.isEmpty ? "Nothing in this period." : "Nothing matches.")
                 } else {
-                    BreakdownRows(dimension: dimension, rows: shown, filters: filters, sort: sort, showsMoney: showsMoney)
+                    BreakdownRows(dimension: dimension, rows: shown, filters: filters, sort: sort, showsMoney: showsMoney, showsDetails: true)
                 }
             }
         }
@@ -93,6 +96,7 @@ struct FunnelScreen: View {
 
     @Environment(\.site) private var site
     @Environment(\.formats) private var formats
+    @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(ReportSettings.self) private var settings
     @State private var reading = Reading<Rows<FunnelResult>>()
@@ -144,7 +148,13 @@ struct FunnelScreen: View {
                 Text(formats.count(index + 1)).font(.footnote.weight(.bold)).foregroundStyle(.secondary)
                 Text(title(item.step)).font(.subheadline.weight(.medium)).lineLimit(2)
                 Spacer()
-                Text(formats.count(item.visitors)).font(.headline).monospacedDigit()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(formats.count(item.visitors)).font(.headline)
+                    if app.seesRevenue(site), let revenue = item.revenue, revenue != 0 {
+                        Text(formats.money(revenue, reading.currency ?? site.currency)).font(.footnote.weight(.medium)).foregroundStyle(Color.money)
+                    }
+                }
+                .monospacedDigit().lineLimit(1)
             }
             GeometryReader { box in
                 RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.brand.opacity(0.12))

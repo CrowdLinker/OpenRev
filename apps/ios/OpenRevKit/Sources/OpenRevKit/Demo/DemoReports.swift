@@ -11,7 +11,7 @@ struct DemoReports {
     let filters: [Filter]
     private let accepts: Predicate
 
-    private var catalog: DemoCatalog { world.catalog }
+    var catalog: DemoCatalog { world.catalog }
 
     init(world: DemoWorld, now: Int64, query: [String: String]) {
         self.world = world
@@ -28,10 +28,10 @@ struct DemoReports {
         visit.end <= now ? Int(visit.pageCount) : (0..<Int(visit.pageCount)).count { visit.pageTime($0) <= now }
     }
     private func acted(_ visit: DemoWorld.Visit) -> Bool { visit.actionTime <= now }
-    private func goals(_ visit: DemoWorld.Visit) -> UInt8 { acted(visit) ? visit.goals : 0 }
+    func goals(_ visit: DemoWorld.Visit) -> UInt8 { acted(visit) ? visit.goals : 0 }
     private func duration(_ visit: DemoWorld.Visit) -> Int64 { min(visit.end, now) - visit.start }
 
-    private func eachVisit(from: Int64, to: Int64, _ body: (Int, DemoWorld.Visit) -> Void) {
+    func eachVisit(from: Int64, to: Int64, _ body: (Int, DemoWorld.Visit) -> Void) {
         let end = min(to, now + 1)
         var i = world.firstVisit(from: from)
         while i < world.visits.count, world.visits[i].start < end {
@@ -41,11 +41,11 @@ struct DemoReports {
     }
 
     /// Visits with events in the range: they can have started a little before it.
-    private func eachVisitAround(from: Int64, to: Int64, _ body: (Int, DemoWorld.Visit) -> Void) {
+    func eachVisitAround(from: Int64, to: Int64, _ body: (Int, DemoWorld.Visit) -> Void) {
         eachVisit(from: from - 3_600_000, to: to, body)
     }
 
-    private func eachSale(from: Int64, to: Int64, _ body: (Int, DemoWorld.Sale) -> Void) {
+    func eachSale(from: Int64, to: Int64, _ body: (Int, DemoWorld.Sale) -> Void) {
         let end = min(to, now + 1)
         var i = world.firstSale(from: from)
         while i < world.sales.count, world.sales[i].time < end {
@@ -289,7 +289,7 @@ struct DemoReports {
         return sorted.prefix(limit).map(\.json)
     }
 
-    private init(world: DemoWorld, now: Int64, range: DemoRange) {
+    init(world: DemoWorld, now: Int64, range: DemoRange) {
         self.world = world
         self.now = now
         self.range = range
@@ -628,7 +628,8 @@ struct DemoReports {
         guard acted(visit) else { return events }
         let path = catalog.pages[visit.page(Int(visit.pageCount) - 1)].path
         for (i, goal) in catalog.goals.enumerated() where visit.goals & (1 << UInt8(i)) != 0 {
-            events.append(event(10 + i, visit.actionTime + Int64(i), "goal", name: goal, path: path, props: i == 0 ? ["placement": "header"] : nil))
+            let props = Self.properties(ofGoal: i, visit: index)
+            events.append(event(10 + i, visit.actionTime + Int64(i), "goal", name: goal, path: path, props: props.isEmpty ? nil : props))
         }
         if visit.link != 255 { events.append(event(20, visit.actionTime + 9, "outbound", name: catalog.links[Int(visit.link)], path: path)) }
         return events

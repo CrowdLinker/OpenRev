@@ -4,9 +4,16 @@ import SwiftUI
 
 /// One bucket of a chart.
 struct ChartValue: Identifiable, Hashable {
+    /// A bar can be made of parts in their own colors.
+    struct Part: Hashable {
+        let value: Double
+        let color: Color
+    }
+
     let index: Int
     let label: String
     let value: Double
+    var parts: [Part] = []
     var id: Int { index }
 }
 
@@ -18,6 +25,8 @@ struct TimelineChart: View {
     let color: Color
     /// The bucket that isn't over yet.
     var unfinished: Int?
+    /// Buckets that someone wrote a note about.
+    var notes: Set<Int> = []
     let axis: (Double) -> String
     @Binding var selection: Int?
     @Environment(\.formats) private var formats
@@ -25,6 +34,36 @@ struct TimelineChart: View {
     @State private var touched: Double?
 
     private var domain: ClosedRange<Double> { -0.5...(Double(max(1, values.count)) - 0.5) }
+
+    private struct Slice: Identifiable {
+        let id: Int
+        let from: Double
+        let to: Double
+        let color: Color
+        /// VoiceOver reads a bar once.
+        let isLast: Bool
+    }
+
+    private func stack(_ item: ChartValue) -> [Slice] {
+        var top = 0.0
+        return item.parts.enumerated().map { index, part in
+            defer { top += part.value }
+            return Slice(id: index, from: top, to: top + part.value, color: part.color, isLast: index == item.parts.count - 1)
+        }
+    }
+
+    @ChartContentBuilder private func stacked(_ item: ChartValue) -> some ChartContent {
+        ForEach(stack(item)) { part in
+            RectangleMark(
+                xStart: .value("When", Double(item.index) - half), xEnd: .value("When", Double(item.index) + half), yStart: .value("Value", part.from),
+                yEnd: .value("Value", part.to)
+            )
+            .foregroundStyle(part.color.opacity(selection == nil || selection == item.index ? 1 : 0.3))
+            .accessibilityHidden(!part.isLast)
+            .accessibilityLabel(formats.bucket(item.label, granularity, long: true))
+            .accessibilityValue(axis(item.value))
+        }
+    }
 
     /// Half a bar's width, in buckets.
     private var half: Double { values.count > 31 ? 0.4 : 0.34 }
@@ -38,7 +77,9 @@ struct TimelineChart: View {
     var body: some View {
         Chart {
             ForEach(values) { item in
-                if isTotal && values.count <= 62 {
+                if !item.parts.isEmpty && values.count <= 62 {
+                    stacked(item)
+                } else if isTotal && values.count <= 62 {
                     RectangleMark(
                         xStart: .value("When", Double(item.index) - half), xEnd: .value("When", Double(item.index) + half), yStart: .value("Value", 0.0),
                         yEnd: .value("Value", item.value)
@@ -77,6 +118,12 @@ struct TimelineChart: View {
                     if let position = mark.as(Double.self), values.indices.contains(Int(position)) {
                         Text(formats.bucket(values[Int(position)].label, granularity)).fixedSize()
                     }
+                }
+            }
+            if !notes.isEmpty {
+                AxisMarks(position: .top, values: notes.sorted().map(Double.init)) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 3])).foregroundStyle(Color.orange.opacity(0.7))
+                    AxisValueLabel(anchor: .bottom) { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(.orange).accessibilityHidden(true) }
                 }
             }
         }

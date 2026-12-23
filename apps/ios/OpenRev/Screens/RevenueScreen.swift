@@ -16,7 +16,9 @@ struct RevenueScreen: View {
     @State private var mrr = Reading<MRRReport>()
     @State private var payments = Reading<Rows<Payment>>()
     @State private var lifetime = Reading<Rows<LifetimeValueRow>>()
+    @State private var recurringBy = Reading<Rows<MRRGroupRow>>()
     @State private var group: AcquisitionGroup = .channel
+    @State private var recurringGroup: AcquisitionGroup = .channel
     @State private var selection: Int?
     @State private var mrrSelection: Int?
 
@@ -32,6 +34,7 @@ struct RevenueScreen: View {
                     Columns(minimum: 440.0.clamped(to: width == .regular ? 440 : 280)) {
                         revenue
                         recurring
+                        if hasSubscriptions { recurringSources }
                         latest
                         // The server doesn't filter this one, and it would look as if it did.
                         if settings.filters.isEmpty { value }
@@ -45,6 +48,7 @@ struct RevenueScreen: View {
         .reading(overview, .overview(scope))
         .reading(series, .timeseries(scope, by: settings.granularity))
         .reading(mrr, .mrr(scope))
+        .reading(recurringBy, hasSubscriptions ? .mrrBreakdown(scope, by: recurringGroup) : nil)
         .reading(payments, .payments(scope, limit: 6))
         .reading(lifetime, settings.filters.isEmpty ? .lifetimeValue(scope, by: group) : nil)
         .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
@@ -53,6 +57,8 @@ struct RevenueScreen: View {
         .onChange(of: mrr.value?.timeseries) { mrrSelection = nil }
         .accessibilityIdentifier("revenue")
     }
+
+    private var hasSubscriptions: Bool { mrr.value.map { $0.summary.mrr > 0 || $0.summary.mrrStart > 0 } ?? false }
 
     private func money<Value: Decodable & Sendable>(_ value: Double?, _ reading: Reading<Value>, _ style: Formats.MoneyStyle = .short) -> String {
         value.map { formats.money($0, reading.currency ?? site.currency, style) } ?? "–"
@@ -84,10 +90,15 @@ struct RevenueScreen: View {
                 )
                 .frame(height: 190).outdated(series.isOutdated)
                 .accessibilityLabel("Revenue over time")
+                let before = overview.loaded?.report.comparable()
                 Facts([
-                    ("New sales", money(now.newRevenue, overview)), ("Renewals", money(now.renewalRevenue, overview)), ("Refunds", money(now.refunds, overview)),
-                    ("Payments", formats.count(now.payments ?? 0)), ("Average payment", money(now.averageOrder, overview, .regular)),
-                    ("Conversion", now.conversionRate.map { formats.percent($0) } ?? "–"),
+                    Fact("New sales", money(now.newRevenue, overview), trend: Trend(now.newRevenue, before?.newRevenue)),
+                    Fact("Renewals", money(now.renewalRevenue, overview), trend: Trend(now.renewalRevenue, before?.renewalRevenue)),
+                    Fact("Refunds", money(now.refunds, overview), trend: Trend(now.refunds, before?.refunds), isBetterWhenLower: true),
+                    Fact("Payments", formats.count(now.payments ?? 0), trend: Trend(now.payments.map(Double.init), before?.payments.map(Double.init))),
+                    Fact("Average payment", money(now.averageOrder, overview, .regular), trend: Trend(now.averageOrder, before?.averageOrder)),
+                    Fact("Customers", formats.count(now.customers ?? 0), trend: Trend(now.customers.map(Double.init), before?.customers.map(Double.init))),
+                    Fact("Conversion", now.conversionRate.map { formats.percent($0) } ?? "–", trend: Trend(now.conversionRate, before?.conversionRate)),
                 ])
             }
         }
@@ -115,13 +126,51 @@ struct RevenueScreen: View {
                     .accessibilityLabel("Monthly recurring revenue over time")
                     MovementsView(movements: summary.movements)
                     Facts([
-                        ("Subscribers", formats.count(summary.subscribers)), ("Per subscriber", money(summary.revenuePerSubscriber, mrr, .regular)),
-                        ("Yearly", money(summary.arr, mrr)), ("Churn", summary.churnRate.map { formats.percent($0) } ?? "–"),
-                        ("Retention", summary.netRevenueRetention.map { formats.percent($0) } ?? "–"),
+                        Fact("Subscribers", formats.count(summary.subscribers), trend: Trend(Double(summary.subscribers), Double(summary.subscribersStart))),
+                        Fact("New", formats.count(summary.newSubscribers)), Fact("Lost", formats.count(summary.churnedSubscribers)),
+                        Fact("Per subscriber", money(summary.revenuePerSubscriber, mrr, .regular)), Fact("Yearly", money(summary.arr, mrr)),
+                        Fact("Churn", summary.churnRate.map { formats.percent($0) } ?? "–"), Fact("Revenue churn", summary.revenueChurnRate.map { formats.percent($0) } ?? "–"),
+                        Fact("Retention", summary.netRevenueRetention.map { formats.percent($0) } ?? "–"),
                     ])
                 }
             }
         }
+    }
+
+    /// Where the subscribers came from.
+    private var recurringSources: some View {
+        Card("Recurring revenue by") {
+            Picker("By", selection: $recurringGroup) { ForEach(AcquisitionGroup.allCases) { Text($0.title).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden()
+            CardContent(reading: recurringBy, height: 260) { rows in
+                if rows.items.isEmpty {
+                    EmptyNote("No subscribers in this period.")
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(rows.items.prefix(8)) { row in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(recurringGroup.dimension.display(row.value, formats)).font(.subheadline)
+                                    Text(movement(row)).font(.footnote).foregroundStyle(.secondary).minimumScaleFactor(0.8)
+                                }
+                                .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(money(row.mrr, recurringBy)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money).layoutPriority(1)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("recurring-by")
+    }
+
+    private func movement(_ row: MRRGroupRow) -> String {
+        var parts = [row.subscribers == 1 ? String(localized: "1 subscriber") : String(localized: "\(formats.count(row.subscribers)) subscribers")]
+        if row.newMRR != 0 { parts.append(String(localized: "\(money(abs(row.newMRR), recurringBy)) new")) }
+        if row.churnedMRR != 0 { parts.append(String(localized: "\(money(abs(row.churnedMRR), recurringBy)) lost")) }
+        return parts.joined(separator: " · ")
     }
 
     private var latest: some View {
@@ -172,18 +221,33 @@ extension Double {
     fileprivate func clamped(to limit: Double) -> Double { min(self, limit) }
 }
 
-/// Small figures with their names.
+/// A small figure with its name.
+struct Fact {
+    let title: LocalizedStringResource
+    let value: String
+    let trend: Trend
+    let isBetterWhenLower: Bool
+
+    init(_ title: LocalizedStringResource, _ value: String, trend: Trend = Trend(nil, nil), isBetterWhenLower: Bool = false) {
+        self.title = title
+        self.value = value
+        self.trend = trend
+        self.isBetterWhenLower = isBetterWhenLower
+    }
+}
+
 struct Facts: View {
-    let items: [(LocalizedStringResource, String)]
+    let items: [Fact]
     @ScaledMetric(relativeTo: .footnote) private var width = 88.0
-    init(_ items: [(LocalizedStringResource, String)]) { self.items = items }
+    init(_ items: [Fact]) { self.items = items }
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
             ForEach(items.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(items[index].0).font(.footnote).foregroundStyle(.secondary)
-                    Text(items[index].1).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text(items[index].title).font(.footnote).foregroundStyle(.secondary)
+                    Text(items[index].value).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    ChangeLabel(trend: items[index].trend, isBetterWhenLower: items[index].isBetterWhenLower).font(.caption)
                 }
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityElement(children: .combine)
