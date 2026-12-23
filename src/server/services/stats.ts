@@ -1080,8 +1080,8 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
   const offset = clampInt(opts.offset, 0, 0, 1_000_000);
   const attr = attributionColumn(q.site, q.attribution);
   const f = sessionFilterSql(q.filters);
-  return db.all<Record<string, unknown>>(
-    `SELECT p.*, s.source, s.channel, s.referrer_domain, s.country, s.city, s.device, s.utm_campaign, v.name AS visitor_name, v.image AS visitor_image
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT p.*, s.id AS visit_id, s.source, s.channel, s.referrer_domain, s.country, s.city, s.device, s.utm_campaign, v.name AS visitor_name, v.image AS visitor_image
      FROM payments p
      ${q.filters.length ? "JOIN" : "LEFT JOIN"} sessions s ON s.id = p.${attr}
      LEFT JOIN visitors v ON v.site_id = p.site_id AND v.id = p.visitor_id
@@ -1089,6 +1089,8 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
      ORDER BY p.ts DESC LIMIT ${limit} OFFSET ${offset}`,
     [q.site.id, q.range.from, q.range.to, ...f.params],
   );
+  // The visit it was credited to is gone (RETENTION_DAYS), so it shows as unattributed.
+  return rows.map(({ visit_id, ...r }) => (r[attr] && !visit_id ? { ...r, match_reason: "visit_deleted" } : r));
 }
 
 /** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. Filters apply to that first session. */
