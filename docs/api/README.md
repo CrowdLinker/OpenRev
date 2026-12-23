@@ -63,15 +63,15 @@ gets the same answers as everyone else, without the revenue data:
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue` and `ai_revenue`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
-- `GET /payments`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown` and `GET /visitors?customers=1`
-  answer `403`.
+- `GET /payments`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/traced` and
+  `GET /visitors?customers=1` answer `403`.
 - Nothing is sorted by revenue: `sort=revenue` sorts by visitors (by clicks for keywords), and breakdowns have no rows
   that only payments brought in, such as `__unattributed__`. With `period=all`, payments don't move the start.
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
-- Over MCP, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown` and `list_visitors` with `customers_only`
-  return an error, and the other tools leave out the same fields.
+- Over MCP, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced` and `list_visitors` with
+  `customers_only` return an error, and the other tools leave out the same fields.
 
 Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
 
@@ -155,6 +155,17 @@ Monthly recurring revenue for the range, from subscription payments ([how it's c
 ### `GET /analytics/mrr/breakdown`
 
 Current MRR, `subscribers`, `new_mrr`, `new_subscribers` and `churned_mrr` in the range, grouped by what brought each subscription in. `group` is `channel` (the default), `source`, `utm_campaign` or `country`.
+
+### `GET /analytics/traced`
+
+[Revenue traced](../revenue/README.md#revenue-traced): how much of the range's revenue is credited to a visit. `data` has:
+
+- `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
+- `first_payments` and `renewals`: the same four fields for each.
+- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`.
+- `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website` and `not_checked`.
+
+Refunds don't count, and filters don't apply. Public share links don't have this report.
 
 ### `GET /analytics/search-keywords`
 
@@ -377,6 +388,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note` needs a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note` needs a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

@@ -167,6 +167,11 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
       await pay("first", { customerId: "cus_2", subscriptionId: "sub_2", timestamp: now - HOUR });
       expect((await pay("renewal", { type: "renewal", customerId: "cus_2", subscriptionId: "sub_2" })).match_reason).toBe("earlier_sale_untraced");
       expect((await pay("refund", { type: "refund", relatedTransactionId: "first" })).match_reason).toBe("earlier_sale_untraced");
+      // Charged within a month of the first visit, so the charge before it was made before that.
+      expect((await pay("older customer", { type: "renewal", customerId: "cus_4" })).match_reason).toBe("before_script");
+      expect((await pay("a week in", { type: "renewal", customerId: "cus_5", interval: { unit: "day", count: 1 }, timestamp: now + 7 * DAY })).match_reason).toBe("earlier_sale_missing");
+      await visit("visitor-early", 40 * DAY);
+      expect((await pay("older customer 2", { type: "renewal", customerId: "cus_4", timestamp: now + HOUR })).match_reason).toBe("before_script");
       expect((await pay("lone renewal", { type: "renewal", customerId: "cus_3" })).match_reason).toBe("earlier_sale_missing");
       // The one after it doesn't point at a sale that can't be repaired either.
       expect((await pay("next renewal", { type: "renewal", customerId: "cus_3", timestamp: now + HOUR })).match_reason).toBe("earlier_sale_missing");
@@ -234,7 +239,7 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     expect(await why("i3")).toEqual([null, null]);
     // The job can come between two pages.
     await explainOldPayments(rt);
-    expect(await why("i3")).toEqual([null, "earlier_sale_missing"]);
+    expect(await why("i3")).toEqual([null, "before_script"]);
     await importPage(rt, row, "next");
     await explainOldPayments(rt);
     expect(await why("i1")).toEqual([null, "no_visitor_id"]);
