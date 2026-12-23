@@ -100,6 +100,7 @@ OpenRev.identify(userId: "usr_123", email: "jane@example.com")`,
   const reactNative: Record<Step, string> = {
     install: `npx expo install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
 # or: npm install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
+#     npx pod-install   (React Native before 0.81: the guide has the versions to install)
 
 // App.tsx, once at startup
 import OpenRev from "openrev-react-native";
@@ -111,6 +112,8 @@ OpenRev.init({
   appVersion: "1.0.0",
 });`,
     screens: `// React Navigation: every screen is recorded
+import { createNavigationContainerRef, NavigationContainer } from "@react-navigation/native";
+
 const navigationRef = createNavigationContainerRef();
 <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
 
