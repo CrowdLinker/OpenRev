@@ -267,6 +267,9 @@ describe("attacks on connecting an assistant", () => {
     const tools = (await rpc(tokens.json.access_token, "tools/list")).json.result.tools as Json[];
     expect(tools.length).toBeGreaterThan(10);
     expect(tools.every((t) => t.annotations.readOnlyHint === true)).toBe(true);
+    // Costs and profit can be read, and not changed.
+    expect(tools.map((t) => t.name).filter((n) => /cost|profit/.test(n)).sort()).toEqual(["get_profit", "list_costs"]);
+    expect(await tool(tokens.json.access_token, "get_profit", { websiteId: "shop" })).toMatchObject({ totals: { cost: 0 } });
     expect(await tool(tokens.json.access_token, "add_note", { websiteId: "shop", text: "x" })).toMatch(/only read/);
     for (const name of ["add_costs", "delete_costs"]) expect(await tool(tokens.json.access_token, name, { websiteId: "shop", costs: [{}], ids: ["x"] }), name).toMatch(/only read/);
     expect(await rt.db.all("SELECT * FROM notes")).toEqual([]);
