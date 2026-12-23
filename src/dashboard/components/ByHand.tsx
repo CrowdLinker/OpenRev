@@ -117,7 +117,7 @@ export function WhereFrom({ sale, onChanged }: { sale: Sale; onChanged: () => vo
         </Button>
       </form>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" loading={busy === "outside"} disabled={!!busy} onClick={() => send("outside", { outside: true })}>
+        <Button size="sm" loading={busy === "outside"} disabled={!!busy} onClick={() => send("outside", { outside: true })}>
           It wasn't sold on my website
         </Button>
         <span className="text-xs text-zinc-500">Then it no longer lowers your percentage.</span>
