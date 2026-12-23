@@ -600,6 +600,13 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
+  {
     id: 28,
     name: "page speed",
     // How fast pages load for visitors (services/speed.ts), when a website measures it. speed_stats has a row per day

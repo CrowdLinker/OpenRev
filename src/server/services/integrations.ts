@@ -152,9 +152,10 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
 
   try {
     const result = await provider.parse(req, config);
+    const receivedVia = provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
     const recorded: PaymentRow[] = [];
     for (const p of result.payments) {
-      const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id });
+      const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
@@ -187,7 +188,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   let imported = 0;
   for (const p of page.payments) {
     // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
-    await recordPayment(rt, site, { ...p, provider: provider.id }, { explain: false });
+    await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia: "import" }, { explain: false });
     imported++;
   }
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);

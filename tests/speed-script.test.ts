@@ -17,7 +17,10 @@ const trackerCode = build("script");
 const consentCode = build("script", true);
 const speedCode = build("speed");
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+/** Lets everything that's ready run: turns of the event loop, not a fixed time, which a busy machine can overrun. */
+const tick = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
 
 // ---- loading ----------------------------------------------------------------------------------------------
 
