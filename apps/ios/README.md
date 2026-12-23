@@ -1,6 +1,6 @@
 # OpenRev for iPhone and iPad
 
-A native app for an OpenRev you host. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further.
+A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further.
 
 It needs iOS 17 or later and an OpenRev 0.2.0 or later. Scanning a code to sign in needs a server with `POST /api/v1/pair`; older ones work with an address and a token. Without a server, choose the demo.
 
@@ -33,6 +33,7 @@ To reach an OpenRev on your computer from a phone on the same network, enter `ht
 | `Shared/` | what the app and its widgets both use |
 | `UITests/` | goes through the app against a real OpenRev, and takes pictures |
 | `Config/` | build settings, Info.plist, entitlements |
+| `AppStore/` | texts and steps for the App Store |
 | `scripts/test-server.mjs` | a local OpenRev with a year of made-up visits |
 
 Files added to a folder are part of the project; there's no list to update.
