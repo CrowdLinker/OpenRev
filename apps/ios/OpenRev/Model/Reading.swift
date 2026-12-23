@@ -16,6 +16,7 @@ import SwiftUI
     private(set) var isSaved = false
 
     private var endpoint: Endpoint<Value>?
+    private var owner: String?
     private var turn = 0
 
     var value: Value? { loaded?.value }
@@ -26,6 +27,12 @@ import SwiftUI
         let turn = turn
         func isCurrent() -> Bool { self.turn == turn && !Task.isCancelled }
 
+        // Never show one key's figures to another.
+        if owner != client.cacheID {
+            owner = client.cacheID
+            self.endpoint = nil
+            loaded = nil
+        }
         if self.endpoint != endpoint {
             self.endpoint = endpoint
             isOutdated = loaded != nil
@@ -79,12 +86,13 @@ private struct ReadingModifier<Value: Decodable & Sendable>: ViewModifier {
     private struct Trigger: Hashable {
         let endpoint: Endpoint<Value>?
         let site: String
+        let key: String
         let refreshes: Int
         let isActive: Bool
     }
 
     func body(content: Content) -> some View {
-        content.task(id: Trigger(endpoint: endpoint, site: site.id, refreshes: window.refreshes, isActive: scenePhase != .background)) {
+        content.task(id: Trigger(endpoint: endpoint, site: site.id, key: site.client.cacheID, refreshes: window.refreshes, isActive: scenePhase != .background)) {
             guard scenePhase != .background, let endpoint else { return }
             await reading.read(endpoint, from: site.client)
             guard let interval else { return }
@@ -111,12 +119,19 @@ extension View {
     private(set) var hasMore = false
     private(set) var hasLoaded = false
     private var turn = 0
+    private var owner: String?
     static var pageSize: Int { 50 }
 
     func start(_ client: Client, _ page: (Int) -> Endpoint<Rows<Item>>) async {
         turn += 1
         let turn = turn
         problem = nil
+        if owner != client.cacheID {
+            owner = client.cacheID
+            items = []
+            hasLoaded = false
+            hasMore = false
+        }
         if let saved = await client.saved(page(0)), self.turn == turn, !Task.isCancelled {
             items = saved.value.items
             hasLoaded = true

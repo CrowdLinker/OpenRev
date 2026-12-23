@@ -27,6 +27,12 @@ class AppTestCase: XCTestCase {
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
     }
 
+    /// What the screen showed when a test failed.
+    override func tearDown() async throws {
+        guard let testRun, !testRun.hasSucceeded else { return }
+        shot("failed-" + name.filter { $0.isLetter || $0 == " " }.replacingOccurrences(of: " ", with: "-"))
+    }
+
     /// Opens the app, already connected to `token`'s websites.
     func open(as token: String? = nil, path: String = "", website: String = "demo-lumen", arguments: [String] = [], environment: [String: String] = [:]) throws {
         app.launchArguments += arguments

@@ -73,7 +73,7 @@ jobs:
         timeout-minutes: 20
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
+          xcodebuild build-for-testing -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/build.log" 2>&1 ||
             { grep -E "error:|warning: .*(actor|Sendable)" "$RUNNER_TEMP/build.log" | sort -u | head -80; tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
           grep -E "warning:" "$RUNNER_TEMP/build.log" | sort -u | head -40 || true

@@ -46,6 +46,7 @@ struct Site: Identifiable, Hashable {
         withoutRevenue = Set(defaults.stringArray(forKey: Self.withoutRevenueKey) ?? [])
         accounts = store.load()
         listSites()
+        Task { [store] in await store.finishSigningOut() }
     }
 
     static func live() -> AppModel {
@@ -75,8 +76,20 @@ struct Site: Identifiable, Hashable {
     @discardableResult
     func add(_ account: Account, token: String) throws -> Site? {
         let same = accounts.first { $0.address == account.address && $0.kind == account.kind && $0.kind == .person }
-        let account = Account(id: same?.id ?? account.id, address: account.address, kind: account.kind, isPaired: account.isPaired, websites: account.websites)
+        let oldToken = same.flatMap(store.token)
+        let isSameKey = oldToken == token
+        let account = Account(
+            id: same?.id ?? account.id, address: account.address, kind: account.kind, isPaired: account.isPaired || (isSameKey && same?.isPaired == true),
+            keyID: isSameKey ? same?.keyID ?? account.keyID : account.keyID, websites: account.websites)
         try store.keep(token, for: account)
+        if let same, !isSameKey {
+            forgetRevenue(of: same)
+            if same.isPaired, let oldToken { store.signOutLater(oldToken, at: same.address) }
+            Task { [store] in
+                await store.forgetAnswers(of: same)
+                await store.finishSigningOut()
+            }
+        }
         if let index = accounts.firstIndex(where: { $0.id == account.id }) { accounts[index] = account } else { accounts.append(account) }
         changed()
         return sites.first { $0.account.id == account.id }
@@ -92,15 +105,20 @@ struct Site: Identifiable, Hashable {
     }
 
     func remove(_ account: Account) {
-        let client = store.client(for: account)
+        // The server may be out of reach now: the token is deleted there as soon as it isn't.
+        if account.isPaired, let token = store.token(of: account) { store.signOutLater(token, at: account.address) }
         accounts.removeAll { $0.id == account.id }
         changed()
+        forgetRevenue(of: account)
+        Task { [store] in
+            await store.forget(account)
+            await store.finishSigningOut()
+        }
+    }
+
+    private func forgetRevenue(of account: Account) {
         withoutRevenue = withoutRevenue.filter { !$0.hasPrefix(account.id + "/") }
         defaults.set(Array(withoutRevenue), forKey: Self.withoutRevenueKey)
-        Task { [store] in
-            if account.isPaired { try? await client.signOut() }
-            await store.forget(account)
-        }
     }
 
     /// Websites come and go on the server.

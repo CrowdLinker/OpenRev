@@ -39,8 +39,9 @@ JSON request bodies are limited to 1,000,000 characters (about 1 MB); larger one
 
 ### Pairing a phone
 
-**Account → Phone app** in the dashboard (until the app is in the App Store: `/account#phone-app`) shows a QR code with this instance's address and a one-time code, so a phone app
-can sign in without anyone typing a token. The code works once, for 10 minutes, and a new one replaces it.
+**Account → Phone app** in the dashboard (until the app is in the App Store: `/account#phone-app`) shows a QR code with
+this instance's address and a one-time code, so a phone app can sign in without anyone typing a token. The code works
+once, for 10 minutes, and a new one replaces it.
 
 - `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
   `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.

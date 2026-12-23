@@ -177,7 +177,7 @@ struct PaymentsScreen: View {
     @Environment(\.formats) private var formats
     @State private var list = PagedList<Payment>()
 
-    private struct Trigger: Hashable { let scope: Scope; let refreshes: Int }
+    private struct Trigger: Hashable { let scope: Scope; let key: String; let refreshes: Int }
     private struct Day: Identifiable {
         let id: CalendarDay
         let title: String
@@ -220,7 +220,7 @@ struct PaymentsScreen: View {
         .overlay { ListState(list: list, empty: "No payments in this period.", symbol: "banknote") }
         .navigationTitle("Payments")
         .refreshable { await window.pulled() }
-        .task(id: Trigger(scope: scope, refreshes: window.refreshes)) {
+        .task(id: Trigger(scope: scope, key: site.client.cacheID, refreshes: window.refreshes)) {
             await list.start(site.client) { .payments(scope, limit: PagedList<Payment>.pageSize, offset: $0) }
         }
         .accessibilityIdentifier("payments")

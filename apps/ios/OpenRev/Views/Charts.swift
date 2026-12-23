@@ -65,7 +65,7 @@ struct TimelineChart: View {
             }
         }
         .chartXScale(domain: domain)
-        .modifier(FlatScale(isFlat: values.allSatisfy { $0.value == 0 }))
+        .modifier(FittedScale(values: values.map(\.value)))
         .chartXAxis {
             AxisMarks(values: marks) { mark in
                 AxisValueLabel(anchor: .top) {
@@ -90,11 +90,19 @@ struct TimelineChart: View {
     }
 }
 
-/// Puts zero at the bottom when there is nothing else to draw.
-private struct FlatScale: ViewModifier {
-    let isFlat: Bool
+/// Fits the data closely, where the automatic scale can leave half a chart empty. Zero is always there, at the bottom
+/// when there is nothing else to draw.
+private struct FittedScale: ViewModifier {
+    let values: [Double]
+
     func body(content: Content) -> some View {
-        if isFlat { content.chartYScale(domain: 0...1).chartYAxis(.hidden) } else { content }
+        let low = min(0, values.min() ?? 0), high = max(0, values.max() ?? 0)
+        if low == high {
+            content.chartYScale(domain: 0...1).chartYAxis(.hidden)
+        } else {
+            let room = (high - low) * 0.06
+            content.chartYScale(domain: (low < 0 ? low - room : 0)...(high + room))
+        }
     }
 }
 
@@ -147,7 +155,7 @@ struct DayRaceChart: View {
             }
         }
         .chartXScale(domain: 0...24)
-        .modifier(FlatScale(isFlat: (today + yesterday).allSatisfy { $0.value == 0 }))
+        .modifier(FittedScale(values: (today + yesterday).map(\.value)))
         .chartXAxis {
             AxisMarks(values: typeSize.isAccessibilitySize ? [0.0, 12] : [0.0, 6, 12, 18]) { mark in
                 AxisValueLabel { if let value = mark.as(Double.self) { Text(hour(value)).fixedSize() } }

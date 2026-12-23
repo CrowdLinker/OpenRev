@@ -77,7 +77,7 @@ struct ReportsScreen: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(item.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(item.text(overview.value.flatMap(item.value), currency: site.currency, formats))
+                Text(overview.isFirstLoad ? "00,000" : item.text(overview.value.flatMap(item.value), currency: site.currency, formats))
                     .font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     .skeleton(overview.isFirstLoad)
                 Spacer(minLength: 0)

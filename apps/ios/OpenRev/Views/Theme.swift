@@ -148,8 +148,13 @@ extension View {
 struct Columns<Content: View>: View {
     var minimum: CGFloat = 310
     @ViewBuilder let content: Content
+    @Environment(\.horizontalSizeClass) private var width
+    @ScaledMetric(relativeTo: .body) private var scale = 1.0
+
+    /// Large text needs wider columns, and a phone has just one.
+    private var columnWidth: CGFloat { width == .regular ? min(520, minimum * max(1, scale)) : minimum }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) { content }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: columnWidth), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) { content }
     }
 }

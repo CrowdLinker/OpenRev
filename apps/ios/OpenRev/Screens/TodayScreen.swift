@@ -146,7 +146,7 @@ struct TodayScreen: View {
             ForEach(metrics) { metric in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(metric == .revenuePerVisitor ? "Per visitor" : metric.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(metric.text(overview.value.flatMap(metric.value), currency: site.currency, formats))
+                    Text(overview.isFirstLoad ? "0,000" : metric.text(overview.value.flatMap(metric.value), currency: site.currency, formats))
                         .font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .skeleton(overview.isFirstLoad)
                     ChangeLabel(

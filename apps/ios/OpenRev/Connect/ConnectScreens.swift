@@ -27,7 +27,7 @@ struct WelcomeScreen: View {
                     .accessibilityIdentifier("demo")
                 }
                 .controlSize(.large).fontWeight(.semibold)
-                Text("OpenRev is analytics you host yourself. The app shows what your own server knows, and sends nothing to anyone else.")
+                Text("The app talks only to your OpenRev, and sends nothing to anyone else.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(28)
@@ -164,7 +164,14 @@ struct ConnectScreen: View {
 extension AppModel {
     /// Checks a key and adds what it opens.
     func connect(to address: ServerAddress, token: String, isPaired: Bool) async throws -> Site? {
-        let websites = try await Connector().websites(at: address, token: token)
+        let websites: [Website]
+        do {
+            websites = try await Connector().websites(at: address, token: token)
+        } catch {
+            // Nothing will use the token a code was just exchanged for.
+            if isPaired { store.signOutLater(token, at: address) }
+            throw error
+        }
         return try add(Account(address: address, kind: token.hasPrefix("ort_") ? .person : .website, isPaired: isPaired, websites: websites), token: token)
     }
 }

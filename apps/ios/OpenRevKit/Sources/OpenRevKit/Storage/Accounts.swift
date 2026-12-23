@@ -18,13 +18,16 @@ public struct Account: Codable, Hashable, Identifiable, Sendable {
     public let kind: Kind
     /// The app got this token by pairing, so nothing else uses it and it goes away with the account.
     public let isPaired: Bool
+    /// Another key is another person, perhaps: what was saved with the one before must not show up.
+    public let keyID: String
     public var websites: [Website]
 
-    public init(id: String = UUID().uuidString, address: ServerAddress, kind: Kind, isPaired: Bool = false, websites: [Website]) {
+    public init(id: String = UUID().uuidString, address: ServerAddress, kind: Kind, isPaired: Bool = false, keyID: String = UUID().uuidString, websites: [Website]) {
         self.id = id
         self.address = address
         self.kind = kind
         self.isPaired = isPaired
+        self.keyID = keyID
         self.websites = websites
     }
 
@@ -40,12 +43,15 @@ public protocol SecretStore: Sendable {
 /// The accounts on this device, shared by the app and its widgets.
 public struct AccountStore: Sendable {
     private let file: URL
+    private let goodbyesFile: URL
+    private static let goodbyesLock = NSLock()
     private let secrets: any SecretStore
     private let cache: ResponseCache
     private let transport: any Transport
 
     public init(folder: URL, cacheFolder: URL, secrets: any SecretStore, transport: any Transport = NetworkTransport()) {
         file = folder.appending(path: "accounts.json")
+        goodbyesFile = folder.appending(path: "goodbyes.json")
         self.secrets = secrets
         cache = ResponseCache(folder: cacheFolder)
         self.transport = transport
@@ -65,17 +71,63 @@ public struct AccountStore: Sendable {
 
     public func forget(_ account: Account) async {
         secrets.remove(account.id)
-        await cache.removeAll(of: account.id)
+        await forgetAnswers(of: account)
+    }
+
+    public func forgetAnswers(of account: Account) async { await cache.removeAll(of: account.keyID) }
+
+    // MARK: Signing out
+
+    /// A paired token this device no longer uses, but which still works on its server.
+    private struct Goodbye: Codable {
+        let id: String
+        let address: ServerAddress
+    }
+
+    private func changeGoodbyes(_ change: (inout [Goodbye]) -> Void) {
+        Self.goodbyesLock.withLock {
+            var all = goodbyes
+            change(&all)
+            try? FileManager.default.createDirectory(at: goodbyesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(all).write(to: goodbyesFile, options: .atomic)
+        }
+    }
+
+    private var goodbyes: [Goodbye] {
+        (try? Data(contentsOf: goodbyesFile)).flatMap { try? JSONDecoder().decode([Goodbye].self, from: $0) } ?? []
+    }
+
+    /// Remembers to delete a paired token on its server, which may not be reachable now.
+    public func signOutLater(_ token: String, at address: ServerAddress) {
+        let goodbye = Goodbye(id: "goodbye-" + UUID().uuidString, address: address)
+        guard (try? secrets.write(token, for: goodbye.id)) != nil else { return }
+        changeGoodbyes { $0.append(goodbye) }
+    }
+
+    /// Deletes what `signOutLater` remembered. What can't be reached stays for the next time.
+    public func finishSigningOut() async {
+        for goodbye in goodbyes {
+            if let token = secrets.read(goodbye.id) {
+                do {
+                    try await Client(address: goodbye.address, token: token, transport: transport).signOut()
+                } catch {
+                    // A server that no longer knows the token has nothing left to delete.
+                    guard let problem = error as? LoadProblem, !problem.isTemporary else { continue }
+                }
+            }
+            secrets.remove(goodbye.id)
+            changeGoodbyes { $0.removeAll { $0.id == goodbye.id } }
+        }
     }
 
     public func token(of account: Account) -> String? { secrets.read(account.id) }
 
     public func client(for account: Account) -> Client {
         if account.kind == .demo {
-            return Client(address: DemoTransport.address, token: DemoTransport.token, cacheID: account.id, transport: DemoTransport.shared)
+            return Client(address: DemoTransport.address, token: DemoTransport.token, cacheID: account.keyID, transport: DemoTransport.shared)
         }
         // Without a key the server says it's signed out, which the app knows how to show.
-        return Client(address: account.address, token: token(of: account) ?? "", cacheID: account.id, transport: transport, cache: cache)
+        return Client(address: account.address, token: token(of: account) ?? "", cacheID: account.keyID, transport: transport, cache: cache)
     }
 }
 

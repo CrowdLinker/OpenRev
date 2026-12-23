@@ -114,7 +114,13 @@ struct PadLayout: View {
             }
             .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
         } detail: {
-            SectionStack(section: window.section).id(window.section)
+            // One branch each, so every section keeps its own screens.
+            switch window.section {
+            case .today: SectionStack(section: .today)
+            case .reports: SectionStack(section: .reports)
+            case .revenue: SectionStack(section: .revenue)
+            case .visitors: SectionStack(section: .visitors)
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .task { await app.refreshWebsites() }
@@ -127,9 +133,11 @@ struct SectionStack: View {
     @Environment(WindowModel.self) private var window
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.site) private var site
+    /// The stack follows its own state: in a split view it misses changes to the window's.
+    @State private var path: [Route] = []
 
     var body: some View {
-        NavigationStack(path: window.path(section)) {
+        NavigationStack(path: $path) {
             root
                 .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
@@ -139,6 +147,9 @@ struct SectionStack: View {
                     destination(route)
                 }
         }
+        .onAppear { path = window.paths[section] ?? [] }
+        .onChange(of: path) { _, path in if path != window.paths[section] ?? [] { window.paths[section] = path } }
+        .onChange(of: window.paths[section] ?? []) { _, new in if new != path { path = new } }
         .environment(window.settings(for: section))
         // The number of people online leads to who they are.
         .environment(\.openSection, { window.section = $0 })

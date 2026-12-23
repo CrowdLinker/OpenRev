@@ -19,6 +19,7 @@ struct VisitorsScreen: View {
 
     private struct Trigger: Hashable {
         let scope: Scope
+        let key: String
         let search: String
         let customersOnly: Bool
         let refreshes: Int
@@ -39,7 +40,7 @@ struct VisitorsScreen: View {
         .searchable(text: $search, isPresented: $window.isSearching, prompt: Text("Name, email or user id"))
         .refreshable { await window.pulled() }
         .reading(live, .realtime(websiteID: site.websiteID), every: .seconds(10))
-        .task(id: Trigger(scope: scope, search: search, customersOnly: customersOnly, refreshes: window.refreshes)) {
+        .task(id: Trigger(scope: scope, key: site.client.cacheID, search: search, customersOnly: customersOnly, refreshes: window.refreshes)) {
             // Wait for a pause in typing.
             if !search.isEmpty { do { try await Task.sleep(for: .milliseconds(350)) } catch { return } }
             await list.start(site.client, page)
@@ -123,7 +124,7 @@ struct LiveMap: View {
     }
 
     var body: some View {
-        Map(initialPosition: .region(MKCoordinateRegion(center: .init(latitude: 25, longitude: 5), span: .init(latitudeDelta: 110, longitudeDelta: 300))), interactionModes: [.pan, .zoom]) {
+        Map(initialPosition: .automatic, bounds: MapCameraBounds(minimumDistance: 3_000_000), interactionModes: [.pan, .zoom]) {
             ForEach(spots) { spot in
                 Annotation("", coordinate: spot.place) {
                     let size = 12 + min(20, Double(spot.count) * 3)

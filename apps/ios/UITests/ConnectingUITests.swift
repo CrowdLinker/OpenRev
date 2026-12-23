@@ -57,7 +57,7 @@ final class ConnectingUITests: AppTestCase {
         if open.waitForExistence(timeout: 5) { open.tap() }
         wait(element("pair")).tap()
         // The code is made up, so the server refuses it and the app says why.
-        wait(text(containing: "code"))
+        wait(text(containing: "expired"), 60)
         shot("pair")
         XCTAssertFalse(element("headline").exists)
     }

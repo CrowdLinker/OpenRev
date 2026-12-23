@@ -78,10 +78,6 @@ enum Route: Hashable {
 
     func settings(for section: AppSection) -> ReportSettings { section == .today ? today : reports }
 
-    func path(_ section: AppSection) -> Binding<[Route]> {
-        Binding { self.paths[section] ?? [] } set: { self.paths[section] = $0 }
-    }
-
     func open(_ site: Site) {
         guard siteID != site.id else { return }
         siteID = site.id

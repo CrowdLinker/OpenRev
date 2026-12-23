@@ -147,7 +147,9 @@ final class ReportsUITests: AppTestCase {
 
     func testShowsSavedFiguresWhenTheServerIsGone() throws {
         try open(as: key("OWNER_TOKEN"))
-        wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch, 40)
+        // The sidebar has figures too, sooner than the screen that has to be saved.
+        wait(text(containing: "yesterday"), 40)
+        Thread.sleep(forTimeInterval: 2)
         app.terminate()
         app.launchEnvironment = ["KEEP": "1", "BROKEN": "1"]
         app.launch()
