@@ -235,6 +235,12 @@ await step("an answer that gets lost doesn't count the event twice", async () =>
   assert.equal((await recorded()).goals.filter((g) => g === "lost_answer").length, 1);
 });
 
+await step("Google Play's install referrer, encoded twice as some installs get it", async () => {
+  await app("setInstallReferrer", "utm_source%3Dgoogle-play%26utm_campaign%3Dfirst%2520install");
+  await app("track", "installed");
+  await until("its visit", async () => inApp(await recorded()).some((s) => s.campaign === "first install"));
+});
+
 await step("opting out stops tracking, also after a restart, until opting in again", async () => {
   await app("optOut", true);
   await app("track", "secret");

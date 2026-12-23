@@ -9,8 +9,10 @@ Track a React Native or Expo app on the same dashboard as your website, with the
 on the website, and a visitor who goes from the website to the app stays the same visitor: funnels can start on a web
 page and end on an app screen, and revenue made in the app keeps the source that brought the visitor to the website.
 
-> **Beta.** The SDK is tested against the OpenRev server, but not yet in a published iOS or Android app. Needs
-> OpenRev 0.2.0 or later. If it behaves differently on a device, please [open an issue](https://github.com/CrowdLinker/OpenRev/issues).
+> **Beta.** Tested in release builds on an iOS simulator and an Android emulator (React Native 0.76 and 0.89, and
+> Expo), but not yet in a published app. If it behaves differently in yours, please
+> [open an issue](https://github.com/CrowdLinker/OpenRev/issues). Needs OpenRev 0.2.0 or later; only versions after
+> 0.2.3 count an event once when it's sent again after a lost answer.
 
 ## Set up
 
@@ -23,7 +25,13 @@ page and end on an app screen, and revenue made in the app keeps the source that
    npx expo install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
    # or, without Expo
    npm install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
+   npx pod-install
+   # or, without Expo and with React Native before 0.81: the newest versions of the other two don't support it
+   npm install openrev-react-native @react-native-async-storage/async-storage@2 react-native-get-random-values@1
+   npx pod-install
    ```
+
+   They have native code, so build the app again.
 
 3. Start it once, when the app starts:
 
@@ -41,6 +49,8 @@ page and end on an app screen, and revenue made in the app keeps the source that
 4. Record screens. With React Navigation:
 
    ```tsx
+   import { createNavigationContainerRef, NavigationContainer } from "@react-navigation/native";
+
    const navigationRef = createNavigationContainerRef();
 
    <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
@@ -49,6 +59,8 @@ page and end on an app screen, and revenue made in the app keeps the source that
    With Expo Router, in `app/_layout.tsx`:
 
    ```tsx
+   import { usePathname } from "expo-router";
+
    const pathname = usePathname();
    useEffect(() => {
      OpenRev.screen(pathname);
@@ -73,7 +85,8 @@ page and end on an app screen, and revenue made in the app keeps the source that
   "App" with your app versions.
 - A session ends after 30 minutes without events, as on the website. Time in the app counts toward visit duration.
 - Locations come from the IP address. With **cookieless mode** on, app visitors are counted with the daily hash too.
-- Events that can't be sent (offline) are retried with the next one, up to 50, while the app is running.
+- Events that can't be sent (offline) are kept on the device, up to 50. They're sent again with the next event, or when
+  the app comes back to the foreground, also after it was closed.
 - A campaign on the link that opens the app goes on the first event of the visit, whether that's a screen, a goal or
   `identify`.
 
@@ -102,7 +115,9 @@ link that opens the app (universal links, app links and custom schemes), so the 
 </script>
 ```
 
-- **The app is installed:** the link opens it, and the SDK takes the visitor id from the URL.
+- **The app is installed:** the link opens it, and the SDK takes the visitor id from the URL. The app must be set up to
+  open links, as for React Native's own [`Linking`](https://reactnative.dev/docs/linking) or
+  [Expo's](https://docs.expo.dev/linking/overview/): the SDK reads them through it.
 - **Android, not installed yet:** Google Play passes the `referrer` to the app after the install. Read it with
   [`react-native-play-install-referrer`](https://www.npmjs.com/package/react-native-play-install-referrer) and give
   it to the SDK once:
@@ -115,10 +130,10 @@ link that opens the app (universal links, app links and custom schemes), so the 
   });
   ```
 
-- **iOS, not installed yet:** the App Store doesn't pass anything to the app. The visitor is linked the next time they
-  open the app from a link, or you can rely on `identify` with the same `user_id` on both.
+- **iOS, not installed yet:** the App Store doesn't pass anything to the app. The visitor is linked if they open the
+  app from a link within 24 hours, or you can rely on `identify` with the same `user_id` on both.
 
-A link only sets the visitor of an install less than 24 hours old, like cross-domain links only set it for a new
+A link only sets the visitor in the first 24 hours after the SDK first ran in the app, like cross-domain links only set it for a new
 browser, so a shared link can't move an established install to someone else's visitor. Campaign parameters on a link
 (`utm_source`, `ref`, `gclid`…) start a new visit with that source, as landing on a website does, and that source then
 gets the credit for payments. Leave them out of links on your own website, so the credit stays with what brought the
@@ -143,6 +158,6 @@ Payments are recorded by your payment provider, as for the website, and attribut
 
 ## Privacy
 
-The SDK stores a random visitor id and the current session in AsyncStorage, and sends the screen, the app version, the
+The SDK stores a random visitor id, the current session and unsent events in AsyncStorage, and sends the screen, the app version, the
 OS, the device type, the screen width and the language. It doesn't read the advertising id, contacts or location.
 `OpenRev.optOut(true)` stops it on the device and drops the events that weren't sent yet.

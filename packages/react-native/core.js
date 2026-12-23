@@ -2,7 +2,7 @@
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
