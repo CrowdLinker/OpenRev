@@ -585,6 +585,20 @@ CREATE TABLE IF NOT EXISTS payment_links (
 CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
+  {
+    id: 19,
+    name: "why a payment has no source",
+    // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
+    // provider says it was sold. Their values are in services/match.ts. The index holds the payments stored before
+    // this, until explainOldPayments has filled them in, so it's empty most of the time.
+    sql: `
+ALTER TABLE payments ADD COLUMN match_method TEXT;
+ALTER TABLE payments ADD COLUMN match_reason TEXT;
+ALTER TABLE payments ADD COLUMN origin TEXT;
+CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
+  WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
