@@ -4,7 +4,7 @@ name: Code scanning
 # settings, or it refuses these results.
 on:
   push:
-    branches: [main]
+    branches: [main, code-scanning]
   pull_request:
   schedule:
     - cron: "23 4 * * 1"
@@ -57,3 +57,10 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
           upload: never
+      - name: What it read and found
+        run: |
+          for f in ../results/*.sarif; do
+            jq -r '.runs[] | (.properties.metricResults // [])[] | "\(.ruleId // .rule.id): \(.value)"' "$f"
+            jq -r '[.runs[].invocations[]?.toolExecutionNotifications[]? | select((.descriptor.id // "") | test("successfully-extracted")) | .locations[]?.physicalLocation.artifactLocation.uri] | unique | "files read: \(length)", .[]' "$f"
+            jq -r '.runs[].results | "findings: \(length)", (.[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text)")' "$f"
+          done
