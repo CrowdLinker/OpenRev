@@ -2,6 +2,7 @@ import { DollarSign } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
+import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
@@ -120,6 +121,8 @@ export function RevenuePage() {
           )}
         </Card>
       </div>
+
+      <Costs />
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">

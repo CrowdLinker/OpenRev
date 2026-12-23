@@ -20,6 +20,7 @@ import { deletePayment, recordPayment } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { addV1CostRoutes } from "./costs";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { openApiSpec } from "./openapi";
 
@@ -114,7 +115,7 @@ export const isV1Path = (path: string) => path === "/api/v1" || path.startsWith(
 const V1_CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
 };
 
 /**
@@ -338,6 +339,8 @@ export function v1Routes() {
     if (!deleted) fail(404, "Payment not found");
     return ok(c, { deleted: true });
   });
+
+  addV1CostRoutes(app, { site, query, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

@@ -585,6 +585,42 @@ CREATE TABLE IF NOT EXISTS payment_links (
 CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
+  {
+    id: 24,
+    name: "costs",
+    // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
+    // website's timezone: `day_from` to `day_to` (inclusive), or with `monthly` one `amount` for every month that
+    // starts on `day_from`, until `day_to` if there is one. `cost` is the amount in the website's currency, at the rate
+    // of its first day. `cost_key` is what makes a cost the same one when it arrives again: the sender's own id, or
+    // what it was for and when (services/costs.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS costs (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  cost_key TEXT NOT NULL,
+  external_id TEXT,
+  day_from TEXT NOT NULL,
+  day_to TEXT,
+  monthly INTEGER NOT NULL DEFAULT 0,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  cost BIGINT NOT NULL,
+  cost_currency TEXT NOT NULL,
+  channel TEXT,
+  source TEXT,
+  campaign TEXT,
+  name TEXT,
+  clicks BIGINT,
+  impressions BIGINT,
+  origin TEXT NOT NULL,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS costs_key ON costs (site_id, cost_key);
+CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

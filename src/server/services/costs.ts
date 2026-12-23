@@ -1,0 +1,506 @@
+import type { Runtime } from "../context";
+import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
+import { convertMinor, currencyDigits, isValidCurrency, toMinor } from "../lib/currency";
+import { costBetween, dayNumber, daysOverlap, isDay, positionOf } from "../lib/cost-days";
+import { sha256Hex } from "../lib/crypto";
+import { ratesOn } from "../lib/fx-history";
+import { uuid } from "../lib/ids";
+import { CHANNELS, classify, type Channel } from "../lib/referrers";
+import { formatLocalDate, type ResolvedRange } from "../lib/time";
+import type { Site } from "./sites";
+
+/**
+ * Marketing costs: what was spent on a channel, source or campaign, on a day, over a period or every month. People type
+ * them in or upload a file, and the API and AI assistants can send them.
+ *
+ * The same cost never counts twice. One that arrives again (the same id, or the same target and days) replaces the
+ * first. One for a target that already has a cost on those days isn't saved unless the sender says what to do: the
+ * answer names the cost that's in the way.
+ */
+
+export type CostOrigin = "manual" | "file" | "api" | "assistant";
+
+export interface CostRow {
+  id: string;
+  site_id: string;
+  cost_key: string;
+  external_id: string | null;
+  day_from: string;
+  day_to: string | null;
+  monthly: number;
+  amount: number;
+  currency: string;
+  cost: number;
+  cost_currency: string;
+  channel: string | null;
+  source: string | null;
+  campaign: string | null;
+  name: string | null;
+  clicks: number | null;
+  impressions: number | null;
+  origin: CostOrigin;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Costs in one request. Each is up to one fifth of a statement, so a full request stays far under D1's limits. */
+export const MAX_COSTS_PER_REQUEST = 500;
+/** Costs a website can have: every report reads the ones in its range. */
+export const MAX_COSTS_PER_SITE = 50_000;
+const MAX_AMOUNT = 1_000_000_000;
+const MAX_DAYS = 3660;
+/** The channels money is usually spent on: when a source has visits from several, its cost belongs to these. */
+const BOUGHT: readonly Channel[] = ["Paid Search", "Paid Social", "Display", "Affiliate", "Paid Other", "Email", "Referral"];
+
+export class CostError extends Error {}
+
+/** What to do with a cost for a target that already has one on those days. */
+export type OnConflict = "skip" | "replace" | "keep";
+
+export interface CostResult {
+  /** Position in the request. */
+  index: number;
+  status: "created" | "updated" | "unchanged" | "conflict" | "error";
+  id?: string;
+  error?: string;
+  /** With `conflict`: the saved cost in the way, or the position of the one in the same request. */
+  conflict?: ReturnType<typeof publicCost>;
+  conflict_index?: number;
+}
+
+type Draft = Omit<CostRow, "id" | "site_id" | "cost_key" | "cost" | "cost_currency" | "origin" | "created_by" | "created_at" | "updated_at">;
+
+const text = (v: unknown, max: number, field: string): string | null => {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" && typeof v !== "number") throw new CostError(`\`${field}\` must be text`);
+  return String(v).trim().slice(0, max) || null;
+};
+
+const count = (v: unknown, field: string): number | null => {
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 1e12) throw new CostError(`\`${field}\` must be a number, zero or more`);
+  return Math.round(n);
+};
+
+/** Checks one cost as sent by the dashboard, the API or an assistant (amounts in major units, e.g. 29.99). */
+export function parseCost(site: Pick<Site, "currency">, input: unknown): Draft {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new CostError("Each cost must be an object");
+  const c = input as Record<string, unknown>;
+  // Only a number, or a number as text: Number() would read null, true and [] as 0 or 1.
+  const amount = typeof c.amount === "number" ? c.amount : typeof c.amount === "string" && c.amount.trim() ? Number(c.amount) : NaN;
+  if (!Number.isFinite(amount) || amount < 0) throw new CostError("`amount` must be a number, zero or more (e.g. 29.99)");
+  if (amount > MAX_AMOUNT) throw new CostError("`amount` is too large");
+  const currency = String(c.currency || site.currency).toUpperCase();
+  if (!isValidCurrency(currency)) throw new CostError("`currency` must be an ISO 4217 code like USD");
+
+  const monthly = c.repeat === "monthly";
+  if (c.repeat !== undefined && c.repeat !== null && c.repeat !== "" && c.repeat !== "none" && !monthly) throw new CostError("`repeat` can only be monthly");
+  const from = c.from || c.date;
+  if (!isDay(from)) throw new CostError("A cost needs a day: `date`, or `from` and `to`, written YYYY-MM-DD");
+  const to = c.to || (monthly ? null : from);
+  if (to !== null && !isDay(to)) throw new CostError("`to` must be a day written YYYY-MM-DD");
+  if (to !== null && to < from) throw new CostError("The last day is before the first");
+  if (from < "2000-01-01" || (to ?? from) > "2100-01-01") throw new CostError("The dates must be between 2000 and 2100");
+  if (!monthly && dayNumber(to!) - dayNumber(from) > MAX_DAYS) throw new CostError("A cost can cover at most 10 years");
+
+  const channelText = text(c.channel, 100, "channel");
+  const channel = channelText ? (CHANNELS.find((x) => x.toLowerCase() === channelText.toLowerCase()) ?? null) : null;
+  if (channelText && !channel) throw new CostError(`"${channelText}" isn't a channel. Use one of: ${CHANNELS.join(", ")}`);
+  const sourceText = text(c.source, 200, "source");
+  // The name visits get for the same utm_source: "google" is Google, "fb" is Facebook.
+  const source = sourceText ? classify({ utm: { source: sourceText } }).source : null;
+  const campaign = text(c.campaign, 200, "campaign");
+  if (!channel && !source && !campaign) throw new CostError("Say what the cost was for: a channel, a source or a campaign");
+  return {
+    external_id: text(c.id, 200, "id"),
+    day_from: from,
+    day_to: to,
+    monthly: monthly ? 1 : 0,
+    amount: toMinor(amount, currency),
+    currency,
+    channel,
+    source,
+    campaign,
+    name: text(c.name, 200, "name"),
+    clicks: count(c.clicks, "clicks"),
+    impressions: count(c.impressions, "impressions"),
+  };
+}
+
+const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+const differ = (a: string | null, b: string | null) => a !== null && b !== null && !same(a, b);
+
+/** What makes a cost the same one when it arrives again. Taken before a missing channel is filled in: that can change. */
+async function keyOf(d: Draft): Promise<string> {
+  if (d.external_id) return `id:${await sha256Hex(d.external_id)}`;
+  const target = [d.channel, d.source, d.campaign, d.name].map((x) => (x ?? "").toLowerCase());
+  return `for:${await sha256Hex(JSON.stringify([...target, d.day_from, d.day_to ?? "", d.monthly]))}`;
+}
+
+/**
+ * Whether two costs may be the same money: they share a day, and one is for the other's source or campaign, or for a
+ * part of it. Two names say they're different things ("Agency fee", "Ads"), and a cost for a whole channel only stands
+ * in the way of another one for the whole channel.
+ */
+export function mayBeSame(a: Draft, b: Draft): boolean {
+  if (!daysOverlap(a, b)) return false;
+  if (differ(a.channel, b.channel) || differ(a.source, b.source) || differ(a.campaign, b.campaign) || differ(a.name, b.name)) return false;
+  if (a.source !== null && b.source !== null) return true;
+  if (a.campaign !== null && b.campaign !== null) return true;
+  const wholeChannel = (c: Draft) => c.source === null && c.campaign === null;
+  return wholeChannel(a) && wholeChannel(b);
+}
+
+/**
+ * Fills in the channel of costs that only name a source or campaign, from the last 30 days of visits: the channel most
+ * of them came from, among those people pay for. A search engine or social network without paid visits still means ads.
+ */
+async function fillChannels(db: Database, site: Site, drafts: Draft[], now: number): Promise<void> {
+  const open = drafts.filter((d) => !d.channel);
+  if (!open.length) return;
+  const seen = await db.all<{ channel: Channel; source: string | null; campaign: string | null; n: number }>(
+    `SELECT channel, source, utm_campaign AS campaign, COUNT(*) AS n FROM sessions
+     WHERE site_id = ? AND started_at > ? AND channel NOT IN ('Direct', 'Organic Search') GROUP BY channel, source, utm_campaign ORDER BY n DESC LIMIT 5000`,
+    [site.id, now - 30 * 86_400_000],
+  );
+  const done = new Map<string, string | null>();
+  for (const d of open) {
+    const k = JSON.stringify([d.source, d.campaign].map((x) => x?.toLowerCase() ?? null));
+    let channel = done.get(k);
+    if (channel === undefined) {
+      const votes = new Map<Channel, number>();
+      const vote = (byCampaign: boolean) => {
+        for (const s of seen) {
+          if (d.source && !same(d.source, s.source)) continue;
+          if (byCampaign && !same(d.campaign, s.campaign)) continue;
+          if (BOUGHT.includes(s.channel)) votes.set(s.channel, (votes.get(s.channel) ?? 0) + Number(s.n));
+        }
+      };
+      if (d.campaign) vote(true);
+      if (!votes.size && d.source) vote(false);
+      channel = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      if (!channel && d.source) {
+        const guess = classify({ utm: { source: d.source, medium: "cpc" } }).channel;
+        if (guess === "Paid Search" || guess === "Paid Social") channel = guess;
+      }
+      done.set(k, channel);
+    }
+    d.channel = channel;
+  }
+}
+
+const COLUMNS = [
+  "id", "site_id", "cost_key", "external_id", "day_from", "day_to", "monthly", "amount", "currency", "cost", "cost_currency",
+  "channel", "source", "campaign", "name", "clicks", "impressions", "origin", "created_by", "created_at", "updated_at",
+] as const;
+/** A cost keeps its id, and who added it when, for as long as it's the same cost. */
+const KEPT = new Set<string>(["id", "site_id", "cost_key", "created_by", "created_at"]);
+/** 21 parameters each: D1 allows 100 per statement. */
+const ROWS_PER_INSERT = 4;
+
+function saveStatements(rows: CostRow[]): Statement[] {
+  const out: Statement[] = [];
+  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+    const part = rows.slice(i, i + ROWS_PER_INSERT);
+    out.push({
+      sql: `INSERT INTO costs (${COLUMNS.join(", ")}) VALUES ${part.map(() => `(${COLUMNS.map(() => "?").join(", ")})`).join(", ")}
+            ON CONFLICT (site_id, cost_key) DO UPDATE SET ${COLUMNS.filter((c) => !KEPT.has(c)).map((c) => `${c} = excluded.${c}`).join(", ")}`,
+      params: part.flatMap((r) => COLUMNS.map((c) => r[c] as SqlValue)),
+    });
+  }
+  return out;
+}
+
+const removeStatements = (siteId: string, ids: string[]): Statement[] => {
+  const out: Statement[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    out.push({ sql: `DELETE FROM costs WHERE site_id = ? AND id IN (${part.map(() => "?").join(", ")})`, params: [siteId, ...part] });
+  }
+  return out;
+};
+
+const numbers = (r: CostRow): CostRow => ({
+  ...r,
+  monthly: Number(r.monthly),
+  amount: Number(r.amount),
+  cost: Number(r.cost),
+  clicks: r.clicks === null ? null : Number(r.clicks),
+  impressions: r.impressions === null ? null : Number(r.impressions),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
+});
+
+/** The costs that share a day with a span (`to` null: no end). */
+async function costsOver(db: Database, siteId: string, from: string, to: string | null): Promise<CostRow[]> {
+  const rows = await db.all<CostRow>(
+    `SELECT * FROM costs WHERE site_id = ? AND (day_to IS NULL OR day_to >= ?)${to === null ? "" : " AND day_from <= ?"} ORDER BY day_from DESC, created_at DESC, id`,
+    to === null ? [siteId, from] : [siteId, from, to],
+  );
+  return rows.map(numbers);
+}
+
+/** What a cost is for, and when. */
+const TARGET = ["day_from", "day_to", "monthly", "channel", "source", "campaign", "name"] as const;
+/** The fields that change what a cost says. A cost sent again with the same ones is left alone. */
+const CONTENT = [...TARGET, "amount", "currency", "clicks", "impressions"] as const;
+
+/**
+ * Saves costs. Each gets its own result, in order: one that can't be read, or stands in the way of another, doesn't
+ * stop the rest. With `dryRun` nothing is saved, and the results say what would happen.
+ */
+export async function saveCosts(
+  rt: Runtime,
+  site: Site,
+  inputs: unknown[],
+  opts: { origin: CostOrigin; userId?: string | null; onConflict?: OnConflict; dryRun?: boolean; now?: number },
+): Promise<CostResult[]> {
+  const now = opts.now ?? Date.now();
+  const onConflict = opts.onConflict ?? "skip";
+  const results: CostResult[] = [];
+  const drafts: { index: number; draft: Draft }[] = [];
+  inputs.forEach((input, index) => {
+    try {
+      drafts.push({ index, draft: parseCost(site, input) });
+    } catch (err) {
+      if (!(err instanceof CostError)) throw err;
+      results[index] = { index, status: "error", error: err.message };
+    }
+  });
+  if (!drafts.length) return results;
+
+  const db = rt.db;
+  const keys = await Promise.all(drafts.map(({ draft }) => keyOf(draft)));
+  await fillChannels(db, site, drafts.map((d) => d.draft), now);
+  const from = drafts.reduce((a, { draft }) => (draft.day_from < a ? draft.day_from : a), "9999");
+  const to = drafts.reduce<string | null>((a, { draft }) => (a === null || draft.day_to === null ? null : draft.day_to > a ? draft.day_to : a), "0000");
+  // Costs sent with an id may have moved to other days since: they're found by their key.
+  const moved: CostRow[] = [];
+  const idKeys = [...new Set(keys.filter((k) => k.startsWith("id:")))];
+  for (let i = 0; i < idKeys.length; i += 90) {
+    const part = idKeys.slice(i, i + 90);
+    moved.push(...(await db.all<CostRow>(`SELECT * FROM costs WHERE site_id = ? AND cost_key IN (${part.map(() => "?").join(", ")})`, [site.id, ...part])).map(numbers));
+  }
+  const saved = new Map([...(await costsOver(db, site.id, from, to)), ...moved].map((r) => [r.id, r]));
+  const byKey = new Map([...saved.values()].map((r) => [r.cost_key, r]));
+  // Only costs with the same source, campaign or whole channel can be in the way: found by those, not one by one.
+  const targets = new Map<string, Set<CostRow>>();
+  const targetKeys = (c: Draft) => {
+    const k = [c.source !== null && `s:${c.source.toLowerCase()}`, c.campaign !== null && `c:${c.campaign.toLowerCase()}`].filter((x): x is string => !!x);
+    return k.length ? k : [`ch:${c.channel}`];
+  };
+  const index = (r: CostRow) => targetKeys(r).forEach((k) => (targets.get(k) ?? targets.set(k, new Set()).get(k)!).add(r));
+  const unindex = (r: CostRow) => targetKeys(r).forEach((k) => targets.get(k)?.delete(r));
+  saved.forEach(index);
+
+  const { n } = (await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM costs WHERE site_id = ?", [site.id])) ?? { n: 0 };
+  let room = MAX_COSTS_PER_SITE - Number(n);
+  const foreign = drafts.filter(({ draft }) => draft.currency !== site.currency);
+  const rates = foreign.length ? await ratesOn(db, foreign.map(({ draft }) => draft.day_from), fetch, now) : () => ({});
+
+  const writes: CostRow[] = [];
+  /** Costs this request already spoke of, with their position in it. */
+  const handled = new Map<string, number>();
+  const removed = new Set<string>();
+  drafts.forEach(({ index: at, draft }, i) => {
+    let key = keys[i];
+    let existing = byKey.get(key) ?? null;
+    // Twice in one request isn't the same cost arriving again, but may be two charges on one day.
+    const twice = existing && handled.has(existing.id);
+    // Someone who types the same cost again is asked: the first one may have been forgotten, or be another charge.
+    const ask = existing && !draft.external_id && (twice || opts.origin === "manual");
+    const inTheWay = new Set<CostRow>();
+    if (ask) inTheWay.add(existing!);
+    // Whatever else is there was accepted when this cost was first saved, as long as it's for the same thing and days.
+    if (!existing || twice || TARGET.some((f) => existing![f] !== draft[f])) {
+      for (const k of targetKeys(draft)) {
+        for (const r of targets.get(k) ?? []) {
+          // Two ids in one request are two costs: their sender tells them apart.
+          const told = draft.external_id !== null && r.external_id !== null && handled.has(r.id);
+          if (r !== existing && !told && mayBeSame(draft, r)) inTheWay.add(r);
+        }
+      }
+    }
+    if (inTheWay.size && onConflict !== "keep") {
+      const first = [...inTheWay][0];
+      const fromRequest = [...inTheWay].find((r) => handled.has(r.id));
+      if (onConflict === "skip" || fromRequest) {
+        const c = fromRequest ?? first;
+        results[at] = { index: at, status: "conflict", ...(handled.has(c.id) ? { conflict_index: handled.get(c.id) } : { conflict: publicCost(c) }) };
+        return;
+      }
+      for (const r of inTheWay) {
+        if (r === existing) continue;
+        removed.add(r.id);
+        unindex(r);
+        byKey.delete(r.cost_key);
+        room++;
+      }
+    } else if (ask) {
+      // Both stay, so the new one needs a key of its own.
+      key = `both:${uuid()}`;
+      existing = null;
+    }
+    if (existing && CONTENT.every((f) => existing![f] === draft[f])) {
+      handled.set(existing.id, at);
+      results[at] = { index: at, status: "unchanged", id: existing.id };
+      return;
+    }
+    if (!existing && room <= 0) {
+      results[at] = { index: at, status: "error", error: `A website can have at most ${MAX_COSTS_PER_SITE.toLocaleString("en-US")} costs` };
+      return;
+    }
+    const row: CostRow = {
+      ...draft,
+      id: existing?.id ?? uuid(),
+      site_id: site.id,
+      cost_key: key,
+      cost: convertMinor(draft.amount, draft.currency, site.currency, rates(draft.day_from)),
+      cost_currency: site.currency,
+      origin: opts.origin,
+      created_by: existing?.created_by ?? opts.userId ?? null,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    };
+    if (existing) unindex(existing);
+    else room--;
+    byKey.set(key, row);
+    index(row);
+    handled.set(row.id, at);
+    writes.push(row);
+    results[at] = { index: at, status: existing ? "updated" : "created", id: row.id };
+  });
+  if (!opts.dryRun && (writes.length || removed.size)) await db.batch([...removeStatements(site.id, [...removed]), ...saveStatements(writes)]);
+  // A dry run made ids up for costs it didn't save.
+  return opts.dryRun ? results.map(({ id: _id, ...r }) => r) : results;
+}
+
+/** Changes one cost. Fields that aren't sent stay. Returns null when there's no such cost. */
+export async function updateCost(
+  rt: Runtime,
+  site: Site,
+  id: string,
+  patch: Record<string, unknown>,
+  opts: { onConflict?: OnConflict; now?: number } = {},
+): Promise<CostResult | null> {
+  const now = opts.now ?? Date.now();
+  const stored = await rt.db.first<CostRow>("SELECT * FROM costs WHERE site_id = ? AND id = ?", [site.id, id]);
+  if (!stored) return null;
+  const old = numbers(stored);
+  const { date, ...changes } = patch;
+  if (date !== undefined) Object.assign(changes, { from: date, to: null });
+  // The last day of a cost that becomes monthly was the end of one payment, not of the months.
+  if (changes.repeat === "monthly" && !old.monthly && changes.to === undefined) changes.to = null;
+  const draft = parseCost(site, {
+    amount: old.amount / 10 ** currencyDigits(old.currency),
+    currency: old.currency,
+    from: old.day_from,
+    to: old.day_to,
+    repeat: old.monthly ? "monthly" : null,
+    channel: old.channel,
+    source: old.source,
+    campaign: old.campaign,
+    name: old.name,
+    clicks: old.clicks,
+    impressions: old.impressions,
+    ...changes,
+    id: old.external_id,
+  });
+  let key = await keyOf(draft);
+  await fillChannels(rt.db, site, [draft], now);
+  const others = (await costsOver(rt.db, site.id, draft.day_from, draft.day_to)).filter((r) => r.id !== id);
+  const twin = others.find((r) => r.cost_key === key);
+  const target = TARGET.some((f) => old[f] !== draft[f]);
+  // Changing only the amount can't bring in a new conflict: one that was there was accepted.
+  const inTheWay = target ? others.filter((r) => r === twin || mayBeSame(draft, r)) : [];
+  if (inTheWay.length && (opts.onConflict ?? "skip") === "skip") return { index: 0, status: "conflict", conflict: publicCost(inTheWay[0]) };
+  if (!target || (twin && opts.onConflict === "keep")) key = target ? `both:${uuid()}` : old.cost_key;
+  const rates = draft.currency === site.currency ? {} : (await ratesOn(rt.db, [draft.day_from], fetch, now))(draft.day_from);
+  const values: Partial<CostRow> = {
+    ...draft,
+    cost_key: key,
+    cost: convertMinor(draft.amount, draft.currency, site.currency, rates),
+    cost_currency: site.currency,
+    updated_at: now,
+  };
+  const cols = Object.keys(values) as (keyof CostRow)[];
+  await rt.db.batch([
+    ...(opts.onConflict === "replace" ? removeStatements(site.id, inTheWay.map((r) => r.id)) : []),
+    { sql: `UPDATE costs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE site_id = ? AND id = ?`, params: [...cols.map((c) => values[c] as SqlValue), site.id, id] },
+  ]);
+  return { index: 0, status: "updated", id };
+}
+
+export async function deleteCosts(db: Database, siteId: string, ids: string[]): Promise<number> {
+  let n = 0;
+  for (const s of removeStatements(siteId, ids)) n += (await db.run(s.sql, s.params)).changes;
+  return n;
+}
+
+/** A cost as the API and the dashboard see it: amounts in minor units, like payments. */
+export function publicCost(r: CostRow) {
+  return {
+    id: r.id,
+    external_id: r.external_id,
+    from: r.day_from,
+    to: r.day_to,
+    repeat: r.monthly ? ("monthly" as const) : null,
+    amount: r.amount,
+    currency: r.currency,
+    /** The amount in the website's currency. */
+    cost: r.cost,
+    channel: r.channel,
+    source: r.source,
+    campaign: r.campaign,
+    name: r.name,
+    clicks: r.clicks,
+    impressions: r.impressions,
+    /** Where it came from: typed in, a file, the API or an assistant. */
+    origin: r.origin,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+/** A range as positions, up to the end of today: days that haven't come yet have no costs. */
+export function costSpan(tz: string, range: Pick<ResolvedRange, "from" | "to">, now = Date.now()): { from: number; to: number } {
+  const tomorrow = dayNumber(formatLocalDate(tz, now)) + 1;
+  return { from: positionOf(tz, range.from), to: Math.min(positionOf(tz, range.to), tomorrow) };
+}
+
+/** The costs in a range, latest first, each with its part of the range (`in_range`), and their total. */
+export async function listCosts(db: Database, site: Site, range: ResolvedRange, opts: { limit?: number; offset?: number; now?: number } = {}) {
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 500);
+  const offset = Math.max(Math.trunc(opts.offset ?? 0) || 0, 0);
+  const span = costSpan(site.timezone, range, opts.now);
+  const rows = await costsOver(db, site.id, range.fromDate, range.toDate);
+  let total = 0;
+  const all = rows.map((r) => {
+    const in_range = costBetween(r, r.cost, span.from, span.to);
+    total += in_range;
+    return { r, in_range };
+  });
+  return {
+    costs: all.slice(offset, offset + limit).map(({ r, in_range }) => ({ ...publicCost(r), in_range })),
+    count: all.length,
+    total,
+  };
+}
+
+/** Converts every cost again after the website's currency changed. */
+export async function recomputeCosts(rt: Runtime, site: Site): Promise<void> {
+  const rows = await unlimitedReads(rt.db).all<Pick<CostRow, "id" | "amount" | "currency" | "day_from">>(
+    "SELECT id, amount, currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ?",
+    [site.id, site.currency],
+  );
+  if (!rows.length) return;
+  const rates = await ratesOn(rt.db, rows.map((r) => r.day_from));
+  const statements: Statement[] = rows.map((r) => ({
+    // The amount is checked too: the cost may have been changed meanwhile, and converted then.
+    sql: "UPDATE costs SET cost = ?, cost_currency = ? WHERE id = ? AND amount = ? AND currency = ?",
+    params: [convertMinor(Number(r.amount), r.currency, site.currency, rates(r.day_from)), site.currency, r.id, Number(r.amount), r.currency],
+  }));
+  for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
+}
