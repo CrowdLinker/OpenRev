@@ -59,8 +59,16 @@ struct RootView: View {
         path.append(.paywall)
         await pause(2)
         OpenRev.track("subscribed", ["plan": "pro"])
-        await pause(8)  // run-demo.sh cuts the network here
+        // Not a fixed pause: run-demo.sh cuts the network when it has seen "subscribed", however slow the machine is.
+        while await testServer("demo")?.contains("\"down\"") != true { await pause(1) }
         OpenRev.track("read_offline")
+        while await testServer("demo?done=\(id)") == nil { await pause(1) }
+    }
+
+    /// Asks scripts/sdk-e2e.mjs, which answers this also while it cuts the connections to OpenRev.
+    private func testServer(_ path: String) async -> String? {
+        guard let url = URL(string: "\(host)/e2e/\(path)"), let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 
