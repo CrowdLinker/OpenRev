@@ -121,7 +121,7 @@ describe.each(engines)("connecting an assistant on %s", (_name, makeDb) => {
 
     const page = await signedIn("/api/assistants/request", { body: { query: ask(client) } });
     expect(page.json).toMatchObject({
-      app: { name: "Chat", site: null, host: "chat.example", local: false },
+      app: { name: "Chat", source: null, host: "chat.example", address: REDIRECT, local: false },
       user: { id: user.id, email: "jo@example.com" },
       sites: [{ id: "shop", revenue: true }, { id: "blog", revenue: false }],
     });
@@ -221,7 +221,7 @@ describe("attacks on connecting an assistant", () => {
     const { key } = await createApiKey(rt.db, { userId: user.id, siteId: null, name: "k" });
     for (const headers of [{}, { Authorization: `Bearer ${access}` }, { Authorization: `Bearer ${key}` }] as Record<string, string>[]) {
       expect((await call("/api/assistants", { headers })).status).toBe(401);
-      expect((await call("/api/assistants", { method: "DELETE", headers })).status).toBe(401);
+      expect((await call("/api/assistants/x", { method: "DELETE", headers })).status).toBe(401);
       for (const path of ["request", "allow"]) expect((await call(`/api/assistants/${path}`, { headers, body: { query, sites: ["shop"], user: user.id } })).status).toBe(401);
     }
   });
@@ -370,14 +370,14 @@ describe("attacks on connecting an assistant", () => {
     }
     expect(asked).toEqual([]);
     // A false name: the page gets the site that really describes the app, and where the answer goes.
-    expect((await signedIn("/api/assistants/request", { body: { query: ask(evil, { redirect_uri }) } })).json.app).toEqual({ name: "ChatGPT", site: "evil.example", host: "evil.example", local: false });
+    expect((await signedIn("/api/assistants/request", { body: { query: ask(evil, { redirect_uri }) } })).json.app).toEqual({ name: "ChatGPT", source: evil, host: "evil.example", address: redirect_uri, local: false });
     expect(asked).toEqual([evil]);
   });
 
   it("lookalikes: the return host is given in full, and an app on someone's own computer is marked", async () => {
     const long = `chatgpt.com.${"a".repeat(50)}.${"b".repeat(50)}.evil.example`;
     const lookalike = await register([`https://${long}/cb`], "ChatGPT");
-    expect((await signedIn("/api/assistants/request", { body: { query: ask(lookalike, { redirect_uri: `https://${long}/cb` }) } })).json.app).toMatchObject({ site: null, host: long });
+    expect((await signedIn("/api/assistants/request", { body: { query: ask(lookalike, { redirect_uri: `https://${long}/cb` }) } })).json.app).toMatchObject({ source: null, host: long, address: `https://${long}/cb` });
     const local = await register(["http://localhost/cb"], "Chat");
     const { json } = await signedIn("/api/assistants/request", { body: { query: ask(local, { redirect_uri: "http://localhost:4567/cb" }) } });
     expect(json.app).toMatchObject({ host: "localhost:4567", local: true });

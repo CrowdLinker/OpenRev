@@ -258,9 +258,10 @@ export function assistantRoutes() {
     return c.json({
       app: {
         name: request.app.name,
-        /** The site that vouches for the name. Without one, the app chose its name itself. */
-        site: request.app.site,
+        /** Where the app describes itself, if it does. That doesn't prove its name either. */
+        source: request.app.site && request.app.id,
         host: returnsTo.host,
+        address: returnsTo.origin + returnsTo.pathname,
         local: isLoopback(returnsTo),
       },
       user: { id: user.id, email: user.email },
