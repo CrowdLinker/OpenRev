@@ -43,6 +43,8 @@ export interface ProviderResult {
 export interface ImportPage {
   payments: NormalizedPayment[];
   links?: PaymentLink[];
+  /** The name of the account that was read, when the provider tells it. */
+  account?: string | null;
   nextCursor: string | null;
 }
 

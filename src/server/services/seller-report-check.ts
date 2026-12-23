@@ -33,7 +33,9 @@ export interface CheckState {
   done: boolean;
   read: number;
   missing: number;
+  missingRefunds: number;
   different: number;
+  account: string | null;
 }
 
 /** Whether an integration's settings are for real payments, where they tell. */
@@ -61,21 +63,30 @@ export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckS
     done: false,
     read: 0,
     missing: 0,
+    missingRefunds: 0,
     different: 0,
+    account: null,
   };
 }
 
-/** Whether the stored payment is the one the provider lists: type, amount, currency, date, and the converted amount. */
+/**
+ * Whether the stored payment is the one the provider lists: type, amount, currency, date, the converted amount, and
+ * what customers and MRR are counted by.
+ */
 function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<string, number>): boolean {
   const amount = p.type === "refund" ? -Math.abs(Math.round(p.amount)) : Math.abs(Math.round(p.amount));
   if (row.type !== p.type || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
   // Refunds are dated differently by webhooks and lists, so only payments must be from the same days.
   if (p.type !== "refund" && p.timestamp && Math.abs(Number(row.ts) - p.timestamp) > DATE_TOLERANCE) return false;
+  if (p.customerId ? row.customer_id && row.customer_id !== p.customerId.slice(0, 200) : p.email && row.email && row.email !== p.email.trim().toLowerCase()) return false;
+  // One the provider doesn't mention may be linked by it elsewhere, unless the owner added it with the API.
+  if (row.subscription_id && (p.subscriptionId ? row.subscription_id !== p.subscriptionId.slice(0, 200) : row.received_via === "api")) return false;
+  if (row.billing_interval && (p.interval ? row.billing_interval !== p.interval.unit || Number(row.billing_interval_count) !== p.interval.count : row.received_via === "api")) return false;
   const revenue = Number(row.revenue);
   if (row.currency === site.currency) return revenue === amount;
   // Converted at the rate of its day, which isn't kept: far from today's rate means that it was changed.
   const today = convertMinor(amount, row.currency, site.currency, rates);
-  return Math.abs(today) < 100 || (revenue / today > 1 / 3 && revenue / today < 3);
+  return Math.abs(today) < 100 ? Math.abs(revenue) < 300 : revenue / today > 1 / 3 && revenue / today < 3;
 }
 
 /** Reads the provider's next page of payments and marks the ones that match. `from` and `to` are the report's period. */
@@ -88,7 +99,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   const page = await provider.importHistory(config, state.cursor);
   const listed = new Map(page.payments.map((p) => [p.transactionId.slice(0, 200), p]));
   const ids = [...listed.keys()];
-  const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + ids.length };
+  const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + ids.length, account: state.account ?? page.account ?? null };
 
   const stored = new Map<string, PaymentRow>();
   for (let i = 0; i < ids.length; i += CHUNK) {
@@ -107,7 +118,9 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   for (const [id, p] of listed) {
     const r = stored.get(id);
     if (!r) {
-      if (inPeriod(p.timestamp ?? now)) next.missing++;
+      if (!inPeriod(p.timestamp ?? now)) continue;
+      next.missing++;
+      if (p.type === "refund") next.missingRefunds++;
     } else if (!same(p, r, site, rates)) {
       if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
     } else marks[state.mode === "test" ? "test" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);

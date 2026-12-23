@@ -8,12 +8,14 @@ import {
   MIN_CUSTOMERS,
   namesSomeone,
   REPORT_SECTIONS,
+  roundStep,
   share,
   type Evidence,
   type Group,
   type MonthRow,
   type MrrChange,
   type MrrSection,
+  type ProviderCheck,
   type ProviderMonth,
   type ProviderRow,
   type ReportSection,
@@ -21,7 +23,7 @@ import {
   type SellerReport,
 } from "../lib/seller-report";
 import { getProvider } from "../providers";
-import { loadSubscriptions, mrrAt, type Subscription } from "./mrr";
+import { GRACE_MS, loadSubscriptions, mrrAt, type Subscription } from "./mrr";
 import type { CheckState } from "./seller-report-check";
 import type { Site } from "./sites";
 import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
@@ -70,6 +72,7 @@ interface PaymentLine {
   revenue: number;
   customer_id: string | null;
   email: string | null;
+  subscription_id: string | null;
   visitor_id: string | null;
   received_via: string | null;
   checked_at: number | null;
@@ -129,11 +132,13 @@ class Customers {
   private index(key: string): number {
     return entry(this.ids, key, () => this.parent.push(this.parent.length) - 1);
   }
-  of(p: PaymentLine): number {
+  /** Null when the payment doesn't tell who paid. */
+  of(p: PaymentLine): number | null {
     const keys: string[] = [];
     if (p.customer_id) keys.push(`c:${p.provider}:${p.customer_id}`);
     if (p.email) keys.push(`e:${p.email.toLowerCase()}`);
-    if (!keys.length) keys.push(p.visitor_id ? `v:${p.visitor_id}` : `p:${p.id}`);
+    if (!keys.length && p.visitor_id) keys.push(`v:${p.visitor_id}`);
+    if (!keys.length) return null;
     const first = this.root(this.index(keys[0]));
     if (keys[1]) this.parent[this.root(this.index(keys[1]))] = first;
     return first;
@@ -145,9 +150,6 @@ class Customers {
     for (const r of roots) who.add(r);
   }
 }
-
-/** Providers whose webhooks are signed with a key of the owner's own shop or server, so the signature proves nothing to others. */
-const OWN_SYSTEMS = new Set(["custom", "woocommerce"]);
 
 export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod, sections: ReportSection[], checks: CheckState[], now = Date.now(), leaveOut: ReadonlySet<string> = new Set()): Promise<SellerReport> {
   const db = unlimitedReads(rt.db);
@@ -164,13 +166,13 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     entry(modes, c.provider, () => new Set()).add(c.mode);
     if (c.done && c.started) checkedSince.set(c.provider, Math.min(c.started, checkedSince.get(c.provider) ?? Infinity));
   }
-  const testOnly = (provider: string) => modes.get(provider)?.size === 1 && modes.get(provider)!.has("test");
   const evidenceOf = (p: PaymentLine): Evidence => {
     const checked = p.checked_at !== null && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
     if (checked) return p.checked_as === "test" ? "test" : "checked";
-    if (testOnly(p.provider) && p.received_via !== "api") return "test";
+    if (p.received_via === "api" || getProvider(p.provider)?.ownerRun) return "owner";
+    const mode = modes.get(p.provider);
+    if (mode?.has("test")) return mode.size === 1 ? "test" : "unknown";
     if (p.received_via === null) return "unknown";
-    if (p.received_via === "api" || OWN_SYSTEMS.has(p.provider)) return "owner";
     return p.received_via === "webhook" ? "signed" : p.received_via === "import" ? "imported" : "address";
   };
 
@@ -192,6 +194,9 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const channelOf = new Map<string, string>();
   /** Money that isn't linked to a visit, by who paid it. */
   const untraced = new Map<number, number>();
+  const subscriber = new Map<string, number>();
+  let unknownPayments = 0;
+  let before = 0;
   const total = sum("");
   const refunds = sum("");
   const months = labels.map(newMonth);
@@ -206,7 +211,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   let last = { ts: -1, id: "" };
   for (;;) {
     const rows = await db.all<PaymentLine>(
-      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.visitor_id, p.received_via, p.checked_at, p.checked_as,
+      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.subscription_id, p.visitor_id, p.received_via, p.checked_at, p.checked_as,
               p.${attr} AS sid, s.channel, s.source, s.utm_campaign AS campaign
        FROM payments p LEFT JOIN sessions s ON s.id = p.${attr}
        WHERE p.site_id = ? AND p.ts < ? AND (p.ts > ? OR (p.ts = ? AND p.id > ?))
@@ -219,7 +224,8 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       const refund = p.type === "refund";
       const who = customers.of(p);
       if (p.sid && p.channel) channelOf.set(p.sid, p.channel);
-      if (!refund && !firstPaid.has(who)) firstPaid.set(who, ts);
+      if (who !== null && p.subscription_id) subscriber.set(`${p.provider}:${p.subscription_id}`, who);
+      if (!refund && who !== null && !firstPaid.has(who)) firstPaid.set(who, ts);
       const way = `${p.provider} ${p.currency}`;
       if (ts < from || leaveOut.has(way)) continue;
       const kind = evidenceOf(p);
@@ -229,7 +235,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
         payments: refund ? 0 : 1,
         paid: refund ? 0 : revenue,
         checked: !refund && kind === "checked" ? revenue : 0,
-        who: new Set([who]),
+        who: new Set(who === null ? [] : [who]),
       };
       const channel = p.channel ?? UNLINKED;
       join(total, line);
@@ -237,7 +243,8 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       join(m, line);
       join(entry(m.channels, channel, () => sum(channel)), line);
       join(entry(channels, channel, () => sum(channel)), line);
-      spent.set(who, (spent.get(who) ?? 0) + revenue);
+      if (who !== null) spent.set(who, (spent.get(who) ?? 0) + revenue);
+      else if (!refund) unknownPayments++;
       if (p.channel) {
         const source = p.source || "Direct or unknown";
         join(entry(entry(sources, channel, () => new Map()), source, () => sum(source)), line);
@@ -256,7 +263,8 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       }
       join(entry(evidence, kind, () => sum(kind)), line);
       traced[p.channel ? "linked" : p.sid ? "deleted" : "unlinked"] += revenue;
-      if (!p.sid) untraced.set(who, (untraced.get(who) ?? 0) + revenue);
+      if (!p.sid && who !== null) untraced.set(who, (untraced.get(who) ?? 0) + revenue);
+      if (!p.sid && who === null && ts < Number(site.created_at)) before += revenue;
       if (p.channel && kind === "checked") {
         traced.ofChecked += revenue;
         if (p.checked_as === "link") traced.at += revenue;
@@ -283,7 +291,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     return buildReport(rt, site, period, sections, checks, now, new Set(smallWays.map(([way]) => way)));
 
   if (total.who.size < MIN_CUSTOMERS)
-    throw new ReportError(`A report needs at least ${MIN_CUSTOMERS} paying customers in its period, so that its numbers don't point at one of them. This period has ${total.who.size}.`);
+    throw new ReportError(`A report needs at least ${MIN_CUSTOMERS} paying customers in its period, so that its numbers don't point at one of them. This period has ${total.who.size}.${unknownPayments ? " Payments without a customer id or an email don't tell who paid, and don't count." : ""}`);
 
   // ---- rows ------------------------------------------------------------------------------------------------------
 
@@ -303,9 +311,10 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const channelRows = rowsOf(channels.values());
   const shownChannels = channelRows.filter((r) => !r.small && r.name !== UNLINKED).map((r) => r.name);
 
-  const monthRows = mergeMonths(months, joinMonths).map((m): MonthRow => {
+  const monthGroups = mergeMonths(months, joinMonths);
+  const monthRows = monthGroups.map((m): MonthRow => {
     const out: MonthRow = { from: m.from, to: m.to, revenue: m.revenue, customers: m.who.size, payments: m.payments, checked: share(m.checked, m.paid) };
-    if (!has("channels") || !m.who.size) return out;
+    if (!has("channels") || !m.revenue) return out;
     // Only whole percents, so that a month's small channels can't be worked out from the channels' totals.
     const { shown, small } = mergeSmall([...m.channels.values()], joinSmall);
     const parts = [...shown, ...(small ? [small] : [])].filter((s) => s.revenue > 0);
@@ -323,39 +332,37 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       const m = p.months[i].channels.get(IN_REPORT_CURRENCY);
       return m ? join(into, m) : into;
     }, newMonth(label))));
+  // Made of the same groups as the months above: groups that overlap could be subtracted from each other.
   const together = mergeMonths(
-    labels.map((label, i) => ({ from: label, to: label, who: new Set(lists.flatMap((l) => [...l[i].who])), parts: lists.map((l) => l[i]) })),
+    monthGroups.map(({ from: a, to: b, who, revenue }) => {
+      const parts = lists.map((l) => l.slice(labels.indexOf(a), labels.indexOf(b) + 1).reduce(joinMonths, newMonth(a)));
+      return { from: a, to: b, who: new Set(who), revenue: revenue || (parts.some((p) => p.revenue) ? 1 : 0), parts };
+    }),
     (into, m) => {
       into.to = m.to;
       for (const w of m.who) into.who.add(w);
       into.parts.forEach((part, i) => joinMonths(part, m.parts[i]));
       return into;
     },
-    (m) => m.parts.every((part) => !part.who.size || part.who.size >= MIN_CUSTOMERS),
+    (m) => m.parts.every((part) => (!part.who.size && !part.revenue) || part.who.size >= MIN_CUSTOMERS),
   );
   const monthsOf = (i: number): ProviderMonth[] => together.map((m) => ({ from: m.from, to: m.to, amount: m.parts[i].revenue, payments: m.parts[i].payments }));
 
-  const providerRows = large.map((p, i): ProviderRow => {
-    const done = checks.filter((c) => c.provider === p.provider && c.done);
-    const mode = done.some((c) => c.mode === "test") ? "test" : done.some((c) => c.mode === "unknown") ? "unknown" : "live";
-    return {
-      provider: p.provider,
-      name: nameOf(p.provider),
-      currency: p.currency,
-      months: monthsOf(i),
-      check: done.length
-        ? {
-            at: new Date(Math.min(...done.map((c) => c.started ?? now))).toISOString(),
-            mode,
-            found: p.found,
-            missing: done.reduce((n, c) => n + c.missing, 0),
-            different: done.reduce((n, c) => n + c.different, 0),
-          }
-        : null,
-    };
-  });
+  const providerRows = large.map((p, i): ProviderRow => ({ provider: p.provider, name: nameOf(p.provider), currency: p.currency, months: monthsOf(i), found: p.found }));
   providerRows.sort((a, b) => (a.name + a.currency < b.name + b.currency ? -1 : 1));
 
+  const checkRows = checks.map(
+    (c): ProviderCheck => ({
+      name: c.name,
+      account: c.account ?? null,
+      mode: c.mode,
+      state: c.blocked ?? (c.done ? "done" : "unfinished"),
+      at: c.started ? new Date(c.started).toISOString() : null,
+      missing: c.missing,
+      missing_refunds: c.missingRefunds,
+      different: c.different,
+    }),
+  );
   const waysText = (ways: ReadonlySet<string>) => [...ways].map((way) => `${nameOf(way.slice(0, way.lastIndexOf(" ")))} · ${way.slice(way.lastIndexOf(" ") + 1)}`).sort();
 
   // Under every index a customer had before their payments turned out to belong together.
@@ -364,7 +371,6 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const spentBy = new Map<number, number>();
   for (const [i, v] of spent) spentBy.set(customers.root(i), (spentBy.get(customers.root(i)) ?? 0) + v);
 
-  let before = 0;
   for (const [i, v] of untraced) if ((firstPaidBy.get(customers.root(i)) ?? Infinity) < Number(site.created_at)) before += v;
 
   const report: SellerReport = {
@@ -382,11 +388,13 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       revenue: total.revenue,
       payments: total.payments,
       customers: total.who.size,
+      unknown_payments: unknownPayments,
       new_customers: [...total.who].filter((w) => (firstPaidBy.get(w) ?? 0) >= from).length,
     },
     months: monthRows,
     evidence: EVIDENCE.filter((k) => evidence.has(k)).map((kind) => ({ kind, share: share(evidence.get(kind)!.paid, total.paid) ?? 0, payments: evidence.get(kind)!.payments })),
     providers: providerRows,
+    checks: checkRows,
     small_providers: small.size ? { names: waysText(small), months: monthsOf(large.length) } : null,
     left_out_providers: waysText(leaveOut),
     traced: {
@@ -413,14 +421,14 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   if (has("campaigns")) report.campaigns = rowsOf(campaigns.values(), { limit: MAX_CAMPAIGNS, hide: (s) => namesSomeone(s.name) });
 
   if (has("customers")) {
-    const biggest = channelRows.filter((r) => !r.small && r.name !== UNLINKED)[0];
+    const biggest = [...channels.values()].filter((s) => s.name !== UNLINKED).sort((a, b) => b.revenue - a.revenue)[0];
     const amounts = [...spentBy.values()].sort((a, b) => b - a);
     const top = (n: number) => share(amounts.slice(0, n).reduce((a, v) => a + v, 0), total.revenue);
     report.customers = {
       refunds: refunds.payments === 0 ? 0 : refunds.who.size < MIN_CUSTOMERS ? null : refunds.revenue,
       refund_share: share(refunds.revenue, total.paid),
       refund_payments: refunds.payments,
-      biggest_channel: biggest ? { name: biggest.name, share: biggest.share } : null,
+      biggest_channel: biggest ? { name: shownChannels.includes(biggest.name) ? biggest.name : null, share: share(biggest.revenue, total.revenue) } : null,
       biggest: top(1),
       top5: top(5),
       top10: top(10),
@@ -440,7 +448,10 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
 
   if (has("mrr") || has("retention")) {
     const subs = await loadSubscriptions(db, q, now, leaveOut);
-    if (has("mrr")) report.mrr = mrrSection(subs, starts, labels, from, to);
+    if (has("mrr")) {
+      const customer = (s: Subscription) => (subscriber.has(s.key) ? customers.root(subscriber.get(s.key)!) : null);
+      report.mrr = mrrSection(subs, starts, labels, from, to, partial, customer);
+    }
     if (has("retention")) report.retention = retention(subs, channelOf, to);
   }
 
@@ -461,7 +472,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
 }
 
 /** MRR at each month's end, and its changes added up month by month: a subscriber won and lost again counts as both. */
-export function mrrSection(subs: Subscription[], starts: number[], labels: string[], from: number, to: number): MrrSection | null {
+export function mrrSection(subs: Subscription[], starts: number[], labels: string[], from: number, to: number, partial: boolean, customer: (s: Subscription) => number | null): MrrSection | null {
   if (!subs.length) return null;
   const changes = new Map<MrrChange, Group>();
   const months: MrrSection["months"] = [];
@@ -474,12 +485,19 @@ export function mrrSection(subs: Subscription[], starts: number[], labels: strin
     const b = (starts[i + 1] ?? to) - 1;
     let mrr = 0;
     let count = 0;
-    subs.forEach((s, who) => {
+    const paying = new Set<number>();
+    // A month that isn't over has had less time to lose anyone.
+    const full = !partial || i < starts.length - 1;
+    subs.forEach((s) => {
+      const who = customer(s);
       const before = mrrAt(s, a);
       const after = mrrAt(s, b);
       mrr += after;
-      if (after) count++;
-      if (before) atRisk++;
+      if (after) {
+        count++;
+        if (who !== null) paying.add(who);
+      }
+      if (before && full) atRisk++;
       // Won and lost within the month: neither of its ends shows it.
       const passing = !before && !after && s.firstTs > a && s.firstTs <= b;
       if (passing) {
@@ -491,13 +509,13 @@ export function mrrSection(subs: Subscription[], starts: number[], labels: strin
       if (kind === "new") newSubscribers++;
       if (kind === "lost") {
         lost++;
-        left++;
+        if (full) left++;
       }
       const g = entry<MrrChange, Group>(changes, kind, () => ({ name: kind, revenue: 0, who: new Set() }));
       g.revenue += after - before;
-      g.who.add(who);
+      if (who !== null) g.who.add(who);
     });
-    months.push({ month: labels[i], mrr: count === 0 ? 0 : count < MIN_CUSTOMERS ? null : mrr, subscribers: count });
+    months.push({ month: labels[i], mrr: count === 0 ? 0 : paying.size < MIN_CUSTOMERS ? null : mrr, subscribers: count });
   });
   const { shown, small } = mergeSmall([...changes.values()], (into, g) => {
     const out = into ?? { name: "small", revenue: 0, who: new Set<number>() };
@@ -507,9 +525,13 @@ export function mrrSection(subs: Subscription[], starts: number[], labels: strin
   });
   const all = [...shown, ...(small && small.who.size >= MIN_CUSTOMERS ? [small] : [])];
   const atStart = subs.filter((s) => mrrAt(s, from - 1) > 0);
+  const step = roundStep(Math.max(...months.map((m) => m.mrr ?? 0)));
+  const round = (v: number) => Math.round(v / step) * step;
   return {
-    months,
-    changes: all.map((g) => ({ kind: g.name as MrrChange | "small", amount: g.revenue })),
+    rounded_to: step,
+    months: months.map((m) => ({ ...m, mrr: m.mrr === null ? null : round(m.mrr) })),
+    changes: all.map((g) => ({ kind: g.name as MrrChange | "small", amount: round(g.revenue) })),
+    changes_left_out: !!small && small.who.size < MIN_CUSTOMERS,
     new_subscribers: newSubscribers,
     lost_subscribers: lost,
     monthly_churn: atRisk ? Math.round((1000 * left) / atRisk) / 10 : null,
@@ -519,16 +541,18 @@ export function mrrSection(subs: Subscription[], starts: number[], labels: strin
 }
 
 /**
- * How many subscriptions still paid 3, 6 and 12 months after they started, by the channel that brought them. Only the
- * ones that started long enough ago count, from the whole history. Groups under MIN_CUSTOMERS are left out.
+ * How many subscriptions went on 3, 6 and 12 months after they started, by the channel that brought them. Asked a week
+ * later, when a renewal that comes late is in: before it, the last payment still covers someone who has stopped. Only
+ * the ones that started long enough ago count, from the whole history. Groups under MIN_CUSTOMERS are left out.
  */
 export function retention(subs: Subscription[], channelOf: Map<string, string>, to: number): NonNullable<SellerReport["retention"]> {
   const groups = new Map<string, Subscription[]>([["All subscriptions", subs.filter((s) => s.firstTs < to)]]);
   for (const s of groups.get("All subscriptions")!) entry(groups, (s.session && channelOf.get(s.session)) || UNLINKED, () => []).push(s);
   const after = (list: Subscription[], months: number) => {
-    const old = list.filter((s) => s.firstTs + months * MONTH_MS < to);
+    const asked = (s: Subscription) => s.firstTs + months * MONTH_MS + GRACE_MS;
+    const old = list.filter((s) => asked(s) < to);
     if (old.length < MIN_CUSTOMERS) return null;
-    return { of: old.length, share: share(old.filter((s) => mrrAt(s, s.firstTs + months * MONTH_MS) > 0).length, old.length) ?? 0 };
+    return { of: old.length, share: share(old.filter((s) => mrrAt(s, asked(s)) > 0).length, old.length) ?? 0 };
   };
   return [...groups]
     .sort((a, b) => b[1].length - a[1].length)

@@ -16,7 +16,7 @@ import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } fr
 
 const DAY = 86_400_000;
 /** Late renewals (card retries, dunning) within this window don't count as churn. */
-const GRACE_MS = 7 * DAY;
+export const GRACE_MS = 7 * DAY;
 /** D1 accepts at most 100 bound parameters per query. */
 const CHUNK = 90;
 

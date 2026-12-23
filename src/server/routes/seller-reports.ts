@@ -176,7 +176,8 @@ export function sellerReportRoutes() {
     const row = await load(db, site.id, c.req.param("id"));
     if (!row.data) fail(409, "This report isn't made yet");
     const body = await readJson(c);
-    const next = { shared: Number(row.shared), password_hash: row.password_hash, expires_at: row.expires_at };
+    // Only what was sent, so that two changes at once can't undo each other.
+    const next: Partial<Pick<ReportRow, "shared" | "password_hash" | "expires_at">> = {};
     if (body.shared !== undefined) next.shared = body.shared === true ? 1 : 0;
     if (body.expires_at !== undefined) {
       if (body.expires_at !== null && !(typeof body.expires_at === "number" && Number.isSafeInteger(body.expires_at) && body.expires_at > Date.now())) fail(400, "The end date must be in the future");
@@ -186,8 +187,9 @@ export function sellerReportRoutes() {
       if (body.password !== null && (typeof body.password !== "string" || body.password.length < MIN_PASSWORD || body.password.length > 200)) fail(400, `The password needs at least ${MIN_PASSWORD} characters`);
       next.password_hash = body.password === null ? null : await hashPassword(body.password as string);
     }
-    await db.run("UPDATE seller_reports SET shared = ?, password_hash = ?, expires_at = ? WHERE id = ?", [next.shared, next.password_hash, next.expires_at, row.id]);
-    return c.json({ report: publicRow({ ...row, ...next }, publicUrl(c)) });
+    const columns = Object.keys(next);
+    if (columns.length) await db.run(`UPDATE seller_reports SET ${columns.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(next), row.id]);
+    return c.json({ report: publicRow(await load(db, site.id, row.id), publicUrl(c)) });
   });
 
   app.delete("/:id", async (c) => {
