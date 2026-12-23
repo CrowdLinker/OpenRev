@@ -103,6 +103,18 @@ describe("shopify.parse", () => {
     });
   });
 
+  it("ignores refunds of test orders, which were never counted", async () => {
+    const refund = (test: boolean) => ({
+      id: 929361465,
+      order_id: 5678901234567,
+      transactions: [{ id: 1, kind: "refund", status: "success", amount: "50.00", currency: "USD", test }],
+    });
+    const r = await shopify.parse(await signed("refunds/create", refund(true)), {});
+    expect(r.payments).toHaveLength(0);
+    expect(r.ignored).toMatch(/test order/);
+    expect((await shopify.parse(await signed("refunds/create", refund(false)), {})).payments).toHaveLength(1);
+  });
+
   it("ignores other topics", async () => {
     const r = await shopify.parse(await signed("orders/create", order()), {});
     expect(r.ignored).toMatch(/unhandled topic/);

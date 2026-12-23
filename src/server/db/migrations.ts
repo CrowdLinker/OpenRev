@@ -600,6 +600,13 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
+  {
     id: 30,
     name: "trials and plan prices on payment links",
     // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
