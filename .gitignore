@@ -28,4 +28,4 @@ DerivedData/
 .kotlin/
 local.properties
 /packages/android/**/build/
-/packages/swift/**/build/
+/packages/swift/sample/build/

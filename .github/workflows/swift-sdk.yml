@@ -1,0 +1,87 @@
+name: Swift SDK
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - Package.swift
+      - packages/swift/**
+      - packages/sdk-cases/**
+      - scripts/sdk-e2e.mjs
+      - src/server/services/ingest.ts
+      - .github/workflows/swift-sdk.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: macOS, iPhone & iPad
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      OPENREV_E2E_URL: http://localhost:3999
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Start an OpenRev to send events to
+        run: |
+          npm ci
+          npm run build
+          npm install --no-save playwright@1.56.1
+          npx playwright install chromium-headless-shell
+          node scripts/sdk-e2e.mjs > "$RUNNER_TEMP/openrev.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null && break; sleep 1; done
+          curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null
+      - name: Tests on macOS
+        run: swift test
+      - name: Start the simulators
+        run: |
+          xcodebuild -version
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          runtimes = json.load(sys.stdin)['devices']
+          newest = max((r for r in runtimes if 'iOS' in r and runtimes[r]), key=lambda r: [int(n) for n in r.split('iOS-')[1].split('-')])
+          print(next(d['udid'] for d in runtimes[newest] if d['name'].startswith('$1')))"; }
+          for kind in iPhone iPad; do
+            id=$(pick $kind)
+            echo "$kind=$id" >> "$GITHUB_ENV"
+            xcrun simctl boot "$id"
+          done
+      - name: Tests on an iPhone simulator
+        run: |
+          xcrun simctl bootstatus "$iPhone"
+          TEST_RUNNER_OPENREV_E2E_URL=$OPENREV_E2E_URL xcodebuild test -scheme OpenRev -destination "platform=iOS Simulator,id=$iPhone" \
+            -resultBundlePath "$RUNNER_TEMP/ios.xcresult" | tee "$RUNNER_TEMP/ios-tests.log" | grep -E "error|warning: |Test Case|Executed|SUCCEEDED|FAILED"
+          # A green run must have run the integration tests, not skipped them.
+          ! grep -q "skipped" "$RUNNER_TEMP/ios-tests.log"
+      - name: Sample app on an iPhone
+        run: packages/swift/sample/run-demo.sh ios "$RUNNER_TEMP/shots/iphone" "$iPhone"
+      - name: Sample app on an iPad
+        if: ${{ !cancelled() }}
+        run: |
+          xcrun simctl bootstatus "$iPad"
+          packages/swift/sample/run-demo.sh ios "$RUNNER_TEMP/shots/ipad" "$iPad"
+      - name: Sample app on macOS
+        if: ${{ !cancelled() }}
+        run: packages/swift/sample/run-demo.sh macos "$RUNNER_TEMP/shots/mac"
+      - name: Pictures of the dashboard
+        if: ${{ !cancelled() }}
+        run: curl -sSf "$OPENREV_E2E_URL/e2e/screenshots?dir=$RUNNER_TEMP/shots/openrev"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swift-sdk
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/*.log
