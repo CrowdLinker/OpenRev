@@ -9,6 +9,14 @@ import type { Site } from "./sites";
 
 export type PaymentType = "new" | "renewal" | "refund";
 
+/**
+ * How a payment reached OpenRev, from the weakest evidence that it happened to the strongest. An import comes before a
+ * signed webhook: it is read from the provider's own address, while the owner has the webhook's secret and could sign.
+ * Neither proves anything for a provider the owner runs (`ownerRun` in providers/types.ts).
+ */
+export const RECEIVED_VIA = ["api", "webhook_token", "webhook", "import"] as const;
+export type ReceivedVia = (typeof RECEIVED_VIA)[number];
+
 /** A payment as understood by OpenRev, produced by provider adapters or the Payments API. */
 export interface NormalizedPayment {
   provider: string;
@@ -41,6 +49,7 @@ export interface NormalizedPayment {
   cumulative?: boolean;
   /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
   test?: boolean;
+  receivedVia?: ReceivedVia;
 }
 
 /** Reserved goals emitted by payment providers (free_trial, subscription_started, ...). */
@@ -78,6 +87,8 @@ export interface PaymentRow {
   billing_interval_count: number | null;
   description: string | null;
   created_at: number;
+  /** Null for payments recorded before OpenRev kept this. */
+  received_via: ReceivedVia | null;
   /** How it found its visitor, and why it has no source: services/match.ts. Both null: stored before they were kept. */
   match_method: MatchMethod | null;
   match_reason: MatchReason | null;
@@ -86,6 +97,24 @@ export interface PaymentRow {
   match_set_by: string | null;
   match_before: string | null;
 }
+
+const viaRank = (col: string) => `CASE ${col} ${RECEIVED_VIA.map((v, i) => `WHEN '${v}' THEN ${i + 1}`).join(" ")} ELSE 0 END`;
+/**
+ * On a repeat, the row says no more than what stands behind all of it. Stronger evidence replaces weaker only when it
+ * agrees with what is stored (a day apart at most: a webhook and an import can date a payment differently). Weaker
+ * evidence that adds the subscription or its interval, and so changes MRR, becomes the row's.
+ */
+const KEEP_STRONGEST = `CASE
+                WHEN ${viaRank("excluded.received_via")} > ${viaRank("payments.received_via")}
+                  AND payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
+                  AND payments.ts - excluded.ts BETWEEN -86400000 AND 86400000
+                  AND (payments.subscription_id IS NULL OR payments.subscription_id = excluded.subscription_id)
+                  AND (payments.billing_interval IS NULL OR (payments.billing_interval = excluded.billing_interval AND payments.billing_interval_count = excluded.billing_interval_count))
+                  THEN excluded.received_via
+                WHEN ${viaRank("excluded.received_via")} < ${viaRank("payments.received_via")}
+                  AND ((payments.subscription_id IS NULL AND excluded.subscription_id IS NOT NULL) OR (payments.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL))
+                  THEN excluded.received_via
+                ELSE payments.received_via END`;
 
 interface AttributionSessions {
   first: string | null;
@@ -260,8 +289,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count, match_method, origin)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin, received_via)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
@@ -277,7 +306,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
               match_method = COALESCE(payments.match_method, excluded.match_method),
               match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
-              origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END`,
+              origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
+              received_via = ${KEEP_STRONGEST}`,
       params: [
         id,
         site.id,
@@ -305,6 +335,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         interval?.count ?? null,
         newVisitor ? null : method,
         input.origin ?? null,
+        input.receivedVia ?? null,
       ],
     },
   ];
@@ -337,8 +368,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   }
   if (existing && input.cumulative && Number(existing.amount) !== signed) {
     statements.push({
-      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ? WHERE id = ?",
-      params: [signed, revenue, ts, existing.id],
+      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END WHERE id = ?",
+      params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],
     });
   }
   await db.batch(statements);

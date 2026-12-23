@@ -103,6 +103,7 @@ export const gumroad: PaymentProvider = {
   metadataHint: "URL parameter on the product link: ?openrev_visitor_id=…",
 
   marksTests: true,
+  signsWebhooks: () => false,
 
   async verify(req: WebhookRequest, config) {
     return urlTokenMatches(req.url, config.token);
