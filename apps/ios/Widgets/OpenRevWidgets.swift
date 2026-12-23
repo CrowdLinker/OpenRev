@@ -88,7 +88,7 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
         guard let glance, glance.isToday(at: now, in: site.timeZone) else {
             return site.account.kind == .demo
                 ? message(String(localized: "Open OpenRev for today's figures."), "sun.max", site, again: 360)
-                : message(String(localized: "The server doesn't answer."), "exclamationmark.icloud", site, again: 15)
+                : message(String(localized: "The server doesn't answer."), "exclamationmark.icloud", site, again: 5)
         }
         // Once the website's day is over, its figures aren't today's any more, even if iOS refreshes late.
         let midnight = CalendarDay(now, in: site.timeZone).adding(days: 1).date(in: site.timeZone)
@@ -104,7 +104,7 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
 
     private func site(_ settings: ChooseWebsite, _ store: AccountStore) -> Site? {
         let sites = store.sites()
-        guard let chosen = settings.website?.id else { return sites.first }
+        guard let chosen = settings.website?.id else { return store.usual(of: sites) }
         // Never another one instead: it could belong to someone else.
         return sites.first { $0.id == chosen }
     }

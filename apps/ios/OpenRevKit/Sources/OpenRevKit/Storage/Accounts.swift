@@ -45,6 +45,7 @@ public protocol SecretStore: Sendable {
 public struct AccountStore: Sendable {
     private let file: URL
     private let goodbyesFile: URL
+    private let lastSiteFile: URL
     private static let goodbyesLock = NSLock()
     private let secrets: any SecretStore
     private let cache: ResponseCache
@@ -55,6 +56,7 @@ public struct AccountStore: Sendable {
     public init(folder: URL, cacheFolder: URL, glanceFolder: URL? = nil, secrets: any SecretStore, transport: any Transport = NetworkTransport()) {
         file = folder.appending(path: "accounts.json")
         goodbyesFile = folder.appending(path: "goodbyes.json")
+        lastSiteFile = folder.appending(path: "last-site.txt")
         self.secrets = secrets
         cache = ResponseCache(folder: cacheFolder)
         glances = ResponseCache(folder: glanceFolder ?? folder.appending(path: "Glances"))
@@ -94,6 +96,14 @@ public struct AccountStore: Sendable {
     public func glance(at website: Website, of account: Account) async -> Glance? {
         guard let entry = await glances.read(.init(owner: account.keyID, request: website.id)) else { return nil }
         return try? JSONDecoder().decode(Glance.self, from: entry.data)
+    }
+
+    /// The website that was open last: what a widget or Siri shows until someone chooses.
+    public var lastSite: String? {
+        get { try? String(contentsOf: lastSiteFile, encoding: .utf8) }
+        nonmutating set {
+            if let newValue { try? newValue.write(to: lastSiteFile, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: lastSiteFile) }
+        }
     }
 
     public func forgetGlance(at website: Website, of account: Account) async { await glances.remove(.init(owner: account.keyID, request: website.id)) }

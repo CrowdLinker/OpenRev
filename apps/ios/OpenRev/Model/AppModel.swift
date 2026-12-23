@@ -13,12 +13,11 @@ import WidgetKit
 
     private let defaults: UserDefaults
     private static let withoutRevenueKey = "withoutRevenue"
-    private static let lastSiteKey = "lastSite"
 
     /// The website a new window starts with. iOS restores the windows it knows, but not always.
     var lastSite: String? {
-        get { defaults.string(forKey: Self.lastSiteKey) }
-        set { defaults.set(newValue, forKey: Self.lastSiteKey) }
+        get { store.lastSite }
+        set { store.lastSite = newValue }
     }
 
     init(store: AccountStore, defaults: UserDefaults) {
@@ -34,10 +33,15 @@ import WidgetKit
 
     private func listSites() { sites = store.sites(of: accounts) }
 
-    /// Shows widgets what the app knows. The demo's figures are saved here: its visits need more memory than a widget has.
+    /// Shows widgets what the app knows, so they have something when the server is slow.
     func refreshWidgets() async {
-        for site in sites where site.account.kind == .demo {
-            if let glance = try? await Glance.load(site.client, websiteID: site.websiteID) { await store.save(glance, of: site.website, in: site.account) }
+        for site in sites {
+            // The demo's visits need more memory than a widget has.
+            let glance = site.account.kind == .demo
+                ? try? await Glance.load(site.client, websiteID: site.websiteID) : await Glance.saved(site.client, websiteID: site.websiteID)
+            guard let glance else { continue }
+            if let known = await store.glance(at: site.website, of: site.account), known.date >= glance.date { continue }
+            await store.save(glance, of: site.website, in: site.account)
         }
         WidgetCenter.shared.reloadAllTimelines()
     }

@@ -21,8 +21,8 @@ final class StoreUITests: AppTestCase {
     }
 
     func testPictures() throws {
-        try XCTSkipIf(UIScreen.main.bounds.height < 900, "The App Store takes them from the largest devices")
         try start("light")
+        try XCTSkipIf(app.frame.height < 900, "The App Store takes them from the largest devices")
         shot("store-1-today")
 
         let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch

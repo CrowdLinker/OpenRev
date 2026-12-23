@@ -58,9 +58,10 @@ nonisolated enum IntentProblem: Error, CustomLocalizedStringResourceConvertible 
 
 /// Reads a website's totals for an intent.
 @MainActor private func totals(_ website: SiteEntity?, _ period: FigurePeriod) async throws -> (Site, Metrics, currency: String) {
-    let sites = AccountStore.live(transport: NetworkTransport(timeout: 20)).sites()
-    guard let first = sites.first else { throw IntentProblem.notConnected }
-    var site = first
+    let store = AccountStore.live(transport: NetworkTransport(timeout: 20))
+    let sites = store.sites()
+    guard let usual = store.usual(of: sites) else { throw IntentProblem.notConnected }
+    var site = usual
     if let website {
         guard let chosen = sites.first(where: { $0.id == website.id }) else { throw IntentProblem.gone }
         site = chosen

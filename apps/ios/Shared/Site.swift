@@ -48,6 +48,9 @@ nonisolated extension AccountStore {
     }
 
     func sites() -> [Site] { sites(of: load()) }
+
+    /// Until someone chooses one: the website they looked at last.
+    func usual(of sites: [Site]) -> Site? { sites.first { $0.id == lastSite } ?? sites.first }
 }
 
 nonisolated enum Phrase {

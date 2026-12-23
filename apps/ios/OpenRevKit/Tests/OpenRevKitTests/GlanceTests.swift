@@ -72,4 +72,36 @@ import FoundationNetworking
         #expect(Glance.hours([], []) == 24)
         #expect(Glance.hours([.init(hour: 9, value: 1)], [.init(hour: 25, value: 3)]) == 25)
     }
+
+    /// Only the totals answer in time.
+    private struct Slow: Transport {
+        let inner = DemoTransport()
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            if !request.url!.path().hasSuffix("overview") { try await Task.sleep(for: .seconds(60)) }
+            return try await inner.send(request)
+        }
+    }
+
+    @Test func doesNotWaitForTheRest() async throws {
+        let website = try #require(DemoTransport.websites.first)
+        let start = ContinuousClock.now
+        let glance = try await Glance.load(
+            Client(address: DemoTransport.address, token: DemoTransport.token, transport: Slow()), websiteID: website.id, patience: 0.2)
+        #expect(glance.revenue != nil && glance.revenueToday.isEmpty)
+        #expect(ContinuousClock.now - start < .seconds(30))
+    }
+
+    @Test func remembersWhatTheAppShowed() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let website = try #require(DemoTransport.websites.first)
+        let now = now
+        let client = Client(
+            address: DemoTransport.address, token: DemoTransport.token, cacheID: "one", transport: DemoTransport(clock: { now }), cache: ResponseCache(folder: folder))
+        #expect(await Glance.saved(client, websiteID: website.id) == nil)
+        let loaded = try await Glance.load(client, websiteID: website.id, now: now)
+        let saved = try #require(await Glance.saved(client, websiteID: website.id))
+        #expect(saved.revenue == loaded.revenue && saved.visitors == loaded.visitors && saved.sources == loaded.sources)
+        #expect(!saved.revenueToday.isEmpty && saved.online == nil)
+    }
 }
