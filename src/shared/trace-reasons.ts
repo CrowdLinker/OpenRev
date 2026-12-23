@@ -12,7 +12,7 @@ export interface TraceReason {
   /** What to do about the next sales. */
   fix: string;
   /** Passing the visitor's id at checkout fixes it: show the code for the provider. */
-  checkout?: boolean;
+  checkout?: "checkout" | "subscription";
   link?: { text: string; href: string };
 }
 
@@ -20,17 +20,17 @@ export function traceReason(reason: string | null | undefined, provider: string)
   const r = words(reason, provider);
   const { fields, plain } = checkoutFor(provider);
   // Shopify, WooCommerce and Gumroad: there's no checkout code of your own to change.
-  return r.checkout && !fields && plain ? { ...r, fix: plain, checkout: false } : r;
+  return r.checkout && !fields && plain ? { ...r, fix: plain, checkout: undefined } : r;
 }
 
 function words(reason: string | null | undefined, provider: string): TraceReason {
-  const { name } = checkoutFor(provider);
+  const { name, imports } = checkoutFor(provider);
   const guide = { text: `${name === "your payment provider" ? "Custom provider" : name} guide`, href: checkoutGuide(provider) };
   switch (reason) {
     case "before_script":
       return {
         label: "Before OpenRev",
-        why: "OpenRev hadn't seen any visit to your website when this customer first bought.",
+        why: "OpenRev hadn't seen any visit to your website yet when this customer first bought.",
         fix: "Nothing to fix for older sales. If the sale is new, check that the script is on your website.",
         link: { text: "Check the script", href: `${DOCS}/guides/troubleshooting.md#no-data-at-all` },
       };
@@ -39,7 +39,7 @@ function words(reason: string | null | undefined, provider: string): TraceReason
         label: "Checkout didn't say who bought",
         why: `${name} sent the sale without a visitor id, so OpenRev can't tell which visit led to it.`,
         fix: "Pass the visitor's id when you create the checkout.",
-        checkout: true,
+        checkout: "checkout",
         link: guide,
       };
     case "script_blocked":
@@ -54,7 +54,7 @@ function words(reason: string | null | undefined, provider: string): TraceReason
         label: "Checkout sent another id",
         why: "The checkout sent an id that isn't a visitor of this website. Often it's your app's own user id.",
         fix: "Send the value of the openrev_visitor_id cookie. You can keep your own id beside it.",
-        checkout: true,
+        checkout: "checkout",
         link: guide,
       };
     case "no_visit":
@@ -76,7 +76,7 @@ function words(reason: string | null | undefined, provider: string): TraceReason
         label: "Several visitors share the email",
         why: "More than one visitor has this buyer's email, and OpenRev doesn't guess which one paid.",
         fix: "Pass the visitor's id when you create the checkout.",
-        checkout: true,
+        checkout: "checkout",
         link: guide,
       };
     case "outside_website":
@@ -86,7 +86,7 @@ function words(reason: string | null | undefined, provider: string): TraceReason
         label: "Subscription made without a checkout",
         why: "Your code created this subscription itself, without Stripe Checkout, and it carries no visitor id.",
         fix: "Add the id to the metadata of the subscription you create.",
-        checkout: true,
+        checkout: "subscription",
         link: guide,
       };
     case "earlier_sale_untraced":
@@ -94,8 +94,9 @@ function words(reason: string | null | undefined, provider: string): TraceReason
     case "earlier_sale_missing":
       return {
         label: "First sale unknown",
-        why: "This renewal or refund belongs to a sale that OpenRev doesn't have, probably from before you connected the provider.",
-        fix: "Import your payment history in Settings → Revenue.",
+        why: "OpenRev doesn't have the sale this belongs to. It's from before you connected the provider, or the customer started with a free trial.",
+        fix: `${imports ? "For older customers, import your payment history in Settings → Revenue. " : ""}For new ones, pass the visitor's id when you create the checkout.`,
+        checkout: "checkout",
         link: guide,
       };
     case "cookieless":
@@ -113,7 +114,7 @@ function words(reason: string | null | undefined, provider: string): TraceReason
         label: "Reason unknown",
         why: "What OpenRev has stored about this sale doesn't say why.",
         fix: "New sales tell more. Passing the visitor's id at checkout prevents most cases.",
-        checkout: true,
+        checkout: "checkout",
         link: guide,
       };
   }

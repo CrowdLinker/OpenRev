@@ -2,11 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { isValidClientId } from "../src/server/lib/ids";
 import { PROVIDERS } from "../src/server/providers";
 import { MATCH_REASONS } from "../src/server/services/match";
 import { getSite, type Site } from "../src/server/services/sites";
 import { tracedRevenue } from "../src/server/services/traced";
-import { CHECKOUTS, checkoutCode, FRAMEWORKS } from "../src/shared/checkout";
+import { CHECKOUTS, checkoutCode, FRAMEWORKS, frameworksFor } from "../src/shared/checkout";
 import { traceReason } from "../src/shared/trace-reasons";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -69,17 +70,22 @@ describe.each(DATABASES)("revenue traced (%s)", (_name, makeDb) => {
     await sale(1000, { visit: `s-${site.id}` });
     await sale(100, { reason: "before_script" });
     await sale(200, { reason: "before_script", type: "renewal" });
-    await sale(300, { reason: "earlier_sale_missing", type: "renewal" });
     await sale(400, { reason: "outside_website" });
     await sale(500);
     const r = await report();
     expect(r.rate).toBe(1);
     expect(r.reasons).toEqual([]);
     expect(r.left_out).toEqual({
-      before_openrev: { revenue: 600, payments: 3 },
+      before_openrev: { revenue: 300, payments: 2 },
       outside_website: { revenue: 400, payments: 1 },
       not_checked: { revenue: 500, payments: 1 },
     });
+  });
+
+  it("counts a renewal whose first sale is missing: a free trial, or a checkout that never passes the id", async () => {
+    await sale(1000, { visit: `s-${site.id}` });
+    await sale(3000, { reason: "earlier_sale_missing", type: "renewal", provider: "paystack" });
+    expect(await report()).toMatchObject({ rate: 0.25, reasons: [{ reason: "earlier_sale_missing", provider: "paystack" }] });
   });
 
   it("counts a deleted visit as no source, like the reports, and has no rate without revenue", async () => {
@@ -103,15 +109,16 @@ describe("what the dashboard says", () => {
     }
   });
   it("knows how to pass the id with every provider, in every framework", () => {
-    for (const { id } of PROVIDERS) {
+    for (const { id, importHistory } of PROVIDERS) {
       expect(Object.keys(CHECKOUTS), id).toContain(id);
+      expect(!!CHECKOUTS[id].imports, id).toBe(!!importHistory);
       for (const f of FRAMEWORKS) {
         const code = checkoutCode(id, f.id);
         if (code) expect(code.match(/openrev_visitor_id|visitorId/g)!.length, `${id} ${f.id}`).toBeGreaterThan(1);
         else expect(CHECKOUTS[id].plain).toBeTruthy();
       }
     }
-    expect(checkoutCode("stripe", "django")).toBe(`visitor_id = request.COOKIES.get("openrev_visitor_id", "")
+    expect(checkoutCode("stripe", "django")).toBe(`visitor_id = request.COOKIES.get("openrev_visitor_id", "none")
 
 # Add this to the Checkout Session you create:
 "metadata": {"openrev_visitor_id": visitor_id},
@@ -120,6 +127,14 @@ describe("what the dashboard says", () => {
     expect(checkoutCode("lemonsqueezy", "php")).toContain("'checkout_data' => ['custom' => ['openrev_visitor_id' => $visitorId]],");
     expect(checkoutCode("paddle", "browser")).toContain("Add this to Paddle.Checkout.open():\ncustomData: { openrev_visitor_id: visitorId },");
     expect(checkoutCode("api", "node")).toContain("\nvisitor_id: visitorId,");
+    // Code that needs a secret key isn't offered for the browser, and falls back to a server's.
+    expect(frameworksFor("stripe").map((f) => f.id)).not.toContain("browser");
+    expect(checkoutCode("stripe", "browser")).toBe(checkoutCode("stripe", "nextjs"));
+    expect(checkoutCode("stripe", "node", "subscription")).toContain("Add this to the subscription you create:\nmetadata: { openrev_visitor_id: visitorId },");
+    expect(checkoutCode("stripe", "node", "subscription")).not.toContain("subscription_data");
+    // What the code sends for a buyer who blocks the script is never taken for an id, and never empty.
+    expect(isValidClientId("none")).toBe(false);
+    for (const f of FRAMEWORKS) expect(f.read, f.id).toMatch(/["']none["']/);
     expect(checkoutCode("constructor", "node")).toContain("metadata");
   });
 });

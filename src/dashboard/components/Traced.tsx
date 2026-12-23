@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { checkoutCode, checkoutFor, FRAMEWORKS, type Framework } from "../../shared/checkout";
+import { checkoutCode, checkoutFor, frameworksFor, type Framework } from "../../shared/checkout";
 import { traceReason } from "../../shared/trace-reasons";
 import { useApi, useLocalStorage } from "../lib/api";
 import { useSite } from "../lib/context";
@@ -31,28 +31,31 @@ function useTraced() {
   return useApi<TracedReport>(!isPublic && canSeeRevenue && statsBase ? `${statsBase}/traced?${toSearch({ ...q, filters: [] })}` : null).data;
 }
 
-/** Rounded down, so that it only says 100% when nothing is missing. */
-function tracedPct(rate: number) {
-  return `${rate >= 0.99 && rate < 1 ? Math.floor(rate * 1000) / 10 : Math.floor(rate * 100)}%`;
+/** Rounded down, so that it only says 100% when nothing is missing. From the whole numbers: 0.29 * 100 is 28.999…. */
+function tracedPct(s: Share) {
+  const of = (parts: number) => Math.floor((s.traced_revenue * parts) / s.revenue);
+  return `${of(100) === 99 ? of(1000) / 10 : of(100)}%`;
 }
 
 const sales = (n: number) => `${num(n, false)} ${n === 1 ? "sale" : "sales"}`;
 
-/** One line under the Dashboard's numbers. */
+/** One line under the Dashboard's numbers. Not while these are filtered: it would seem to be about the same visits. */
 export function TracedLine() {
   const t = useTraced();
-  if (!t || t.rate === null) return null;
+  const [q] = useDashQuery();
+  if (!t || t.rate === null || q.filters.length) return null;
+  const revenue = `/revenue?${toSearch(q)}`;
   const missing = t.revenue - t.traced_revenue;
   return (
     <p className="mt-1 px-4 pb-1 text-xs text-zinc-500">
-      <Link href="/revenue" className="font-medium text-zinc-700 hover:underline dark:text-zinc-300">
-        Revenue traced: {tracedPct(t.rate)}
+      <Link href={revenue} className="font-medium text-zinc-700 hover:underline dark:text-zinc-300">
+        Revenue traced: {tracedPct(t)}
       </Link>
       {missing > 0 && (
         <>
           {" · "}
           {money(missing, t.currency)} has no source.{" "}
-          <Link href="/revenue" className="text-brand-600 hover:underline dark:text-brand-400">
+          <Link href={revenue} className="text-brand-600 hover:underline dark:text-brand-400">
             See why
           </Link>
         </>
@@ -77,7 +80,7 @@ export function TracedCard() {
       <div>
         <dt className="text-xs text-zinc-500">{label}</dt>
         <dd className="text-sm">
-          <span className="font-medium tabular">{tracedPct(s.rate)}</span> <span className="text-zinc-500">of {money(s.revenue, t.currency)}</span>
+          <span className="font-medium tabular">{tracedPct(s)}</span> <span className="text-zinc-500">of {money(s.revenue, t.currency)}</span>
         </dd>
       </div>
     );
@@ -88,7 +91,7 @@ export function TracedCard() {
       {t.rate !== null && (
         <>
           <div className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-3">
-            <div className="text-3xl font-semibold tabular">{tracedPct(t.rate)}</div>
+            <div className="text-3xl font-semibold tabular">{tracedPct(t)}</div>
             <dl className="flex flex-wrap gap-x-8 gap-y-2">
               {part("First payments", t.first_payments)}
               {part("Renewals", t.renewals)}
@@ -123,6 +126,15 @@ export function TracedCard() {
           Left out, because it could never be traced or isn't checked yet: {left.map((x) => `${x.label} ${money(x.revenue, t.currency)} (${sales(x.payments)})`).join(" · ")}
         </p>
       )}
+      {t.rate === null && t.left_out.before_openrev.payments > 0 && (
+        <p className="mt-2 text-sm">
+          Are these new sales? Then OpenRev isn't getting any visits yet:{" "}
+          <Link href="/settings/tracking" className="font-medium text-brand-600 hover:underline dark:text-brand-400">
+            check the script
+          </Link>
+          .
+        </p>
+      )}
       {open && <ReasonModal {...open} onClose={() => setOpen(null)} />}
     </Card>
   );
@@ -149,7 +161,7 @@ export function NoSource({ reason, provider }: { reason: string | null; provider
 function ReasonModal({ reason, provider, onClose }: { reason: string | null; provider: string; onClose: () => void }) {
   const r = traceReason(reason, provider);
   return (
-    <Modal open onClose={onClose} title={r.label} wide={r.checkout}>
+    <Modal open onClose={onClose} title={r.label} wide={!!r.checkout}>
       <div className="space-y-4 text-sm">
         <div>
           <h3 className="font-medium">What happened</h3>
@@ -159,7 +171,7 @@ function ReasonModal({ reason, provider, onClose }: { reason: string | null; pro
           <h3 className="font-medium">What to do</h3>
           <p className="text-zinc-600 dark:text-zinc-400">{r.fix}</p>
         </div>
-        {r.checkout && <CheckoutCode provider={provider} />}
+        {r.checkout && <CheckoutCode provider={provider} what={r.checkout} />}
         {r.link && (
           <a className="inline-block font-medium text-brand-600 hover:underline dark:text-brand-400" href={r.link.href} target="_blank" rel="noreferrer">
             {r.link.text} →
@@ -171,19 +183,20 @@ function ReasonModal({ reason, provider, onClose }: { reason: string | null; pro
 }
 
 /** The code that passes the visitor's id, for the provider and the framework the person picks (kept per website). */
-export function CheckoutCode({ provider }: { provider: string }) {
+export function CheckoutCode({ provider, what = "checkout" }: { provider: string; what?: "checkout" | "subscription" }) {
   const { site } = useSite();
   const [framework, setFramework] = useLocalStorage<Framework>(`openrev_framework_${site?.id}`, "nextjs");
-  const code = checkoutCode(provider, framework);
-  const { plain } = checkoutFor(provider);
+  const code = checkoutCode(provider, framework, what);
+  const { plain, hint } = checkoutFor(provider);
+  const frameworks = frameworksFor(provider);
   return (
     <div className="space-y-3">
       {code && (
         <>
           <label className="flex flex-wrap items-center gap-2">
             <span className="text-zinc-600 dark:text-zinc-400">Your checkout is made with</span>
-            <select className="input !w-auto !py-1 text-sm" value={framework} onChange={(e) => setFramework(e.target.value as Framework)}>
-              {FRAMEWORKS.map((f) => (
+            <select className="input !w-auto !py-1 text-sm" value={frameworks.some((f) => f.id === framework) ? framework : frameworks[0].id} onChange={(e) => setFramework(e.target.value as Framework)}>
+              {frameworks.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
                 </option>
@@ -193,7 +206,8 @@ export function CheckoutCode({ provider }: { provider: string }) {
           <CodeBlock code={code} />
         </>
       )}
-      {plain && <p className="text-zinc-600 dark:text-zinc-400">{plain}</p>}
+      {code && hint && <p className="text-zinc-600 dark:text-zinc-400">{hint}</p>}
+      {plain && what === "checkout" && <p className="text-zinc-600 dark:text-zinc-400">{plain}</p>}
     </div>
   );
 }

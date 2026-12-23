@@ -24,7 +24,7 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 
 | Reason | What it means | What helps |
 |---|---|---|
-| `before_script` | OpenRev hadn't seen any visit to your website when the sale was made. | Nothing for sales from before the installation. For a new sale, [check the script](../guides/troubleshooting.md#no-data-at-all). |
+| `before_script` | OpenRev hadn't seen any visit to your website when the sale was made, or when its subscription started. | Nothing for sales from before the installation. For a new sale, [check the script](../guides/troubleshooting.md#no-data-at-all). |
 | `no_visitor_id` | The checkout carried no visitor id, and no success page reported it. | Pass `openrev_visitor_id` at checkout, or add the checkout id to your success URL ([provider guides](#providers)). |
 | `script_blocked` | The same, but most of the provider's other recent sales did carry an id. The buyer's browser probably blocked the script. | A [proxy](../tracking/proxy.md). |
 | `unknown_visitor_id` | The checkout sent an id this website has never seen as a visitor, often the app's own user id. | Pass the value of the `openrev_visitor_id` cookie as well. |
@@ -34,7 +34,7 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
 | `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
 | `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
-| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history. For trials, put `openrev_visitor_id` in the subscription's metadata. |
+| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history, if your provider allows it. For trials, put `openrev_visitor_id` in the subscription's metadata. |
 | `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
 | `unknown` | What's stored doesn't tell. | |
 
@@ -48,7 +48,7 @@ It covers first payments and renewals. Refunds don't count, and filters don't ch
 
 Some sales could never be traced, so the share leaves them out and shows them apart:
 
-- **From before OpenRev**: sales made before the script saw its first visit, renewals of those, and renewals of subscriptions whose first sale OpenRev doesn't have.
+- **From before OpenRev**: sales made before the script saw its first visit, and renewals of subscriptions that started before it.
 - **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand.
 - **Not checked yet**: after upgrading, older payments that OpenRev hasn't looked at yet.
 

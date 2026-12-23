@@ -23,7 +23,7 @@ export interface TracedReport extends TracedShare {
   reasons: ({ reason: MatchReason; provider: string } & Sales)[];
   /** Sales the share leaves out, because no set-up could have traced them. */
   left_out: {
-    /** Made before the script saw its first visit, and renewals of subscriptions OpenRev didn't see start. */
+    /** Made before the script saw its first visit, and renewals of subscriptions that started before it. */
     before_openrev: Sales;
     /** Made elsewhere, says the provider: an invoice, a point of sale, an order made by hand. */
     outside_website: Sales;
@@ -35,10 +35,10 @@ export interface TracedReport extends TracedShare {
 type LeftOut = keyof TracedReport["left_out"];
 
 /** Whether the share leaves a sale without a visit out, and as what. It should say how well the set-up works, not how old the business is. */
-function leftOut(type: string, reason: MatchReason | null): LeftOut | null {
+function leftOut(reason: MatchReason | null): LeftOut | null {
   if (!reason) return "not_checked";
   if (reason === "outside_website") return "outside_website";
-  if (reason === "before_script" || (type === "renewal" && reason === "earlier_sale_missing")) return "before_openrev";
+  if (reason === "before_script") return "before_openrev";
   return null;
 }
 
@@ -72,7 +72,7 @@ export async function tracedRevenue(db: Database, q: StatsQuery): Promise<Traced
     const sales = { revenue: Number(row.revenue ?? 0), payments: Number(row.payments) };
     const traced = row.state === "traced";
     const reason = traced ? null : (row.state as MatchReason | null);
-    const out = traced ? null : leftOut(row.type, reason);
+    const out = traced ? null : leftOut(reason);
     if (out) {
       add(left[out], sales);
       continue;
