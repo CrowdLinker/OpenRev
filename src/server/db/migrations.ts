@@ -600,6 +600,18 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 20,
+    name: "link payments later and by hand",
+    // match_set_by: the payment whose source the owner set by hand, on it and on those of the same customer that followed.
+    // match_before: the visitor id it had until then, for undoing it. The reasons are worked out again, since a payment
+    // now follows its customer's others (services/link.ts).
+    sql: `
+ALTER TABLE payments ADD COLUMN match_set_by TEXT;
+ALTER TABLE payments ADD COLUMN match_before TEXT;
+UPDATE payments SET match_reason = NULL WHERE last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced', 'unknown');
+`,
+  },
+  {
     id: 21,
     name: "test payments",
     // See services/test-payments.ts. test_mode: the owner says that this connection is to a test or sandbox account.

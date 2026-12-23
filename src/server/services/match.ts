@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
+import { linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
 import { getSite, type Site } from "./sites";
 
@@ -190,7 +191,7 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
 export async function explainAgain(db: Database, siteId: string, provider: string): Promise<void> {
   await db.run(
     `UPDATE payments SET match_reason = NULL
-      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL
+      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL AND match_set_by IS NULL
         AND (match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced') OR (type = 'renewal' AND match_reason = 'before_script'))`,
     [siteId, provider],
   );
@@ -229,6 +230,7 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
   for (const p of untraced) {
     if (!sites.has(p.site_id)) sites.set(p.site_id, await getSite(rt.db, p.site_id));
     const site = sites.get(p.site_id);
+    if (await linkLikeCustomer(rt.db, p.site_id, p)) continue;
     const reason = (site && (await explainUntraced(rt, site, p))) || "unknown";
     await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_reason IS NULL", [reason, p.id]);
   }

@@ -3,6 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
+import { followCustomer } from "./link";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -81,6 +82,9 @@ export interface PaymentRow {
   match_method: MatchMethod | null;
   match_reason: MatchReason | null;
   origin: PaymentOrigin | null;
+  /** The payment whose source the owner set by hand: this one, or one of the same customer. Null for all others. */
+  match_set_by: string | null;
+  match_before: string | null;
 }
 
 interface AttributionSessions {
@@ -210,7 +214,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   let visitorId = existing?.visitor_id ?? null;
   let method: MatchMethod | null = null;
   // A redelivered payment that is still unattributed gets another chance: a success-page hint may have arrived since.
-  if (!existing?.last_session_id && !(await isKnownVisitor(db, site.id, visitorId))) {
+  if (!existing?.last_session_id && !existing?.match_set_by && !(await isKnownVisitor(db, site.id, visitorId))) {
     const found = await resolveVisitor(db, site, input);
     visitorId = found.visitorId ?? visitorId;
     method = found.method;
@@ -351,8 +355,14 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     input.provider,
     txId,
   ])) as PaymentRow;
-  if (!payment.last_session_id && opts.explain !== false) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
-  return { payment, created: !existing && payment.id === id };
+  const created = !existing && payment.id === id;
+  if (opts.explain === false || payment.match_set_by) return { payment, created };
+  if (payment.last_session_id && existing?.last_session_id) return { payment, created };
+  if (await followCustomer(rt, site, payment)) {
+    return { payment: (await db.first<PaymentRow>("SELECT * FROM payments WHERE id = ?", [payment.id])) ?? payment, created };
+  }
+  if (!payment.last_session_id) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
+  return { payment, created };
 }
 
 /** A provider's statement that a payment belongs to a subscription, sent apart from the payment itself. */
@@ -464,7 +474,7 @@ export async function attachVisitorToPayments(
     params.push(link.ref);
   }
   const rows = await db.all<PaymentRow>(
-    `SELECT * FROM payments WHERE site_id = ? AND (${conditions.join(" OR ")})${recent} AND ${open} LIMIT 100`,
+    `SELECT * FROM payments WHERE site_id = ? AND (${conditions.join(" OR ")})${recent} AND ${open} AND match_set_by IS NULL LIMIT 100`,
     params,
   );
   for (const p of rows) {
@@ -477,13 +487,14 @@ export async function attachVisitorToPayments(
         // Checked again at write time: the stored visitor is unchanged since it was read (so concurrent claims can't
         // overwrite each other), and is still none or one the website hasn't seen.
         sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = NULL
-               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
+               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND match_set_by IS NULL AND NOT ${knownVisitorSql("payments")}`,
         params: [link.visitorId, s.first, s.last, s.touch, method, p.id, p.visitor_id ?? ""],
       },
       ...(bindCustomer ? [bindCustomerStatement(site.id, p.provider, p.customer_id as string, link.visitorId)] : []),
     ]);
     // Identified from the server without a visit: still no source, for another reason.
     if (!s.last) await keepReason(rt, site, { ...p, visitor_id: link.visitorId });
+    else if (link.trusted || byRef) await followCustomer(rt, site, { ...p, visitor_id: link.visitorId, last_session_id: s.last, match_method: method === "email" ? "customer" : method });
   }
   return rows.length;
 }
@@ -508,7 +519,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
     `SELECT payments.id, payments.site_id, payments.ts, payments.provider, payments.customer_id, payments.visitor_id AS old,
             c.visitor_id, c.session_id
        FROM payments JOIN checkout_refs c ON c.site_id = payments.site_id AND c.ref = payments.ref
-      WHERE payments.last_session_id IS NULL AND NOT ${knownVisitorSql("payments")}
+      WHERE payments.last_session_id IS NULL AND payments.match_set_by IS NULL AND NOT ${knownVisitorSql("payments")}
         AND EXISTS (SELECT 1 FROM visitors cv WHERE cv.site_id = c.site_id AND cv.id = c.visitor_id)
       ORDER BY c.created_at
       LIMIT ?`,
@@ -521,7 +532,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
       {
         // Checked again at write time: the stored visitor is unchanged, and still none or one the website hasn't seen.
         sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = 'success_page', match_reason = NULL
-               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
+               WHERE id = ? AND COALESCE(visitor_id, '') = ? AND match_set_by IS NULL AND NOT ${knownVisitorSql("payments")}`,
         params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
       },
       ...(p.customer_id ? [bindCustomerStatement(p.site_id, p.provider, p.customer_id, p.visitor_id)] : []),
