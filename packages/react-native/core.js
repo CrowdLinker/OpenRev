@@ -42,10 +42,34 @@ function writeJson(storage, key, value) {
   }
 }
 
+// Query strings are read and written by hand: before 0.80, React Native's own URLSearchParams can't parse a string.
+
+/** Decodes what it can and leaves the rest as it is ("100%"), as a browser does. */
+function decode(text) {
+  return text.replace(/\+/g, " ").replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+}
+function encode(text) {
+  try {
+    return encodeURIComponent(text).replace(/%20/g, "+");
+  } catch {
+    return ""; // half of an emoji
+  }
+}
+
 /** "utm_source=x&_or_vid=…" as a map. */
 function paramsOf(query) {
   const out = {};
-  new URLSearchParams(query).forEach((v, k) => (out[k] = v));
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const at = part.indexOf("=");
+    out[decode(at < 0 ? part : part.slice(0, at))] = at < 0 ? "" : decode(part.slice(at + 1));
+  }
   return out;
 }
 
@@ -172,7 +196,7 @@ export function createClient(options) {
     const sid = sessionId();
     let query = "";
     if (type !== "engagement" && campaign) {
-      query = `?${new URLSearchParams(campaign)}`;
+      query = `?${Object.keys(campaign).map((k) => `${encode(k)}=${encode(campaign[k])}`).join("&")}`;
       campaign = null;
     }
     const payload = {

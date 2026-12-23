@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../packages/sdk-cases/cases.json";
 import { createClient } from "../packages/react-native/core.js";
 
@@ -70,7 +70,30 @@ async function run(c: Case): Promise<Payload[]> {
   return [...received.values()];
 }
 
+/** React Native's own class before 0.80 (Libraries/Blob/URLSearchParams.js): no parsing, and the rest throws or is missing. */
+class OldReactNativeSearchParams {
+  private pairs: [string, string][] = [];
+  constructor(params?: unknown) {
+    if (typeof params === "object" && params) for (const [k, v] of Object.entries(params)) this.pairs.push([k, String(v)]);
+  }
+  get() {
+    throw new Error("URLSearchParams.get is not implemented");
+  }
+  toString() {
+    return this.pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  }
+}
+
 describe("shared SDK cases (React Native)", () => {
+  // What Node has and React Native doesn't: the SDK must not need it.
+  beforeEach(() => {
+    vi.stubGlobal("URLSearchParams", OldReactNativeSearchParams);
+    vi.stubGlobal("URL", undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   for (const c of cases as unknown as Case[]) {
     const reason = c.skip?.["react-native"];
     it.skipIf(!!reason)(reason ? `${c.name} (${reason})` : c.name, async () => {
