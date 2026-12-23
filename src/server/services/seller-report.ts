@@ -18,6 +18,7 @@ import {
   type MrrSection,
   type ProviderCheck,
   type ProviderMonth,
+  type ProviderMonths,
   type ProviderRow,
   type ReportSection,
   type RevenueRow,
@@ -166,8 +167,11 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   /** When each provider's finished look-up started. Payments marked before that belong to an earlier one. */
   const checkedSince = new Map<string, number>();
   const modes = new Map<string, Set<string>>();
+  /** Asked, without an answer to whether it's live: what was imported from there may be tests. */
+  const unsure = new Set<string>();
   for (const c of checks) {
     entry(modes, c.provider, () => new Set()).add(c.mode);
+    if (c.mode === "unknown" && !c.blocked) unsure.add(c.provider);
     if (c.done && c.started) checkedSince.set(c.provider, Math.min(c.started, checkedSince.get(c.provider) ?? Infinity));
   }
   const foundAgain = (p: PaymentLine) => p.checked_at !== null && p.checked_as !== "different" && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
@@ -176,7 +180,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     if (p.received_via === "api" || getProvider(p.provider)?.ownerRun) return "owner";
     const mode = modes.get(p.provider);
     if (mode?.has("test")) return mode.size === 1 ? "test" : "unknown";
-    if (p.received_via === null) return "unknown";
+    if (p.received_via === null || (p.received_via === "import" && unsure.has(p.provider))) return "unknown";
     return p.received_via === "webhook" ? "signed" : p.received_via === "import" ? "imported" : "address";
   };
 
@@ -298,7 +302,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   // ---- rows ------------------------------------------------------------------------------------------------------
 
   // At most 1% of the revenue, as much as the whole percents beside it tell.
-  const step = roundStep(total.revenue / 2);
+  const step = roundStep(total.paid / 2);
   const row = (s: Sum, small = false): RevenueRow => ({
     name: s.name,
     ...(small ? { small: true as const } : {}),
@@ -315,8 +319,9 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const shownChannels = channelRows.filter((r) => !r.small && r.name !== UNLINKED).map((r) => r.name);
 
   const monthGroups = mergeMonths(months, joinMonths);
+  const monthStep = roundStep(Math.max(...monthGroups.map((m) => Math.abs(m.revenue))));
   const monthRows = monthGroups.map((m): MonthRow => {
-    const out: MonthRow = { from: m.from, to: m.to, revenue: m.revenue, customers: m.who.size, payments: m.payments, checked: tens(m.checked, m.paid) };
+    const out: MonthRow = { from: m.from, to: m.to, revenue: Math.round(m.revenue / monthStep) * monthStep, customers: m.who.size, payments: m.payments, checked: tens(m.checked, m.paid) };
     if (!has("channels") || !m.revenue) return out;
     // Only whole percents, and only the channels that have a row for the whole period, so that a small one can't be
     // worked out from the others.
@@ -350,9 +355,16 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     },
     (m) => m.parts.every((part) => (!part.who.size && !part.revenue) || part.who.size >= MIN_CUSTOMERS),
   );
-  const monthsOf = (i: number): ProviderMonth[] => together.map((m) => ({ from: m.from, to: m.to, amount: m.parts[i].revenue, payments: m.parts[i].payments }));
+  const monthsOf = (i: number): ProviderMonths => {
+    const own = roundStep(Math.max(...together.map((m) => Math.abs(m.parts[i].revenue))));
+    return {
+      total: together.reduce((a, m) => a + m.parts[i].revenue, 0),
+      months: together.map((m): ProviderMonth => ({ from: m.from, to: m.to, amount: Math.round(m.parts[i].revenue / own) * own, payments: m.parts[i].payments })),
+      rounded_to: own,
+    };
+  };
 
-  const providerRows = large.map((p, i): ProviderRow => ({ provider: p.provider, name: nameOf(p.provider), currency: p.currency, months: monthsOf(i), found: p.found }));
+  const providerRows = large.map((p, i): ProviderRow => ({ provider: p.provider, name: nameOf(p.provider), currency: p.currency, ...monthsOf(i), found: p.found }));
   providerRows.sort((a, b) => (a.name + a.currency < b.name + b.currency ? -1 : 1));
 
   const checkRows = checks.map(
@@ -400,11 +412,12 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     stored_since: formatLocalDate(tz, firstStored).slice(0, 7),
     rounded_to: step,
     months: monthRows,
+    months_rounded_to: monthStep,
     counts_tests: !!(site.settings as { countTestPayments?: boolean }).countTestPayments,
     evidence: EVIDENCE.filter((k) => evidence.has(k)).map((kind) => ({ kind, share: share(evidence.get(kind)!.paid, total.paid) ?? 0 })),
     providers: providerRows,
     checks: checkRows,
-    small_providers: small.size ? { names: [...small].map(wayText).sort(), months: monthsOf(large.length) } : null,
+    small_providers: small.size ? { names: [...small].map(wayText).sort(), ...monthsOf(large.length) } : null,
     left_out_providers: [...leaveOut].map(([way, reason]) => ({ name: wayText(way), reason })).sort((a, b) => (a.name < b.name ? -1 : 1)),
     traced: {
       linked: share(traced.linked, total.paid),
