@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { createApp } from "../../src/server/app";
 import type { Database } from "../../src/server/db/types";
 import type { PaymentRow } from "../../src/server/services/payments";
@@ -35,6 +35,8 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
   vi.useFakeTimers({ toFake: ["Date"], now: opts.start });
   const ip = `10.0.${++started >> 8}.${started & 255}`;
   const rt = await testRuntime(await makeDb());
+  // PostgreSQL only has so many connections, and every test file shares them.
+  onTestFinished(async () => void (await rt.db.close?.()));
   const app = createApp(() => rt);
   let cookie = "";
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {

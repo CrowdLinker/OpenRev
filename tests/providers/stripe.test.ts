@@ -174,7 +174,7 @@ describe("stripe.parse", () => {
       ["prorations before the plan, older API", [line(-1000, 15, old("month", true)), line(24_000, 365, old("year", false))], year],
       ["a usage line before the plan", [line(1200, 16, plan), line(5000, 31, plan)], month],
       ["a paid setup fee and a free trial, older API", [line(5000, 0, old("month", true)), line(0, 14, old("year", false))], year],
-      ["only prorations, older API", [line(-1000, 200, old("year", true)), line(2500, 15, old("month", true))], month],
+      ["only prorations, older API", [line(-1000, 200, old("year", true)), line(2500, 15, old("month", true))], null],
     ])("%s", (_label, lines, expected) => expect(interval("subscription_cycle", lines)).toEqual(expected));
 
     // With a fixed billing date, the first invoice's only line is marked as partial and paid by the days it covers.
@@ -183,6 +183,34 @@ describe("stripe.parse", () => {
       ["half a year of a yearly plan", [line(12_000, 183, partial)], { unit: "month", count: 6 }],
       ["a week of a monthly plan", [line(467, 7, partial)], { unit: "week", count: 1 }],
     ])("first invoice up to a fixed billing date: %s", (_label, lines, expected) => expect(interval("subscription_create", lines)).toEqual(expected));
+  });
+
+  describe("what a subscription's update says about its new invoice", () => {
+    const item = (unit_amount: number | null, extra: object = {}, quantity = 1) => ({ quantity, price: { unit_amount, recurring: { interval: "month", interval_count: 1, usage_type: "licensed", ...extra } } });
+    const links = (sub: object, previous: object) =>
+      parseStripeEvent({ type: "customer.subscription.updated", data: { object: { id: "sub_9", status: "active", latest_invoice: "in_9", items: { data: [item(5000)] }, ...sub }, previous_attributes: previous } }).links;
+    const link = { transactionId: "in_9", subscriptionId: "sub_9", trialEndedAt: null, planAmount: 5000, planInterval: { unit: "month", count: 1 } };
+
+    it("marks the invoice that ends a trial, and nothing without a new invoice", () => {
+      expect(links({ trial_end: 1790000000 }, { latest_invoice: "in_8", status: "trialing" })).toEqual([{ ...link, trialEndedAt: 1790000000000 }]);
+      expect(links({ trial_end: 1790000000, created: 1760000000, trial_start: 1789000000 }, { latest_invoice: "in_8", status: "trialing" })).toEqual([link]);
+      expect(links({}, { latest_invoice: "in_8" })).toEqual([link]);
+      expect(links({}, { cancel_at_period_end: false })).toEqual([]);
+      expect(links({}, { items: {}, pending_update: { expires_at: 1 } })).toEqual([link]);
+      expect(links({ status: "canceled" }, { latest_invoice: "in_8", status: "trialing" })).toEqual([link]);
+    });
+
+    it.each([
+      ["seats and an add-on", { items: { data: [item(1000, {}, 5), item(900)] } }, 5900],
+      ["usage-based", { items: { data: [item(5000), item(1, { usage_type: "metered" })] } }, null],
+      ["tiered", { items: { data: [item(null)] } }, null],
+      ["different intervals", { items: { data: [item(5000), item(9000, { interval: "year" })] } }, null],
+      ["a discount", { discounts: ["di_1"] }, null],
+      ["a discount on an item", { items: { data: [{ ...item(5000), discounts: ["di_1"] }] } }, null],
+      ["a price in another currency", { currency: "jpy", items: { data: [{ ...item(5000), price: { ...item(5000).price, currency: "usd" } }] } }, null],
+      ["a change that waits for its payment", { pending_update: { expires_at: 1 } }, null],
+      ["a discount, older API", { discount: { id: "di_1" } }, null],
+    ])("tells the plan's price: %s", (_label, sub, planAmount) => expect(links(sub, { latest_invoice: "in_8" })?.[0].planAmount).toBe(planAmount));
   });
 
   it("records cumulative refunds linked to the original payment", () => {

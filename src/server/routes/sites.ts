@@ -18,6 +18,7 @@ import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { lockAdAccounts, resyncAdStatements } from "../services/ads";
 import { recomputeRevenue, withoutBefore } from "../services/payments";
 import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
@@ -53,6 +54,7 @@ import { ignoreProblem } from "../services/health";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
+import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
 import { importRoutes } from "./imports";
 import { sellerReportRoutes } from "./seller-reports";
@@ -265,6 +267,7 @@ export function siteRoutes() {
       return JSON.stringify(next);
     };
     const timezone = updates.timezone ?? null;
+    const currency = updates.currency ?? null;
     let applied = false;
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
       // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
@@ -279,8 +282,15 @@ export function siteRoutes() {
         sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND timezone <> ?${stored ? " AND settings = ?" : ""})`,
         params: [site.id, timezone, ...(stored ? [stored.settings] : [])],
       };
+      // Ad costs are stored in the website's days and currency, so a change of either reads them again.
+      const changesAdCosts: Statement = {
+        sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND (timezone <> COALESCE(?, timezone) OR currency <> COALESCE(?, currency))${stored ? " AND settings = ?" : ""})`,
+        params: [site.id, timezone, currency, ...(stored ? [stored.settings] : [])],
+      };
       const results = await rt.db.batch([
-        ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone)] : []),
+        ...(timezone || currency ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }] : []),
+        ...(timezone ? resyncStatements(site.id, changesTimezone) : []),
+        ...(timezone || currency ? resyncAdStatements(site.id, changesAdCosts) : []),
         {
           sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
           params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
@@ -373,6 +383,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/costs", costRoutes());
+  app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
 
   // ---- team -------------------------------------------------------------------
@@ -1090,11 +1101,12 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "cost_versions"];
-  const config = ["site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "cost_versions", "ad_costs"];
+  const config = ["site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
+    lockAdAccounts(siteId),
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
@@ -1104,6 +1116,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   // A reset keeps the Search Console connection but syncs its history again.
   else {
     out.push({ sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] });
+    out.push(...resyncAdStatements(siteId));
     // Social monitoring stays set up and looks for posts again.
     out.push({ sql: "UPDATE social_config SET x_since_id = NULL, x_checked_at = NULL, x_users_checked_at = NULL, hn_checked_at = NULL WHERE site_id = ?", params: [siteId] });
   }

@@ -17,8 +17,9 @@ Without an OAuth client, both features still work with a service account key. Wi
 | --- | --- | --- |
 | Import Google Analytics 4 history | `https://www.googleapis.com/auth/analytics.readonly` | See and download your Google Analytics data |
 | Search Console | `https://www.googleapis.com/auth/webmasters.readonly` | View Search Console data for your verified sites |
+| Google Ads (only with `GOOGLE_ADS_CONNECT`) | `https://www.googleapis.com/auth/adwords` | See, edit, create and delete your Google Ads accounts and data |
 
-Each sign-in asks for one of these scopes, never both, and never write access. OpenRev keeps the refresh token Google
+Each sign-in asks for one of these scopes only. Google has no read-only scope for Ads: OpenRev reads with it and never changes anything. OpenRev keeps the refresh token Google
 returns, encrypted with `OPENREV_SECRET` like payment-provider keys. Tokens never reach the browser. **Disconnect**
 asks Google to revoke the token, then deletes it, also when Google can't be reached (the account's
 [connections page](https://myaccount.google.com/connections) shows whether access is gone).
@@ -30,7 +31,8 @@ asks Google to revoke the token, then deletes it, also when Google can't be reac
 2. Go to **APIs & Services → Library** and enable the APIs for the features you want:
    - **Google Analytics Data API** (reads the reports) and **Google Analytics Admin API** (lists the properties to pick
      from), for GA4 imports;
-   - **Google Search Console API**, for Search Console.
+   - **Google Search Console API**, for Search Console;
+   - **Google Ads API**, for Google Ads. It also needs [Explorer access](../revenue/ad-accounts.md#1-get-access-to-the-google-ads-api).
 
 ## 2. Configure the OAuth consent screen
 
