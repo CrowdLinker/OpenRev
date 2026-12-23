@@ -50,3 +50,15 @@ import Testing
         }
     }
 }
+
+#if DEBUG
+/// The App Store's pictures show a day like this.
+@Suite struct GoodDayTests {
+    @Test(arguments: [0.0, 7, 13, 19, 23]) func isLateAndAhead(hours: Double) {
+        let now = Date(timeIntervalSince1970: 1_797_897_600 + hours * 3600)
+        let day = DemoCatalog.lumen.onAGoodDay(now)
+        #expect((15...21).contains(Calendar.gregorian(day.timeZone).component(.hour, from: now)))
+        #expect(day.progress(now) > -0.1)
+    }
+}
+#endif

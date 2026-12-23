@@ -64,7 +64,7 @@ struct DemoCatalog: Sendable {
     let id: String
     let name: String
     let domain: String
-    let timeZone: TimeZone
+    var timeZone: TimeZone
     let currency: String
     let kpiGoal: String
     /// Visits a day at the start and now.
@@ -97,16 +97,48 @@ struct DemoCatalog: Sendable {
         .init(device: "desktop", browser: "Arc", os: "macOS", weight: 1),
     ]
 
-    private static var lumenTimeZone: TimeZone {
+    static let lumen: DemoCatalog = {
         #if DEBUG
-        // Pictures for the App Store need a day that's almost over, whenever they're made.
-        if let zone = ProcessInfo.processInfo.environment["DEMO_TIME_ZONE"].flatMap(TimeZone.init(identifier:)) { return zone }
+        if ProcessInfo.processInfo.environment["DEMO_GOOD_DAY"] != nil { return made.onAGoodDay(.now) }
         #endif
-        return TimeZone(identifier: "America/New_York") ?? .gmt
+        return made
+    }()
+
+    #if DEBUG
+    /// The same business where it's late in the day, and the day is going well: for the App Store's pictures, whenever they're made.
+    /// Another time zone cuts the made-up days elsewhere, which makes them other days.
+    func onAGoodDay(_ now: Date) -> DemoCatalog {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        let hour = utc.component(.hour, from: now)
+        let days = (15...21).map { late in
+            var other = self
+            // UTC-11 to UTC+12, which all exist.
+            other.timeZone = TimeZone(secondsFromGMT: ((late - hour + 35) % 24 - 11) * 3600) ?? .gmt
+            return other
+        }
+        return days.max { $0.progress(now) < $1.progress(now) } ?? self
     }
 
-    static let lumen = DemoCatalog(
-        id: "demo-lumen", name: "Lumen", domain: "lumen.example", timeZone: lumenTimeZone, currency: "USD",
+    /// How far today is ahead of yesterday by now, in whichever of the headline's figures is the furthest behind. Revenue, the
+    /// largest, should be ahead by some more.
+    func progress(_ now: Date) -> Double {
+        let world = DemoWorld(self, now: now)
+        let until = DemoWorld.milliseconds(now), from = DemoWorld.milliseconds(Calendar.gregorian(timeZone).startOfDay(for: now))
+        func figures(_ days: Int64) -> (revenue: Double, visitors: Double, conversion: Double) {
+            let time = (from - days * DemoWorld.dayLength)..<(until - days * DemoWorld.dayLength)
+            let sales = world.sales.filter { time.contains($0.time) }
+            let visitors = Double(Set(world.visits.filter { time.contains($0.start) }.map(\.visitor)).count)
+            return (sales.reduce(0) { $0 + $1.revenue }, visitors, Double(sales.filter { $0.kind == .new }.count) / max(1, visitors))
+        }
+        let today = figures(0), yesterday = figures(1)
+        func change(_ a: Double, _ b: Double) -> Double { b > 0 ? a / b - 1 : 0 }
+        return min(change(today.revenue, yesterday.revenue) - 0.1, change(today.visitors, yesterday.visitors), change(today.conversion, yesterday.conversion))
+    }
+    #endif
+
+    private static let made = DemoCatalog(
+        id: "demo-lumen", name: "Lumen", domain: "lumen.example", timeZone: TimeZone(identifier: "America/New_York") ?? .gmt, currency: "USD",
         kpiGoal: "signup", visits: 170...690, signupRate: 0.05, purchaseRate: 0.2, provider: "stripe",
         sources: [
             .init(channel: "Direct", weight: 21, intent: 0.9),

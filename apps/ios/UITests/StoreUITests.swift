@@ -2,19 +2,9 @@ import XCTest
 
 /// The App Store's pictures, from the demo: the same in every run, and with nobody's figures.
 final class StoreUITests: AppTestCase {
-    /// A time zone where it's between 7 and 8 in the evening now.
-    private var evening: String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        var hours = 19 - calendar.component(.hour, from: .now)
-        if hours > 12 { hours -= 24 }
-        // These names count the other way round.
-        return hours == 0 ? "Etc/GMT" : "Etc/GMT\(hours > 0 ? "-" : "+")\(abs(hours))"
-    }
-
     private func start(_ look: String) throws {
         app.launchEnvironment = [:]
-        try open(environment: ["DEMO": "1", "LOOK": look, "DEMO_TIME_ZONE": evening])
+        try open(environment: ["DEMO": "1", "LOOK": look, "DEMO_GOOD_DAY": "1"])
         wait(element("headline"), 70)
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch, 70)
         Thread.sleep(forTimeInterval: 5)
