@@ -32,16 +32,20 @@ const refusalKey = (siteId: string) => `refused:${siteId}`;
 /** When each website's refusal was last written, so that a busy page doesn't write one per request. */
 const noted = new Map<string, number>();
 const NOTE_EVERY_MS = 10_000;
+/** Websites a bot was noted for. Once is enough, and bots, which come all the time, cost nothing after that. */
+const botNoted = new Set<string>();
 
 /** Remembers the last refused request of a website that has no visit yet: its script is there, but something is set wrong. */
 export async function noteRefusal(db: Database, siteId: unknown, reason: string | undefined, href: unknown): Promise<void> {
   if (typeof siteId !== "string" || !reason || !REFUSALS.has(reason)) return;
-  const now = Date.now();
-  if (now - (noted.get(siteId) ?? 0) < NOTE_EVERY_MS) return;
-  if (noted.size > 5000) noted.clear();
-  // Anyone can send a request as a bot. It mustn't hide what's wrong with the owner's own visits.
+  // Anyone can send a request as a bot. It mustn't hide what's wrong with the owner's own visits, so it has its own memory.
   const bot = reason === "bot";
-  if (!bot) noted.set(siteId, now);
+  const now = Date.now();
+  if (bot ? botNoted.has(siteId) : now - (noted.get(siteId) ?? 0) < NOTE_EVERY_MS) return;
+  if (noted.size > 5000) noted.clear();
+  if (botNoted.size > 5000) botNoted.clear();
+  if (bot) botNoted.add(siteId);
+  else noted.set(siteId, now);
   let hostname = "";
   try {
     hostname = new URL(String(href)).hostname.toLowerCase().slice(0, 100);
