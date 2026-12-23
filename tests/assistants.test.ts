@@ -315,7 +315,7 @@ describe("attacks on connecting an assistant", () => {
     const query = ask(await register());
     expect((await allow(query, ["blog"], { revenue: true, sites: ["blog"] })).status).toBe(200);
     const { access } = await connect(["blog"]);
-    for (const name of ["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown"]) expect(await tool(access, name, { websiteId: "blog" }), name).toMatch(/^Error: .*revenue/i);
+    for (const name of ["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced"]) expect(await tool(access, name, { websiteId: "blog" }), name).toMatch(/^Error: .*revenue/i);
     expect(JSON.stringify(await tool(access, "get_overview", { websiteId: "blog" }))).not.toMatch(/"(revenue|customers)"/);
     // Allowed to see revenue later: the assistant was connected without it, and stays without.
     await rt.db.run("UPDATE site_members SET can_see_revenue = 1 WHERE site_id = 'blog'");

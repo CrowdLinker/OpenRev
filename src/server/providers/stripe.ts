@@ -1,4 +1,4 @@
-import { intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
+import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
 import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
@@ -30,17 +30,38 @@ function invoiceMetadata(invoice: Obj): Obj[] {
   ].filter(Boolean);
 }
 
-/** The billing interval of a subscription invoice: the price's recurring interval, else its line's period. */
+const isProration = (l: Obj) => !!(l.proration ?? l.parent?.subscription_item_details?.proration ?? l.parent?.invoice_item_details?.proration);
+const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "invoice_item_details";
+
+/**
+ * The billing interval of a subscription invoice, from the plan's own line: its price's recurring interval, or (since
+ * API version 2025-03-31, which leaves the price out) the period the line covers.
+ *
+ * Every line has a period, but only a whole one tells the interval. A mid-cycle change adds lines for the rest of the
+ * old period, a trial a free line for its length, and a setup fee no period at all. When only such lines are there the
+ * interval is unknown (null), and MRR uses that of the subscription's other payments. The longest line wins, because
+ * usage can be billed for part of the plan's period.
+ *
+ * A first invoice is the exception: with a fixed billing date its only line is marked as partial, but the amount is for
+ * the period it covers, however long.
+ */
 function invoiceInterval(invoice: Obj): BillingInterval | null {
-  // Every line has a period, so prefer the subscription's own line over a setup fee or one-off item listed first.
-  const lines: Obj[] = invoice.lines?.data ?? [];
-  const line: Obj = lines.find((l) => l?.price?.recurring || l?.plan) ?? lines.find((l) => l?.period) ?? {};
-  const recurring: Obj | undefined = line.price?.recurring ?? line.plan;
-  return (
-    parseInterval(recurring?.interval, recurring?.interval_count) ??
-    intervalFromPeriod(line.period?.start, line.period?.end) ??
-    intervalFromPeriod(invoice.period_start, invoice.period_end)
-  );
+  const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
+  if (!lines.length) return intervalFromPeriod(invoice.period_start, invoice.period_end);
+  const recurring = (l: Obj) => {
+    const r: Obj | undefined = l.price?.recurring ?? l.plan;
+    return parseInterval(r?.interval, r?.interval_count);
+  };
+  const whole = lines.filter((l) => !isProration(l) && !isOneOff(l));
+  const partial = lines.filter((l) => isProration(l) && !(l.amount < 0));
+  const first = (from: Obj[], read: (l: Obj) => BillingInterval | null) => from.map(read).find(Boolean) ?? null;
+  const longest = (from: Obj[]) =>
+    from
+      .filter((l) => l.amount !== 0)
+      .map((l) => intervalFromPeriod(l.period?.start, l.period?.end))
+      .reduce((a, b) => (a && (!b || intervalDays(a) >= intervalDays(b)) ? a : b), null);
+  const known = first(whole, recurring) ?? longest(whole) ?? first(partial, recurring);
+  return known ?? (invoice.billing_reason === "subscription_create" ? longest(partial) : null);
 }
 
 function invoiceSubscription(invoice: Obj): string | null {
@@ -237,6 +258,8 @@ export const stripe: PaymentProvider = {
   ],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
   },
@@ -244,7 +267,7 @@ export const stripe: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parseStripeEvent(event);
+    return { ...parseStripeEvent(event), test: event.livemode === false };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -261,20 +284,20 @@ export const stripe: PaymentProvider = {
       for (const s of list.data ?? []) {
         if (s.mode === "subscription") continue; // counted through invoices
         const p = fromCheckoutSession(s);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test: s.livemode === false });
       }
     } else if (phase === "invoices") {
       list = await stripeGet(key, `invoices?${qs}&status=paid`);
       for (const inv of list.data ?? []) {
         const p = fromInvoice(inv);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test: inv.livemode === false });
       }
     } else {
       list = await stripeGet(key, `charges?${qs}`);
       for (const ch of list.data ?? []) {
         if (!ch.amount_refunded) continue;
         const r = parseStripeEvent({ type: "charge.refunded", created: ch.created, data: { object: ch } });
-        payments.push(...r.payments);
+        payments.push(...r.payments.map((p) => ({ ...p, test: ch.livemode === false })));
       }
     }
     const data = (list.data ?? []) as Obj[];

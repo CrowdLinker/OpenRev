@@ -253,6 +253,8 @@ export const lemonsqueezy: PaymentProvider = {
   ],
   metadataHint: "checkout_data.custom: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
       algorithm: "sha256",
@@ -266,7 +268,7 @@ export const lemonsqueezy: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parseLemonSqueezyEvent(event, req.headers.get("x-event-name"));
+    return { ...parseLemonSqueezyEvent(event, req.headers.get("x-event-name")), test: event.data?.attributes?.test_mode === true };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -291,19 +293,20 @@ export const lemonsqueezy: PaymentProvider = {
       const id = str(row.id);
       const a: Obj = row.attributes ?? {};
       if (!id) continue;
+      const test = a.test_mode === true;
       if (phase === "subscriptions") {
         const link = subscriptionLink(id, a, false, intervals.get(str(a.variant_id) ?? ""));
         if (link) links.push(link);
       } else if (phase === "invoices") {
         const p = invoicePayment(id, a, null);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test });
         const r = invoiceRefund(id, a, null);
-        if (r) payments.push(r);
+        if (r) payments.push({ ...r, test });
       } else {
         const p = orderPayment(id, a, null);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test });
         const r = orderRefund(id, a, null);
-        if (r) payments.push(r);
+        if (r) payments.push({ ...r, test });
       }
     }
     const lastPage = num(list.meta?.page?.lastPage) ?? page;
