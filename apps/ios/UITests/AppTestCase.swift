@@ -1,0 +1,79 @@
+import XCTest
+
+/// Starts the app the way a test needs it, against the server of scripts/test-server.mjs.
+@MainActor
+class AppTestCase: XCTestCase {
+    nonisolated static let environment = ProcessInfo.processInfo.environment
+    var app: XCUIApplication!
+    var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    var server: String { Self.environment["OPENREV_URL"] ?? "http://localhost:4100" }
+
+    func key(_ name: String) throws -> String {
+        try XCTUnwrap(Self.environment[name].flatMap { $0.isEmpty ? nil : $0 }, "Start scripts/test-server.mjs and set TEST_RUNNER_\(name)")
+    }
+
+    static let websites = """
+        [{"id":"demo-lumen","domain":"lumen.example","name":"Lumen","timezone":"America/New_York","currency":"USD"},
+        {"id":"demo-fable","domain":"fableandclay.example","name":"Fable & Clay","timezone":"Europe/Paris","currency":"EUR"},
+        {"id":"test-empty","domain":"test-empty.example","name":"Blank Slate","timezone":"Asia/Tokyo","currency":"USD"},
+        {"id":"test-huge","domain":"test-huge.example","name":"Colossal Conglomerate International","timezone":"Asia/Tokyo","currency":"JPY"}]
+        """
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-ui-testing"]
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+    }
+
+    /// Opens the app, already connected to `token`'s websites.
+    func open(as token: String? = nil, path: String = "", website: String = "demo-lumen", arguments: [String] = [], environment: [String: String] = [:]) throws {
+        app.launchArguments += arguments
+        if let token {
+            app.launchEnvironment["SERVER_URL"] = server + path
+            app.launchEnvironment["SERVER_TOKEN"] = token
+            // The website to show comes first.
+            let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(Self.websites.utf8)) as? [[String: String]])
+            let sorted = all.filter { $0["id"] == website } + (token.hasPrefix("or_") ? [] : all.filter { $0["id"] != website })
+            app.launchEnvironment["SERVER_SITES"] = String(decoding: try JSONSerialization.data(withJSONObject: sorted), as: UTF8.self)
+        }
+        for (name, value) in environment { app.launchEnvironment[name] = value }
+        app.launch()
+    }
+
+    func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+
+    @discardableResult
+    func wait(_ element: XCUIElement, _ seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        XCTAssertTrue(element.waitForExistence(timeout: seconds), "\(element) didn't show up", file: file, line: line)
+        return element
+    }
+
+    func text(containing text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch }
+
+    func go(to section: String) {
+        if isPad {
+            let row = element("section-\(section)")
+            // In portrait and narrow windows the sidebar hides.
+            if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
+            wait(row).tap()
+        } else {
+            wait(app.tabBars.buttons[section.capitalized]).tap()
+        }
+    }
+
+    func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }
+
+    /// Saves a picture where the job picks it up, and in the test's results.
+    func shot(_ name: String) {
+        // Let charts and pushes settle.
+        Thread.sleep(forTimeInterval: 1.2)
+        let picture = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: picture)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let folder = Self.environment["SCREENSHOTS"] { try? picture.pngRepresentation.write(to: URL(fileURLWithPath: "\(folder)/\(name).png")) }
+    }
+}

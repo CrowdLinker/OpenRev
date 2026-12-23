@@ -1,0 +1,185 @@
+import OpenRevKit
+import SwiftUI
+
+/// One window: tabs on a phone or in a narrow window, a sidebar where there's room.
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.locale) private var locale
+    @State private var window = WindowModel()
+    @SceneStorage("site") private var savedSite: String?
+    @SceneStorage("section") private var savedSection: String?
+
+    private var site: Site? { app.site(window.siteID) ?? app.sites.first }
+
+    var body: some View {
+        @Bindable var window = window
+        Group {
+            if let site {
+                Group { if width == .compact { PhoneLayout() } else { PadLayout() } }
+                    // Nothing of one website may stay on screen under another's name.
+                    .environment(\.site, site)
+                    .id(site.id)
+            } else {
+                WelcomeScreen()
+            }
+        }
+        .environment(window)
+        .environment(\.formats, Formats(locale: locale))
+        .focusedSceneValue(\.window, window)
+        .sheet(item: $window.sheet) { sheet in
+            Group {
+                switch sheet {
+                case .websites: WebsitesScreen()
+                case .settings: SettingsScreen()
+                case .connect: ConnectScreen()
+                case .pair(let link): PairScreen(link: link)
+                }
+            }
+            .environment(window)
+            .environment(app)
+            .environment(\.formats, Formats(locale: locale))
+        }
+        .onOpenURL { url in
+            if let link = PairingLink(url) { window.sheet = .pair(link) } else if url.host() == "site", let site = app.site(String(url.path().dropFirst())) { window.open(site) }
+        }
+        .onAppear {
+            if window.siteID == nil { window.siteID = app.site(savedSite)?.id ?? app.sites.first?.id }
+            if let section = savedSection.flatMap(AppSection.init) { window.section = section }
+        }
+        .onChange(of: window.siteID) { _, id in savedSite = id }
+        .onChange(of: window.section) { _, section in savedSection = section.rawValue }
+        .onChange(of: app.sites) { _, sites in
+            if !sites.contains(where: { $0.id == window.siteID }) { if let first = sites.first { window.open(first) } else { window.siteID = nil } }
+        }
+    }
+}
+
+private func sections(_ app: AppModel, _ site: Site) -> [AppSection] { AppSection.allCases.filter { $0 != .revenue || app.seesRevenue(site) } }
+
+struct PhoneLayout: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.site) private var site
+
+    var body: some View {
+        @Bindable var window = window
+        TabView(selection: $window.section) {
+            ForEach(sections(app, site)) { section in
+                SectionStack(section: section)
+                    .tabItem { Label { Text(section.title) } icon: { Image(systemName: section.symbol) } }
+                    .tag(section)
+            }
+        }
+    }
+}
+
+struct PadLayout: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.site) private var site
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: Binding<AppSection?> { window.section } set: { if let new = $0 { window.section = new } }) {
+                Section {
+                    ForEach(sections(app, site)) { section in
+                        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(section)
+                            .accessibilityIdentifier("section-\(section.rawValue)")
+                    }
+                }
+                Section("Websites") {
+                    ForEach(app.sites) { item in
+                        Button { window.open(item) } label: { WebsiteRow(isSelected: item.id == site.id, isCompact: true).environment(\.site, item) }
+                            .buttonStyle(.plain)
+                            .hoverEffect()
+                            .accessibilityIdentifier("website-\(item.website.id)")
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("OpenRev")
+            .refreshable { await app.refreshWebsites(); await window.pulled() }
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        Button("Connect another OpenRev", systemImage: "plus") { window.sheet = .connect }
+                        Button("Settings", systemImage: "gearshape") { window.sheet = .settings }
+                    }
+                    .accessibilityIdentifier("more")
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
+        } detail: {
+            SectionStack(section: window.section).id(window.section)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .task { await app.refreshWebsites() }
+    }
+}
+
+/// A section and the screens it leads to.
+struct SectionStack: View {
+    let section: AppSection
+    @Environment(WindowModel.self) private var window
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.site) private var site
+
+    var body: some View {
+        NavigationStack(path: window.path(section)) {
+            root
+                .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
+                .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
+                .toolbar { if width == .compact { siteMenu } }
+                .modifier(PeriodControls(isShown: section != .today))
+                .navigationDestination(for: Route.self) { route in
+                    destination(route)
+                }
+        }
+        .environment(window.settings(for: section))
+        // The number of people online leads to who they are.
+        .environment(\.openSection, { window.section = $0 })
+    }
+
+    @ViewBuilder private var root: some View {
+        switch section {
+        case .today: TodayScreen()
+        case .reports: ReportsScreen()
+        case .revenue: RevenueScreen()
+        case .visitors: VisitorsScreen()
+        }
+    }
+
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        switch route {
+        case .segment(let filters):
+            ReportsScreen(filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(filters.last.map { $0.dimension.display($0.values.first ?? "", Formats()) } ?? "")
+        case .breakdown(let dimension, let filters): BreakdownScreen(first: dimension, filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+        case .funnel(let funnel, let filters): FunnelScreen(funnel: funnel, filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+        case .payments(let filters): PaymentsScreen(filters: filters).modifier(PeriodControls(isShown: section != .today)).navigationBarTitleDisplayMode(.inline)
+        case .visitor(let id, let name): VisitorScreen(id: id, name: name)
+        }
+    }
+
+    @ToolbarContentBuilder private var siteMenu: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Button { window.sheet = .websites } label: {
+                HStack(spacing: 7) {
+                    SiteIcon(domain: site.website.domain, name: site.website.name)
+                    Text(site.website.name).font(.headline).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Website: \(site.website.name)"))
+            .accessibilityHint(Text("Shows all websites"))
+            .accessibilityIdentifier("websites")
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var openSection: (AppSection) -> Void = { _ in }
+}

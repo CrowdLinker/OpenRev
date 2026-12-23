@@ -10,6 +10,8 @@ public actor DemoTransport: Transport {
     public static let address = ServerAddress(scheme: "https", host: "demo.example", port: nil, path: "")!
     public static let token = "ort_" + String(repeating: "0", count: 48)
 
+    public static let websites = DemoCatalog.all.map { Website(id: $0.id, domain: $0.domain, name: $0.name, timeZone: $0.timeZone, currency: $0.currency) }
+
     private var worlds: [String: DemoWorld] = [:]
     private let clock: @Sendable () -> Date
 

@@ -1,0 +1,109 @@
+name: iOS app
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - apps/ios/**
+      - .github/workflows/ios.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package, against a real OpenRev
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+      # A green run must have run the tests against the server, not skipped them.
+      - run: |
+          swift build --package-path apps/ios/OpenRevKit --build-tests
+          node apps/ios/scripts/test-server.mjs --run "swift test --package-path apps/ios/OpenRevKit" 2>&1 | tee tests.log
+          ! grep -E "skipped" tests.log
+
+  app:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Small iPhone, device: "iPhone SE (3rd generation)" }
+          - { name: Large iPhone, device: "iPhone 17 Pro Max" }
+          - { name: iPad, device: "iPad Pro 13-inch (M5)" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the simulator
+        run: |
+          xcodebuild -version
+          runtime=$(xcrun simctl list runtimes available -j | python3 -c "
+          import json, sys
+          print(max((r for r in json.load(sys.stdin)['runtimes'] if r['platform'] == 'iOS'), key=lambda r: [int(n) for n in r['version'].split('.')])['identifier'])")
+          id=$(xcrun simctl create Test "${{ matrix.device }}" "$runtime")
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Start an OpenRev with a year of visits
+        run: |
+          npm ci && npm run build
+          node apps/ios/scripts/test-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+      - name: Build
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/build.log" 2>&1 ||
+            { grep -E "error:|warning: .*(actor|Sendable)" "$RUNNER_TEMP/build.log" | sort -u | head -80; tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -E "warning:" "$RUNNER_TEMP/build.log" | sort -u | head -40 || true
+      - name: Wait for the simulator and OpenRev
+        timeout-minutes: 10
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR"
+          until [ -f apps/ios/.test-server/server.json ]; do sleep 2; done
+          cat "$RUNNER_TEMP/server.log"
+      - name: Test
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/screens"
+          key() { python3 -c "import json; print(json.load(open('apps/ios/.test-server/server.json'))['$1'])"; }
+          export TEST_RUNNER_OPENREV_URL=$(key url) TEST_RUNNER_OWNER_TOKEN=$(key ownerToken) TEST_RUNNER_VIEWER_TOKEN=$(key viewerToken)
+          export TEST_RUNNER_SCREENSHOTS="$RUNNER_TEMP/screens"
+          xcodebuild test-without-building -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/results.xcresult" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/test.log" 2>&1 && status=0 || status=$?
+          grep -E "error:|Test Case.*(passed|failed)|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -80
+          exit $status
+      - name: Smaller pictures
+        if: always()
+        run: cd "$RUNNER_TEMP/screens" && for f in *.png; do sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/screens/*.jpg
+            ${{ runner.temp }}/*.log
+          retention-days: 14

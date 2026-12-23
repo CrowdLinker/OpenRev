@@ -3,3 +3,4 @@
 .test-server/
 DerivedData/
 xcuserdata/
+Config/Local.xcconfig

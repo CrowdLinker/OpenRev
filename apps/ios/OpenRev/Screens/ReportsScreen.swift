@@ -1,0 +1,232 @@
+import OpenRevKit
+import SwiftUI
+
+/// All reports for a period, and with `filters` for one source, page, country…
+struct ReportsScreen: View {
+    /// What led here, on top of the filters that apply everywhere.
+    var filters: [Filter] = []
+
+    @Environment(\.site) private var site
+    @Environment(\.formats) private var formats
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(ReportSettings.self) private var settings
+
+    @State private var overview = Reading<Metrics>()
+    @State private var series = Reading<Rows<OpenRevKit.Point>>()
+    @State private var metric: Metric = .visitors
+    @State private var selection: Int?
+
+    private var showsMoney: Bool { app.seesRevenue(site) }
+    private var all: [Filter] { settings.filters + filters.filter { !settings.filters.contains($0) } }
+    private var scope: Scope { site.scope(settings.period, all) }
+    private var metrics: [Metric] { Metric.allCases.filter { showsMoney || !$0.isMoney } }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if !filters.isEmpty { FilterTitle(filters: filters) }
+                StatusBanner(reading: overview)
+                if let problem = overview.problem, overview.value == nil {
+                    ProblemView(problem: problem).containerRelativeFrame(.vertical) { height, _ in height * 0.6 }
+                } else {
+                    tiles
+                    chart
+                    Columns {
+                        BreakdownCard(title: "Sources", dimensions: [.channel, .source, .campaign], filters: filters)
+                        BreakdownCard(title: "Pages", dimensions: [.page, .entryPage, .exitPage], filters: filters)
+                        BreakdownCard(title: "Places", dimensions: [.country, .region, .city], filters: filters)
+                        BreakdownCard(title: "Devices", dimensions: [.device, .browser, .os], filters: filters)
+                        BreakdownCard(title: "Goals", dimensions: [.goal], filters: filters)
+                        FunnelsCard(filters: filters)
+                    }
+                }
+            }
+            .pageLayout()
+            .padding(.top, 4)
+        }
+        .background(Color.page)
+        .refreshable { await window.pulled() }
+        .reading(overview, .overview(scope))
+        .reading(series, .timeseries(scope, by: settings.granularity))
+        .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
+        .onChange(of: series.value?.items) { selection = nil }
+        .onChange(of: showsMoney) { _, shows in if !shows, metric.isMoney { metric = .visitors } }
+        .accessibilityIdentifier("reports")
+    }
+
+    // MARK: Figures
+
+    private var tiles: some View {
+        let minimum: CGFloat = typeSize.isAccessibilitySize ? 240 : width == .regular ? 200 : 150
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 10)], spacing: 10) {
+            ForEach(metrics) { item in
+                Button { metric = item } label: { tile(item) }
+                    .buttonStyle(.plain)
+                    .hoverEffect()
+                    .accessibilityAddTraits(metric == item ? .isSelected : [])
+                    .accessibilityIdentifier("metric-\(item.rawValue)")
+            }
+        }
+    }
+
+    private func tile(_ item: Metric) -> some View {
+        let isSelected = metric == item
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(item.text(overview.value.flatMap(item.value), currency: site.currency, formats))
+                    .font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    .skeleton(overview.isFirstLoad)
+                Spacer(minLength: 0)
+                ChangeLabel(
+                    trend: Trend(overview.value.flatMap(item.value), overview.loaded?.report.previous.flatMap(item.value)), isBetterWhenLower: item.isBetterWhenLower
+                ).font(.caption).lineLimit(1).layoutPriority(1)
+            }
+            .outdated(overview.isOutdated)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(item.color, lineWidth: isSelected ? 2 : 0) }
+        .contentShape(.rect(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Over time
+
+    private var granularity: Granularity {
+        settings.granularity ?? series.loaded?.report.range?.interval ?? settings.period.granularities(timeZone: site.timeZone).first ?? .day
+    }
+
+    private var chart: some View {
+        Card {
+            CardContent(reading: series, height: 240) { rows in
+                let points = rows.items
+                let selected = selection.flatMap { points.indices.contains($0) ? points[$0] : nil }
+                VStack(alignment: .leading, spacing: 10) {
+                    // While a finger is on the chart, its header tells that bucket's figures.
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(selected.map { formats.bucket($0.label, granularity, long: true) } ?? String(localized: metric.title)).font(.headline)
+                        Spacer()
+                        Text(selected.map { metric.text(metric.value($0), currency: site.currency, formats) } ?? " ")
+                            .font(.headline).monospacedDigit().foregroundStyle(metric.color)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    TimelineChart(
+                        values: points.enumerated().map { ChartValue(index: $0, label: $1.label, value: metric.value($1) ?? 0) }, granularity: granularity,
+                        isTotal: metric.isTotal, color: metric.color, unfinished: unfinished(points), axis: { metric.text($0, currency: site.currency, formats) },
+                        selection: $selection
+                    )
+                    .frame(height: width == .regular ? 300 : 210)
+                    .accessibilityLabel(Text(metric.title))
+                    .accessibilityIdentifier("chart")
+                }
+            }
+        }
+    }
+
+    private func unfinished(_ points: [OpenRevKit.Point]) -> Int? {
+        guard let range = series.loaded?.report.range, range.to > .now else { return nil }
+        return points.lastIndex { $0.start <= .now }
+    }
+}
+
+/// What the reports below are about.
+struct FilterTitle: View {
+    let filters: [Filter]
+    @Environment(\.formats) private var formats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(filters) { filter in
+                HStack(spacing: 8) {
+                    Image(systemName: filter.dimension.symbol).foregroundStyle(.secondary).imageScale(.small)
+                    Text(filter.dimension.singular).foregroundStyle(.secondary)
+                    Text(filter.summary(formats)).fontWeight(.semibold).lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("filters")
+    }
+}
+
+/// The top of one or a few related breakdowns.
+struct BreakdownCard: View {
+    let title: LocalizedStringResource
+    let dimensions: [ReportDimension]
+    let filters: [Filter]
+
+    @Environment(\.site) private var site
+    @Environment(AppModel.self) private var app
+    @Environment(ReportSettings.self) private var settings
+    @State private var chosen: ReportDimension?
+    @State private var reading = Reading<Rows<BreakdownRow>>()
+
+    private var dimension: ReportDimension { chosen ?? dimensions[0] }
+
+    var body: some View {
+        Card(title) {
+            if dimensions.count > 1 {
+                Picker("Show", selection: Binding { dimension } set: { chosen = $0 }) {
+                    ForEach(dimensions) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            CardContent(reading: reading, height: 260) { rows in
+                if rows.items.isEmpty {
+                    EmptyNote(dimension == .goal ? "No goals in this period." : "Nothing in this period.")
+                } else {
+                    BreakdownRows(dimension: dimension, rows: Array(rows.items.prefix(7)), filters: filters, showsMoney: app.seesRevenue(site))
+                }
+            }
+        } accessory: {
+            NavigationLink("See all", value: Route.breakdown(dimension, filters)).font(.subheadline)
+                .accessibilityIdentifier("all-\(dimensions[0].rawValue)")
+        }
+        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters + filters), limit: 8))
+    }
+}
+
+struct FunnelsCard: View {
+    let filters: [Filter]
+    @Environment(\.site) private var site
+    @Environment(\.formats) private var formats
+    @State private var funnels = Reading<Rows<Funnel>>()
+
+    var body: some View {
+        Card("Funnels") {
+            CardContent(reading: funnels, height: 120) { rows in
+                if rows.items.isEmpty {
+                    EmptyNote("Funnels you make in the dashboard show up here.")
+                } else {
+                    VStack(spacing: 14) {
+                        ForEach(rows.items) { funnel in
+                            NavigationLink(value: Route.funnel(funnel, filters)) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(funnel.name).font(.subheadline.weight(.medium))
+                                        Text("\(funnel.steps.count) steps").font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .reading(funnels, .funnels(websiteID: site.websiteID))
+    }
+}

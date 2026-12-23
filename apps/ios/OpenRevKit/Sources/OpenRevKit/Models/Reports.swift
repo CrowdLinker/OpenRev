@@ -74,7 +74,7 @@ public struct RangeInfo: Decodable, Sendable, Hashable {
     }
 }
 
-public struct Website: Decodable, Sendable, Hashable, Identifiable {
+public struct Website: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public let domain: String
     public let name: String
@@ -95,6 +95,16 @@ public struct Website: Decodable, Sendable, Hashable, Identifiable {
         timeZone = c.text(.timezone).flatMap(TimeZone.init(identifier:)) ?? .gmt
         currency = c.text(.currency) ?? "USD"
         createdAt = c.date(.createdAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(domain, forKey: .domain)
+        try c.encode(name, forKey: .name)
+        try c.encode(timeZone.identifier, forKey: .timezone)
+        try c.encode(currency, forKey: .currency)
+        try c.encodeIfPresent(createdAt.map { $0.timeIntervalSince1970 * 1000 }, forKey: .createdAt)
     }
 
     public init(id: String, domain: String, name: String, timeZone: TimeZone, currency: String, createdAt: Date? = nil) {

@@ -1,0 +1,183 @@
+import OpenRevKit
+import SwiftUI
+
+/// How today is going, next to yesterday at the same time, and what just happened.
+struct TodayScreen: View {
+    @Environment(\.site) private var site
+    @Environment(\.formats) private var formats
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.openSection) private var openSection
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+
+    @State private var overview = Reading<Metrics>()
+    @State private var today = Reading<Rows<OpenRevKit.Point>>()
+    @State private var yesterday = Reading<Rows<OpenRevKit.Point>>()
+    @State private var live = Reading<Realtime>()
+    @State private var sources = Reading<Rows<BreakdownRow>>()
+    @State private var pages = Reading<Rows<BreakdownRow>>()
+    @State private var payments = Reading<Rows<Payment>>()
+
+    private var showsMoney: Bool { app.seesRevenue(site) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                StatusBanner(reading: overview)
+                if let problem = overview.problem, overview.value == nil, !problem.isTemporary {
+                    ProblemView(problem: problem).containerRelativeFrame(.vertical) { height, _ in height * 0.7 }
+                } else {
+                    hero
+                    Columns {
+                        if showsMoney { sales }
+                        breakdown(.source, sources, title: "Where people come from")
+                        breakdown(.page, pages, title: "What they look at")
+                    }
+                }
+            }
+            .pageLayout()
+        }
+        .background(Color.page)
+        .refreshable { await window.pulled() }
+        .reading(overview, .overview(site.scope(.today)), every: .seconds(60))
+        .reading(today, .timeseries(site.scope(.today), by: .hour), every: .seconds(60))
+        .reading(yesterday, .timeseries(site.scope(.yesterday), by: .hour))
+        .reading(live, .realtime(websiteID: site.websiteID), every: .seconds(15))
+        .reading(sources, .breakdown(.source, site.scope(.today), limit: 6), every: .seconds(60))
+        .reading(pages, .breakdown(.page, site.scope(.today), limit: 6), every: .seconds(60))
+        .reading(payments, showsMoney ? .payments(site.scope(.last7Days), limit: 6) : nil, every: .seconds(60))
+        .onChange(of: overview.value) { _, metrics in if let metrics { app.learned(metrics, about: site) } }
+        .accessibilityIdentifier("today")
+    }
+
+    // MARK: The first five seconds
+
+    private var hero: some View {
+        Card {
+            if width == .regular {
+                HStack(alignment: .top, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        headline
+                        figures
+                    }
+                    .frame(maxWidth: 380, alignment: .leading)
+                    race.frame(minHeight: 260)
+                }
+            } else {
+                headline
+                race.frame(height: 150)
+                figures
+            }
+        }
+    }
+
+    private var main: Metric { showsMoney ? .revenue : .visitors }
+
+    private var headline: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(showsMoney ? "Revenue today" : "Visitors today").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Spacer()
+                Button { openSection(.visitors) } label: { online }.buttonStyle(.plain).accessibilityIdentifier("online")
+            }
+            Text(main.text(overview.value.flatMap(main.value), currency: site.currency, formats))
+                .font(.system(size: 52, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.4)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: overview.value)
+                .skeleton(overview.isFirstLoad)
+                .accessibilityIdentifier("headline")
+            comparison(main).font(.subheadline)
+        }
+    }
+
+    private func comparison(_ metric: Metric) -> some View {
+        let before = overview.loaded?.report.previous
+        return HStack(spacing: 6) {
+            ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), before.flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
+            if let before, let value = metric.value(before) {
+                // Servers before `compare=elapsed` compare with all of yesterday, and the words must say so.
+                let text = metric.text(value, currency: site.currency, formats)
+                Text(overview.loaded?.report.previousRange != nil ? "\(text) yesterday by now" : "\(text) yesterday")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+    }
+
+    private var online: some View {
+        HStack(spacing: 7) {
+            LiveDot()
+            Text("\(formats.count(live.value?.visitors ?? 0)) online").monospacedDigit().contentTransition(.numericText())
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Color.money.opacity(0.13), in: .capsule)
+        .opacity(live.value == nil ? 0 : 1)
+    }
+
+    @ViewBuilder private var race: some View {
+        if let points = today.value?.items, let before = yesterday.value?.items {
+            let now = Date.now
+            DayRaceChart(
+                today: DayRaceChart.samples(points, main, until: now), yesterday: DayRaceChart.samples(before, main, until: .distantFuture), color: main.color,
+                axis: { main.text($0, currency: site.currency, formats) }
+            )
+            .accessibilityLabel(Text("Today compared with yesterday, hour by hour"))
+        } else {
+            Color.clear
+        }
+    }
+
+    private var figures: some View {
+        let metrics: [Metric] = showsMoney ? [.visitors, .conversionRate, .revenuePerVisitor] : [.visits, .pageviews, .bounceRate]
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14) {
+            ForEach(metrics) { metric in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(metric == .revenuePerVisitor ? "Per visitor" : metric.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(metric.text(overview.value.flatMap(metric.value), currency: site.currency, formats))
+                        .font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                        .skeleton(overview.isFirstLoad)
+                    ChangeLabel(
+                        trend: Trend(overview.value.flatMap(metric.value), overview.loaded?.report.previous.flatMap(metric.value)),
+                        isBetterWhenLower: metric.isBetterWhenLower
+                    ).font(.caption)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    // MARK: What happened
+
+    private var sales: some View {
+        Card("Latest sales") {
+            CardContent(reading: payments, height: 220) { rows in
+                if rows.items.isEmpty {
+                    EmptyNote("No sales in the last 7 days.")
+                } else {
+                    VStack(spacing: 14) { ForEach(rows.items) { PaymentLink(payment: $0, showsDate: !isToday($0.date)) } }
+                }
+            }
+        } accessory: {
+            NavigationLink("See all", value: Route.payments([])).font(.subheadline)
+        }
+    }
+
+    private func isToday(_ date: Date) -> Bool { CalendarDay(date, in: site.timeZone) == CalendarDay(.now, in: site.timeZone) }
+
+    private func breakdown(_ dimension: ReportDimension, _ reading: Reading<Rows<BreakdownRow>>, title: LocalizedStringResource) -> some View {
+        Card(title) {
+            CardContent(reading: reading, height: 220) { rows in
+                if rows.items.isEmpty {
+                    EmptyNote("Nobody yet today.")
+                } else {
+                    BreakdownRows(dimension: dimension, rows: rows.items, filters: [], showsMoney: showsMoney)
+                }
+            }
+        } accessory: {
+            NavigationLink("See all", value: Route.breakdown(dimension, [])).font(.subheadline)
+        }
+    }
+}

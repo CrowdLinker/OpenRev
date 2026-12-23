@@ -1,0 +1,97 @@
+import OpenRevKit
+import SwiftUI
+
+/// Says when figures are old, late or missing. Nothing is shown while everything is as it should be.
+struct StatusBanner<Value: Decodable & Sendable>: View {
+    let reading: Reading<Value>
+    @Environment(WindowModel.self) private var window
+
+    var body: some View {
+        if reading.loaded != nil, let problem = reading.problem {
+            HStack(spacing: 10) {
+                Image(systemName: problem.symbol)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(problem.title).fontWeight(.medium)
+                    if let date = reading.loaded?.date { Text("Saved \(date, format: .relative(presentation: .named))").foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 8)
+                Button("Try again") { window.refresh() }.buttonStyle(.bordered).controlSize(.small)
+            }
+            .font(.footnote)
+            .padding(12)
+            .background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
+            .accessibilityIdentifier("status")
+        } else if reading.isSlow {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Still waiting for the server…").foregroundStyle(.secondary)
+                Spacer()
+            }
+            .font(.footnote)
+            .padding(12)
+            .background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
+        }
+    }
+}
+
+/// A whole screen or card without anything to show, and what to do about it.
+struct ProblemView: View {
+    let problem: LoadProblem
+    @Environment(WindowModel.self) private var window
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(problem.title, systemImage: problem.symbol)
+        } description: {
+            Text(problem.advice)
+        } actions: {
+            if problem == .signedOut {
+                Button("Connect again") { window.sheet = .connect }.buttonStyle(.borderedProminent)
+            } else if problem.isTemporary {
+                Button("Try again") { window.refresh() }.buttonStyle(.bordered)
+            }
+        }
+        .accessibilityIdentifier("problem")
+    }
+}
+
+/// A quiet line inside a card with nothing in it.
+struct EmptyNote: View {
+    let text: LocalizedStringResource
+    init(_ text: LocalizedStringResource) { self.text = text }
+    var body: some View {
+        Text(text).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 72).multilineTextAlignment(.center)
+    }
+}
+
+/// A card's content: what loaded, a placeholder before, or what went wrong.
+struct CardContent<Value: Decodable & Sendable, Content: View>: View {
+    let reading: Reading<Value>
+    var height: CGFloat = 160
+    @ViewBuilder let content: (Value) -> Content
+
+    var body: some View {
+        if let value = reading.value {
+            content(value).outdated(reading.isOutdated)
+        } else if let problem = reading.problem {
+            VStack(spacing: 4) {
+                Label(problem.title, systemImage: problem.symbol).font(.subheadline.weight(.medium))
+                Text(problem.advice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, minHeight: height)
+        } else {
+            VStack(spacing: 14) {
+                ForEach(0..<max(1, Int(height / 40)), id: \.self) { row in
+                    HStack {
+                        RoundedRectangle(cornerRadius: 5).frame(width: [150, 110, 130, 90, 120][row % 5], height: 12)
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 5).frame(width: 40, height: 12)
+                    }
+                }
+            }
+            .foregroundStyle(.quaternary)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .accessibilityLabel(Text("Loading"))
+        }
+    }
+}
