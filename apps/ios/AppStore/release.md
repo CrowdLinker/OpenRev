@@ -15,6 +15,8 @@ Everything here is prepared, except what only the owner of the Apple account can
 
 ## TestFlight
 
+Without a Mac, GitHub can build and upload it: see [testflight.md](testflight.md). It also replaces steps 3 and 4 above. With a Mac:
+
 1. In Xcode: Product, Archive. In the window that opens: Distribute App, App Store Connect, Upload.
 2. After some minutes the build shows up in App Store Connect under TestFlight.
 3. Add yourself under Internal Testing. That needs no review. Install TestFlight on your iPhone and iPad and open the invitation.
