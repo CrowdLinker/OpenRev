@@ -3,7 +3,7 @@ import type { Database, Statement } from "../db/types";
 import { classify } from "../lib/referrers";
 import { leaveToJob, linkCustomer, linkLikeCustomer } from "./link";
 import { keepReason } from "./match";
-import { attributionSessions, type PaymentRow } from "./payments";
+import { attributionSessions, resolveVisitor, type PaymentRow } from "./payments";
 import type { Site } from "./sites";
 import { attributionColumn } from "./stats";
 
@@ -42,12 +42,10 @@ export class ByHandError extends Error {}
 /** Sets where a payment without a source came from. Returns how many other payments of the customer followed. */
 export async function setByHand(rt: Runtime, site: Site, paymentId: string, say: ByHand): Promise<number> {
   const db = rt.db;
-  let p = await payment(db, site.id, paymentId);
+  const p = await payment(db, site.id, paymentId);
   if (!p) throw new ByHandError("Payment not found");
-  if (p.match_set_by) {
-    await undoByHand(rt, site, paymentId);
-    p = (await payment(db, site.id, paymentId))!;
-  }
+  // Undoing takes all that followed with it, so that's for the owner to do.
+  if (p.match_set_by) throw new ByHandError("This was set by hand already. Undo that first");
   const before = linkedBefore(p);
   const update = (set: string, params: (string | null)[]): Statement => ({
     // Unless it was traced, or set by someone else, meanwhile.
@@ -97,31 +95,58 @@ export async function undoByHand(rt: Runtime, site: Site, paymentId: string): Pr
   if (!p?.match_set_by) return 0;
   const by = p.match_set_by;
   const rows = await db.all<PaymentRow>("SELECT * FROM payments WHERE match_set_by = ? AND site_id = ?", [by, site.id]);
-  const undone = await run(
-    db,
-    rows.map((r) => {
-      const b = JSON.parse(r.match_before ?? "null") as Before | null;
-      return {
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = ?,
-                match_set_by = NULL, match_before = NULL WHERE id = ? AND match_set_by = ?`,
-        params: [b?.visitor ?? null, ...(b?.sessions ?? [null, null, null]), b?.method ?? null, b?.reason ?? null, r.id, by],
-      };
-    }),
-  );
-  await db.run("DELETE FROM sessions WHERE id = ? AND site_id = ?", [handSessionId(by), handSiteId(site.id)]);
-  // Something may have come in since that traces them. Those stored after it never had a reason of their own.
-  const ids = rows.slice(0, LOOK_AGAIN).map((r) => r.id);
-  const again = await db.all<PaymentRow>(
-    `SELECT * FROM payments WHERE site_id = ? AND id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL ORDER BY ts`,
-    [site.id, ...ids],
-  );
-  for (const r of again) if (!(await linkLikeCustomer(db, site.id, r, null, r.id === by)) && !r.match_reason) await keepReason(rt, site, r);
-  if (rows.length > LOOK_AGAIN) await db.batch([leaveToJob(site.id, p)]);
-  return undone;
+  const restore = (r: PaymentRow): Statement => {
+    const b = JSON.parse(r.match_before ?? "null") as Before | null;
+    return {
+      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = ?,
+              match_set_by = NULL, match_before = NULL WHERE id = ? AND match_set_by = ?`,
+      params: [b?.visitor ?? null, ...(b?.sessions ?? [null, null, null]), b?.method ?? null, b?.reason ?? null, r.id, by],
+    };
+  };
+  // The source goes with the payment it was named for, last: until then, undoing again finishes what failed.
+  const said = rows.filter((r) => r.id === by);
+  await run(db, rows.filter((r) => r.id !== by).map(restore));
+  await db.batch([...said.map(restore), { sql: "DELETE FROM sessions WHERE id = ? AND site_id = ?", params: [handSessionId(by), handSiteId(site.id)] }]);
+  await traceAgain(rt, site, rows, by);
+  return rows.length;
+}
+
+/** After undoing: something may have come in since that traces them, or they never got their own visit. */
+async function traceAgain(rt: Runtime, site: Site, undone: PaymentRow[], by: string): Promise<void> {
+  const db = rt.db;
+  const ids = undone.slice(0, LOOK_AGAIN).map((r) => r.id);
+  const rows = await db.all<PaymentRow>(`SELECT * FROM payments WHERE site_id = ? AND id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL`, [site.id, ...ids]);
+  // Sales first: refunds follow them.
+  rows.sort((a, b) => Number(a.type === "refund") - Number(b.type === "refund") || Number(a.ts) - Number(b.ts));
+  const left: PaymentRow[] = [];
+  for (const r of rows) {
+    // As when it came in, but not by the email: that would link more than undoing should.
+    const { visitorId, method } = await resolveVisitor(db, site, {
+      provider: r.provider,
+      transactionId: r.transaction_id,
+      type: r.type,
+      amount: 0,
+      currency: r.currency,
+      visitorId: r.visitor_id,
+      ref: r.ref,
+      customerId: r.customer_id,
+    });
+    const s = visitorId ? await attributionSessions(db, site.id, visitorId, Number(r.ts)) : null;
+    if (!s?.last) {
+      left.push(r);
+      continue;
+    }
+    await db.run(
+      `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = NULL
+        WHERE id = ? AND last_session_id IS NULL AND match_set_by IS NULL`,
+      [visitorId, s.first, s.last, s.touch, method, r.id],
+    );
+  }
+  for (const r of left) if (!(await linkLikeCustomer(db, site.id, r, null, r.id === by)) && !r.match_reason) await keepReason(rt, site, r);
+  if (undone.length > LOOK_AGAIN) await db.batch([leaveToJob(site.id, undone[0])]);
 }
 
 /** In parts: D1 limits how much one batch does. */
-async function run(db: Database, statements: Statement[]): Promise<number> {
+async function run(db: Database, statements: Statement[]): Promise<void> {
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-  return statements.length;
 }
