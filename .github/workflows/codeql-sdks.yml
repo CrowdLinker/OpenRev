@@ -1,0 +1,68 @@
+name: Code scanning (SDKs)
+
+# CodeQL reads Kotlin and Swift while they're compiled, so nothing may come from a build cache. Swift takes about a
+# quarter of an hour: pull requests that don't touch the SDKs skip this. See codeql.yml too.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - packages/android/**
+      - packages/swift/**
+      - Package.swift
+      - .github/workflows/codeql-sdks.yml
+  schedule:
+    - cron: "53 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-sdks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kotlin:
+    name: Scan the Android SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - name: Build
+        working-directory: packages/android
+        run: ./gradlew :openrev:assembleRelease :sample:assembleDebug --no-daemon --no-build-cache --stacktrace
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:java-kotlin
+
+  swift:
+    name: Scan the Swift SDK
+    runs-on: macos-15
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Build
+        run: swift build
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:swift
