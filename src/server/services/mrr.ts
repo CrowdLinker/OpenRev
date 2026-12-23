@@ -16,7 +16,7 @@ import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } fr
 
 const DAY = 86_400_000;
 /** Late renewals (card retries, dunning) within this window don't count as churn. */
-const GRACE_MS = 7 * DAY;
+export const GRACE_MS = 7 * DAY;
 /** D1 accepts at most 100 bound parameters per query. */
 const CHUNK = 90;
 
@@ -122,11 +122,15 @@ export function movements(subs: Subscription[], a: number, b: number): Movements
   return m;
 }
 
-/** Loads the site's subscriptions (with filters applied to the session that brought each one in). */
-export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now()): Promise<Subscription[]> {
+/**
+ * Loads the site's subscriptions (with filters applied to the session that brought each one in). `leaveOut` skips
+ * charges by "provider currency".
+ */
+export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now(), leaveOut?: ReadonlySet<string>): Promise<Subscription[]> {
   const attr = attributionColumn(q.site, q.attribution);
   const rows = await db.all<{
     provider: string;
+    currency: string;
     subscription_id: string;
     ts: number;
     revenue: number;
@@ -139,7 +143,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     plan_interval_count: number | null;
     sid: string | null;
   }>(
-    `SELECT p.provider, p.subscription_id, p.ts, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
+    `SELECT p.provider, p.currency, p.subscription_id, p.ts, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
             l.plan_amount, l.partial_tax, l.plan_interval, l.plan_interval_count
      FROM payments p
      LEFT JOIN payment_links l ON p.billing_interval IS NULL AND l.partial_tax IS NOT NULL AND l.site_id = p.site_id
@@ -151,6 +155,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
   );
   const byKey = new Map<string, Charge[]>();
   for (const r of rows) {
+    if (leaveOut?.has(`${r.provider} ${r.currency}`)) continue;
     const key = `${r.provider}:${r.subscription_id}`;
     const unit = r.billing_interval;
     const interval = isBillingUnit(unit) ? { unit, count: Math.max(1, Number(r.billing_interval_count) || 1) } : null;

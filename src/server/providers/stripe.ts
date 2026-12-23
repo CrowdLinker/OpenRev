@@ -376,6 +376,6 @@ export const stripe: PaymentProvider = {
     if (list.has_more && last) next = `${phase}:${last}`;
     else if (phase === "sessions") next = "invoices:";
     else if (phase === "invoices") next = "charges:";
-    return { payments, links, nextCursor: next };
+    return { payments, links, account: str(data.find((x) => x.account_name)?.account_name), nextCursor: next };
   },
 };
