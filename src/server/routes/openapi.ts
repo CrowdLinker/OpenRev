@@ -172,6 +172,17 @@ export function openApiSpec(base: string) {
           responses: ok("Social report"),
         },
       },
+      "/analytics/speed": {
+        get: {
+          summary: "Page speed from real visitors (Core Web Vitals) per page, device, country and browser, the pages to fix first, and conversions of fast and slow visits",
+          parameters: [
+            ...rangeParams,
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 100, maximum: 500 } },
+          ],
+          responses: ok("Page speed report"),
+        },
+      },
       "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.slice(-1), responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
