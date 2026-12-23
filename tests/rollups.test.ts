@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ROW_BYTES } from "../src/server/db/postgres";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
@@ -551,12 +552,16 @@ describe.each([
     db = await makeDb();
     const before = await db.size!();
     await fillSite(db, { end: END, days: 20 });
-    // PostgreSQL reports its row counts with a delay, or at once after ANALYZE.
-    if (db.dialect === "postgres") await db.exec("ANALYZE");
+    // PostgreSQL reports its row counts with a delay, or at once after ANALYZE. Only of these tables: without names it
+    // goes through every table of the database, also those of all other tests.
+    const count = async () => {
+      if (db.dialect === "postgres") await db.exec(`ANALYZE ${Object.keys(ROW_BYTES).join(", ")}`);
+    };
+    await count();
     expect(await db.size!()).toBeGreaterThan(before + 100_000);
     const full = await db.size!();
     await db.run("DELETE FROM events");
-    if (db.dialect === "postgres") await db.exec("ANALYZE");
+    await count();
     // The room that deleted rows left doesn't count.
     expect(await db.size!()).toBeLessThan(full * 0.8);
   });

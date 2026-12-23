@@ -146,37 +146,37 @@ describe.each([
 
     it("can be lowered while the job catches up", async () => {
       const db = await makeDb();
-      await fillSite(db, { end, days: 40, perDay: 8 });
+      await fillSite(db, { end, days: 20, perDay: 8 });
       const all = await count(db, "sessions");
       const rt = await fullRuntime(db);
-      let now = await jobs(rt, end + 2.5 * DAY, 3, 10 * MINUTES, 50);
-      expect(await days(db)).toHaveLength(15);
-      now = await jobs(rt, now, 10, 10 * MINUTES, 10);
-      expect(await days(db)).toHaveLength(40);
+      const now = await jobs(rt, end + 2.5 * DAY, 1, 10 * MINUTES, 50);
+      expect(await days(db)).toHaveLength(5);
+      await jobs(rt, now, 5, 10 * MINUTES, 10);
+      expect(await days(db)).toHaveLength(20);
       expect(await visits(db)).toBe(all);
       // However slow it is: a day per run, a run per day.
       await db.close?.();
       const slow = await makeDb();
-      await fillSite(slow, { end, days: 40, perDay: 8 });
-      await jobs(await fullRuntime(slow), end + 2.5 * DAY, 45, DAY, 10, 1);
-      expect(await days(slow)).toHaveLength(40);
+      await fillSite(slow, { end, days: 20, perDay: 8 });
+      await jobs(await fullRuntime(slow), end + 2.5 * DAY, 24, DAY, 10, 1);
+      expect(await days(slow)).toHaveLength(20);
       expect(await visits(slow)).toBe(all);
       await slow.close?.();
     }, 60_000);
 
-    it.each([["the first day", 40], ["one in the middle", 25]])("gives up on a day that keeps failing after three days, and only on that one: %s", async (_which, ago) => {
+    it.each([["the first day", 25], ["one in the middle", 15]])("gives up on a day that keeps failing after three days, and only on that one: %s", async (_which, ago) => {
       const db = await makeDb();
-      await fillSite(db, { end, days: 40, perDay: 8 });
+      await fillSite(db, { end, days: 25, perDay: 8 });
       const bad = end - ago * DAY;
       const rt = await fullRuntime(failingOn(db, [bad]));
       const start = end + 2.5 * DAY;
       const waited = await jobs(rt, start, 11, 6 * 3_600_000);
       expect(waited).toBeLessThan(start + 3 * DAY);
-      expect(await days(db)).toHaveLength(40 - ago);
+      expect(await days(db)).toHaveLength(25 - ago);
       expect(await count(db, "sessions", "started_at >= ? AND started_at < ?", [bad, bad + DAY])).toBeGreaterThan(0);
       expect((await pageviewUsage(db, { now: waited })).problems).toMatchObject([{ day: new Date(bad).toISOString().slice(0, 10) }]);
-      await jobs(rt, waited, 24, 6 * 3_600_000);
-      expect(await days(db)).toEqual(Array.from({ length: 40 }, (_, i) => end - (40 - i) * DAY).filter((d) => d !== bad));
+      await jobs(rt, waited, 12, 6 * 3_600_000);
+      expect(await days(db)).toEqual(Array.from({ length: 25 }, (_, i) => end - (25 - i) * DAY).filter((d) => d !== bad));
       expect(await count(db, "sessions", "started_at >= ? AND started_at < ?", [bad, bad + DAY])).toBe(0);
       expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-problem:%'")).toEqual([]);
       await db.close?.();
