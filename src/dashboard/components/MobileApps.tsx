@@ -5,11 +5,16 @@ import { useTrackerBase } from "./InstallGuide";
 import type { Site } from "../lib/types";
 import { Button, CodeBlock, ErrorBox, Field, Section, Tabs } from "./ui";
 
-const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/mobile-apps.md";
+const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/";
 
 type Step = "install" | "screens" | "links";
+type Platform = "react-native" | "swift";
+const PLATFORMS: { value: Platform; label: string; guide: string }[] = [
+  { value: "react-native", label: "React Native", guide: "mobile-apps.md" },
+  { value: "swift", label: "iOS & macOS", guide: "ios-and-mac.md" },
+];
 
-/** Settings → Tracking code: the app ids allowed to send events, and the React Native SDK setup. */
+/** Settings → Tracking code: the app ids allowed to send events, and the SDKs' setup. */
 export function MobileAppsSettings({ site }: { site: Site }) {
   const { reloadSite } = useSite();
   const [ids, setIds] = useState((site.settings.appIds ?? []).join("\n"));
@@ -31,11 +36,40 @@ export function MobileAppsSettings({ site }: { site: Site }) {
     }
   };
   const [step, setStep] = useState<Step>("install");
+  const [platform, setPlatform] = useState<Platform>("react-native");
   useEffect(() => setIds((site.settings.appIds ?? []).join("\n")), [site.settings.appIds]);
   const appId = site.settings.appIds?.[0] ?? "com.example.app";
   const trackerBase = useTrackerBase();
 
-  const code: Record<Step, string> = {
+  const swift: Record<"install" | "screens", string> = {
+    install: `// Xcode: File → Add Package Dependencies → https://github.com/CrowdLinker/OpenRev (branch main)
+import OpenRev
+import SwiftUI
+
+@main
+struct ExampleApp: App {
+    init() {
+        OpenRev.start(host: "${trackerBase}", websiteId: "${site.id}")
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .onOpenURL { OpenRev.handleURL($0) }  // links from the website
+        }
+    }
+}`,
+    screens: `// SwiftUI
+SettingsView().openRevScreen("Settings")
+
+// UIKit and AppKit, in viewDidAppear
+OpenRev.screen("Settings")
+
+// Goals and users, as on the website
+OpenRev.track("subscribed", ["plan": "pro"])
+OpenRev.identify(userId: "usr_123", email: "jane@example.com")`,
+  };
+  const reactNative: Record<Step, string> = {
     install: `npx expo install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
 # or: npm install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
 
@@ -78,27 +112,30 @@ OpenRev.identify({ user_id: "usr_123", email: "jane@example.com" });`,
 </script>`,
   };
 
+  const code = step !== "links" && platform === "swift" ? swift[step] : reactNative[step];
+
   return (
     <Section
       title="Mobile apps"
       description={
         <>
-          Track a React Native or Expo app on this website's dashboard, and follow visitors from the website into the app.{" "}
-          <a className="text-brand-600 hover:underline" href={DOCS} target="_blank" rel="noreferrer">
+          Track an iPhone, iPad, Mac, React Native or Expo app on this website's dashboard, and follow visitors from the website into the app.{" "}
+          <a className="text-brand-600 hover:underline" href={DOCS + PLATFORMS.find((p) => p.value === platform)!.guide} target="_blank" rel="noreferrer">
             App guide
           </a>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="App ids" help="The iOS bundle id and Android package name of each app, one per line. Events from other apps are ignored.">
+        <Field label="App ids" help="The bundle id (iOS, macOS) and Android package name of each app, one per line. Events from other apps are ignored.">
           <textarea className="input min-h-[64px] font-mono text-xs" value={ids} onChange={(e) => setIds(e.target.value)} placeholder="com.example.app" />
         </Field>
         {!!error && <ErrorBox error={error} />}
         <Button variant="primary" loading={busy} onClick={save}>
           {saved ? "Saved" : "Save app ids"}
         </Button>
-        <div className="pt-2">
+        <div className="space-y-3 pt-2">
+          <Tabs tabs={PLATFORMS} value={platform} onChange={(v) => setPlatform(v as Platform)} />
           <Tabs
             tabs={[
               { value: "install", label: "Install" },
@@ -108,7 +145,7 @@ OpenRev.identify({ user_id: "usr_123", email: "jane@example.com" });`,
             value={step}
             onChange={(v) => setStep(v as Step)}
           />
-          <CodeBlock code={code[step]} className="mt-3" />
+          <CodeBlock code={code} />
         </div>
       </div>
     </Section>

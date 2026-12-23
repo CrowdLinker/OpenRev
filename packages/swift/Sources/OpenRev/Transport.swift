@@ -32,7 +32,7 @@ final class HTTPTransport: Transport {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: configuration, delegate: Redirects(), delegateQueue: nil)
     }
 
     func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void) {
@@ -43,12 +43,22 @@ final class HTTPTransport: Transport {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         session.dataTask(with: request) { data, response, error in
             if let response = response as? HTTPURLResponse, error == nil {
-                let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+                let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
                 done(.response(status: response.statusCode, body: data ?? Data(), retryAfter: retryAfter))
             } else {
                 done(Self.neverSent(error) ? .offline : .lost)
             }
         }.resume()
+    }
+
+    /// Most redirects turn the POST into a GET, which would lose the event: it's kept for later instead.
+    private final class Redirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(request.httpMethod == "POST" ? request : nil)
+        }
     }
 
     private static func neverSent(_ error: (any Error)?) -> Bool {

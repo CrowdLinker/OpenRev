@@ -1,5 +1,9 @@
 # Mobile apps and web-to-app funnels
 
+> This guide is for React Native and Expo. For native iPhone, iPad and Mac apps, see
+> [iPhone, iPad and Mac apps (Swift)](ios-and-mac.md). The website's side of
+> [web-to-app links](#from-the-website-to-the-app) and [funnels](#web-to-app-funnels) below is the same for every app.
+
 Track a React Native or Expo app on the same dashboard as your website, with the
 [`openrev-react-native`](../../packages/react-native) SDK. Screens count as pageviews, goals and `identify` work as
 on the website, and a visitor who goes from the website to the app stays the same visitor: funnels can start on a web
@@ -69,7 +73,9 @@ page and end on an app screen, and revenue made in the app keeps the source that
   "App" with your app versions.
 - A session ends after 30 minutes without events, as on the website. Time in the app counts toward visit duration.
 - Locations come from the IP address. With **cookieless mode** on, app visitors are counted with the daily hash too.
-- Events that can't be sent (offline) are retried with the next one, up to 50.
+- Events that can't be sent (offline) are retried with the next one, up to 50, while the app is running.
+- A campaign on the link that opens the app goes on the first event of the visit, whether that's a screen, a goal or
+  `identify`.
 
 ## From the website to the app
 
@@ -137,4 +143,4 @@ Payments are recorded by your payment provider, as for the website, and attribut
 
 The SDK stores a random visitor id and the current session in AsyncStorage, and sends the screen, the app version, the
 OS, the device type, the screen width and the language. It doesn't read the advertising id, contacts or location.
-`OpenRev.optOut(true)` stops it on the device.
+`OpenRev.optOut(true)` stops it on the device and drops the events that weren't sent yet.
