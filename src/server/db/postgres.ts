@@ -134,7 +134,8 @@ function cancelQuery(query: CancellableQuery<unknown>) {
  * statement, so this is checked right before every cancel. The request still takes a round trip to arrive. If the read
  * ends within that time and its connection has started its next query, that query is cancelled instead: it fails with
  * error 57014. libpq and the driver's own cancel have the same window. It only opens for a read that ends within
- * milliseconds of its limit.
+ * milliseconds of its limit, and, on a busy server, for a query sent right behind the cancelled one: PostgreSQL 16 and
+ * 17 signal the connection twice for one request, and the second signal can arrive when that query runs already.
  */
 function running(query: CancellableQuery<unknown>): boolean {
   return query.state !== null && query.active !== false;
