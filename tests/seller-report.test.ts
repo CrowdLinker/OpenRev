@@ -15,7 +15,12 @@ const DATABASES: [string, () => Promise<Database>][] = [
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
 
-afterEach(() => vi.unstubAllGlobals());
+/** Closed after each test: left open, their connections add up to more than a PostgreSQL server takes. */
+const open: Database[] = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const db of open.splice(0)) await db.close?.();
+});
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
@@ -54,7 +59,9 @@ interface Pay {
 }
 
 async function setup(make: () => Promise<Database>) {
-  const rt: Runtime = await testRuntime(await make());
+  const db = await make();
+  open.push(db);
+  const rt: Runtime = await testRuntime(db);
   const app = createApp(() => rt);
   const owner = client(app);
   expect((await owner("/api/auth/signup", { email: "owner@example.com", password: "password123", name: "Owner" })).status).toBeLessThan(300);
