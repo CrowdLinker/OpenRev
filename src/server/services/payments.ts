@@ -3,6 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
+import { unnamePayments, withoutErased } from "./erase";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -219,10 +220,12 @@ export interface RecordResult {
 
 /**
  * Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id.
- * `explain: false` leaves the reason of one without a source to `explainOldPayments`.
+ * `explain: false` leaves the reason of one without a source to `explainOldPayments`. `checked`: the caller looks for
+ * erased people itself, before and after (importPage, for a whole page at once).
  */
-export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
+export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPayment, opts: { explain?: boolean; checked?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
+  const input = opts.checked ? sent : (await withoutErased(db, site.id, [sent]))[0];
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
   if (!input.transactionId) throw new Error("transactionId is required");
@@ -375,6 +378,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   if (!existing && input.subscriptionId && input.type === "renewal") {
     await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
   }
+
+  if (!opts.checked) await unnamePayments(db, site.id, [sent]);
 
   // Re-read by the unique key: a concurrent delivery of the same transaction may have inserted the row first.
   const payment = (await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?", [

@@ -33,6 +33,20 @@ A live globe of current visitors, a list of active visitors with their current p
 
 Search visitors by name, email, user id or visitor id, show only customers, or visitors who completed a goal. A visitor profile shows lifetime revenue, days to convert, the first touch, custom properties and the full **journey**: every session with its source, every page, goal, outbound click and payment.
 
+### Erasing a person
+
+Owners and admins can erase someone who asks for it: **Erase this person** on a visitor's profile, or the same button beside the email of a payment without a visitor. OpenRev first shows what it found. The [API](../api/README.md#erase) does the same.
+
+- **Deleted:** the visitor and any other visitor with the same email or user id (a payment's email finds the visitor who paid), their visits, events, goals, name, email, user id and properties, and their [recordings](session-replay.md). Switch off "Also other visitors" to erase only the visitor you're looking at.
+- **Kept without a name:** their payments. The amounts still count in your revenue, but no longer for a source, because the visit they came from is gone. The provider's ids of the payment and its subscription stay, since refunds and renewals need them.
+- **Changed reports:** visits and goals are counted from the visits themselves, so numbers for past days go down a little.
+- **They don't come back.** OpenRev keeps a list of scrambled values (not the email itself) that recognises the person. A payment that arrives later from a webhook or an import counts, without a name, email or source, and `identify` calls for them are ignored. That also holds if they become a customer again. Deleting the website deletes the list. Resetting it keeps the list.
+- **Test payments** without a visitor keep the buyer's customer id from the test account until they're deleted, after 30 days at the latest. They never hold a name or an email.
+- **Not covered:** your payment provider, alerts and emails already sent, your [notes](#notes), and backups. If you restore a backup, erase the person again. In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) someone gets a new id every day, so OpenRev can't find their other visits.
+- **Is this the same person?** People share browsers, and anyone can send a wrong email to `identify`. So when a visitor, email or user id turns up that names someone else, OpenRev lists it for you to tick, and leaves it alone if you don't. A payment with another email keeps its name, but not the link to the erased visit.
+- Sharing an email or user id doesn't always mean one person either: an app may send the same one for everybody. With more than 20 visitors or customers, or more than 3 names, OpenRev asks you to confirm.
+- The same browser can be used by someone else afterwards. Their own email or user id counts as usual.
+
 ## Revenue
 
 Net revenue, new revenue, renewals, refunds, payments, average order value and customers; revenue by channel, referrer, campaign, country and landing page; **customer lifetime value** by first touch; and every payment with its attributed source. **Revenue traced** shows how much of it is credited to a visit and why the rest isn't. Click the reason, there or beside a payment, to see how to fix it with your payment provider and framework.

@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
 import type { PaymentRow } from "./payments";
+import { TOKEN as ERASED } from "./erase";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -43,6 +44,8 @@ export const MATCH_REASONS = [
   "no_visit",
   /** The visit was there, and old visits have been deleted since. */
   "visit_deleted",
+  /** The buyer was erased (services/erase.ts). */
+  "erased",
   /** Several visitors have the buyer's email. */
   "shared_email",
   /** The provider says it was sold elsewhere: an invoice, a point of sale, an order made by hand. */
@@ -63,7 +66,7 @@ export type MatchReason = (typeof MATCH_REASONS)[number];
 export type PaymentOrigin = "checkout" | "no_checkout" | "invoice" | "pos" | "admin";
 const OUTSIDE = new Set<string>(["invoice", "pos", "admin"]);
 /** Reasons that a renewal or refund shares with the sale it goes back to. */
-const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing"]);
+const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing", "erased"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -112,6 +115,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
  */
 export async function explainUntraced(rt: Runtime, site: Site, p: Explained, relatedTransactionId?: string | null): Promise<MatchReason | null> {
   const db = rt.db;
+  if (p.customer_id?.startsWith(ERASED)) return "erased";
   if (p.type === "new" && p.origin && OUTSIDE.has(p.origin)) return "outside_website";
 
   const ts = Number(p.ts);

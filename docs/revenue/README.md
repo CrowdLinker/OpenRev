@@ -30,6 +30,7 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `unknown_visitor_id` | The checkout sent an id this website has never seen as a visitor, often the app's own user id. | Pass the value of the `openrev_visitor_id` cookie as well. |
 | `no_visit` | The visitor is known, but not from a visit before the sale. | Make sure the script runs on the pages people see before they pay. |
 | `visit_deleted` | The visit has been deleted since (`RETENTION_DAYS`). | Keep visits for longer. |
+| `erased` | You [erased the buyer](../features/dashboard.md#erasing-a-person). | |
 | `shared_email` | Several visitors have the buyer's email, so OpenRev doesn't pick one. | Pass the visitor id at checkout. |
 | `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
 | `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
