@@ -49,6 +49,7 @@
     "@cloudflare/workers-types": "^5.20261025.1",
     "@electric-sql/pglite": "^0.5.11",
     "@rrweb/record": "2.4.2",
+    "@rrweb/replay": "2.4.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/d3-geo": "^3.1.1",
     "@types/node": "^26.6.5",

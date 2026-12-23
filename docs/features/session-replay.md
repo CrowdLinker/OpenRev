@@ -3,10 +3,26 @@
 Session replay records what a visitor sees and does on your website, so you can watch what a buyer did before they paid,
 or where someone left the checkout.
 
-**It's being built.** This version records. The player comes in the next one, so you can't watch recordings yet.
-
 Replay is off until you turn it on, for each website on its own, under **Settings → Session replay**. The tracking code
 stays as it is.
+
+## Watching
+
+The **Recordings** tab lists the visits you can watch, with the same filters and dates as the dashboard. Show all of
+them, or those that paid, left the checkout, reached a goal, or had errors or rage clicks. Where there's something to
+watch, a **Watch** link takes you there: from a sale, a customer, a goal, a step of a funnel and the people it lost, and
+from the dashboard when it's filtered, for example to a page.
+
+In the player, pages, goals, sales, errors, rage clicks and dead clicks are marked on the time line. Click one to go
+there. You can play up to 8 times as fast, and quiet moments are skipped unless you turn that off.
+
+- **Owners and admins can watch.** Viewers can if you allow it in the settings. Sales are shown only to those who may see
+  revenue. Share links and API keys never give access to recordings.
+- A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
+  and unknown parts are taken out before.
+- **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look
+  different. Your browser asks for them without saying which page you're on. A server with fonts does see the
+  address of your OpenRev, like `https://stats.example.com`: browsers always send that for fonts.
 
 ## What is hidden
 

@@ -24,15 +24,19 @@ function inlineScripts(html: string): Promise<string[]> {
  * The policy for `html` (index.html as built, before its <base href> is set) at `path`. Styles may be inline: the
  * charts and the live badge's preview use them. Images can come from any https site: profile pictures do. Public share
  * pages may be embedded in other sites, like X-Frame-Options says.
+ *
+ * A recording is drawn in a frame without scripts, which has its page's policy. Recorded pages take styles and fonts
+ * from other servers, so the page of a recording may load those too. Scripts stay as strict as everywhere.
  */
 export async function pagePolicy(html: string, path: string): Promise<string> {
   const scripts = (await inlineScripts(html)).map((hash) => ` 'sha256-${hash}'`).join("");
+  const elsewhere = /\/sites\/[^/]+\/recordings\/[^/]+$/.test(path) ? " https:" : "";
   return [
     "default-src 'self'",
     `script-src 'self'${scripts}`,
-    "style-src 'self' 'unsafe-inline'",
+    `style-src 'self' 'unsafe-inline'${elsewhere}`,
     "img-src 'self' data: https:",
-    "font-src 'self' data:",
+    `font-src 'self' data:${elsewhere}`,
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",

@@ -39,7 +39,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
         </div>
       </div>
       <ErrorBox error={error} />
-      {data && <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} />}
+      {data && <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} funnelId={funnel.id} />}
       {data && <PaymentStepsHidden steps={funnel.steps} />}
     </Card>
   );

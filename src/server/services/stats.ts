@@ -1010,14 +1010,13 @@ function stepCondition(step: FunnelStep, alias: string): SqlPart {
 }
 
 /**
- * Visitors at each step, and what they paid. Without revenue, the funnel stops before its first payment step: that
- * step counts customers, and every later step only visitors who paid.
+ * One CTE per step (s0, s1...) with the visitors who reached it and when. Without revenue, the funnel stops before its
+ * first payment step: that step counts customers, and every later step only visitors who paid.
  */
-export async function funnelResults(db: Database, q: StatsQuery, steps: FunnelStep[]) {
+export function funnelVisitors(q: StatsQuery, steps: FunnelStep[]): { steps: FunnelStep[]; ctes: string[]; params: SqlValue[] } {
   steps = steps.slice(0, 10);
   const withRevenue = includesRevenue(q);
   if (!withRevenue && steps.some((s) => s.type === "payment")) steps = steps.slice(0, steps.findIndex((s) => s.type === "payment"));
-  if (!steps.length) return [];
   const f = sessionFilterSql(q.filters);
   const ctes: string[] = [];
   const params: SqlValue[] = [];
@@ -1047,6 +1046,14 @@ export async function funnelResults(db: Database, q: StatsQuery, steps: FunnelSt
     );
     params.push(q.site.id, q.range.from, q.range.to, ...cond.params, ...(q.filters.length ? f.params : []));
   });
+  return { steps, ctes, params };
+}
+
+/** Visitors at each step, and what they paid. */
+export async function funnelResults(db: Database, q: StatsQuery, all: FunnelStep[]) {
+  const { steps, ctes, params } = funnelVisitors(q, all);
+  if (!steps.length) return [];
+  const withRevenue = includesRevenue(q);
   const selects = steps
     .map(
       (_, i) =>

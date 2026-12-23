@@ -72,6 +72,16 @@ describe.each(RUNTIMES)("the dashboard's page policy (%s)", (_name, makeGet) => 
     expect(directive(policy, "frame-ancestors")).toBe("frame-ancestors 'none'");
   });
 
+  it("lets a recording load its page's styles and fonts, and no more than that", async () => {
+    const get = await makeGet();
+    const usual = (await get("/sites/abc/recordings")).headers.get("content-security-policy");
+    const policy = (await get("/sites/abc/recordings/def")).headers.get("content-security-policy");
+    expect(directive(usual, "style-src")).toBe("style-src 'self' 'unsafe-inline'");
+    expect(directive(policy, "style-src")).toBe("style-src 'self' 'unsafe-inline' https:");
+    expect(directive(policy, "font-src")).toBe("font-src 'self' data: https:");
+    for (const name of ["default-src", "script-src", "connect-src", "object-src", "base-uri", "frame-ancestors"]) expect(directive(policy, name)).toBe(directive(usual, name));
+  });
+
   it("lets other sites embed public share pages", async () => {
     const get = await makeGet();
     const policy = (await get("/share/abcdefghij")).headers.get("content-security-policy");
