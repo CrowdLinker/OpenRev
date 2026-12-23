@@ -8,6 +8,7 @@ import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
+import { profitGroup, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -89,6 +90,13 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "country"] } } },
   },
   {
+    name: "get_profit",
+    description:
+      "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
+  },
+  {
     name: "get_revenue_traced",
     description:
       "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
@@ -131,7 +139,7 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
 ]);
 
 /** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
@@ -171,7 +179,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -236,6 +244,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const group = mrrGroup(args.group_by);
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
+    case "get_profit":
+      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_search_keywords": {

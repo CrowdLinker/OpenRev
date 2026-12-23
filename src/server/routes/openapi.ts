@@ -141,6 +141,18 @@ export function openApiSpec(base: string) {
           responses: ok("MRR by acquisition source"),
         },
       },
+      "/analytics/profit": {
+        get: {
+          summary:
+            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
+          parameters: [
+            ...rangeParams,
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
+          ],
+          responses: ok("Rows, with their totals in `totals`"),
+        },
+      },
       "/analytics/traced": {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
