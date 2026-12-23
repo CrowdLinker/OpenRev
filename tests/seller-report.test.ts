@@ -680,6 +680,16 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     await s.rt.db.run("UPDATE payments SET match_set_by = 'row-t0-01', match_method = 'chosen', checked_at = 1, checked_as = 'link' WHERE first_session_id IN ('s0','s1','s2')");
     await s.rt.db.run("UPDATE payments SET match_set_by = 'row-t3-01', match_method = 'by_hand' WHERE first_session_id IN ('s3','s4','s5')");
     expect((await s.make()).data.traced).toEqual({ linked: 50, deleted: 0, unlinked: 0, before: 0, elsewhere: 0, by_hand: 50, not_checked: 0, of_traceable: 100, at_provider: null });
+    // A row of its own in every table, not the channel, source or campaign the owner chose.
+    await s.rt.db.run("UPDATE sessions SET channel = 'Email', source = 'Newsletter', utm_campaign = 'spring' WHERE id IN ('s0','s1','s2')");
+    const { data } = await s.make();
+    const HAND = "Set by the seller";
+    expect(data.channels!.map((c) => [c.name, c.revenue]).sort()).toEqual([["Email", 18_000], [HAND, 18_000]]);
+    expect(data.sources!.map((c) => [c.channel, c.name, c.revenue]).sort()).toEqual([["Email", "Newsletter", 18_000], [HAND, HAND, 18_000]]);
+    expect(data.campaigns!.map((c) => [c.name, c.revenue]).sort()).toEqual([[HAND, 18_000], ["spring", 18_000]].sort());
+    for (const m of data.months) expect(m.channels!.map((c) => [c.name, c.share]).sort()).toEqual([["Email", 50], [HAND, 50]]);
+    expect(data.customers!.biggest_channel).toEqual({ name: "Email", share: 50 });
+    expect((await s.make({ from: "2026-01", to: "2026-08" })).data.retention!.map((r) => r.name).sort()).toEqual(["All subscriptions", "Email", HAND]);
     // Also once the visit they picked is deleted.
     await s.rt.db.run("DELETE FROM sessions WHERE id IN ('s0','s1','s2')");
     expect((await s.make()).data.traced).toMatchObject({ linked: 50, deleted: 0, by_hand: 50 });

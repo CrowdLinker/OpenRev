@@ -205,7 +205,7 @@ function RevenueTable({ first, rows, currency, checked, step }: { first: string;
       rows={rows.map((r) => [
         <>
           {r.name}
-          {r.channel && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{r.channel}</span>}
+          {r.channel && r.channel !== r.name && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{r.channel}</span>}
         </>,
         r.revenue === 0 ? `under ${money(step, currency)}` : money(r.revenue, currency),
         <Bar value={r.share} few />,
@@ -371,7 +371,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
             {!!r.traced.deleted && <>, {r.traced.deleted}% to a visit that was deleted since</>}
             {!!r.traced.before && <>, {r.traced.before}% is from before OpenRev saw its first visit, or renews a subscription from then</>}
             {!!r.traced.elsewhere && <>, {r.traced.elsewhere}% was sold elsewhere, like by invoice</>}
-            {!!r.traced.by_hand && <>, for {r.traced.by_hand}% the owner set the source by hand, which the tables below include</>}
+            {!!r.traced.by_hand && <>, for {r.traced.by_hand}% the seller set the source by hand, which is a row of its own in the tables below</>}
             {!!r.traced.not_checked && <>, for {r.traced.not_checked}% OpenRev hasn't looked for a reason yet</>}
             {!!r.traced.unlinked && <>, and {r.traced.unlinked}% has no visit</>}.{!!(r.traced.before || r.traced.elsewhere || r.traced.by_hand) && r.traced.of_traceable !== null && <> Without {[r.traced.before, r.traced.elsewhere, r.traced.by_hand].filter(Boolean).length > 1 ? "those" : "that"}, {r.traced.of_traceable}% is linked.</>}
             {r.traced.at_provider !== null && <> Of the linked money that was found again, {r.traced.at_provider}% also has the same visitor id stored at the provider now.</>}
@@ -554,7 +554,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
               “found again at the provider” too: it is what the seller's copy says it found.
             </>,
             <>
-              <strong>That the channels are right.</strong> Only the website's script saw them, or the owner set them by hand. No provider can confirm them.
+              <strong>That the channels are right.</strong> Only the website's script saw them. No provider can confirm them.
             </>,
             <>
               <strong>That the payments are from independent customers.</strong> A payment by the seller or a friend looks like any other.

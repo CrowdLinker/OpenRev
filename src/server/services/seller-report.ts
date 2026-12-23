@@ -44,6 +44,12 @@ const MAX_SOURCES = 25;
 const MAX_CAMPAIGNS = 15;
 
 export const UNLINKED = "Not linked to a visit";
+/**
+ * Money whose source the owner set by hand has a row of its own, not the channel they named: a buyer reads the tables
+ * as measured, and it would let a seller move money to a nicer channel.
+ */
+export const SET_BY_SELLER = "Set by the seller";
+const isMeasured = (channel: string) => channel !== UNLINKED && channel !== SET_BY_SELLER;
 const SMALL = "Smaller ones together";
 const IN_REPORT_CURRENCY = "";
 
@@ -205,6 +211,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const firstPaid = new Map<number, number>();
   const spent = new Map<number, number>();
   const channelOf = new Map<string, string>();
+  const setBySeller = new Map<string, boolean>();
   const subscriber = new Map<string, number>();
   let unknownPayments = 0;
   let firstStored = Infinity;
@@ -234,7 +241,13 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       const revenue = Number(p.revenue);
       const refund = p.type === "refund";
       const who = customers.of(p);
-      if (p.sid && p.channel) channelOf.set(p.sid, p.channel);
+      const byHand = Number(p.by_hand) === 1;
+      if (p.sid && p.channel && !byHand) channelOf.set(p.sid, p.channel);
+      // A subscription belongs to what brought its first charge.
+      if (p.subscription_id && !refund && revenue > 0) {
+        const key = `${p.provider}:${p.subscription_id}`;
+        if (!setBySeller.has(key)) setBySeller.set(key, byHand);
+      }
       if (who !== null && p.subscription_id) subscriber.set(`${p.provider}:${p.subscription_id}`, who);
       if (!refund && who !== null && !firstPaid.has(who)) firstPaid.set(who, ts);
       firstStored = Math.min(firstStored, ts);
@@ -249,7 +262,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
         checked: !refund && kind === "checked" ? revenue : 0,
         who: new Set(who === null ? [] : [who]),
       };
-      const channel = p.channel ?? UNLINKED;
+      const channel = byHand ? SET_BY_SELLER : (p.channel ?? UNLINKED);
       join(total, line);
       const m = months[monthOf(ts)];
       join(m, line);
@@ -257,11 +270,11 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       join(entry(channels, channel, () => sum(channel)), line);
       if (who !== null) spent.set(who, (spent.get(who) ?? 0) + revenue);
       else if (!refund) unknownPayments++;
-      if (p.channel) {
-        const source = p.source || "Direct or unknown";
+      if (p.channel || byHand) {
+        const source = byHand ? SET_BY_SELLER : p.source || "Direct or unknown";
         join(entry(entry(sources, channel, () => new Map()), source, () => sum(source)), line);
       }
-      const campaign = p.campaign || "No campaign";
+      const campaign = byHand ? SET_BY_SELLER : p.campaign || "No campaign";
       join(entry(campaigns, campaign, () => sum(campaign)), line);
 
       const pr = entry(providers, way, () => ({ provider: p.provider, currency: p.currency, found: 0, anonymous: false, months: labels.map(newMonth) }));
@@ -275,7 +288,6 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
         continue;
       }
       join(entry(evidence, kind, () => sum(kind)), line);
-      const byHand = Number(p.by_hand) === 1;
       traced[byHand ? "set_by_hand" : p.channel ? "linked" : p.sid ? "deleted" : (leftOut(p.match_reason) ?? "unlinked")] += revenue;
       if (p.channel && !byHand && kind === "checked") {
         traced.ofChecked += revenue;
@@ -454,7 +466,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
 
   if (has("customers")) {
     const fewRefunds = refunds.payments > 0 && refunds.who.size < MIN_CUSTOMERS;
-    const biggest = [...channels.values()].filter((s) => s.name !== UNLINKED).sort((a, b) => b.revenue - a.revenue)[0];
+    const biggest = [...channels.values()].filter((s) => isMeasured(s.name)).sort((a, b) => b.revenue - a.revenue)[0];
     const amounts = [...spentBy.values()].sort((a, b) => b - a);
     const top = (n: number) => share(amounts.slice(0, n).reduce((a, v) => a + v, 0), total.revenue);
     report.customers = {
@@ -483,7 +495,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     const subs = await loadSubscriptions(db, q, now, new Set(leaveOut.keys()));
     const customer = (s: Subscription) => (subscriber.has(s.key) ? customers.root(subscriber.get(s.key)!) : null);
     if (has("mrr")) report.mrr = mrrSection(subs, starts, labels, from, to, partial, customer);
-    if (has("retention")) report.retention = retention(subs, channelOf, to, customer);
+    if (has("retention")) report.retention = retention(subs, (s) => (setBySeller.get(s.key) ? SET_BY_SELLER : (s.session && channelOf.get(s.session)) || UNLINKED), to, customer);
   }
 
   if (has("traffic")) {
@@ -585,9 +597,9 @@ export function mrrSection(subs: Subscription[], starts: number[], labels: strin
  * later, when a renewal that comes late is in: before it, the last payment still covers someone who has stopped. Only
  * the ones that started long enough ago count, from the whole history. Groups under MIN_CUSTOMERS are left out.
  */
-export function retention(subs: Subscription[], channelOf: Map<string, string>, to: number, customer: (s: Subscription) => number | null): NonNullable<SellerReport["retention"]> {
+export function retention(subs: Subscription[], channelOf: (s: Subscription) => string, to: number, customer: (s: Subscription) => number | null): NonNullable<SellerReport["retention"]> {
   const groups = new Map<string, Subscription[]>([["All subscriptions", subs.filter((s) => s.firstTs < to)]]);
-  for (const s of groups.get("All subscriptions")!) entry(groups, (s.session && channelOf.get(s.session)) || UNLINKED, () => []).push(s);
+  for (const s of groups.get("All subscriptions")!) entry(groups, channelOf(s), () => []).push(s);
   const after = (list: Subscription[], months: number) => {
     const asked = (s: Subscription) => s.firstTs + months * MONTH_MS + GRACE_MS;
     const old = list.filter((s) => asked(s) < to);

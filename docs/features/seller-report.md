@@ -48,7 +48,7 @@ The report says this to the buyer too:
   page can rule that out.
 - **That the channels are right.** A provider knows who paid, not where they came from. Only the script on your website
   saw that. The report shows how much of the money is linked to a visit, how much could never have been (from
-  before the first visit, or sold elsewhere), and for how much you [set the source by hand](../revenue/README.md#set-a-source-by-hand), as **Revenue traced** on the dashboard has it, and for how much of it the provider holds the same visitor id.
+  before the first visit, or sold elsewhere), and for how much you [set the source by hand](../revenue/README.md#set-a-source-by-hand) (**Set by the seller** in the tables, whatever source you named), as **Revenue traced** on the dashboard has it, and for how much of it the provider holds the same visitor id.
 - **That customers are independent of you**, and anything about profit.
 
 So a buyer should still look at the provider's own dashboard with you, and ask for bank statements, tax returns and a
