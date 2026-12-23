@@ -4,19 +4,25 @@
 dashboard as your website, and web-to-app funnels where a visitor who goes from the website to the app stays the same
 visitor, with the revenue they bring.
 
-> **Beta.** Tested against the OpenRev server, not yet in a published iOS or Android app. Needs OpenRev 0.2.0 or
-> later. Please [open an issue](https://github.com/CrowdLinker/OpenRev/issues) if it behaves differently on a device.
+> **Beta.** Tested in release builds on an iOS simulator and an Android emulator, not yet in a published app. Needs
+> OpenRev 0.2.0 or later. Please [open an issue](https://github.com/CrowdLinker/OpenRev/issues) if it behaves
+> differently in yours.
 
 ```bash
 npx expo install openrev-react-native @react-native-async-storage/async-storage react-native-get-random-values
 ```
 
+Without Expo, use `npm install` and then `npx pod-install`. React Native before 0.81 needs older versions of the other
+two: `@react-native-async-storage/async-storage@2 react-native-get-random-values@1`.
+
 ```tsx
+import { createNavigationContainerRef, NavigationContainer } from "@react-navigation/native";
 import OpenRev from "openrev-react-native";
 
 OpenRev.init({ host: "https://analytics.example.com", websiteId: "your-website-id", appId: "com.example.app" });
 
 // React Navigation
+const navigationRef = createNavigationContainerRef();
 <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
 
 OpenRev.track("subscribed", { plan: "pro" });
