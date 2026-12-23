@@ -152,7 +152,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   const days = rt.config.retentionDays;
   const maybeDeleted = (at: number) => !!days && at < Date.now() - days * DAY && at + HOUR >= site.created_at;
   if (firstVisit === null || firstVisit > ts + HOUR) return maybeDeleted(ts) ? "unknown" : "before_script";
-  if (known) return "no_visit";
+  // They came back since, but the visit before the sale may be deleted by now.
+  if (known) return site.raw_from && ts < site.raw_from ? "unknown" : "no_visit";
 
   if (p.type !== "new") {
     const earlier = await earlierSale(db, site.id, p, relatedTransactionId);
@@ -171,8 +172,7 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   }
 
   if (email && Number(facts?.same_email) > 1) return "shared_email";
-  // The visitor may have been deleted with their old visits.
-  if (p.visitor_id) return site.raw_from && ts < site.raw_from ? "unknown" : "unknown_visitor_id";
+  if (p.visitor_id) return "unknown_visitor_id";
   if (site.settings.cookieless) return "cookieless";
   if (p.origin === "no_checkout") return "no_checkout";
   const recent = await db.all<{ match_method: MatchMethod | null }>(
