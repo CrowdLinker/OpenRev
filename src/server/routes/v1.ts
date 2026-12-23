@@ -17,7 +17,7 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
-import { deletePayment, recordPayment } from "../services/payments";
+import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
@@ -337,7 +337,7 @@ export function v1Routes() {
     const body = await readJson(c);
     const { payment, created } = await createPaymentFromApi(c, s, body);
     // A key that can't see revenue can still send payments, but only gets their id back: a repeat returns the stored one.
-    const data = c.get("canSeeRevenue") ? payment : { id: payment.id, transaction_id: payment.transaction_id };
+    const data = c.get("canSeeRevenue") ? withoutBefore(payment) : { id: payment.id, transaction_id: payment.transaction_id };
     return c.json({ status: "success", data, created }, created ? 201 : 200);
   });
 

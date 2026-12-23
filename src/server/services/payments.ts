@@ -3,7 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
-import { followCustomer } from "./link";
+import { followCustomer, leaveToJob, soldOutside } from "./link";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -150,12 +150,17 @@ export async function attributionSessions(
 }
 
 /** SQL that is true when `table`'s visitor_id is a visitor the website has seen. */
-const knownVisitorSql = (table: string) => `EXISTS (SELECT 1 FROM visitors kv WHERE kv.site_id = ${table}.site_id AND kv.id = ${table}.visitor_id)`;
+export const knownVisitorSql = (table: string) => `EXISTS (SELECT 1 FROM visitors kv WHERE kv.site_id = ${table}.site_id AND kv.id = ${table}.visitor_id)`;
 
 /** True when the website has seen this visitor (the tracker recorded a visit for it). */
 export async function isKnownVisitor(db: Database, siteId: string, visitorId: string | null | undefined): Promise<boolean> {
   if (!isValidClientId(visitorId)) return false;
   return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
+}
+
+/** Without what only undoing needs. For what leaves the server. */
+export function withoutBefore<T extends { match_before?: unknown }>({ match_before: _, ...p }: T): Omit<T, "match_before"> {
+  return p;
 }
 
 /** What the owner said about a payment only goes on to the customer's others where it can be undone (services/link.ts). */
@@ -263,16 +268,20 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     touch: existing?.touch_session_id ?? null,
   };
   if (visitorId && !sessions.last) {
+    // What the owner said about the sale it belongs to goes on to it once it's stored (followCustomer).
+    let saidByHand =
+      input.type === "renewal" && !!(await soldOutside(db, site.id, { type: input.type, provider: input.provider, subscription_id: input.subscriptionId?.slice(0, 200) ?? null, customer_id: input.customerId?.slice(0, 200) ?? null }));
     if (input.type === "refund" && input.relatedTransactionId) {
       const original = await db.first<PaymentRow>(
         "SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) LIMIT 1",
         [site.id, input.provider, input.relatedTransactionId, input.relatedTransactionId],
       );
-      if (original?.last_session_id) {
+      saidByHand = !!original?.match_set_by;
+      if (original?.last_session_id && !saidByHand) {
         sessions = { first: original.first_session_id, last: original.last_session_id, touch: original.touch_session_id };
       }
     }
-    if (!sessions.last) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
+    if (!sessions.last && !saidByHand) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
   }
 
   const rates = currency === site.currency ? {} : await getRates(db);
@@ -293,9 +302,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
-              first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
-              last_session_id = COALESCE(payments.last_session_id, excluded.last_session_id),
-              touch_session_id = COALESCE(payments.touch_session_id, excluded.touch_session_id),
+              first_session_id = COALESCE(payments.first_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.first_session_id END),
+              last_session_id = COALESCE(payments.last_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.last_session_id END),
+              touch_session_id = COALESCE(payments.touch_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.touch_session_id END),
               customer_id = COALESCE(payments.customer_id, excluded.customer_id),
               email = COALESCE(payments.email, excluded.email),
               name = COALESCE(payments.name, excluded.name),
@@ -304,8 +313,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               description = COALESCE(payments.description, excluded.description),
               billing_interval = COALESCE(payments.billing_interval, excluded.billing_interval),
               billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
-              match_method = COALESCE(payments.match_method, excluded.match_method),
-              match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
+              match_method = COALESCE(payments.match_method, CASE WHEN payments.match_set_by IS NULL THEN excluded.match_method END),
+              match_reason = CASE WHEN payments.match_set_by IS NOT NULL OR COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
               origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
               received_via = ${KEEP_STRONGEST}`,
       params: [
@@ -346,7 +355,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     // website has seen it since (as the claims and the re-link check too).
     statements.unshift({
       sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?
-             WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
+             WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ? AND match_set_by IS NULL AND NOT ${knownVisitorSql("payments")}`,
       params: [visitorId, sessions.first, sessions.last, sessions.touch, method, existing.id, existing.visitor_id ?? ""],
     });
   }
@@ -528,7 +537,7 @@ export async function attachVisitorToPayments(
     ]);
     // Identified from the server without a visit: still no source, for another reason.
     if (!s.last) await keepReason(rt, site, { ...p, visitor_id: link.visitorId });
-    else if (link.trusted || byRef) await followCustomer(rt, site, { ...p, visitor_id: link.visitorId, last_session_id: s.last, match_method: method === "email" ? "customer" : method });
+    else if (link.trusted || byRef) await followCustomer(rt, site, { ...p, visitor_id: link.visitorId, last_session_id: s.last, match_method: method === "email" ? "checkout" : method });
   }
   return rows.length;
 }
@@ -549,8 +558,8 @@ function bindCustomerStatement(siteId: string, provider: string, customerId: str
 export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<number> {
   const db = rt.db;
   // A scheduled backfill: finding the payments to link can take a while on a big database, with no one waiting on it.
-  const rows = await unlimitedReads(db).all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
-    `SELECT payments.id, payments.site_id, payments.ts, payments.provider, payments.customer_id, payments.visitor_id AS old,
+  const rows = await unlimitedReads(db).all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; subscription_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
+    `SELECT payments.id, payments.site_id, payments.ts, payments.provider, payments.customer_id, payments.subscription_id, payments.visitor_id AS old,
             c.visitor_id, c.session_id
        FROM payments JOIN checkout_refs c ON c.site_id = payments.site_id AND c.ref = payments.ref
       WHERE payments.last_session_id IS NULL AND payments.match_set_by IS NULL AND NOT ${knownVisitorSql("payments")}
@@ -570,6 +579,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
         params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
       },
       ...(p.customer_id ? [bindCustomerStatement(p.site_id, p.provider, p.customer_id, p.visitor_id)] : []),
+      ...(s.last && (p.customer_id || p.subscription_id) ? [leaveToJob(p.site_id, p)] : []),
     ]);
     linked++;
   }

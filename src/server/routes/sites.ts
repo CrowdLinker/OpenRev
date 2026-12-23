@@ -18,7 +18,7 @@ import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
-import { recomputeRevenue } from "../services/payments";
+import { recomputeRevenue, withoutBefore } from "../services/payments";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
@@ -1032,7 +1032,7 @@ export function siteRoutes() {
     if (!sql) fail(404, "Unknown export");
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = rows.length ? Object.keys(rows[0]) : [];
+    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
       let s = String(v);

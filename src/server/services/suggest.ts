@@ -42,8 +42,9 @@ export async function suggestVisits(db: Database, siteId: string, p: PaymentRow)
   }
   if (p.email) {
     const rows = await db.all<{ id: string }>(
-      "SELECT id FROM visitors WHERE site_id = ? AND email = ? UNION SELECT id FROM visitors WHERE site_id = ? AND user_id = ? LIMIT 5",
-      [siteId, p.email, siteId, p.email],
+      // Not UNION: SQLite would read all the website's visitors for it.
+      "SELECT id FROM visitors WHERE site_id = ? AND email = ? UNION ALL SELECT id FROM visitors WHERE site_id = ? AND user_id = ? AND COALESCE(email, '') <> ? LIMIT 5",
+      [siteId, p.email, siteId, p.email, p.email],
     );
     for (const v of rows) add(v.id, { kind: "email" });
   }
