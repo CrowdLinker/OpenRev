@@ -144,11 +144,15 @@ jobs:
           xcrun simctl install "$id" "$app"
           # Without asking "Open in Probe?" for each link.
           xcrun simctl spawn "$id" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->example-library" -string com.example.openrev.sample
-          # Links time out while a simulator that just started is still busy. Then again as new, without what this left.
-          for try in $(seq 10); do
-            xcrun simctl openurl "$id" "example-library://ready" && break
-            [ "$try" -lt 10 ] || { echo "::error::The simulator never opened a link"; exit 1; }
-            sleep 10
+          # Links time out while a simulator that just started is still busy, and now and then for as long as it runs:
+          # its link service hangs before the app even starts. So restart it then. Afterwards again as new, without what this left.
+          opens_links() { for _ in 1 2 3 4; do xcrun simctl openurl "$id" "example-library://ready" && return; sleep 10; done; return 1; }
+          for boot in 1 2 3; do
+            opens_links && break
+            [ "$boot" -lt 3 ] || { echo "::error::The simulator never opened a link, in three boots"; exit 1; }
+            echo "::warning::The simulator doesn't open links: restarting it"
+            xcrun simctl shutdown "$id"
+            xcrun simctl bootstatus "$id" -b
           done
           xcrun simctl terminate "$id" com.example.openrev.sample || true
           xcrun simctl uninstall "$id" com.example.openrev.sample
@@ -162,7 +166,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
           xcrun simctl io "$SIMULATOR" screenshot "$RUNNER_TEMP/shots/last.png" || true
-          xcrun simctl spawn "$SIMULATOR" log show --last 10m --predicate 'process == "Probe" OR process == "CoreSimulatorBridge"' --style compact > "$RUNNER_TEMP/device.log"
+          xcrun simctl spawn "$SIMULATOR" log show --last 10m --predicate 'process == "Probe" OR process == "CoreSimulatorBridge" OR (process IN {"SpringBoard", "lsd", "runningboardd"} AND eventMessage CONTAINS "com.example.openrev.sample")' --style compact > "$RUNNER_TEMP/device.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
