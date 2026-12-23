@@ -499,18 +499,23 @@ export async function recordServerGoal(
   const name = sanitizeGoalName(goal.name);
   if (!name) return { ok: false, reason: "invalid_goal_name" };
   if (!goal.visitorId) return { ok: false, reason: "missing_visitor_id" };
-  const last = await rt.db.first<{ id: string; exit_page: string | null; hostname: string | null }>(
-    "SELECT id, exit_page, hostname FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at DESC LIMIT 1",
+  const last = await rt.db.first<{ id: string; started_at: number; exit_page: string | null; hostname: string | null }>(
+    "SELECT id, started_at, exit_page, hostname FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at DESC LIMIT 1",
     [site.id, goal.visitorId],
   );
   // Goals belong to a visit: without one we'd have to invent a "Direct" session, which would distort stats.
   if (!last) return { ok: false, reason: "unknown_visitor" };
   const ts = goal.timestamp ?? Date.now();
   const props = sanitizeProps(goal.props);
+  const late =
+    rt.config.rawMaxGb || site.rolled_until
+      ? lateGoalStatements(site, { sessionId: last.id, started: Number(last.started_at), visitorId: goal.visitorId, name, ts, props })
+      : { before: [], after: [] };
   await rt.db.batch([
-    ...(rt.config.rawMaxGb || site.rolled_until ? await lateGoalStatements(rt.db, site, { sessionId: last.id, visitorId: goal.visitorId, name, ts, props }) : []),
+    ...late.before,
     eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
+    ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
 }

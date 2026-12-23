@@ -425,7 +425,7 @@ function UsageSection() {
             <div key={p.site} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
               <p>
                 Since {p.since.slice(0, 10)}, OpenRev fails to add up, archive or delete the visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on{" "}
-                {p.day.slice(0, 10)}. Until that's solved, its old visits stay and the database keeps growing.
+                {p.day}. Until that's solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, still deletes them, at most three days late.
               </p>
               <p className="mt-1 break-words text-xs">{p.differs.join("; ")}</p>
             </div>

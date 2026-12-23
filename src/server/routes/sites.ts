@@ -19,6 +19,7 @@ import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
 import { recomputeRevenue } from "../services/payments";
+import { draftId } from "../services/rollups";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
@@ -1051,8 +1052,12 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
+    // First, so a day that's being added up right now isn't used (rollups.ts).
+    { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    // What a run that was cut short left behind.
+    ...["rollup_stats", "rollup_hours"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [draftId(siteId)] })),
     { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });

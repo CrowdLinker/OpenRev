@@ -108,6 +108,22 @@ describe.each([
     }
   });
 
+  it("has the visits and revenue of each channel over time", async () => {
+    for (const interval of ["day", "week", "month"] as const) {
+      const [a, b] = [query(raw, "2026-09-07", "2026-11-20", interval), query(rolled, "2026-09-07", "2026-11-20", interval)];
+      const points = await stats.channelTimeseries(db, b, interval);
+      expect(points).toEqual(await stats.channelTimeseries(db, a, interval));
+      // Together, what the breakdown says for the whole range.
+      const sums: Record<string, number[]> = {};
+      for (const p of points) sums[p.channel] = [p.sessions, p.pageviews, p.revenue, p.payments].map((x, i) => x + (sums[p.channel]?.[i] ?? 0));
+      const whole = await stats.breakdown(db, b, "channel", { limit: 100 });
+      expect(sums).toEqual(Object.fromEntries(whole.map((r) => [r.value, [r.sessions ?? 0, r.pageviews ?? 0, r.revenue, r.payments]])));
+      const chart = await stats.timeseries(db, b, interval);
+      for (const c of chart) expect(points.filter((p) => p.date === c.date).reduce((t, p) => t + p.sessions, 0)).toBe(c.sessions);
+    }
+    expect((await stats.channelTimeseries(db, { ...query(rolled, "2026-09-07", "2026-11-20"), revenue: false })).every((p) => p.revenue === 0 && p.payments === 0)).toBe(true);
+  });
+
   it("compares with a part of a day in the past, from its raw rows", async () => {
     // Until 10:20 on a day whose raw rows are there, though the days before it have only totals left.
     const q = query(raw, "2026-09-20", "2026-10-28");

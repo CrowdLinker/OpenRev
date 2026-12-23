@@ -1,7 +1,7 @@
 import type { Database, SqlValue } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { formatLocalDate, planBuckets, type Interval, type ResolvedRange } from "../lib/time";
-import { bucketGoals, bucketTotals, goalPropertyTotals, periodTotals, rawWindow, splitRange, valueTotals } from "./rollup-reports";
+import { bucketChannels, bucketGoals, bucketTotals, goalPropertyTotals, periodTotals, rawWindow, splitRange, valueTotals } from "./rollup-reports";
 import { OTHER } from "./rollups";
 import type { AttributionModel, Site } from "./sites";
 
@@ -418,6 +418,67 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
       ...(q.site.settings.kpiGoal ? { conversions: n(g?.conversions) + n(igMap.get(bucket.key)?.visitors) } : {}),
     };
   });
+}
+
+export interface ChannelPoint {
+  date: string;
+  start: number;
+  /** As in breakdown(): UNATTRIBUTED for payments without a visit. */
+  channel: string;
+  sessions: number;
+  pageviews: number;
+  revenue: number;
+  payments: number;
+}
+
+/**
+ * Visits and revenue by channel for each day, week or month of any range: the same numbers as breakdown() by channel,
+ * over time. It reads daily totals where the visits are gone, so use it instead of reading the tables. Only channels
+ * with something in a bucket have a row there. Visitors aren't in it, since they can't be added up.
+ */
+export async function channelTimeseries(db: Database, q: StatsQuery, interval: Exclude<Interval, "hour"> = "day"): Promise<ChannelPoint[]> {
+  if (q.filters.length) q = rawWindow(q);
+  const plan = planBuckets(q.site.timezone, q.range.from, q.range.to, interval);
+  const f = sessionFilterSql(q.filters);
+  const split = q.filters.length ? null : splitRange(q.site, q.range.from, q.range.to);
+  const range = [q.site.id, q.range.from, q.range.to];
+  const lists = await Promise.all([
+    split ? bucketChannels(db, q.site, split, plan) : db.all<Record<string, unknown>>(
+      `SELECT ${plan.sql("s.started_at")} AS b, COALESCE(s.channel, '') AS value, COUNT(*) AS sessions, SUM(s.pageviews) AS pageviews
+       FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ?${f.sql} GROUP BY b, COALESCE(s.channel, '')`,
+      [...range, ...f.params],
+    ),
+    includesRevenue(q)
+      ? db.all<Record<string, unknown>>(
+          `SELECT x.b AS b, x.value AS value, SUM(x.revenue) AS revenue, SUM(x.payments) AS payments FROM (
+             SELECT ${plan.sql("p.ts")} AS b, CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(s.channel, '') END AS value,
+                    p.revenue AS revenue, CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS payments
+             FROM payments p ${q.filters.length ? "JOIN" : "LEFT JOIN"} sessions s ON s.id = p.${attributionColumn(q.site, q.attribution)}
+             WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql}
+           ) x GROUP BY x.b, x.value`,
+          [...range, ...f.params],
+        )
+      : [],
+    includesImported(q)
+      ? db.all<Record<string, unknown>>(
+          `SELECT ${plan.sql("i.ts")} AS b, i.value AS value, SUM(i.visits) AS sessions, SUM(i.pageviews) AS pageviews
+           FROM imported_stats i WHERE i.site_id = ? AND i.dim = 'channel' AND i.ts >= ? AND i.ts < ? AND ${DONE_IMPORT} GROUP BY b, i.value`,
+          range,
+        )
+      : [],
+  ]);
+  const perBucket = new Map<number, Map<string, ChannelPoint>>(plan.buckets.map((b) => [b.key, new Map()]));
+  const labels = new Map(plan.buckets.map((b) => [b.key, b]));
+  for (const row of lists.flat()) {
+    const bucket = labels.get(n(row.b));
+    if (!bucket) continue;
+    const rows = perBucket.get(bucket.key)!;
+    const channel = String(row.value ?? "");
+    const point = rows.get(channel) ?? { date: bucket.label, start: bucket.start, channel, sessions: 0, pageviews: 0, revenue: 0, payments: 0 };
+    rows.set(channel, point);
+    for (const key of ["sessions", "pageviews", "revenue", "payments"] as const) point[key] += n(row[key]);
+  }
+  return [...perBucket.values()].flatMap((rows) => [...rows.values()].sort((a, b) => (a.channel < b.channel ? -1 : 1)));
 }
 
 // ---------------------------------------------------------------------------

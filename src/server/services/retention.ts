@@ -108,24 +108,26 @@ const TURN = "retention-turn";
  * other can take hours: this way it always has a day's raw rows, its totals, or both.
  */
 export const BACKUP_GAP = 2 * 86_400_000;
+/** How much longer than RETENTION_DAYS rows stay when their day can't be added up. */
+const MAX_WAIT = 3 * 86_400_000;
 
 /**
  * For websites with daily totals (rollups.ts): moves `raw_from` past the days that RETENTION_DAYS deletes, so reports
  * read their totals. Returns until when each website's rows may go: not before their day has been added up for a while.
- * Null when there are no daily totals.
+ * Null when there are no daily totals. A day that can't be added up only waits three days: RETENTION_DAYS is a promise to delete.
  */
 export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): Promise<((siteId: string) => number) | null> {
   const db = rt.db;
   if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1"))) return null;
-  // Everything before a website's first day whose totals are new.
-  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND y.created_at > ? AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
+  // Everything before a website's first day whose totals are new, or are to be added up again.
+  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND (y.created_at > ? OR y.redo > 0) AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
   const passed = `(SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ? AND d.ts_end <= ${settled})`;
   const params = [cutoff, now - BACKUP_GAP];
   await db.run(`UPDATE sites SET raw_from = ${passed} WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < ${passed}`, [...params, ...params]);
   if (!rt.config.rawMaxGb) return null;
   const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP]);
   const until = new Map(rows.map((s) => [s.id, Number(s.settled)]));
-  return (siteId) => until.get(siteId) ?? Infinity;
+  return (siteId) => Math.max(until.get(siteId) ?? Infinity, cutoff - MAX_WAIT);
 }
 
 /**

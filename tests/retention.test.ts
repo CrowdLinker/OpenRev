@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/server/db/types";
-import { deleteOldRows, startOf } from "../src/server/services/retention";
+import { deleteOldRows, passDays, startOf } from "../src/server/services/retention";
+import { rollUp } from "../src/server/services/rollups";
 import { runScheduled } from "../src/server/services/scheduler";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { fillSite, fullRuntime, SITE } from "./rollup-data";
 
 vi.mock("../src/server/lib/currency", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/server/lib/currency")>()),
@@ -65,6 +67,36 @@ describe.each([
     while (!(await deleteOldRows(db, cutoff, { batches: 2, until: Infinity, rows: 10 }))) runs++;
     expect(runs).toBeGreaterThan(2);
     expect([await count(db, "events"), await count(db, "sessions")]).toEqual([10, 10]);
+    await db.close?.();
+  });
+
+  it("waits for a day's totals, but only for three days", async () => {
+    const db = await makeDb();
+    const end = Date.UTC(2026, 10, 1);
+    await fillSite(db, { end, days: 6, perDay: 6 });
+    const rt = await fullRuntime(db);
+    rt.config.retentionDays = 30;
+    const oldest = async () => Number((await db.first<{ t: number }>("SELECT MIN(ts) AS t FROM events"))?.t);
+    const retain = async (now: number) => {
+      const cutoff = now - 30 * DAY;
+      await deleteOldRows(db, cutoff, { batches: 100, until: Infinity }, await passDays(rt, cutoff, now));
+      return cutoff;
+    };
+    // Five of the six days are older than 30 days. Three have totals, and those are new.
+    const now = end + 29 * DAY;
+    await rollUp(rt, now, { days: 3, until: Infinity });
+    expect(await oldest()).toBeLessThan(end - 4 * DAY);
+    await retain(now);
+    expect(await oldest()).toBeGreaterThanOrEqual(end - 4 * DAY);
+    expect(await oldest()).toBeLessThan(end - 3 * DAY);
+    // Two days later those totals have settled, and their rows go. A day without waits, but not longer than three days.
+    await retain(now + 2 * DAY);
+    expect(await oldest()).toBeGreaterThanOrEqual(end - 2 * DAY);
+    expect(await oldest()).toBeLessThan(end - DAY);
+    // Reports read the totals of the days whose rows are gone.
+    expect(Number((await db.first<{ t: number }>("SELECT raw_from AS t FROM sites WHERE id = ?", [SITE]))?.t)).toBe(end - 3 * DAY);
+    await retain(now + 4 * DAY);
+    expect(await count(db, "events")).toBe(0);
     await db.close?.();
   });
 
