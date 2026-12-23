@@ -1,6 +1,9 @@
 import Foundation
 
 /// What the SDK remembers between launches.
+///
+/// A field added later must be optional: without its key, the file an older version saved can't be read, and the install
+/// would become a new visitor.
 struct SavedState: Codable, Sendable, Equatable {
     struct Visitor: Codable, Sendable, Equatable {
         var id: String
