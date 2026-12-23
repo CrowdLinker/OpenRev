@@ -278,8 +278,8 @@ interface Payload {
   // Pageviews + engagement
   // ---------------------------------------------------------------------------
   let lastPage: string | null = null;
-  /** Every page viewed: its address, and when. For the optional files. */
-  const pages: [string, number][] = [];
+  /** Every page viewed: its address, when, in which visit, and whether it was visible then. For the optional files. */
+  const pages: [string, number, string, string][] = [];
   let visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
   let engaged = 0;
 
@@ -303,7 +303,7 @@ interface Payload {
     lastPage = page;
     visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
     fired.clear();
-    pages.push([loc.href, performance.now()]);
+    pages.push([loc.href, performance.now(), sessionId(), d.visibilityState]);
     send("pageview");
     scanScrollTargets();
     if (!disablePayments) detectPaymentReturn();

@@ -13,8 +13,8 @@
 
 interface OptionalApi {
   send: (type: string, data: Record<string, unknown>, beacon?: boolean) => void;
-  /** Every page viewed since the page loaded: its address, and when it was viewed (performance.now()). */
-  pages: [string, number][];
+  /** Every page viewed since the page loaded: its address, when (performance.now()), the visit's id, and visibilityState then. */
+  pages: [string, number, string, string][];
   sessionId: () => string;
 }
 
@@ -66,18 +66,24 @@ const REPORTED_FROM = 40;
     const views = api.pages;
     const supported = PerformanceObserver.supportedEntryTypes || [];
     const entries = (type: string) => perf.getEntriesByType(type) as Entry[];
-    let session = api.sessionId();
 
     const nav = entries("navigation")[0] as (Entry & { activationStart?: number; responseStart: number }) | undefined;
     const start = (nav && nav.activationStart) || 0;
     // What's painted after the page was hidden says nothing about its speed: the visitor wasn't looking.
-    let hiddenAt = d.visibilityState === "hidden" ? 0 : Infinity;
-    entries("visibility-state").forEach((e) => {
+    let hiddenAt = Infinity;
+    const visibility = entries("visibility-state");
+    visibility.forEach((e) => {
       if (e.name === "hidden" && e.startTime > start) hiddenAt = Math.min(hiddenAt, e.startTime);
     });
+    // Opened in a background tab (a page prepared in advance is hidden too, until the visitor opens it), or the browser
+    // doesn't say when it was hidden.
+    if ((!start && views[0][3] === "hidden") || (!visibility.length && d.visibilityState === "hidden")) hiddenAt = 0;
 
     /** Views before this one were sent. */
     let sent = 0;
+    // Whether an earlier visit is measured, or its consent was taken back, isn't known: start with this one.
+    const session = api.sessionId();
+    while (sent < views.length && views[sent][2] !== session) sent++;
     /** By position in `views`. */
     const live: Record<number, Live> = { 0: { ...blank(), before: 0 } };
     let lcp: number | undefined;
@@ -139,11 +145,15 @@ const REPORTED_FROM = 40;
       return sorted[Math.min(sorted.length - 1, skip)];
     }
 
-    /** Sends the views before `end` that weren't sent yet. */
-    function report(end: number) {
+    /** Sends the views that weren't sent yet. */
+    function report() {
       observers.forEach(([o, take]) => (o.takeRecords() as Entry[]).forEach(take));
+      while (sent < views.length) reportVisit(views[sent][2]);
+    }
+    /** Sends the next views, as far as they belong to one visit. */
+    function reportVisit(visit: string) {
       const pages: Page[] = [];
-      for (; sent < end; sent++) {
+      for (; sent < views.length && views[sent][2] === visit; sent++) {
         const l = live[sent] || blank();
         const next = live[sent + 1];
         const url = new URL(views[sent][0]);
@@ -167,7 +177,7 @@ const REPORTED_FROM = 40;
       // The first page is the one with the load times, so it stays.
       if (pages.length > MAX_PAGES) pages.splice(1, pages.length - MAX_PAGES);
       // The visit's id from when it was measured; nothing else about the visitor is needed.
-      if (pages.length) api.send("speed", { pages, sessionId: session, visitorId: undefined, referrer: undefined }, true);
+      api.send("speed", { pages, sessionId: visit, visitorId: undefined, referrer: undefined }, true);
     }
 
     addEventListener("openrev", (e) => {
@@ -175,20 +185,16 @@ const REPORTED_FROM = 40;
       // The visitor took their consent back: what's left of the visit so far is dropped.
       if (type === "consent" && !value) sent = views.length;
       if (type !== "pageview") return;
-      const current = api.sessionId();
-      // A new visit, after a long pause: the pages before belong to the old one.
-      if (current !== session) report(views.length - 1);
-      session = current;
       const i = views.length - 1;
       (live[i] = live[i] || blank()).before = perf.interactionCount;
     });
 
-    d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && report(views.length));
-    addEventListener("pagehide", () => report(views.length));
+    d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && report());
+    addEventListener("pagehide", report);
     addEventListener("pageshow", (e) => {
       if (!e.persisted) return;
       const page: Page = { restored: true, ttfb: 0 };
-      live[views.push([location.href, e.timeStamp]) - 1] = { ...blank(), page, before: perf.interactionCount };
+      live[views.push([location.href, e.timeStamp, api.sessionId(), "visible"]) - 1] = { ...blank(), page, before: perf.interactionCount };
       // Two frames later, the page is on screen.
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {

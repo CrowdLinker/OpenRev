@@ -94,7 +94,7 @@ describe("loading an optional file", () => {
   it("loads what the answer to the pageview names, from next to the script, with its nonce", async () => {
     const { added, g } = await track({ ok: true, load: ["speed"] });
     expect(added.map((s) => [s.src, s.nonce])).toEqual([["https://openrev.example/js/script.speed.js", "n0nce"]]);
-    expect({ ...(g.openrev as object) }).toMatchObject({ pages: [["https://shop.test/pricing", 12]], api: "https://openrev.example/api/events" });
+    expect({ ...(g.openrev as object) }).toMatchObject({ pages: [["https://shop.test/pricing", 12, "00000000-0000-4000-8000-000000000000", "visible"]], api: "https://openrev.example/api/events" });
   });
 
   it("loads what the answer to a later event names", async () => {
@@ -177,7 +177,7 @@ describe("loading an optional file", () => {
 
 type Entry = { entryType: string; startTime: number } & Record<string, unknown>;
 
-function browser(entries: Entry[], opts: { pages?: [string, number][]; hidden?: boolean; supported?: string[]; interactions?: number; prerendering?: boolean } = {}) {
+function browser(entries: Entry[], opts: { pages?: [string, number][]; background?: boolean; hidden?: boolean; supported?: string[]; interactions?: number; prerendering?: boolean; loadedIn?: string } = {}) {
   const sent: { type: string; data: Record<string, unknown>; beacon: boolean }[] = [];
   const on: Record<string, (e: unknown) => void> = {};
   const frames: (() => void)[] = [];
@@ -194,7 +194,7 @@ function browser(entries: Entry[], opts: { pages?: [string, number][]; hidden?: 
     }
   }
   const state = { now: 60_000, visibilityState: opts.hidden || opts.prerendering ? "hidden" : "visible", session: "session-1", interactions: opts.interactions };
-  const pages = opts.pages ?? [["https://shop.test/", 100]];
+  const pages = (opts.pages ?? [["https://shop.test/", 100]]).map(([href, at]): [string, number, string, string] => [href, at, state.session, opts.background || opts.prerendering ? "hidden" : "visible"]);
   const g: Record<string, unknown> = {
     openrev: { pages, sessionId: () => state.session, send: (type: string, data: Record<string, unknown>, beacon: boolean) => sent.push({ type, data, beacon }) },
     URL,
@@ -218,6 +218,7 @@ function browser(entries: Entry[], opts: { pages?: [string, number][]; hidden?: 
     addEventListener: (type: string, fn: () => void) => (on[type] = fn),
   };
   g.window = g;
+  state.session = opts.loadedIn ?? state.session;
   vm.runInNewContext(speedCode, g);
   return {
     sent,
@@ -230,7 +231,7 @@ function browser(entries: Entry[], opts: { pages?: [string, number][]; hidden?: 
     },
     view(path: string, at: number) {
       state.now = at;
-      pages.push([`https://shop.test${path}`, at]);
+      pages.push([`https://shop.test${path}`, at, state.session, "visible"]);
       on.openrev({ detail: { type: "pageview", value: pages.at(-1)![0] } });
     },
     withdraw: () => on.openrev({ detail: { type: "consent", value: false } }),
@@ -279,6 +280,15 @@ describe("measuring page speed", () => {
     expect([page.lcp, page.fcp, page.cls]).toEqual([undefined, undefined, undefined]);
     const [later] = browser([nav(), fcp(700), lcp(900), lcp(8000), { entryType: "visibility-state", name: "hidden", startTime: 2000 }]).hide()!;
     expect([later.lcp, later.fcp]).toEqual([900, 700]);
+    // Hidden after it was painted, but before this file loaded.
+    const seen = [{ entryType: "visibility-state", name: "visible", startTime: 0 }, { entryType: "visibility-state", name: "hidden", startTime: 2000 }];
+    expect(browser([nav(), fcp(700), lcp(900), ...seen], { hidden: true }).hide()![0]).toMatchObject({ lcp: 900, fcp: 700, cls: 0 });
+    // Opened in a background tab, and looked at before this file loaded: the wait was the visitor's.
+    const tab = [{ entryType: "visibility-state", name: "hidden", startTime: 0 }, { entryType: "visibility-state", name: "visible", startTime: 3017 }];
+    for (const known of [tab, []]) {
+      const [page] = browser([nav(), fcp(3032), lcp(3032), ...known], { background: true }).hide()!;
+      expect([page.lcp, page.fcp, page.ttfb]).toEqual([undefined, undefined, 180]);
+    }
   });
 
   it("takes the worst five seconds of layout shifts, without the ones the visitor caused", () => {
@@ -321,6 +331,26 @@ describe("measuring page speed", () => {
     const c = browser([nav(), fcp(700), lcp(900)]);
     c.withdraw();
     expect(c.hide()).toBeUndefined();
+    // Coming back afterwards doesn't bring the old id back.
+    c.state.session = "session-3";
+    c.restore(70_000, 70_032);
+    c.hide();
+    expect(c.sent.map((x) => x.data.sessionId)).toEqual(["session-3"]);
+  });
+
+  it("starts with the visit it was loaded in", () => {
+    const b = browser([nav(), fcp(700), lcp(900)], { loadedIn: "session-2" });
+    expect(b.hide()).toBeUndefined();
+    b.view("/later", 70_000);
+    expect(b.hide()!.map((p) => p.href)).toEqual(["https://shop.test/later"]);
+  });
+
+  it("counts the interactions of the last page before a new visit", () => {
+    const b = browser([nav(), click(1, 900, 7), click(2, 60, 14)], { interactions: 120 });
+    b.state.session = "session-2";
+    b.view("/later", 50_000);
+    b.hide();
+    expect((b.sent[0].data.pages as { inp: number }[])[0].inp).toBe(40);
   });
 
   it("gives each page of a single-page app its own shifts and interactions", () => {
