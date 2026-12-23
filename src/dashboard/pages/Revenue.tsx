@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
+import { NoSource, TracedCard } from "../components/Traced";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -55,6 +56,7 @@ export function RevenuePage() {
       </div>
 
       {overview.data?.range.limitedFrom && <RangeNote range={overview.data.range} what="With filters, revenue by source" />}
+      <TracedCard />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownPanel
@@ -173,8 +175,10 @@ export function RevenuePage() {
                             <Favicon domain={pay.referrer_domain} /> {pay.source} <span className="text-xs text-zinc-400">{pay.channel}</span>
                             {pay.country && <Flag country={pay.country} />}
                           </span>
-                        ) : (
+                        ) : isPublic ? (
                           <span className="text-zinc-400">Unattributed</span>
+                        ) : (
+                          <NoSource reason={(pay.match_reason as string | null) ?? null} provider={String(pay.provider)} />
                         )}
                       </td>
                       <td className="py-2">

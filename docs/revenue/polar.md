@@ -66,8 +66,8 @@ const checkout = await polar.checkouts.create({
   products: ["PRODUCT_ID"],
   successUrl: "https://example.com/thanks?checkout_id={CHECKOUT_ID}",
   metadata: {
-    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "",
-    openrev_session_id: jar.get("openrev_session_id")?.value ?? "",
+    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "none",
+    openrev_session_id: jar.get("openrev_session_id")?.value ?? "none",
   },
 });
 // redirect to checkout.url

@@ -3,7 +3,7 @@ import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
 import { recordServerGoal } from "../src/server/services/ingest";
-import { checkDay, draftId, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
+import { checkDay, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
 import { pageviewUsage } from "../src/server/services/usage";
 import { runScheduled } from "../src/server/services/scheduler";
 import { offsetAt } from "../src/server/lib/time";
@@ -367,6 +367,91 @@ describe.each([
     expect(error).not.toHaveBeenCalled();
     const after = await dump(db);
     expect(after).toEqual(await rebuilt(db));
+  });
+
+  it("keeps two runs that overlap apart, whichever is slower", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const other = await fullRuntime(db);
+    // A whole run between another one's check and its last step.
+    expect(await rollUpAll(await fullRuntime(beforeKeeping(db, async () => expect(await rollUpAll(other, NOW)).toBe(1))), NOW)).toBe(0);
+    const once = await dump(db);
+    expect(once).toEqual(await rebuilt(db));
+
+    // Both write their goal properties, and check their day, before either is done. The one that started first wins,
+    // and then the other one.
+    for (const firstWins of [true, false]) {
+      for (const table of ["rollup_days", "rollup_hours", "rollup_stats"]) await db.run(`DELETE FROM ${table}`);
+      await db.run("UPDATE sites SET rolled_until = NULL");
+      const steps: Record<string, { reached: () => void; when: Promise<void> }> = {};
+      for (const name of ["second checked", "first checked", "one done"]) {
+        let reached = () => {};
+        steps[name] = { when: new Promise<void>((resolve) => (reached = resolve)), reached: () => reached() };
+      }
+      let second: Promise<number> | undefined;
+      let started = false;
+      const secondDb = beforeKeeping(db, async () => {
+        steps["second checked"].reached();
+        await steps[firstWins ? "one done" : "first checked"].when;
+      });
+      const slow = beforeKeeping(db, async () => {
+        steps["first checked"].reached();
+        if (!firstWins) await steps["one done"].when;
+      });
+      const firstDb: Database = {
+        ...slow,
+        batch: async (list) => {
+          if (!started && list[0]?.sql.includes("'prop'")) {
+            started = true;
+            second = fullRuntime(secondDb).then((rt) => rollUpAll(rt, NOW));
+            if (!firstWins) void second.then(steps["one done"].reached);
+            await steps["second checked"].when;
+          }
+          return slow.batch(list);
+        },
+      };
+      const first = await rollUpAll(await fullRuntime(firstDb), NOW);
+      if (firstWins) steps["one done"].reached();
+      expect([first, await second]).toEqual(firstWins ? [1, 0] : [0, 1]);
+      expect(await dump(db)).toEqual(once);
+    }
+    expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-%'")).toEqual([]);
+    expect((await getSite(db, site.id))?.rolled_until).toBe(END);
+  });
+
+  it("clears what a run that was cut short left behind, but not what another run is busy with", async () => {
+    db = await makeDb();
+    await fillSite(db, { end: END, days: 1 });
+    const left = async (id: string, age: number) => {
+      const draft = `~${SITE}~${id}`;
+      await db.run("INSERT INTO rollup_hours (site_id, ts, visits) VALUES (?, ?, 1)", [draft, END]);
+      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-draft:${draft}`, String(Date.now() - age)]);
+    };
+    await left("old", 2 * 3_600_000);
+    await left("busy", 60_000);
+    await rollUpAll(await fullRuntime(db), NOW);
+    const drafts = async () => (await db.all<Row>("SELECT site_id FROM rollup_hours WHERE site_id <> ?", [SITE])).map((r) => r.site_id);
+    expect(await drafts()).toEqual([`~${SITE}~busy`]);
+    await db.batch(deleteSiteStatements(SITE, false));
+    expect(await drafts()).toEqual([]);
+    expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-draft:%'")).toEqual([]);
+  });
+
+  it("leaves no note about a website that is reset right before the note", async () => {
+    db = await makeDb();
+    await fillSite(db, { end: END, days: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing: Database = {
+      ...db,
+      first: async <T>(sql: string, params?: never[]) => (sql.includes("COUNT(*) AS visits") ? Promise.reject(new Error("timed out")) : db.first<T>(sql, params)),
+      batch: async (list) => {
+        if (list.some((s) => String(s.params?.[0]).startsWith("rollup-problem:"))) await db.batch(deleteSiteStatements(SITE, false));
+        return db.batch(list);
+      },
+    };
+    await expect(rollUpAll(await fullRuntime(failing), NOW)).rejects.toThrow("timed out");
+    expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-problem:%'")).toEqual([]);
   });
 
   it("leaves nothing behind when the website is reset while a day is added up", async () => {

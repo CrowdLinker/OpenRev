@@ -29,6 +29,8 @@ export interface ArchiveManifest {
   to: number;
   sessions: number;
   events: number;
+  /** Some of the day's rows were gone before it was archived, such as those of a deleted person. */
+  incomplete?: true;
   files: { name: string; rows: number; sha256: string }[];
 }
 
@@ -57,10 +59,16 @@ async function writeChecked(store: ArchiveStore, key: string, lines: string[]): 
   return hash;
 }
 
+/** The manifest of a day that's in the archive, or null. */
+export async function archivedDay(store: ArchiveStore, site: Site, start: number): Promise<ArchiveManifest | null> {
+  const stored = await store.get(`${dayFolder(site, start)}manifest.json`);
+  return stored && (JSON.parse(new TextDecoder().decode(stored)) as ArchiveManifest);
+}
+
 /** Writes a day's visits and events, and checks what was stored. Doing it again replaces the day's files. */
-export async function archiveDay(db: Database, store: ArchiveStore, site: Site, start: number, end: number): Promise<ArchiveManifest> {
+export async function archiveDay(db: Database, store: ArchiveStore, site: Site, start: number, end: number, incomplete = false): Promise<ArchiveManifest> {
   const folder = dayFolder(site, start);
-  const manifest: ArchiveManifest = { site: site.id, domain: site.domain, from: start, to: end, sessions: 0, events: 0, files: [] };
+  const manifest: ArchiveManifest = { site: site.id, domain: site.domain, from: start, to: end, sessions: 0, events: 0, ...(incomplete && { incomplete }), files: [] };
   for (const [table, time] of [["sessions", "started_at"], ["events", "ts"]] as const) {
     for (let after = { t: start - 1, id: "" }, part = 1; ; part++) {
       const rows = await db.all<Record<string, unknown> & { id: string }>(

@@ -8,7 +8,7 @@ import { r2Archive, type R2BucketBinding } from "../src/runtime/cloudflare";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
-import { archiveDeleteStatement, deleteOldArchives, type ArchiveStore } from "../src/server/services/archive";
+import { archiveDay, archiveDeleteStatement, deleteOldArchives, type ArchiveStore } from "../src/server/services/archive";
 import { clearDay, makeRoom, MIN_WINDOW } from "../src/server/services/raw-rows";
 import { deleteOldRows, passDays, type DeleteBudget } from "../src/server/services/retention";
 import { runScheduled } from "../src/server/services/scheduler";
@@ -249,6 +249,8 @@ describe.each([
     const size = (await totals()).slice(1);
     // A restored backup: made while three days were being deleted, their tables one after the other. `raw_from` is old.
     const days = await db.all<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days ORDER BY ts LIMIT 3");
+    // The third is in the archive already, from before the delete.
+    const whole = await archiveDay(db, store, (await getSite(db, SITE))!, Number(days[2].ts), Number(days[2].ts_end));
     // One day is gone, one lost its events and one half of them: each delete is cut short after another step.
     await clearDay(db, SITE, Number(days[0].ts), Number(days[0].ts_end), NOW, all());
     await clearDay(db, SITE, Number(days[1].ts), Number(days[1].ts_end), NOW, { batches: 1, until: Infinity });
@@ -263,7 +265,11 @@ describe.each([
     expect((await totals()).slice(1)).toEqual(size);
     expect(await reports(db)).toEqual(before);
     // What's left of them doesn't take the place of the archive the whole days are in.
-    expect([...files.keys()].some((k) => k.includes(`_${days[0].ts}/`))).toBe(false);
+    const manifest = (day: number) => JSON.parse(new TextDecoder().decode([...files].find(([k]) => k.endsWith(`_${days[day].ts}/manifest.json`))![1]));
+    expect(manifest(2)).toEqual(whole);
+    // What's left of a day that isn't there yet is archived before it goes, and says so.
+    expect(manifest(1)).toMatchObject({ incomplete: true });
+    expect(manifest(1).sessions).toBeGreaterThan(0);
     await db.close?.();
   });
 
@@ -499,7 +505,8 @@ describe.each([
     const rt = await fullRuntime(db);
     const { rollUp } = await import("../src/server/services/rollups");
     await rollUp(rt, NOW, { days: 3, until: Infinity });
-    const cutoff = NOW - 45 * DAY;
+    // The last of the three days hasn't waited for as long as it may (MAX_WAIT).
+    const cutoff = NOW - 46 * DAY;
     // Their totals are new: a backup being made now may only have the raw rows.
     await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, NOW));
     expect(await count(db, "events", "ts < ?", [(await getSite(db, SITE))!.rolled_until])).toBeGreaterThan(0);
@@ -539,6 +546,23 @@ describe.each([
     expect([...files.keys()][0]).toMatch(new RegExp(`^openrev/${SITE}/2026-\\d\\d-\\d\\d_\\d+/`));
     // No names or emails in it.
     expect(JSON.stringify(read("sessions"))).not.toMatch(/example\.net/);
+    await db.close?.();
+  });
+
+  it("archives the rest of a day when a person's visits were deleted from it", async () => {
+    const { db, rt } = await full();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { files, store } = memoryArchive();
+    rt.archive = store;
+    const { ts, ts_end } = (await db.first<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days ORDER BY ts LIMIT 1"))!;
+    const { visitor_id } = (await db.first<{ visitor_id: string }>("SELECT visitor_id FROM sessions WHERE started_at < ? ORDER BY started_at LIMIT 1", [ts_end]))!;
+    for (const table of ["events", "sessions"]) await db.run(`DELETE FROM ${table} WHERE site_id = ? AND visitor_id = ?`, [SITE, visitor_id]);
+    const left = await db.all<{ id: string }>("SELECT id FROM events WHERE ts >= ? AND ts < ? ORDER BY id", [ts, ts_end]);
+    await until(rt);
+    const inDay = [...files].filter(([k]) => k.includes(`_${ts}/`));
+    const rows = inDay.filter(([k]) => k.includes("/events-")).flatMap(([, data]) => gunzipSync(data).toString().trim().split("\n").map((line) => JSON.parse(line) as { id: string; visitor_id: string }));
+    expect(rows.map((r) => r.id).sort()).toEqual(left.map((r) => r.id).sort());
+    expect(rows.some((r) => r.visitor_id === visitor_id)).toBe(false);
     await db.close?.();
   });
 

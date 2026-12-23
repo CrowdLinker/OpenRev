@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
-import { archiveDay } from "./archive";
+import { archiveDay, archivedDay } from "./archive";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { BACKUP_GAP, takeBatch, type DeleteBudget } from "./retention";
 import { CHANGED, compareDay, noteProblem, rollUpDay, rollupProblems, versionOf } from "./rollups";
@@ -15,8 +15,8 @@ import { getSite, type Site } from "./sites";
  *    checked or added up again.
  * 2. The next run deletes its rows, in small batches. It can stop anywhere, and goes on the next time.
  *
- * A day whose raw rows are partly gone already (a backup from the middle of a delete) keeps its totals and goes straight
- * to the second step.
+ * A day whose raw rows are partly gone already (a deleted person, or a backup from the middle of a delete) keeps its
+ * totals. What's left of it is archived too, unless the archive has a copy with more of it.
  *
  * Kept for ever: every visit and event of people who paid, so revenue is still credited to the sources, pages and goals
  * it came from. People often pay long after they came, so of everyone who's identified, the first visit, the last one
@@ -236,18 +236,20 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
     if (found.wrong.length) console.error(`[openrev] The totals of ${label} changed since they were added up, so they're added up again: ${found.wrong.slice(0, 5).join("; ")}`);
     // Its new totals have to be there for a while too (BACKUP_GAP), so it goes in a later run.
     const wrong = await rollUpDay(db, site, start, end, now, version);
-    if (wrong[0] !== CHANGED) await noteProblem(db, problems, site.id, start, wrong, now, "delete");
+    if (wrong[0] !== CHANGED) await noteProblem(db, problems, site.id, start, wrong, now, version, "delete");
     return null;
   }
   if (found.state === "missing") {
-    // Not archived: what's left would take the place of the whole day.
     console.error(`[openrev] Some visits of ${label} are gone already, so its totals stay as they are and the rest goes too: ${found.wrong.slice(0, 5).join("; ")}`);
-  } else if (rt.archive) {
+  }
+  // What's left of a day doesn't take the place of a copy with more of it.
+  const copy = found.state === "missing" && rt.archive ? await archivedDay(rt.archive, site, start) : null;
+  if (rt.archive && !(copy && copy.events >= events && copy.sessions >= sessions)) {
     try {
-      const archived = await archiveDay(db, rt.archive, site, start, end);
+      const archived = await archiveDay(db, rt.archive, site, start, end, found.state === "missing");
       if (archived.events !== events || archived.sessions !== sessions) return null;
     } catch (err) {
-      await noteProblem(db, problems, site.id, start, [`archive: ${err instanceof Error ? err.message : String(err)}`], now, "delete");
+      await noteProblem(db, problems, site.id, start, [`archive: ${err instanceof Error ? err.message : String(err)}`], now, version, "delete");
       throw err;
     }
   }
@@ -260,6 +262,6 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
     [end, site.id, end, version, site.id, start, end, events, site.id, start, end, sessions, site.id, start, day.created_at],
   );
   if (!changes) return null;
-  await noteProblem(db, problems, site.id, start, [], now, "delete");
+  await noteProblem(db, problems, site.id, start, [], now, version, "delete");
   return events * EVENT_BYTES + sessions * SESSION_BYTES;
 }
