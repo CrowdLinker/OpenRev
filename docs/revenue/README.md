@@ -31,14 +31,14 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `no_visit` | The visitor is known, but not from a visit before the sale. | Make sure the script runs on the pages people see before they pay. |
 | `visit_deleted` | The visit has been deleted since (`RETENTION_DAYS`). | Keep visits for longer. |
 | `shared_email` | Several visitors have the buyer's email, so OpenRev doesn't pick one. | Pass the visitor id at checkout. |
-| `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
+| `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce), or [you said so](#set-a-source-by-hand). | Nothing: no visit led to it. |
 | `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
 | `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
 | `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history, if your provider allows it. For trials, put `openrev_visitor_id` in the subscription's metadata. |
 | `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
 | `unknown` | What's stored doesn't tell. | |
 
-A customer's payments follow each other. Once one of them is linked to a visit, the others at the same provider are too, if the customer had visited before they paid: a renewal that arrived before its first sale, or earlier sales from before your checkout passed the id.
+A customer's payments follow each other. Once one of them is linked to a visit, the others at the same provider are too, if the customer had visited before they paid: a renewal that arrived before its first sale, or earlier sales from before your checkout passed the id. Only a visitor that the checkout or its success page named decides over the others, never an email alone. A refund goes to the visit of the sale it gives back.
 
 Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
 
@@ -50,7 +50,7 @@ In **Revenue**, click the reason under a sale without a source. Admins who can s
 - **Set source**: name the source yourself, such as a podcast. Your reports then show it like any other source, but not as a visit.
 - **It wasn't sold on my website**: the sale no longer lowers your percentage.
 
-The customer's renewals and refunds follow, and with a visit or a source also their other sales without one. The sale is marked **Set by hand**. **Undo** takes everything back.
+The customer's renewals and refunds follow, and with a visit or a source also their other sales without one. A refund only follows if your provider says which sale or customer it belongs to. The sale is marked **Set by hand**. **Undo** takes everything back.
 
 ## Revenue traced
 

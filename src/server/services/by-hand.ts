@@ -1,9 +1,11 @@
 import type { Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
 import { classify } from "../lib/referrers";
-import { linkCustomer } from "./link";
+import { leaveToJob, linkCustomer, linkLikeCustomer } from "./link";
+import { keepReason } from "./match";
 import { attributionSessions, type PaymentRow } from "./payments";
 import type { Site } from "./sites";
+import { attributionColumn } from "./stats";
 
 /**
  * What the owner says about a sale that OpenRev couldn't trace: which visit it came from (picked from suggestions, see
@@ -30,7 +32,7 @@ export const linkedBefore = (p: PaymentRow): string =>
   JSON.stringify({ visitor: p.visitor_id, sessions: [p.first_session_id, p.last_session_id, p.touch_session_id], method: p.match_method, reason: p.match_reason } satisfies Before);
 
 /** True for a payment that no visit gets credit for: it never had one, or the visit is deleted by now. */
-const UNTRACED = "(last_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM sessions gone WHERE gone.id = payments.last_session_id))";
+const untraced = (site: Site) => `NOT EXISTS (SELECT 1 FROM sessions kept WHERE kept.id = payments.${attributionColumn(site)})`;
 
 const payment = (db: Database, siteId: string, id: string) => db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND id = ?", [siteId, id]);
 
@@ -49,7 +51,7 @@ export async function setByHand(rt: Runtime, site: Site, paymentId: string, say:
   const before = linkedBefore(p);
   const update = (set: string, params: (string | null)[]): Statement => ({
     // Unless it was traced, or set by someone else, meanwhile.
-    sql: `UPDATE payments SET ${set}, match_set_by = id, match_before = ? WHERE id = ? AND match_set_by IS NULL AND ${UNTRACED}`,
+    sql: `UPDATE payments SET ${set}, match_set_by = id, match_before = ? WHERE id = ? AND match_set_by IS NULL AND ${untraced(site)}`,
     params: [...params, before, p.id],
   });
 
@@ -68,35 +70,25 @@ export async function setByHand(rt: Runtime, site: Site, paymentId: string, say:
     const { source, channel } = classify({ utm: { source: say.source } });
     const id = handSessionId(p.id);
     const u = update("first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = 'by_hand', match_reason = NULL", [id, id, id]);
-    await db.run(
-      `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET source = excluded.source, channel = excluded.channel`,
-      [id, handSiteId(site.id), id, Number(p.ts), Number(p.ts), source, channel],
-    );
-    changed = (await db.run(u.sql, u.params)).changes;
+    const res = await db.batch([
+      u,
+      {
+        // Only if the payment took it, and never over the source someone else named at the same moment.
+        sql: `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel)
+              SELECT last_session_id, ?, last_session_id, ts, ts, ?, ? FROM payments WHERE id = ? AND last_session_id = ?
+              ON CONFLICT (id) DO NOTHING`,
+        params: [handSiteId(site.id), source, channel, p.id, id],
+      },
+    ]);
+    changed = res[0].changes;
   }
   if (!changed) throw new ByHandError("This payment has a source by now");
   const now = (await payment(db, site.id, paymentId))!;
-  return "outside" in say ? followOutside(db, site.id, now) : linkCustomer(db, site.id, now);
+  return linkCustomer(db, site.id, now);
 }
 
-/** The renewals and refunds of a sale that wasn't made on the website weren't either. Other sales of the customer may be. */
-async function followOutside(db: Database, siteId: string, p: PaymentRow): Promise<number> {
-  if (!p.subscription_id && !p.customer_id) return 0;
-  const rows = await db.all<PaymentRow>(
-    `SELECT * FROM payments
-      WHERE site_id = ? AND provider = ? AND ${p.subscription_id ? "subscription_id" : "customer_id"} = ? AND type <> 'new' AND match_set_by IS NULL AND last_session_id IS NULL
-      ORDER BY ts LIMIT 200`,
-    [siteId, p.provider, (p.subscription_id ?? p.customer_id) as string],
-  );
-  return run(
-    db,
-    rows.map((r) => ({
-      sql: "UPDATE payments SET match_reason = 'outside_website', match_set_by = ?, match_before = ? WHERE id = ? AND match_set_by IS NULL AND last_session_id IS NULL",
-      params: [p.id, linkedBefore(r), r.id],
-    })),
-  );
-}
+/** Payments looked at again at once after undoing. The job does the rest. */
+const LOOK_AGAIN = 50;
 
 /** Takes back what was set by hand, on this payment and on those that followed. Returns how many. */
 export async function undoByHand(rt: Runtime, site: Site, paymentId: string): Promise<number> {
@@ -116,15 +108,15 @@ export async function undoByHand(rt: Runtime, site: Site, paymentId: string): Pr
       };
     }),
   );
-  await db.batch([
-    { sql: "DELETE FROM sessions WHERE id = ? AND site_id = ?", params: [handSessionId(by), handSiteId(site.id)] },
-    // Renewals that came since took the reason over from it. The next run of explainOldPayments looks again.
-    {
-      sql: `UPDATE payments SET match_reason = NULL
-             WHERE site_id = ? AND customer_id = ? AND provider = ? AND type <> 'new' AND last_session_id IS NULL AND match_set_by IS NULL AND match_reason = 'outside_website'`,
-      params: [site.id, p.customer_id ?? "", p.provider],
-    },
-  ]);
+  await db.run("DELETE FROM sessions WHERE id = ? AND site_id = ?", [handSessionId(by), handSiteId(site.id)]);
+  // Something may have come in since that traces them. Those stored after it never had a reason of their own.
+  const ids = rows.slice(0, LOOK_AGAIN).map((r) => r.id);
+  const again = await db.all<PaymentRow>(
+    `SELECT * FROM payments WHERE site_id = ? AND id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL ORDER BY ts`,
+    [site.id, ...ids],
+  );
+  for (const r of again) if (!(await linkLikeCustomer(db, site.id, r, null, r.id === by)) && !r.match_reason) await keepReason(rt, site, r);
+  if (rows.length > LOOK_AGAIN) await db.batch([leaveToJob(site.id, p)]);
   return undone;
 }
 

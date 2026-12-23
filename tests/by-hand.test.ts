@@ -3,6 +3,9 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { handSiteId, setByHand, undoByHand } from "../src/server/services/by-hand";
+import { paymentMessage } from "../src/server/services/alerts";
+import { deleteOldRows } from "../src/server/services/retention";
+import { searchKeywords } from "../src/server/services/search-console";
 import { mrrBreakdown } from "../src/server/services/mrr";
 import { resolveRange } from "../src/server/lib/time";
 import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
@@ -108,7 +111,58 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     expect(await tracedRevenue(rt.db, q())).toMatchObject({ revenue: 1000, left_out: { outside_website: { revenue: 3000, payments: 3 } } });
     await undoByHand(rt, site, p.id);
     expect((await link("t1")).reason).toBe("no_visitor_id");
-    expect([(await link("t2")).reason, (await link("t3")).reason]).toEqual(["earlier_sale_untraced", null]);
+    expect([(await link("t2")).reason, (await link("t3")).reason]).toEqual(["earlier_sale_untraced", "earlier_sale_untraced"]);
+  });
+
+  it("the word about a sale goes to its own subscription, whatever else the customer buys", async () => {
+    await pay("older", 9 * DAY, { customerId: "c1" });
+    const p = await pay("t1", 8 * DAY, { customerId: "c1", subscriptionId: "s1" });
+    await setByHand(rt, site, p.id, { outside: true });
+    await pay("web", 7 * DAY, { customerId: "c1", subscriptionId: "s2", visitorId: "visitor-first" });
+    await pay("s1 renewal", 1 * DAY, { type: "renewal", customerId: "c1", subscriptionId: "s1" });
+    await pay("s2 renewal", 1 * DAY, { type: "renewal", customerId: "c1", subscriptionId: "s2" });
+    await pay("s1 refund", 0, { type: "refund", customerId: "c1", relatedTransactionId: "t1" });
+    for (const tx of ["s1 renewal", "s1 refund"]) expect(await link(tx), tx).toMatchObject({ session: null, reason: "outside_website", by: p.id });
+    expect(await link("s2 renewal")).toMatchObject({ visitor: "visitor-first", by: null });
+    // Without a customer, by the subscription alone.
+    const lone = await pay("lone", 3 * DAY, { subscriptionId: "s3" });
+    await setByHand(rt, site, lone.id, { outside: true });
+    await pay("lone 2", 0, { type: "renewal", subscriptionId: "s3" });
+    expect(await undoByHand(rt, site, lone.id)).toBe(2);
+    expect((await link("lone 2")).reason).toBe("earlier_sale_untraced");
+  });
+
+  it("a refund follows its sale, also with an id OpenRev doesn't know, and undo takes it along", async () => {
+    const p = await pay("t1", 3 * DAY, { visitorId: "user_12345678", customerId: "c1" });
+    const id = await visit("visitor-aaaa", 4 * DAY);
+    await setByHand(rt, site, p.id, { visit: id });
+    await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'visitor-aaaa', ?, ?, 'Organic Search')", [`${id}-2`, site.id, now - 2 * DAY, now - 2 * DAY]);
+    await pay("r1", DAY, { type: "refund", visitorId: "user_12345678", relatedTransactionId: "t1" });
+    expect(await link("r1")).toMatchObject({ session: id, method: "chosen", by: p.id });
+    expect(await undoByHand(rt, site, p.id)).toBe(2);
+    expect(await link("r1")).toMatchObject({ visitor: "user_12345678", session: null, by: null });
+  });
+
+  it("undo finds what was traced meanwhile, and two people don't mix their sources", async () => {
+    const p = await pay("t1", 3 * DAY, { customerId: "c1" });
+    await setByHand(rt, site, p.id, { source: "Podcast" });
+    await pay("t2", DAY, { customerId: "c1", visitorId: "visitor-first" });
+    await undoByHand(rt, site, p.id);
+    expect(await link("t1")).toMatchObject({ visitor: "visitor-first", method: "customer", by: null });
+    const other = await pay("t3", DAY);
+    const both = await Promise.allSettled([setByHand(rt, site, other.id, { source: "One" }), setByHand(rt, site, other.id, { source: "Two" })]);
+    expect(both.some((r) => r.status === "fulfilled")).toBe(true);
+    expect(await rt.db.all("SELECT id FROM sessions WHERE site_id = ?", [handSiteId(site.id)])).toHaveLength(1);
+  });
+
+  it("a named source outlives old visits, brings no search keyword revenue, and has no place in alerts", async () => {
+    const p = await pay("t1", 3 * DAY, { customerId: "c1" });
+    await setByHand(rt, site, p.id, { source: "Google" });
+    await deleteOldRows(rt.db, now - DAY);
+    expect((await listPayments(rt.db, q()))[0]).toMatchObject({ source: "Google", match_method: "by_hand" });
+    await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'shoes', '/', 5, 10, 10)", [site.id, now - 3 * DAY]);
+    expect(JSON.stringify(await searchKeywords(rt.db, q()))).not.toContain("1000");
+    expect((await paymentMessage(rt, site, await get("t1"))).lines).toEqual(["📣 Source: Google (Organic Search)", "💳 stripe"]);
   });
 
   it("only for a payment without a source, and a visit of this website before the sale", async () => {
@@ -120,6 +174,9 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     await expect(setByHand(rt, site, traced.id, { source: "x" })).rejects.toThrow("has a source by now");
     // Once its visit is deleted, it has none again.
     await rt.db.run("DELETE FROM sessions WHERE site_id = ?", [site.id]);
+    // Also when a later direct visit is still there: the reports go by the one that gets the credit.
+    await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'visitor-first', ?, ?, 'Direct')", [`${site.id}-direct`, site.id, now - 2 * DAY, now - 2 * DAY]);
+    await rt.db.run("UPDATE payments SET last_session_id = ? WHERE id = ?", [`${site.id}-direct`, traced.id]);
     await setByHand(rt, site, traced.id, { source: "x" });
     expect(await link("t2")).toMatchObject({ method: "by_hand" });
     await rt.db.batch(deleteSiteStatements(site.id, false));

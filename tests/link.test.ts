@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
-import { explainOldPayments } from "../src/server/services/match";
+import { explainAgain, explainOldPayments } from "../src/server/services/match";
 import { attachVisitorToPayments, recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -83,6 +83,55 @@ describe.each(DATABASES)("payments follow their customer (%s)", (_name, makeDb) 
     await pay("old 2", 10, { customerId: "cus_3" });
     await attachVisitorToPayments(rt, site, { visitorId: "visitor-eeee", ref: "cs_2" });
     expect(await how("old 2")).toEqual(by("visitor-eeee", 20));
+  });
+
+  it("not on that word one payment later either", async () => {
+    await visit("visitor-hhhh", 200);
+    await pay("old", 150);
+    await rt.db.run("UPDATE visitors SET email = 'h@example.com' WHERE site_id = ? AND id = 'visitor-hhhh'", [site.id]);
+    expect((await pay("by email", 30, { email: "h@example.com" })).match_method).toBe("email");
+    expect((await pay("next", 1, { type: "renewal" })).match_method).toBe("customer");
+    await explainOldPayments(rt);
+    expect((await get("old")).last_session_id).toBeNull();
+  });
+
+  it("a refund goes to the visit of its sale, not to a later one", async () => {
+    await visit("visitor-iiii", 40);
+    await pay("sale", 30);
+    await visit("visitor-iiii", 20);
+    await pay("other sale", 15, { amount: 500 });
+    await visit("visitor-iiii", 10);
+    await pay("refund", 5, { type: "refund" });
+    await pay("told", 5, { type: "refund", amount: 100, relatedTransactionId: "other sale" });
+    await pay("now", 1, { visitorId: "visitor-iiii" });
+    expect(await how("sale")).toEqual(by("visitor-iiii", 40));
+    expect(await how("refund")).toEqual(by("visitor-iiii", 40, "refund"));
+    await pay("told later", 0, { type: "refund", amount: 100, relatedTransactionId: "other sale" });
+    expect(await how("told later")).toEqual(by("visitor-iiii", 20, "refund"));
+  });
+
+  it("not over another visitor that the payment named", async () => {
+    await visit("visitor-kkkk", 5);
+    await pay("named", 10, { visitorId: "visitor-kkkk" });
+    await visit("visitor-llll", 20);
+    await pay("now", 1, { visitorId: "visitor-llll" });
+    expect((await get("named")).visitor_id).toBe("visitor-kkkk");
+  });
+
+  it("all of a customer with many, and after an import", async () => {
+    await visit("visitor-mmmm", 90);
+    for (let i = 1; i <= 60; i++) await pay(`m${i}`, i, { type: "renewal" });
+    await pay("first", 61, { visitorId: "visitor-mmmm" });
+    const left = async () => Number((await rt.db.first<{ c: number }>("SELECT COUNT(*) AS c FROM payments WHERE site_id = ? AND last_session_id IS NULL", [site.id]))!.c);
+    expect(await left()).toBe(10);
+    await explainOldPayments(rt);
+    expect(await left()).toBe(0);
+
+    await pay("stored", 2, { customerId: "cus_9" });
+    await pay("imported", 1, { customerId: "cus_9", visitorId: "visitor-mmmm" }, false);
+    await explainAgain(rt.db, site.id, "stripe");
+    await explainOldPayments(rt);
+    expect(await how("stored")).toEqual(by("visitor-mmmm", 90));
   });
 
   it("imported ones, by the job", async () => {

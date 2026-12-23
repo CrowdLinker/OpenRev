@@ -1,7 +1,7 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
-import { linkLikeCustomer } from "./link";
+import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
 import { getSite, type Site } from "./sites";
 
@@ -105,9 +105,9 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
   return db.first<EarlierSale>(
     `SELECT ${columns} FROM payments
       WHERE id IN (SELECT id FROM payments WHERE site_id = ? AND subscription_id = ? UNION SELECT id FROM payments WHERE site_id = ? AND customer_id = ?)
-        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ?
-      ORDER BY ts ASC LIMIT 1`,
-    [siteId, p.subscription_id ?? "", siteId, p.customer_id ?? "", p.provider, Number(p.ts), p.id],
+        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ? AND match_set_by IS NULL
+      ORDER BY CASE WHEN subscription_id = ? THEN 0 ELSE 1 END, ts LIMIT 1`,
+    [siteId, p.subscription_id ?? "", siteId, p.customer_id ?? "", p.provider, Number(p.ts), p.id, p.subscription_id ?? ""],
   );
 }
 
@@ -133,9 +133,9 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
       (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS first_visit,
       (SELECT sessions FROM visitors WHERE site_id = ? AND id = ?) AS visitor_sessions,
       (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1) AS visitor_visit,
-      (SELECT COUNT(*) FROM (SELECT id FROM visitors WHERE site_id = ? AND email = ?
-                             UNION SELECT id FROM visitors WHERE site_id = ? AND user_id = ?) e) AS same_email`,
-    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email],
+      (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND email = ?)
+        + (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND user_id = ? AND COALESCE(email, '') <> ?) AS same_email`,
+    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email, email],
   );
   const known = facts?.visitor_sessions != null;
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
@@ -183,7 +183,7 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
   try {
     const reason = await explainUntraced(rt, site, p, relatedTransactionId);
     // Unless it was traced meanwhile: the success page can report it at the same moment.
-    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL", [reason, p.id]);
+    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_set_by IS NULL", [reason, p.id]);
     return reason;
   } catch (err) {
     console.error(`[openrev] couldn't tell why payment ${p.id} has no source:`, err);
@@ -199,6 +199,7 @@ export async function explainAgain(db: Database, siteId: string, provider: strin
         AND (match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced') OR (type = 'renewal' AND match_reason = 'before_script'))`,
     [siteId, provider],
   );
+  await db.batch(customersToJob(siteId, provider));
 }
 
 /** Payments looked at per run, and how many of them may need queries of their own (D1 runs about 1,000 per invocation). */

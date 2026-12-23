@@ -1,6 +1,7 @@
 import type { Database, SqlValue } from "../db/types";
 import { planBuckets, type Interval, type ResolvedRange } from "../lib/time";
 import type { AttributionModel, Site } from "./sites";
+import { withoutBefore } from "./payments";
 
 /** Integer in [min, max]; anything missing or non-numeric (NaN from a bad query string) gets the default. */
 function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
@@ -982,7 +983,7 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     visitor: { ...visitor, last_seen: lastSeen, props: visitor.props ? JSON.parse(String(visitor.props)) : null, linked_ids: ids },
     sessions,
     events: events.map((e) => ({ ...e, props: e.props ? JSON.parse(String(e.props)) : null })),
-    payments,
+    payments: payments.map(withoutBefore),
     revenue,
   };
 }
@@ -1090,7 +1091,7 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
     [q.site.id, q.range.from, q.range.to, ...f.params],
   );
   // The visit it was credited to is gone (RETENTION_DAYS), so it shows as unattributed.
-  return rows.map(({ visit_id, match_before: _, ...r }) => (r[attr] && !visit_id ? { ...r, match_reason: "visit_deleted" } : r));
+  return rows.map(withoutBefore).map(({ visit_id, ...r }) => (r[attr] && !visit_id ? { ...r, match_reason: "visit_deleted" } : r));
 }
 
 /** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. Filters apply to that first session. */
