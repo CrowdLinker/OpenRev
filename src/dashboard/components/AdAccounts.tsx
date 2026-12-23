@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useApi } from "../lib/api";
 import { useAuth, useSite } from "../lib/context";
 import { money, num } from "../lib/format";
@@ -42,7 +42,8 @@ function useAdAccount(platform: Platform, status: { data?: Status | null; reload
   const { site, reloadMeta } = useSite();
   const [choices, setChoices] = useState<Choice[]>([]);
   const [busy, setBusy] = useState<"connect" | "sync" | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ err: unknown; read?: boolean } | null>(null);
+  const setError = useCallback((err: unknown) => setFailure(err ? { err } : null), []);
   const base = `/api/sites/${site?.id}/ads/${platform}`;
   const account = status.data?.accounts.find((a) => a.ad_platform === platform);
 
@@ -56,7 +57,7 @@ function useAdAccount(platform: Platform, status: { data?: Status | null; reload
         if (done) break;
       }
     } catch (err) {
-      setError(err);
+      setFailure({ err, read: true });
     } finally {
       setBusy(null);
       status.reload();
@@ -93,6 +94,9 @@ function useAdAccount(platform: Platform, status: { data?: Status | null; reload
     reloadMeta();
     return true;
   };
+  // A failed read is already said with the account.
+  const said = failure?.read && failure.err instanceof Error && failure.err.message === account?.last_error;
+  const error = said ? null : failure?.err;
   return { account, choices, setChoices, busy, error, setError, sync, connect, disconnect };
 }
 type AdAccountState = ReturnType<typeof useAdAccount>;
@@ -284,8 +288,7 @@ function GoogleAds({ status }: { status: StatusApi }) {
           keyForm
         )}
         <div className="mt-3">
-          {/* A failed read is already said above. */}
-          <ErrorBox error={error instanceof Error && error.message === account?.last_error ? null : error} />
+          <ErrorBox error={error} />
         </div>
       </Section>
     </div>
