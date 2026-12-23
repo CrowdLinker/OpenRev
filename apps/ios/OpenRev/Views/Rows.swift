@@ -14,24 +14,11 @@ struct SiteIcon: View {
         AsyncImage(url: url) { image in
             image.resizable().scaledToFit()
         } placeholder: {
-            Letter(name: name)
+            SiteLetter(name: name)
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: size * 0.24, style: .continuous))
         .accessibilityHidden(true)
-    }
-
-    struct Letter: View {
-        let name: String
-        var body: some View {
-            GeometryReader { box in
-                Text(name.first.map { String($0).uppercased() } ?? "•")
-                    .font(.system(size: box.size.height * 0.56, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: box.size.width, height: box.size.height)
-                    .background(Avatar.color(name).gradient)
-            }
-        }
     }
 }
 
@@ -39,17 +26,12 @@ struct Avatar: View {
     let name: String
     var size: CGFloat = 36
 
-    static func color(_ name: String) -> Color {
-        let hash = name.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
-        return Color(hue: Double(hash % 360) / 360, saturation: 0.55, brightness: 0.72)
-    }
-
     var body: some View {
         Text(name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
             .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(Self.color(name).gradient, in: .circle)
+            .background(Color.named(name).gradient, in: .circle)
             .accessibilityHidden(true)
     }
 }

@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
     @State private var window = WindowModel()
     @SceneStorage("site") private var savedSite: String?
     @SceneStorage("section") private var savedSection: String?
@@ -54,6 +55,13 @@ struct RootView: View {
             savedSite = id
             if let id { app.lastSite = id }
         }
+        // Siri, Shortcuts and Spotlight ask for a website before or after there's a window.
+        .onChange(of: Destination.shared.site, initial: true) { _, id in
+            guard let id else { return }
+            if let site = app.site(id) { window.open(site) }
+            Destination.shared.site = nil
+        }
+        .onChange(of: phase) { _, phase in if phase == .background { Task { await app.refreshWidgets() } } }
         .onChange(of: window.section) { _, section in savedSection = section.rawValue }
         .onChange(of: app.sites) { _, sites in
             if !sites.contains(where: { $0.id == window.siteID }) { if let first = sites.first { window.open(first) } else { window.siteID = nil } }

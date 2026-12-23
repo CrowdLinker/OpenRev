@@ -47,13 +47,16 @@ public struct AccountStore: Sendable {
     private static let goodbyesLock = NSLock()
     private let secrets: any SecretStore
     private let cache: ResponseCache
+    /// Where the app and its widgets both can read, unlike the app's own caches.
+    private let glances: ResponseCache
     private let transport: any Transport
 
-    public init(folder: URL, cacheFolder: URL, secrets: any SecretStore, transport: any Transport = NetworkTransport()) {
+    public init(folder: URL, cacheFolder: URL, glanceFolder: URL? = nil, secrets: any SecretStore, transport: any Transport = NetworkTransport()) {
         file = folder.appending(path: "accounts.json")
         goodbyesFile = folder.appending(path: "goodbyes.json")
         self.secrets = secrets
         cache = ResponseCache(folder: cacheFolder)
+        glances = ResponseCache(folder: glanceFolder ?? folder.appending(path: "Glances"))
         self.transport = transport
     }
 
@@ -74,7 +77,21 @@ public struct AccountStore: Sendable {
         await forgetAnswers(of: account)
     }
 
-    public func forgetAnswers(of account: Account) async { await cache.removeAll(of: account.keyID) }
+    public func forgetAnswers(of account: Account) async {
+        await cache.removeAll(of: account.keyID)
+        await glances.removeAll(of: account.keyID)
+    }
+
+    /// The figures last seen for a website: what a widget shows when the server doesn't answer.
+    public func glance(at website: Website, of account: Account) async -> Glance? {
+        guard let entry = await glances.read(.init(owner: account.keyID, request: website.id)) else { return nil }
+        return try? JSONDecoder().decode(Glance.self, from: entry.data)
+    }
+
+    public func save(_ glance: Glance, of website: Website, in account: Account) async {
+        guard let data = try? JSONEncoder().encode(glance) else { return }
+        await glances.write(data, for: .init(owner: account.keyID, request: website.id))
+    }
 
     // MARK: Signing out
 

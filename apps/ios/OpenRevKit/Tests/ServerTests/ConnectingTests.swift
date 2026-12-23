@@ -55,6 +55,9 @@ struct ConnectingTests {
         #expect(try await client.load(.timeseries(scope)).value.items.allSatisfy { $0.revenue == nil && $0.visitors > 0 })
         #expect(try await client.load(.breakdown(.source, scope)).value.items.allSatisfy { $0.revenue == nil })
         #expect(try await client.load(.realtime(websiteID: "demo-lumen")).value.payments == nil)
+        let glance = try await Glance.load(client, websiteID: "demo-lumen")
+        #expect(glance.revenue == nil && glance.revenueBefore == nil && glance.revenueToday.isEmpty && glance.revenueYesterday.isEmpty)
+        #expect(glance.visitors > 0 && !glance.visitorsToday.isEmpty && glance.conversionRate == nil && glance.revenuePerVisitor == nil)
         await #expect(throws: LoadProblem.self) { try await client.load(.payments(scope)) }
         await #expect(throws: LoadProblem.self) { try await client.load(.mrr(scope)) }
         await #expect(throws: LoadProblem.self) { try await client.load(.overview(Scope(websiteID: "demo-fable", period: .today))) }

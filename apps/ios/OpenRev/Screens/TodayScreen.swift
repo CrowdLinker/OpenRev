@@ -128,7 +128,7 @@ struct TodayScreen: View {
             let now = Date.now
             let before = yesterday.value?.items ?? []
             DayRaceChart(
-                today: DayRaceChart.samples(points, main, until: now), yesterday: DayRaceChart.samples(before, main, until: .distantFuture), color: main.color,
+                today: Glance.samples(points, until: now, main.value), yesterday: Glance.samples(before, until: .distantFuture, main.value), color: main.color,
                 axis: { main.text($0, currency: site.currency, formats) }
             )
             .accessibilityLabel(Text("Today compared with yesterday, hour by hour"))

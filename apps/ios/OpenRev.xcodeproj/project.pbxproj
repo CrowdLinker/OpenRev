@@ -7,6 +7,8 @@
 	objects = {
 
 		0E5E00000000000000000034 = {isa = PBXBuildFile; productRef = 0E5E00000000000000000033 /* OpenRevKit */; };
+		0E5E00000000000000000036 = {isa = PBXBuildFile; productRef = 0E5E00000000000000000035 /* OpenRevKit */; };
+		0E5E00000000000000000040 = {isa = PBXBuildFile; fileRef = 0E5E00000000000000000016; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0E5E00000000000000000051 = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0E5E00000000000000000001 /* Project object */;
@@ -14,13 +16,24 @@
 			remoteGlobalIDString = 0E5E0000000000000000000A;
 			remoteInfo = OpenRev;
 		};
+		0E5E00000000000000000053 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0E5E00000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E5E0000000000000000000C;
+			remoteInfo = OpenRevWidgets;
+		};
 		0E5E00000000000000000014 /* OpenRev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenRev.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0E5E00000000000000000015 /* OpenRevUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenRevUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E5E00000000000000000016 /* OpenRevWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OpenRevWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		0E5E00000000000000000028 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "App.xcconfig"; sourceTree = "<group>"; };
 		0E5E00000000000000000029 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App-Info.plist"; sourceTree = "<group>"; };
 		0E5E0000000000000000002A = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "App.entitlements"; sourceTree = "<group>"; };
+		0E5E0000000000000000002B = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Widgets-Info.plist"; sourceTree = "<group>"; };
 		0E5E0000000000000000001E /* OpenRev */ = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenRev; sourceTree = "<group>"; };
 		0E5E0000000000000000001F /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
+		0E5E00000000000000000020 /* Widgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Widgets; sourceTree = "<group>"; };
+		0E5E00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
 		0E5E0000000000000000003D = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -36,10 +49,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0E5E00000000000000000045 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0E5E00000000000000000036,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0E5E00000000000000000002 = {
 			isa = PBXGroup;
 			children = (
 				0E5E0000000000000000001E,
+				0E5E00000000000000000020,
+				0E5E00000000000000000021,
 				0E5E0000000000000000001F,
 				0E5E00000000000000000004,
 				0E5E00000000000000000003,
@@ -51,6 +74,7 @@
 			children = (
 				0E5E00000000000000000014,
 				0E5E00000000000000000015,
+				0E5E00000000000000000016,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -61,6 +85,7 @@
 				0E5E00000000000000000028,
 				0E5E00000000000000000029,
 				0E5E0000000000000000002A,
+				0E5E0000000000000000002B,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -72,13 +97,16 @@
 				0E5E0000000000000000003C,
 				0E5E0000000000000000003D,
 				0E5E0000000000000000003E,
+				0E5E0000000000000000003F,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				0E5E00000000000000000052,
 			);
 			fileSystemSynchronizedGroups = (
 				0E5E0000000000000000001E,
+				0E5E00000000000000000021,
 			);
 			name = OpenRev;
 			packageProductDependencies = (
@@ -111,6 +139,30 @@
 			productReference = 0E5E00000000000000000015 /* OpenRevUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		0E5E0000000000000000000C /* OpenRevWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E5E00000000000000000063;
+			buildPhases = (
+				0E5E00000000000000000044,
+				0E5E00000000000000000045,
+				0E5E00000000000000000046,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0E5E00000000000000000020,
+				0E5E00000000000000000021,
+			);
+			name = OpenRevWidgets;
+			packageProductDependencies = (
+				0E5E00000000000000000035,
+			);
+			productName = OpenRevWidgets;
+			productReference = 0E5E00000000000000000016 /* OpenRevWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		0E5E00000000000000000001 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
@@ -139,6 +191,7 @@
 			projectRoot = "";
 			targets = (
 				0E5E0000000000000000000A /* OpenRev */,
+				0E5E0000000000000000000C /* OpenRevWidgets */,
 				0E5E0000000000000000000B /* OpenRevUITests */,
 			);
 		};
@@ -150,6 +203,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0E5E00000000000000000043 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E5E00000000000000000046 = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -170,10 +230,33 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0E5E00000000000000000044 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E5E0000000000000000003F = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed Foundation Extensions";
+			files = (
+				0E5E00000000000000000040,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0E5E00000000000000000050 = {
 			isa = PBXTargetDependency;
 			target = 0E5E0000000000000000000A /* OpenRev */;
 			targetProxy = 0E5E00000000000000000051;
+		};
+		0E5E00000000000000000052 = {
+			isa = PBXTargetDependency;
+			target = 0E5E0000000000000000000C /* OpenRevWidgets */;
+			targetProxy = 0E5E00000000000000000053;
 		};
 		0E5E0000000000000000005B /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -278,6 +361,36 @@
 			};
 			name = Release;
 		};
+		0E5E00000000000000000064 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = OpenRev;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+			};
+			name = Debug;
+		};
+		0E5E00000000000000000065 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = OpenRev;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+			};
+			name = Release;
+		};
 		0E5E0000000000000000005A /* Build configuration list for PBXProject "OpenRev" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -305,11 +418,24 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		0E5E00000000000000000063 /* Build configuration list for OpenRevWidgets */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E5E00000000000000000064 /* Debug */,
+				0E5E00000000000000000065 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		0E5E00000000000000000032 /* XCLocalSwiftPackageReference "OpenRevKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = OpenRevKit;
 		};
 		0E5E00000000000000000033 /* OpenRevKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OpenRevKit;
+		};
+		0E5E00000000000000000035 /* OpenRevKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OpenRevKit;
 		};

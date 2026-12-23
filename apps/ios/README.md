@@ -29,6 +29,8 @@ To reach an OpenRev on your computer from a phone on the same network, enter `ht
 |---|---|
 | `OpenRevKit/` | everything that isn't a screen: API client, models, formats, saved answers, accounts, the demo. A Swift package without dependencies that also builds on Linux |
 | `OpenRev/` | the app, in SwiftUI and Swift Charts |
+| `Widgets/` | the home and lock screen widgets |
+| `Shared/` | what the app and its widgets both use |
 | `UITests/` | goes through the app against a real OpenRev, and takes pictures |
 | `Config/` | build settings, Info.plist, entitlements |
 | `scripts/test-server.mjs` | a local OpenRev with a year of made-up visits |

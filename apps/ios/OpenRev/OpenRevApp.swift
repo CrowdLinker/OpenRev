@@ -16,7 +16,11 @@ struct OpenRevApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if Testing.showsWidgets { WidgetGallery().environment(app) } else { RootView().environment(app) }
+            #else
             RootView().environment(app)
+            #endif
         }
         .commands { AppCommands() }
     }

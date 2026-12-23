@@ -1,36 +1,10 @@
 import Foundation
 import Observation
 import OpenRevKit
-
-/// A website, and how to read it.
-struct Site: Identifiable, Hashable {
-    let account: Account
-    let website: Website
-    let client: Client
-
-    var id: String { "\(account.id)/\(website.id)" }
-    /// A website key only knows its own website, and the server doesn't need to be told.
-    var websiteID: String? { account.kind == .website ? nil : website.id }
-    var timeZone: TimeZone { website.timeZone }
-    var currency: String { website.currency }
-
-    static func == (a: Site, b: Site) -> Bool { a.account == b.account && a.website == b.website }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
-
-    func scope(_ period: Period, _ filters: [Filter] = []) -> Scope { Scope(websiteID: websiteID, period: period, filters: filters) }
-
-    /// What views see before a website is chosen: never on screen.
-    static let placeholder = Site(
-        account: Account(id: "none", address: DemoTransport.address, kind: .demo, websites: []),
-        website: Website(id: "none", domain: "", name: "", timeZone: .gmt, currency: "USD"),
-        client: Client(address: DemoTransport.address, token: "", transport: DemoTransport.shared))
-}
+import WidgetKit
 
 /// Everything all windows share: the accounts and what the app learned about them.
 @Observable final class AppModel {
-    /// Set in Config/App.xcconfig.
-    static let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String ?? ""
-
     let store: AccountStore
     private(set) var accounts: [Account] = []
     private(set) var sites: [Site] = []
@@ -56,23 +30,22 @@ struct Site: Identifiable, Hashable {
         Task { [store] in await store.finishSigningOut() }
     }
 
-    static func live() -> AppModel {
-        let files = FileManager.default
-        let shared = files.containerURL(forSecurityApplicationGroupIdentifier: group) ?? URL.applicationSupportDirectory
-        let store = AccountStore(folder: shared.appending(path: "Accounts"), cacheFolder: .cachesDirectory.appending(path: "Answers"), secrets: Keychain(group: group))
-        return AppModel(store: store, defaults: .standard)
-    }
+    static func live() -> AppModel { AppModel(store: .live(), defaults: .standard) }
 
-    private func listSites() {
-        sites = accounts.flatMap { account in
-            let client = store.client(for: account)
-            return account.websites.map { Site(account: account, website: $0, client: client) }
+    private func listSites() { sites = store.sites(of: accounts) }
+
+    /// Shows widgets what the app knows. The demo's figures are saved here: its visits need more memory than a widget has.
+    func refreshWidgets() async {
+        for site in sites where site.account.kind == .demo {
+            if let glance = try? await Glance.load(site.client, websiteID: site.websiteID) { await store.save(glance, of: site.website, in: site.account) }
         }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func changed() {
         store.save(accounts)
         listSites()
+        Task { await refreshWidgets() }
     }
 
     func site(_ id: String?) -> Site? { sites.first { $0.id == id } }

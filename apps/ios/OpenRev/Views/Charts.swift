@@ -108,31 +108,12 @@ private struct FittedScale: ViewModifier {
 
 /// Today so far against the day before, both adding up hour by hour.
 struct DayRaceChart: View {
-    struct Sample: Identifiable {
-        let hour: Double
-        let value: Double
-        var id: Double { hour }
-    }
-
-    let today: [Sample]
-    let yesterday: [Sample]
+    let today: [Glance.Sample]
+    let yesterday: [Glance.Sample]
     let color: Color
     let axis: (Double) -> String
     @Environment(\.formats) private var formats
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// Adds up hourly points. The last one ends now, not at the full hour.
-    static func samples(_ points: [OpenRevKit.Point], _ metric: Metric, until now: Date) -> [Sample] {
-        guard let start = points.first?.start else { return [] }
-        var sum = 0.0
-        var samples = [Sample(hour: 0, value: 0)]
-        for (index, point) in points.enumerated() where point.start <= now {
-            sum += metric.value(point) ?? 0
-            let end = index + 1 < points.count ? points[index + 1].start : point.start.addingTimeInterval(3600)
-            samples.append(Sample(hour: min(end, now).timeIntervalSince(start) / 3600, value: sum))
-        }
-        return samples
-    }
 
     private func hour(_ hour: Double) -> String { formats.bucket("2026-01-01T\(hour < 10 ? "0" : "")\(Int(hour))", .hour) }
 

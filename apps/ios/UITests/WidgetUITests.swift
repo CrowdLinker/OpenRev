@@ -1,0 +1,42 @@
+import XCTest
+
+final class WidgetUITests: AppTestCase {
+    func testEverySizeLight() throws { try gallery("light") }
+    func testEverySizeDark() throws { try gallery("dark") }
+
+    private func gallery(_ look: String) throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["WIDGETS": "1", "LOOK": look])
+        wait(element("widgets"), 70)
+        shot("widgets-\(look)-1")
+        app.swipeUp()
+        shot("widgets-\(look)-2")
+    }
+
+    /// A real widget on the home screen reads the server by itself.
+    func testOnTheHomeScreen() throws {
+        try XCTSkipIf(isPad, "The same on every device")
+        try open(as: key("OWNER_TOKEN"), environment: ["LIVE": "1"])
+        wait(element("headline"), 70)
+        XCUIDevice.shared.press(.home)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.5)
+        let edit = home.buttons["Edit"].firstMatch
+        if edit.waitForExistence(timeout: 15) { edit.tap() }
+        wait(home.buttons["Add Widget"].firstMatch, 15).tap()
+        let search = home.searchFields.firstMatch
+        wait(search, 20).tap()
+        search.typeText("OpenRev")
+        wait(home.staticTexts["OpenRev"].firstMatch, 20)
+        shot("home-search")
+        home.collectionViews.cells.matching(NSPredicate(format: "label CONTAINS 'OpenRev'")).firstMatch.tap()
+        let add = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
+        wait(add, 20)
+        shot("home-choose")
+        add.tap()
+        let done = home.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout: 10) { done.tap() }
+        let widget = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Revenue today'")).firstMatch
+        wait(widget, 70)
+        shot("home")
+    }
+}

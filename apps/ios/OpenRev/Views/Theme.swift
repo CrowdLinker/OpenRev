@@ -4,8 +4,6 @@ import SwiftUI
 extension Color {
     /// OpenRev's violet.
     static let brand = Color.accentColor
-    /// Money is always this green, and nothing else is.
-    static let money = Color("Money")
     static let card = Color(.secondarySystemGroupedBackground)
     static let page = Color(.systemGroupedBackground)
 
