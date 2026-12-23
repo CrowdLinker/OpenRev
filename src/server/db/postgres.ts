@@ -17,7 +17,7 @@ export function toPostgresPlaceholders(sql: string): string {
 }
 
 /** What a row takes in PostgreSQL with its indexes, measured on a website with 300,000 events. Other tables stay small. */
-const ROW_BYTES = { events: 600, sessions: 700, visitors: 300, payments: 1000, rollup_stats: 300, rollup_hours: 200, rollup_days: 300 } as const;
+export const ROW_BYTES = { events: 600, sessions: 700, visitors: 300, payments: 1000, rollup_stats: 300, rollup_hours: 200, rollup_days: 300 } as const;
 
 /**
  * About how many bytes the data takes. PostgreSQL keeps the room of deleted rows for new ones, so its files don't get
