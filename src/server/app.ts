@@ -16,6 +16,8 @@ import {
   verifyProxyToken,
 } from "./lib/proxy-auth";
 import { authRoutes } from "./routes/auth";
+import { byHandRoutes } from "./routes/by-hand";
+import { setupStepRoutes } from "./routes/setup-steps";
 import { googleRoutes } from "./routes/google";
 import { isReportPath, REPORT_HEADERS } from "./lib/seller-report";
 import { mcpRoutes } from "./routes/mcp";
@@ -162,6 +164,8 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/api", authRoutes());
   app.route("/api", siteRoutes());
   app.route("/api", googleRoutes());
+  app.route("/api", byHandRoutes());
+  app.route("/api", setupStepRoutes());
   app.route("/api", usageRoutes());
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 

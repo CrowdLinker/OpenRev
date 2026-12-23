@@ -6,6 +6,7 @@ import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
+import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
 import { postbackRoutes } from "./installs";
@@ -42,6 +43,7 @@ export function publicRoutes() {
     const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
     const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
     const result = await ingestEvent(rt, body, { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo });
+    if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
     return c.json(result.ok ? { ok: true } : result, 202, corsHeaders);
   };
 
