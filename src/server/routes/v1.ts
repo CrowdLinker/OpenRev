@@ -1,14 +1,16 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { publicUrl, type AppEnv } from "../context";
+import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import { DatabaseBusyError } from "../db/types";
 import { parseInterval } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
+import { RateLimiter } from "../lib/rate-limit";
 import { withoutRevenue } from "../lib/revenue";
+import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
-import { verifyApiKey } from "../services/auth";
+import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
@@ -129,6 +131,9 @@ export function v1BusyResponse(c: Context, err: DatabaseBusyError): Response {
   });
 }
 
+/** Failed pairing codes per network peer. Codes can't be guessed, but each try is a write. */
+const pairingAttempts = new RateLimiter(15 * 60 * 1000);
+
 export function v1Routes() {
   const app = new Hono<AppEnv>();
 
@@ -136,6 +141,7 @@ export function v1Routes() {
     for (const [name, value] of Object.entries(V1_CORS)) c.header(name, value);
     if (c.req.method === "OPTIONS") return c.body(null, 204);
     if (c.req.method === "GET" && c.req.path === "/api/v1/openapi.json") return next();
+    if (c.req.method === "POST" && c.req.path === "/api/v1/pair") return next();
     const auth = c.req.header("authorization") ?? "";
     const key = auth.replace(/^Bearer\s+/i, "").trim();
     const apiKey = key ? await verifyApiKey(c.get("rt").db, key) : null;
@@ -166,6 +172,26 @@ export function v1Routes() {
     return c.json(c.get("canSeeRevenue") ? body : withoutRevenue(body, opts));
   };
 
+  /** Signs a phone in: exchanges the code in the dashboard's QR code for an account token. Needs no key. */
+  app.post("/pair", async (c) => {
+    const peer = getPeerIp(c) ?? "unknown";
+    if (pairingAttempts.limited(peer, 20)) fail(429, "Too many attempts. Try again in a few minutes.");
+    pairingAttempts.record(peer);
+    const body = await readJson(c);
+    const token = await claimPairing(c.get("rt").db, body.code, clampString(body.device, 100));
+    if (!token) fail(400, "This code has expired or was already used. Show a new one in OpenRev under Account → Phone app.");
+    pairingAttempts.release(peer);
+    return c.json({ status: "success", data: { token } }, 201, { "Cache-Control": "no-store" });
+  });
+
+  /** Signs a phone out: deletes the account token that makes the call. */
+  app.delete("/pair", async (c) => {
+    const key = c.get("apiKey")!;
+    if (key.siteId) fail(400, "Website keys are deleted in the website's settings");
+    await c.get("rt").db.run("DELETE FROM api_keys WHERE id = ?", [key.id]);
+    return c.json({ status: "success", data: { deleted: true } });
+  });
+
   app.get("/openapi.json", (c) => c.json(openApiSpec(publicUrl(c))));
 
   app.get("/websites", async (c) => {
@@ -188,8 +214,12 @@ export function v1Routes() {
   app.get("/analytics/overview", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
+    // `compare=elapsed`: a period that isn't over compares with the same part of the previous one, and says which.
+    const elapsed = c.req.query("compare") === "elapsed";
+    if (elapsed) q.range = comparedSoFar(q.range, s.timezone);
     const { current, previous } = await stats.overview(c.get("rt").db, q, c.req.query("compare") !== "0");
-    return ok(c, { ...current, currency: s.currency }, { previous, range: rangeInfo(q) }, { purchaseConversion: true });
+    const extra = { previous, range: rangeInfo(q), ...(elapsed ? { previous_range: q.range.previous } : {}) };
+    return ok(c, { ...current, currency: s.currency }, extra, { purchaseConversion: true });
   });
 
   app.get("/analytics/timeseries", async (c) => {
