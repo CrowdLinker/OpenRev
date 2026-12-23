@@ -6,9 +6,10 @@
  *   node scripts/bench-rollups.mjs compare bench.db  times 12-month reports on raw rows and on the totals, and compares them
  *   node scripts/bench-rollups.mjs clear bench.db --max-gb 8 [--archive folder]
  *                                                    deletes raw rows until the database is that small, and compares the reports
- *   node scripts/bench-rollups.mjs live bench.db --max-gb 0.8
+ *   node scripts/bench-rollups.mjs live bench.db --max-gb 0.8 [--identified 30]
  *                                                    goes through the days of bench.db one by one in a new database, with the
- *                                                    jobs of each day, to see whether it stays that small: bench.db.live
+ *                                                    jobs of each day, to see whether it stays that small: bench.db.live-0.8
+ * With --identified, clear and live also give that many percent of the visitors a user ID, as a website with sign-in does.
  *
  * Visits, pages per visit, sources, countries, returning visitors, goals and payments follow rough real-world shapes: a
  * few pages and sources get most of the traffic, and most visitors come once. The same seed gives the same visits, with other IDs.
@@ -83,6 +84,9 @@ function timeOfDay() {
   for (let h = 0; h < 24; h++) if ((at -= HOURS[h]) < 0) return Math.floor((h + random()) * 3_600_000);
   return 0;
 }
+
+/** Visitors who get a user ID with --identified: that share of the random IDs. */
+const identified = () => `id < '${Math.round((option("identified", 0) / 100) * 65536).toString(16).padStart(4, "0")}'`;
 
 async function fill() {
   if (existsSync(file)) throw new Error(`${file} exists already`);
@@ -244,6 +248,7 @@ async function clear() {
   const { id } = await db.first("SELECT id FROM sites LIMIT 1");
   const { rolled_until: end } = await getSite(db, id);
   if (!end) throw new Error("Run roll first");
+  if (option("identified", 0)) await db.run(`UPDATE visitors SET user_id = 'user_' || substr(id, 1, 18) WHERE user_id IS NULL AND ${identified()}`);
   const day = (t) => new Date(t).toISOString().slice(0, 10);
   const reports = async () => {
     const q = await buildStatsQuery(db, await getSite(db, id), { from: day(end - 364 * DAY), to: day(end) }, { revenue: true });
@@ -268,7 +273,7 @@ async function clear() {
   const began = performance.now();
   for (let idle = 0; idle < 2; ) {
     const t = performance.now();
-    const { marked, cleared } = await makeRoom(rt, Date.now());
+    const { marked, cleared } = await makeRoom(rt, Date.now() + 3 * DAY);
     slowest = Math.max(slowest, performance.now() - t);
     days += cleared;
     const { raw_from: from } = await getSite(db, id);
@@ -289,7 +294,8 @@ async function clear() {
 async function live() {
   const { nodeSqliteDatabase, migrate, getSite, makeRoom, rollUp } = await load();
   const max = option("max-gb", 8);
-  const out = `${file}.live-${max}`;
+  const share = option("identified", 0);
+  const out = `${file}.live-${max}${share ? `-${share}` : ""}`;
   if (existsSync(out)) throw new Error(`${out} exists already`);
   const db = await nodeSqliteDatabase(out);
   await migrate(db);
@@ -315,6 +321,7 @@ async function live() {
               ON CONFLICT (site_id, id) DO UPDATE SET last_seen = excluded.last_seen, sessions = visitors.sessions + excluded.sessions`,
         params: day,
       },
+      ...(share ? [{ sql: `UPDATE visitors SET user_id = 'user_' || substr(id, 1, 18) WHERE site_id = ? AND last_seen >= ? AND last_seen < ? AND user_id IS NULL AND ${identified()}`, params: day }] : []),
       { sql: "UPDATE visitors SET email = 'a@example.net' WHERE site_id = ? AND id IN (SELECT visitor_id FROM payments WHERE ts >= ? AND ts < ?)", params: day },
     ]);
     const now = start + DAY + 3_600_000;
