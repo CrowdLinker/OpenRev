@@ -82,7 +82,7 @@ No names of other companies: Apple's guideline 5.2.1 is about trademarks.
 | Price | Free, no in-app purchases |
 | Support URL | https://github.com/CrowdLinker/OpenRev/issues |
 | Marketing URL | https://openrev.si |
-| Privacy policy URL | see [privacy.md](privacy.md): publish the text there first |
+| Privacy policy URL | https://openrev.si/privacy/app |
 | Copyright | 2026 Crowdlinker Inc. |
 | Age rating | answer "No" or "None" to everything: 4+ |
 | Content rights | contains no third-party content |

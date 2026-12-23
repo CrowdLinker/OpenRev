@@ -206,8 +206,10 @@ final class ReportsUITests: AppTestCase {
         for _ in 0..<12 where chosen.count < 20 {
             for value in values.allElementsBoundByIndex where chosen.count < 20 {
                 guard value.exists, value.isHittable, !value.isSelected, !chosen.contains(value.label) else { continue }
-                chosen.insert(value.label)
+                let label = value.label
                 value.tap()
+                // A tap at the list's edge can land on the search field.
+                if values.matching(NSPredicate(format: "label == %@ AND selected == true", label)).firstMatch.exists { chosen.insert(label) }
             }
             if chosen.count < 20 { list.swipeUp(velocity: .slow) }
         }
