@@ -11,6 +11,7 @@ import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
+import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
@@ -43,6 +44,8 @@ export interface Env {
   SHARE_CACHE_SECONDS?: string | number;
   ALERT_EMAILS_MEMBERS_ONLY?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_ADS_CONNECT?: string;
+  META_ADS?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_OAUTH_PROXY_URL?: string;
   GOOGLE_OAUTH_PROXY_CLIENT_ID?: string;
@@ -108,6 +111,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
       ...googleOAuthConfigFromEnv(env as unknown as Record<string, unknown>),
+      ...adsConfigFromEnv(env as unknown as Record<string, unknown>),
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env as unknown as Record<string, string | undefined>),
       proxyAuth: proxyAuthConfigFromEnv(env as unknown as Record<string, string | undefined>),
