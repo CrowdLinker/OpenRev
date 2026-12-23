@@ -93,10 +93,25 @@ describe.each(DATABASES)("the test checkout (%s)", (_name, makeDb) => {
   });
 
   it("simulates a sale without storing anything", async () => {
-    expect(await simulateSale(rt, site, "paddle", "visitor-first")).toEqual({ source: "Hacker News", match_reason: null });
-    expect(await simulateSale(rt, site, "paddle", "user_12345678")).toEqual({ source: null, match_reason: "unknown_visitor_id" });
-    expect(await simulateSale(rt, site, "paddle", "none")).toEqual({ source: null, match_reason: "no_visitor_id" });
+    expect(await simulateSale(rt, site, "paddle", "visitor-first")).toEqual({ source: "Hacker News", match_reason: null, match_method: "checkout" });
+    expect(await simulateSale(rt, site, "paddle", "user_12345678")).toMatchObject({ source: null, match_reason: "unknown_visitor_id" });
+    expect(await simulateSale(rt, site, "paddle", "none")).toMatchObject({ source: null, match_reason: "no_visitor_id" });
     for (const table of ["payments", "test_payments"]) expect(await rt.db.all(`SELECT * FROM ${table} WHERE site_id = ?`, [site.id])).toEqual([]);
     expect((await setupSteps(rt, site)).steps[3].state).toBe("todo");
+  });
+
+  it("says so when only the email tells who opened the checkout", async () => {
+    await connect("live", "rk_live");
+    await rt.db.run("UPDATE visitors SET email = 'a@example.com' WHERE site_id = ?", [site.id]);
+    stripeHas({ rk_live: [open("cs_1", { customer_email: "a@example.com" })] });
+    expect(await lastOpenedCheckout(rt, site)).toMatchObject({ source: "Hacker News", match_method: "email" });
+    expect((await setupSteps(rt, site)).steps[3].state).toBe("todo");
+  });
+
+  it("names the visit that the website's attribution model credits", async () => {
+    const at = Date.now() - 30_000;
+    await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel) VALUES (?, ?, 'visitor-first', ?, ?, 'Newsletter', 'Email')", [`n-${site.id}`, site.id, at, at]);
+    expect((await simulateSale(rt, site, "paddle", "visitor-first")).source).toBe("Newsletter");
+    expect((await simulateSale(rt, { ...site, settings: { ...site.settings, attribution: "first_touch" } }, "paddle", "visitor-first")).source).toBe("Hacker News");
   });
 });

@@ -17,6 +17,8 @@ export interface TestedCheckout {
   /** The source of the visit it names. Null when it names none, and `match_reason` says why. */
   source: string | null;
   match_reason: string | null;
+  /** How the buyer was found. Only "checkout" and "success_page" show that the checkout says who buys. */
+  match_method: string | null;
 }
 
 const canLook = (row: IntegrationRow) => !!row.enabled && !!getProvider(row.provider)?.lastCheckout;
@@ -60,10 +62,10 @@ export async function lastOpenedCheckout(rt: Runtime, site: Site): Promise<Teste
 }
 
 /** The visit that a sale of this checkout would be credited to. Stores nothing. */
-async function wouldCredit(rt: Runtime, site: Site, p: NormalizedPayment): Promise<Pick<TestedCheckout, "source" | "match_reason">> {
-  const { session_id, match_reason } = await matchTest(rt, site, p, p.timestamp ?? Date.now());
+async function wouldCredit(rt: Runtime, site: Site, p: NormalizedPayment): Promise<Pick<TestedCheckout, "source" | "match_reason" | "match_method">> {
+  const { session_id, match_reason, match_method } = await matchTest(rt, site, p, p.timestamp ?? Date.now());
   const session = session_id ? await rt.db.first<{ source: string | null }>("SELECT source FROM sessions WHERE id = ? AND site_id = ?", [session_id, site.id]) : null;
-  return session ? { source: session.source ?? "Direct", match_reason: null } : { source: null, match_reason: match_reason ?? "unknown" };
+  return session ? { source: session.source ?? "Direct", match_reason: null, match_method } : { source: null, match_reason: match_reason ?? "unknown", match_method };
 }
 
 /**

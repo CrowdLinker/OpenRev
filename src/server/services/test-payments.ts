@@ -3,6 +3,7 @@ import type { Database } from "../db/types";
 import { explainUntraced, type MatchMethod, type MatchReason } from "./match";
 import { attributionSessions, resolveVisitor, type NormalizedPayment, type PaymentRow } from "./payments";
 import { getSite, type Site } from "./sites";
+import { attributionColumn } from "./stats";
 
 /**
  * Payments made in a provider's test mode. They aren't revenue, so they stay out of `payments` and every report, but
@@ -118,10 +119,16 @@ async function isFirstSale(db: Database, siteId: string, p: NormalizedPayment): 
   ]));
 }
 
+/** The visit that the website's reports would give the sale to. */
+function credited(site: Site, s: Awaited<ReturnType<typeof attributionSessions>>): string | null {
+  const column = attributionColumn(site);
+  return column === "first_session_id" ? s.first : column === "last_session_id" ? s.last : s.touch;
+}
+
 /** Links a test payment the way recordPayment links a real one, without storing anything. */
 export async function matchTest(rt: Runtime, site: Site, p: NormalizedPayment, ts: number) {
   const { visitorId, method } = await resolveVisitor(rt.db, site, p);
-  const session = visitorId ? (await attributionSessions(rt.db, site.id, visitorId, ts, p.sessionId)).touch : null;
+  const session = visitorId ? credited(site, await attributionSessions(rt.db, site.id, visitorId, ts, p.sessionId)) : null;
   const reason = session
     ? null
     : await explainUntraced(
@@ -184,7 +191,7 @@ async function lookAgain(rt: Runtime, site: Site, row: TestPaymentRow): Promise<
     visitorId: row.visitor_id,
     ref: row.ref,
   });
-  const session = visitorId ? (await attributionSessions(rt.db, site.id, visitorId, Number(row.ts))).touch : null;
+  const session = visitorId ? credited(site, await attributionSessions(rt.db, site.id, visitorId, Number(row.ts))) : null;
   if (!session) return;
   Object.assign(row, { visitor_id: visitorId, session_id: session, match_method: method, match_reason: null });
   await rt.db.run(

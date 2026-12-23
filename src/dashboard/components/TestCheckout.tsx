@@ -10,6 +10,7 @@ import { Button, ErrorBox } from "./ui";
 
 interface Result {
   source: string | null;
+  match_method: string | null;
   match_reason: string | null;
 }
 interface Opened extends Result {
@@ -19,7 +20,7 @@ interface Opened extends Result {
 }
 
 /** Proves that a sale would be linked to a visit, before there is one. Nothing here counts as revenue. */
-export function TestCheckout({ provider }: { provider: string }) {
+export function TestCheckout({ provider, onTested }: { provider: string; onTested: () => void }) {
   const { site } = useSite();
   const base = `/api/sites/${site?.id}/test-checkout`;
   const { data } = useApi<{ look: { provider: string; ready: boolean } | null }>(site ? base : null);
@@ -37,7 +38,7 @@ export function TestCheckout({ provider }: { provider: string }) {
             counts as revenue.
           </p>
           {look.ready ? (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(async () => setOpened((await api<{ checkout: Opened | null }>(base, { method: "POST" })).checkout))}>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(async () => { onTested(); setOpened((await api<{ checkout: Opened | null }>(base, { method: "POST" })).checkout); })}>
               {busy ? "Checking…" : "Check the last checkout"}
             </Button>
           ) : (
@@ -100,12 +101,13 @@ function Simulate({ provider, base }: { provider: string; base: string }) {
 
 function Outcome({ r, provider, children }: { r: Result; provider: string; children: ReactNode }) {
   const why = r.source ? null : traceReason(r.match_reason, provider);
-  const Icon = why ? XCircle : CheckCircle2;
+  const named = r.match_method === "checkout" || r.match_method === "success_page";
+  const Icon = why || !named ? XCircle : CheckCircle2;
   return (
     <p className="flex gap-2">
-      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${why ? "text-amber-600" : "text-money-600"}`} aria-hidden />
+      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${why || !named ? "text-amber-600" : "text-money-600"}`} aria-hidden />
       <span>
-        {children} {why ? <>isn't linked to a visit. {why.label}: {why.why} {why.fix}</> : <>is linked to a visit from {r.source}.</>}
+        {children} {why ? <>isn't linked to a visit. {why.label}: {why.why} {why.fix}</> : named ? <>is linked to a visit from {r.source}.</> : <>doesn't say who buys. OpenRev only knows this buyer by other means, such as their email, so it would miss most others. Pass the visitor's id when you create the checkout.</>}
       </span>
     </p>
   );
