@@ -164,7 +164,9 @@ for your website.
   same `userId` on both.
 - A link only sets the visitor of an install less than 24 hours old, so a shared link can't move someone to another
   person's visitor.
-- Campaign parameters (`utm_source`, `ref`, `gclid`…), on a link or in the referrer, start a new visit with that source.
+- Campaign parameters (`utm_source`, `ref`, `gclid`…), on a link or in the referrer, start a new visit with that source,
+  which then gets the credit for payments. Leave them out of links on your own website, so the credit stays with what
+  brought the visitor there.
 
 Once a visitor is linked, one [funnel](mobile-apps.md#web-to-app-funnels) can start on a web page and end on an app
 screen.

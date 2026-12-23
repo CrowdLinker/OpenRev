@@ -12,7 +12,7 @@ from_device=${OPENREV_E2E_DEVICE_URL:-http://10.0.2.2:3999}
 here=$(cd "$(dirname "$0")" && pwd)
 app=com.example.openrev.sample
 user=usr-android-$RANDOM
-link="example-library://welcome?_or_vid=web-$user&utm_source=website&utm_campaign=download-page"
+link="example-library://welcome?_or_vid=web-$user"
 mkdir -p "$shots"
 
 e2e() { curl -sSf "$base/e2e/$1"; }

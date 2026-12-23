@@ -120,7 +120,9 @@ link that opens the app (universal links, app links and custom schemes), so the 
 
 A link only sets the visitor of an install less than 24 hours old, like cross-domain links only set it for a new
 browser, so a shared link can't move an established install to someone else's visitor. Campaign parameters on a link
-(`utm_source`, `ref`, `gclid`…) start a new visit with that source, as landing on a website does.
+(`utm_source`, `ref`, `gclid`…) start a new visit with that source, as landing on a website does, and that source then
+gets the credit for payments. Leave them out of links on your own website, so the credit stays with what brought the
+visitor there.
 
 ## Web-to-app funnels
 

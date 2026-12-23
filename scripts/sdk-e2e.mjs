@@ -122,10 +122,11 @@ async function checkSample({ user, os, device }) {
   same("pages", seen.pages, ["/", "/download", "/Welcome", "/Library", "/Library/Book", "/Paywall", "/Library"]);
   same("goals", seen.goals, ["signed_up", "book_opened", "subscribed", "read_offline"]);
   same("app sessions", app.length, 1);
-  same("app session", { ...app[0], duration: 0 }, { hostname: APP_IDS[0], source: "example.com", campaign: "download-page", os, device, browser: "App", version: "1.2.0", duration: 0 });
+  same("app session", { ...app[0], duration: 0 }, { hostname: APP_IDS[0], source: "Direct", campaign: null, os, device, browser: "App", version: "1.2.0", duration: 0 });
   same("website source", seen.sessions.find((s) => s.hostname === "example.com")?.source, "Hacker News");
+  // The link brought no campaign, so the payment is credited to what brought the visitor to the website.
   same("payments", seen.payments.map((p) => p.amount), [2900]);
-  const revenue = (await stats("breakdown/source?limit=50")).rows.find((r) => r.name === "Hacker News")?.revenue;
+  const revenue = (await stats("breakdown/source?limit=50")).rows.find((r) => r.value === "Hacker News")?.revenue;
   if (!(revenue >= 2900)) problems.push(`revenue credited to Hacker News: ${revenue}`);
   return { ok: !problems.length, problems, seen };
 }
@@ -141,11 +142,19 @@ async function screenshots(dir) {
   await context.addCookies([{ name, value, url: server }]);
   const page = await context.newPage();
   const files = [];
-  for (const [file, path] of [["dashboard", `/sites/${site.id}?period=today`], ["settings", `/sites/${site.id}/settings?tab=tracking`]]) {
-    await page.goto(server + path);
-    await page.waitForTimeout(2500);
+  const save = async (file) => {
+    await page.waitForTimeout(1000);
     files.push(join(dir, `${file}.png`));
     await page.screenshot({ path: files.at(-1), fullPage: true });
+  };
+  await page.goto(`${server}/sites/${site.id}?period=today`);
+  await page.waitForTimeout(1500);
+  await save("dashboard");
+  await page.goto(`${server}/sites/${site.id}/settings`);
+  await page.getByText("Tracking code", { exact: true }).first().click();
+  for (const platform of ["iOS & macOS", "Android"]) {
+    await page.getByText(platform, { exact: true }).click();
+    await save(`settings-${platform.split(" ")[0]}`);
   }
   await browser.close();
   return files;
@@ -170,7 +179,7 @@ createServer(async (req, res) => {
     try {
       const answer =
         name === "breakdown"
-          ? (await stats(`breakdown/${dimension}?limit=50`)).rows.map((r) => [r.name ?? r.key ?? r.value, r.visitors, r.revenue])
+          ? (await stats(`breakdown/${dimension}?limit=50`)).rows.map((r) => [r.value, r.visitors, r.revenue])
           : await routes[name](url.searchParams);
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer, null, 2));
     } catch (err) {
