@@ -7,6 +7,7 @@ import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
+import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
 
@@ -71,6 +72,8 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   if (Math.floor(now / 600_000) % 2) syncs.reverse();
   for (const sync of syncs) await sync();
 
+  await run("speed-rates", 3 * 3_600_000, () => updateSpeedRates(rt.db, now));
+
   await run("cleanup", 24 * 3_600_000, async () => {
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
     await relinkCheckoutHints(rt);
@@ -81,6 +84,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
+    await deleteOldSpeed(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });

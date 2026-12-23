@@ -47,6 +47,14 @@ All variants are served by your OpenRev instance under `/js/`.
 
 The hash and cookieless variants are the same as `script.js` with `data-hash="true"` and/or `data-cookieless="true"`. Use whichever you prefer. Consent mode has no attribute: it's only in the `.consent.js` files, so `script.js` stays small. See [Cookieless until consent](privacy-and-cookies.md#cookieless-until-consent).
 
+### Optional files
+
+| File | When it's loaded |
+| --- | --- |
+| `/js/script.speed.js` | [Page speed](page-speed.md) is on for the website, and this visit is measured |
+
+You don't add these yourself. The answer to a pageview names the ones a visit needs (`{"ok":true,"load":["speed"]}`), and the script loads `script.<name>.js` from its own folder once the page has loaded. `openrev.send`, `openrev.pages`, `openrev.api` and the `openrev` event on `window` (a new page, a goal, a change of consent) are for these files; they can change at any time.
+
 ## JavaScript API
 
 The script defines `window.openrev`. It also defines `window.datafast` with the same API, unless a real DataFast script already did (see [Migrating from DataFast](../guides/migrate-from-datafast.md)).
@@ -157,7 +165,7 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 
 | Field | Sent with | Meaning |
 | --- | --- | --- |
-| `type` | all | `pageview`, `goal`, `engagement`, `outbound`, `identify`, `payment` or `consent` (the consent build, when the visitor accepts: it carries the new cookie `visitorId` and the current `sessionId`) |
+| `type` | all | `pageview`, `goal`, `engagement`, `outbound`, `identify`, `payment`, `speed` or `consent` (the consent build, when the visitor accepts: it carries the new cookie `visitorId` and the current `sessionId`) |
 | `websiteId` | all | `data-website-id` |
 | `href` | all | Full page URL |
 | `referrer` | all | `document.referrer` |
@@ -167,12 +175,13 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 | `name`, `props` | `goal` | Goal name and properties |
 | `engagedMs` | `engagement` | Visible time on the page |
 | `url` | `outbound` | Destination |
+| `pages` | `speed` | What each page measured: `href`, `age` (ms since it was viewed), `restored` (from the back/forward cache), and `lcp`, `fcp`, `ttfb`, `inp` (ms) and `cls` where the browser can |
 | `userId`, `email`, `name`, `image`, `props` | `identify` | User data |
 | `email`, `ref`, `provider` | `payment` | Payment hints. `ref` is the checkout reference (`transaction_id` in `openrev("payment")` is sent as `ref`) |
 
 Responses:
 
-- `202 {"ok":true}`: stored.
+- `202 {"ok":true}`: stored. After a pageview it can have `load`, the [optional files](#optional-files) this visit needs.
 - `202 {"ok":false,"reason":"…"}`: dropped on purpose. The reasons are listed in [Troubleshooting](../guides/troubleshooting.md#start-here-read-the-response).
 - `400 {"ok":false,"reason":"invalid_json"}` or `413 {"ok":false,"reason":"payload_too_large"}`.
 
