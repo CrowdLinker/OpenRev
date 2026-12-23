@@ -626,6 +626,7 @@ CREATE TABLE IF NOT EXISTS test_payments (
   ts BIGINT NOT NULL,
   received_at BIGINT NOT NULL,
   ref TEXT,
+  customer_id TEXT,
   visitor_id TEXT,
   session_id TEXT,
   match_method TEXT,
