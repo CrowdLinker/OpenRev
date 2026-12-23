@@ -9,7 +9,7 @@ import { deleteOldRows } from "../src/server/services/retention";
 import { searchKeywords } from "../src/server/services/search-console";
 import { mrrBreakdown } from "../src/server/services/mrr";
 import { resolveRange } from "../src/server/lib/time";
-import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
+import { recordPayment, type NormalizedPayment, type PaymentRow, settleTrials } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
 import { breakdown, listPayments, overview, type StatsQuery } from "../src/server/services/stats";
 import { suggestVisits } from "../src/server/services/suggest";
@@ -25,7 +25,7 @@ const DATABASES: [string, () => Promise<Database>][] = [
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
 
-describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
+describe.each(DATABASES)("a source set by hand (%s)", (name, makeDb) => {
   let rt: Runtime;
   let site: Site;
   let n = 0;
@@ -232,5 +232,31 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     for (const v of ["d", "e"]) await visit(`visitor-busy-${v}`, DAY + 4 * MINUTE);
     expect(await suggestVisits(rt.db, site.id, p)).toEqual([]);
     expect(await suggestVisits(rt.db, site.id, { ...p, type: "renewal" })).toEqual([]);
+  });
+
+  it("a sale that turns out to be the first after a trial keeps what the owner said", async () => {
+    for (const tx of ["said", "asked"]) await pay(tx, DAY, { type: "renewal", customerId: tx, subscriptionId: `sub-${tx}` });
+    await setByHand(rt, site, (await get("said")).id, { outside: true });
+    for (const tx of ["said", "asked"]) {
+      await rt.db.run("INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, trial_ended_at, created_at) VALUES (?, 'stripe', ?, ?, ?, 1)", [site.id, tx, `sub-${tx}`, Date.now() - DAY]);
+      await settleTrials(rt.db, site.id, "stripe", `sub-${tx}`);
+    }
+    expect(await get("said")).toMatchObject({ type: "new", match_reason: "outside_website" });
+    expect(await get("asked")).toMatchObject({ type: "new", match_reason: null });
+  });
+
+  // Only PostgreSQL runs two writes at once.
+  it.runIf(name === "postgres")("two charges after a trial, stored at once, make one new sale", async () => {
+    await pay("later", DAY, { type: "renewal", customerId: "once", subscriptionId: "sub-once", interval: { unit: "month", count: 1 } });
+    await rt.db.run("INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, trial_ended_at, created_at) VALUES (?, 'stripe', 'later', 'sub-once', ?, 1)", [site.id, Date.now() - 3 * DAY]);
+    let first: Promise<unknown> | undefined;
+    await rt.db.transaction!(async (tx) => {
+      await settleTrials(tx, site.id, "stripe", "sub-once");
+      // The first charge comes in before the later one's change is saved.
+      first = pay("first", 2 * DAY, { type: "renewal", customerId: "once", subscriptionId: "sub-once", interval: { unit: "month", count: 1 } });
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    await first;
+    expect([(await get("first")).type, (await get("later")).type]).toEqual(["new", "renewal"]);
   });
 });

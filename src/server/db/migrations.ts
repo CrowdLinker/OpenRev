@@ -863,6 +863,36 @@ ${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => 
 `,
   },
   {
+    id: 30,
+    name: "trials and plan prices on payment links",
+    // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
+    // trial ended. plan_amount: the plan's full price per billing period, before tax, in the payment's minor units.
+    // plan_interval: how often it bills. partial_tax: only set when the payment is for just part of a billing period, its
+    // total divided by its total before tax.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN trial_ended_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN plan_amount BIGINT;
+ALTER TABLE payment_links ADD COLUMN partial_tax DOUBLE PRECISION;
+ALTER TABLE payment_links ADD COLUMN plan_interval TEXT;
+ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
+`,
+  },
+  {
+    id: 31,
+    name: "other ids of payments",
+    // Another id that a provider's refunds use for a payment: a Stripe invoice's PaymentIntent.
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_refs (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, ref)
+);
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
