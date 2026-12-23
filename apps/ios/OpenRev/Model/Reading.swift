@@ -19,6 +19,9 @@ import SwiftUI
     private var owner: String?
     private var turn = 0
 
+    // Written out because the compiler of Xcode 26 crashes on the implicit one of a generic class when it optimizes.
+    nonisolated deinit {}
+
     var value: Value? { loaded?.value }
     var isFirstLoad: Bool { loaded == nil && problem == nil }
 
@@ -124,6 +127,9 @@ extension View {
     private var owner: String?
     private var first: Endpoint<Rows<Item>>?
     static var pageSize: Int { 50 }
+
+    /// See `Reading`.
+    nonisolated deinit {}
 
     func start(_ client: Client, _ page: (Int) -> Endpoint<Rows<Item>>) async {
         turn += 1
