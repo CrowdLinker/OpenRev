@@ -91,7 +91,7 @@ describe("Vercel runtime", () => {
   it("limits /api/cron like request-started runs when there is no CRON_SECRET", async () => {
     const { fetch, settle } = await setup();
     const first = await fetch(new Request("https://openrev.vercel.app/api/cron"));
-    expect((await first.json()).ran).toHaveLength(7);
+    expect((await first.json()).ran).toHaveLength(8);
     const again = await fetch(new Request("https://openrev.vercel.app/api/cron"));
     expect(await again.json()).toEqual({ ok: true, ran: [] });
     await settle();
