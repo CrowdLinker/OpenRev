@@ -31,6 +31,12 @@ enum UITesting {
         return app
     }
 
+    /// iPadOS brings back what a window showed last, which another test left there.
+    static var startsFresh: Bool {
+        let process = ProcessInfo.processInfo
+        return process.arguments.contains("-ui-testing") && process.environment["KEEP"] == nil
+    }
+
     static var showsWidgets: Bool { ProcessInfo.processInfo.environment["WIDGETS"] != nil }
 
     /// As many filters as the server takes. They leave out pages that don't exist, so the reports stay the same.

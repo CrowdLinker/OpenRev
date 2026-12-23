@@ -2,6 +2,19 @@ import XCTest
 
 /// The shapes a window can have on iPad.
 final class PadWindowUITests: AppTestCase {
+    /// As wide as the screen, once a test made the window smaller.
+    private var screen: CGFloat?
+    private lazy var settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+
+    /// iPadOS remembers a window's size, so a test that stops halfway must not leave a small one to the next.
+    override func tearDown() async throws {
+        try await super.tearDown()
+        guard let screen else { return }
+        settings.terminate()
+        app.activate()
+        if !isFull { fillScreen(screen) }
+    }
+
     func testPortrait() throws {
         try XCTSkipUnless(isPad, "Only iPad has a sidebar")
         XCUIDevice.shared.orientation = .portrait
@@ -20,6 +33,7 @@ final class PadWindowUITests: AppTestCase {
         go(to: "reports")
         wait(element("chart"), 70)
         let screen = app.frame.width
+        self.screen = screen
         let corner = app.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.996))
         corner.press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.95)), withVelocity: .slow, thenHoldForDuration: 0.5)
         shot("narrow-reports")
@@ -45,7 +59,7 @@ final class PadWindowUITests: AppTestCase {
         go(to: "reports")
         wait(element("chart"), 70)
         let screen = app.frame.width
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        self.screen = screen
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.996))
             .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.98)), withVelocity: .slow, thenHoldForDuration: 0.5)
         shot("split-half")
@@ -53,9 +67,12 @@ final class PadWindowUITests: AppTestCase {
         settings.activate()
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
         Thread.sleep(forTimeInterval: 2)
+        // It opens over the whole screen. Narrower than the app's window, it leaves some of that to see.
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.996))
+            .press(forDuration: 0.3, thenDragTo: settings.coordinate(withNormalizedOffset: CGVector(dx: 0.67, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.5)
         shot("split-settings")
         // Both are on the screen, and this one still shows its report.
-        XCTAssertEqual(app.state, .runningForeground, "The other app took the whole screen")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "The other app took the whole screen")
         XCTAssertTrue(element("chart").exists)
         app.activate()
         go(to: "today")

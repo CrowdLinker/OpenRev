@@ -50,6 +50,7 @@ struct RootView: View {
         .onAppear {
             #if DEBUG
             UITesting.prepare(window)
+            if UITesting.startsFresh { (savedSite, savedSection) = (nil, nil) }
             #endif
             if window.siteID == nil { window.siteID = (app.site(savedSite) ?? app.site(app.lastSite) ?? app.sites.first)?.id }
             if let section = savedSection.flatMap(AppSection.init) { window.section = section }
