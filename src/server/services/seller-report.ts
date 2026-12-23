@@ -175,9 +175,12 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     if (c.done && c.started) checkedSince.set(c.provider, Math.min(c.started, checkedSince.get(c.provider) ?? Infinity));
   }
   const foundAgain = (p: PaymentLine) => p.checked_at !== null && p.checked_as !== "different" && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
+  let maybeTests = false;
   const evidenceOf = (p: PaymentLine): Evidence => {
     if (foundAgain(p)) return p.checked_as === "test" || p.checked_as === "unknown" ? p.checked_as : "checked";
-    if (p.received_via === "api" || getProvider(p.provider)?.ownerRun) return "owner";
+    const provider = getProvider(p.provider);
+    if (p.received_via === "api" && provider && !provider.ownerRun) maybeTests = true;
+    if (p.received_via === "api" || provider?.ownerRun) return "owner";
     const mode = modes.get(p.provider);
     if (mode?.has("test")) return mode.size === 1 ? "test" : "unknown";
     if (p.received_via === null || (p.received_via === "import" && unsure.has(p.provider))) return "unknown";
@@ -319,7 +322,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const shownChannels = channelRows.filter((r) => !r.small && r.name !== UNLINKED).map((r) => r.name);
 
   const monthGroups = mergeMonths(months, joinMonths);
-  const monthStep = roundStep(Math.max(...monthGroups.map((m) => Math.abs(m.revenue))));
+  const monthStep = roundStep(Math.max(...monthGroups.map((m) => Math.max(m.paid, Math.abs(m.revenue)))));
   const monthRows = monthGroups.map((m): MonthRow => {
     const out: MonthRow = { from: m.from, to: m.to, revenue: Math.round(m.revenue / monthStep) * monthStep, customers: m.who.size, payments: m.payments, checked: tens(m.checked, m.paid) };
     if (!has("channels") || !m.revenue) return out;
@@ -356,7 +359,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     (m) => m.parts.every((part) => (!part.who.size && !part.revenue) || part.who.size >= MIN_CUSTOMERS),
   );
   const monthsOf = (i: number): ProviderMonths => {
-    const own = roundStep(Math.max(...together.map((m) => Math.abs(m.parts[i].revenue))));
+    const own = roundStep(Math.max(...together.map((m) => Math.max(m.parts[i].paid, Math.abs(m.parts[i].revenue)))));
     return {
       total: together.reduce((a, m) => a + m.parts[i].revenue, 0),
       months: together.map((m): ProviderMonth => ({ from: m.from, to: m.to, amount: Math.round(m.parts[i].revenue / own) * own, payments: m.parts[i].payments })),
@@ -414,6 +417,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     months: monthRows,
     months_rounded_to: monthStep,
     counts_tests: !!site.settings.countTestPayments,
+    maybe_tests: maybeTests,
     evidence: EVIDENCE.filter((k) => evidence.has(k)).map((kind) => ({ kind, share: share(evidence.get(kind)!.paid, total.paid) ?? 0 })),
     providers: providerRows,
     checks: checkRows,

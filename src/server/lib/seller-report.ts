@@ -78,6 +78,11 @@ export interface SellerReport {
   months_rounded_to: number;
   /** The owner counts payments made in a provider's test mode as revenue. */
   counts_tests: boolean;
+  /**
+   * Some payments under a payment provider's name are only the owner's word. They were sent through the API, or they are
+   * tests that were counted while the setting above was on, which nothing stored tells apart.
+   */
+  maybe_tests: boolean;
   evidence: { kind: Evidence; share: number }[];
   providers: ProviderRow[];
   /** What was asked at each connected provider when the report was made, and what wasn't. */
