@@ -329,7 +329,9 @@ export function siteRoutes() {
       [site.id],
     );
     const count = await db.first<{ c: number }>("SELECT COUNT(*) AS c FROM events WHERE site_id = ?", [site.id]);
-    return c.json({ installed: !!last, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
+    // The events may all have been deleted since, and only their days' totals are left.
+    const before = last ? null : await db.first("SELECT 1 AS found FROM rollup_days WHERE site_id = ? AND visits > 0 LIMIT 1", [site.id]);
+    return c.json({ installed: !!last || !!before, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
   });
 
   app.post("/sites/:siteId/share", async (c) => {
