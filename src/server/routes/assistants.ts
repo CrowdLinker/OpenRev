@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getPeerIp, publicUrl, type AppEnv, type AuthUser } from "../context";
 import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
+import { networkOf } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
 import {
   ACCESS_TTL,
@@ -26,8 +27,12 @@ import { fail, readJson, requireUser } from "./helpers";
  */
 
 const attempts = new RateLimiter(15 * 60_000);
-/** Per address and 15 minutes. Assistants call from a few addresses that everyone's connections share. */
-const MAX_REGISTRATIONS = 30;
+/**
+ * Per address and 15 minutes. Assistants call from a few addresses that everyone's connections share, so other people's
+ * calls count too: enough registrations for all of them, and too few to push out every app that hasn't been used yet
+ * (MAX_UNUSED_APPS).
+ */
+const MAX_REGISTRATIONS = 300;
 const MAX_FAILURES = 100;
 /** Per person and 15 minutes: each can make OpenRev read an address that an app chose. */
 const MAX_REQUESTS = 60;
@@ -59,15 +64,21 @@ function answer(c: Context<AppEnv>, status: 200 | 201 | 400 | 401 | 429, body: R
   return c.json(body, status, { "Cache-Control": "no-store", Pragma: "no-cache" });
 }
 
-/** Runs a route that apps call. Failed calls count towards a limit per address, and don't log what was sent. */
+const tooMany = (c: Context<AppEnv>) => answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
+
+/**
+ * Runs a route that apps call. Failed calls count towards a limit per address, and don't log what was sent. The limit
+ * only changes the answer to calls that fail: others at the same address must not be able to stop one with a valid code
+ * or token. Those are too long to guess, so it isn't the limit that protects them.
+ */
 async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promise<Response> {
-  const peer = `failed:${getPeerIp(c)}`;
-  if (attempts.limited(peer, MAX_FAILURES)) return answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
   try {
     if (!secureBase(publicUrl(c))) throw new OAuthError("invalid_request", NEEDS_HTTPS);
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
+    const peer = `failed:${networkOf(getPeerIp(c))}`;
+    if (attempts.limited(peer, MAX_FAILURES)) return tooMany(c);
     attempts.record(peer);
     return answer(c, err.code === "invalid_client" ? 401 : 400, { error: err.code, error_description: err.message });
   }
@@ -92,9 +103,6 @@ export function oauthRoutes() {
   // Dynamic client registration (RFC 7591), for apps that don't describe themselves at an address of their own.
   app.post("/register", (c) =>
     forApps(c, async () => {
-      const peer = `register:${getPeerIp(c)}`;
-      if (attempts.limited(peer, MAX_REGISTRATIONS)) return answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
-      attempts.record(peer);
       let body: unknown;
       try {
         body = JSON.parse(await c.req.text());
@@ -103,6 +111,9 @@ export function oauthRoutes() {
       }
       if (typeof body !== "object" || body === null || Array.isArray(body)) throw new OAuthError("invalid_client_metadata", "Send a JSON object");
       const details = appFromRegistration(body as Record<string, unknown>);
+      const peer = `register:${networkOf(getPeerIp(c))}`;
+      if (attempts.limited(peer, MAX_REGISTRATIONS)) return tooMany(c);
+      attempts.record(peer);
       const id = await registerApp(c.get("rt").db, details);
       return answer(c, 201, {
         client_id: id,

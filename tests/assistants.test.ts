@@ -332,12 +332,23 @@ describe("attacks on connecting an assistant", () => {
   });
 
   it("floods: registrations, failed calls and consent requests are limited, per address and per person", async () => {
+    // One connection usually has all IPv6 addresses that share their first 64 bits.
+    let n = 0;
+    rt.remoteAddress = () => `2001:db8:${peer}:1::${(++n).toString(16)}`;
+    const good = await connect();
     let last = 0;
-    for (let i = 0; i < 31; i++) last = (await call("/api/oauth/register", { body: { redirect_uris: [REDIRECT] } })).status;
+    for (let i = 0; i < 300; i++) last = (await call("/api/oauth/register", { body: { redirect_uris: [REDIRECT] } })).status;
     expect(last).toBe(429);
     const client = "app_unknown";
     for (let i = 0; i < 101; i++) last = (await refresh(client, `orr_${i}`)).status;
     expect(last).toBe(429);
+    // Calls that are right still work from that address: assistants share theirs with everyone.
+    const next = await refresh(good.client, good.refresh);
+    expect(next.status).toBe(200);
+    const { json } = await allow(ask(good.client));
+    expect((await exchange(good.client, new URL(json.url).searchParams.get("code")!)).status).toBe(200);
+    expect((await call("/api/oauth/revoke", { form: { client_id: good.client, token: next.json.refresh_token } })).status).toBe(200);
+    expect((await rpc(next.json.access_token, "tools/list")).status).toBe(401);
     rt.remoteAddress = () => "203.0.113.200";
     expect((await refresh(client, "orr_x")).status).toBe(400);
     for (let i = 0; i < 61; i++) last = (await signedIn("/api/assistants/request", { body: { query: ask(client) } })).status;
