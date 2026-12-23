@@ -27,6 +27,8 @@ export interface CheckState {
   provider: string;
   name: string;
   mode: ProviderMode;
+  /** What the payments themselves said so far, when the key doesn't tell the mode. */
+  seen?: "live" | "test";
   /** Why it can't be checked: the provider can't list payments, or there's no key. */
   blocked?: "unsupported" | "no_key" | "unreadable";
   started: number | null;
@@ -91,7 +93,10 @@ function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<s
   if (row.type !== p.type || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
   // Refunds are dated differently by webhooks and lists, so only payments must be from the same days.
   if (p.type !== "refund" && p.timestamp && Math.abs(Number(row.ts) - p.timestamp) > DATE_TOLERANCE) return false;
-  if (p.customerId ? row.customer_id && row.customer_id !== p.customerId.slice(0, 200) : p.email && row.email && row.email !== p.email.trim().toLowerCase()) return false;
+  // By id when both have one, else by email.
+  if (p.customerId && row.customer_id) {
+    if (row.customer_id !== p.customerId.slice(0, 200)) return false;
+  } else if (p.email && row.email && row.email.toLowerCase() !== p.email.trim().toLowerCase()) return false;
   // One the provider doesn't mention may be linked by it elsewhere, unless the owner added it with the API.
   if (row.subscription_id && (p.subscriptionId ? row.subscription_id !== p.subscriptionId.slice(0, 200) : row.received_via === "api")) return false;
   if (row.billing_interval && (p.interval ? row.billing_interval !== p.interval.unit || Number(row.billing_interval_count) !== p.interval.count : row.received_via === "api")) return false;
@@ -130,8 +135,10 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   const keyMode = ownTest(row) ? "test" : providerMode(row.provider, config);
   const isTest = (p: NormalizedPayment) => p.test || (keyMode === "unknown" ? p.test : keyMode === "test");
   // A key that doesn't tell the mode: one real payment makes it a live account. Its tests are still marked as tests.
+  // Said only at the end: until then, there may be tests on the pages that weren't read.
   if (keyMode === "unknown") {
-    for (const p of page.payments) if (p.test !== undefined && next.mode !== "live") next.mode = p.test ? "test" : "live";
+    for (const p of page.payments) if (p.test !== undefined && next.seen !== "live") next.seen = p.test ? "test" : "live";
+    if (next.done && next.seen) next.mode = next.seen;
   }
 
   const marks: Record<"different" | "test" | "unknown" | "link" | "plain", string[]> = { different: [], test: [], unknown: [], link: [], plain: [] };
@@ -145,7 +152,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
       next.missing++;
       if (p.type === "refund") next.missingRefunds++;
     } else if (!same(p, r, site, rates)) {
-      marks.different.push(r.id);
+      marks[isTest(p) ? "test" : "different"].push(r.id);
       if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
     } else marks[isTest(p) ? "test" : isTest(p) === undefined ? "unknown" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);
   }

@@ -70,7 +70,12 @@ export interface SellerReport {
   stored_since: string;
   /** What revenue by channel, source and campaign is rounded to. */
   rounded_to: number;
+  /**
+   * Revenue is rounded to `months_rounded_to`, at most 2% of the highest month: two exact months in which only one
+   * customer came or left would tell what they paid.
+   */
   months: MonthRow[];
+  months_rounded_to: number;
   /** The owner counts payments made in a provider's test mode as revenue. */
   counts_tests: boolean;
   evidence: { kind: Evidence; share: number }[];
@@ -78,7 +83,7 @@ export interface SellerReport {
   /** What was asked at each connected provider when the report was made, and what wasn't. */
   checks: ProviderCheck[];
   /** Providers and currencies with too few customers for a row of their own, put together in the report's currency. */
-  small_providers: { names: string[]; months: ProviderMonth[] } | null;
+  small_providers: ({ names: string[] } & ProviderMonths) | null;
   /**
    * The ones that are too few even together. None of their money is anywhere in the report. `anonymous`: some of their
    * payments don't tell who paid, so nobody knows how many customers it was.
@@ -125,12 +130,19 @@ export interface SellerReport {
   };
 }
 
-export interface ProviderRow {
+export interface ProviderMonths {
+  /** Payments minus refunds of the whole period, exact, to compare with the provider. */
+  total: number;
+  /** Amounts are rounded to `rounded_to`, like the report's months. */
+  months: ProviderMonth[];
+  rounded_to: number;
+}
+
+export interface ProviderRow extends ProviderMonths {
   provider: string;
   name: string;
   /** The provider's own currency, not the report's. */
   currency: string;
-  months: ProviderMonth[];
   /** Payments and refunds found again at the provider. */
   found: number;
 }

@@ -381,6 +381,27 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     }
   });
 
+  it("doesn't tell what a new customer paid through two months, but gives an exact total to compare", async () => {
+    const s = await setup(make);
+    for (let m = 1; m <= 3; m++) for (let i = 0; i < 12; i++) await s.pay({ id: `a${m}-${i}`, day: `2026-0${m}-05`, who: `c${i}` });
+    for (let m = 2; m <= 3; m++) await s.pay({ id: `n${m}`, day: `2026-0${m}-06`, who: "new", amount: 7123 });
+    const { data, text } = await s.make();
+    expect(data.months_rounded_to).toBeGreaterThan(100);
+    for (const m of data.months) expect(m.revenue % data.months_rounded_to).toBe(0);
+    for (const m of data.providers[0].months) expect(m.amount % data.providers[0].rounded_to).toBe(0);
+    expect([data.total.revenue, data.providers[0].total]).toEqual([50_246, 50_246]);
+    expect(text).not.toContain("19123");
+  });
+
+  it("keeps rounding when refunds are higher than the money paid", async () => {
+    const s = await setup(make);
+    await shop(s);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `r${i}`, day: "2026-03-20", who: `c${i}`, session: `s${i}`, type: "refund", amount: -9000 });
+    const { data } = await s.make();
+    expect(data.total.revenue).toBeLessThan(0);
+    expect(data.rounded_to).toBeGreaterThan(100);
+  });
+
   it("doesn't tell one subscriber's MRR through the changes", async () => {
     const s = await setup(make);
     await s.pay({ id: "stays", day: "2026-01-05", who: "stays", sub: "stays", amount: 7123 });
@@ -453,6 +474,8 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     };
     expect(await report((i) => ({ test_mode: i >= 6 }))).toEqual(["live", 0, [["checked", 50], ["test", 50]]]);
     expect(await report(() => ({ test_mode: true }))).toEqual(["test", 0, [["test", 100]]]);
+    // A test stays one when something else about it differs.
+    expect(await report((i) => ({ test_mode: i > 0, ...(i > 0 ? { customer_id: "another" } : {}) }))).toEqual(["live", 0, [["checked", 8], ["test", 92]]]);
   });
 
   it("says when the owner counts test payments, and knows a connection the owner marked as a test", async () => {
@@ -464,6 +487,24 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const row = { id: "i", provider: "stripe", config: await encryptConfig(s.rt, { apiKey: "rk_live_x" }) } as Parameters<typeof newCheck>[1];
     expect((await newCheck(s.rt, row)).mode).toBe("live");
     expect((await newCheck(s.rt, Object.assign(row, { test_mode: 1 }))).mode).toBe("test");
+  });
+
+  it("compares emails when one side has no customer id, and wants a fresh look-up", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}`, customer: null });
+    const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, "one", "2026-02-10", { customer_email: "one@buyers.example" }));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    let check: Json;
+    do check = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check;
+    while (!check.done);
+    expect(check.different).toBe(6);
+    const row = (await s.rt.db.first<{ checks: string }>("SELECT checks FROM seller_reports WHERE id = ?", [r.id]))!;
+    const old = JSON.parse(row.checks);
+    old.i1.started -= 2 * 86_400_000;
+    await s.rt.db.run("UPDATE seller_reports SET checks = ? WHERE id = ?", [JSON.stringify(old), r.id]);
+    expect((await s.owner(`${s.reports}/${r.id}/freeze`, {})).status).toBe(409);
   });
 
   it("doesn't call payments found again real when nothing tells", async () => {

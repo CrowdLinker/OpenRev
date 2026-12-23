@@ -47,7 +47,7 @@ function publicRow(row: Omit<ReportRow, "data">, base: string) {
     from: row.month_from,
     to: row.month_to,
     sections: JSON.parse(row.sections) as ReportSection[],
-    checks: Object.entries(checks).map(([id, { cursor: _cursor, started: _started, settings: _settings, ...c }]) => ({ id, ...c })),
+    checks: Object.entries(checks).map(([id, { cursor: _cursor, started: _started, settings: _settings, seen: _seen, ...c }]) => ({ id, ...c })),
     fingerprint: row.fingerprint,
     made_at: row.made_at === null ? null : Number(row.made_at),
     shared: !!Number(row.shared),
@@ -125,7 +125,7 @@ export function sellerReportRoutes() {
     const checks = JSON.parse(row.checks) as Checks;
     const state = checks[c.req.param("integrationId")];
     if (!integration || !state) fail(404, "Integration not found");
-    if (state.done) return c.json({ check: { ...state, cursor: undefined, settings: undefined } });
+    if (state.done) return c.json({ check: { ...state, cursor: undefined, settings: undefined, seen: undefined } });
     const { from, to } = periodRange(site.timezone, periodOf(row), Date.now());
     let next: CheckState;
     try {
@@ -142,7 +142,7 @@ export function sellerReportRoutes() {
       row.checks,
     ]);
     if (!saved.changes) fail(409, "This check is already running in another window.");
-    return c.json({ check: { ...next, cursor: undefined, settings: undefined } });
+    return c.json({ check: { ...next, cursor: undefined, settings: undefined, seen: undefined } });
   });
 
   /** Adds everything up and freezes it. Nothing is shared yet: the owner first sees what the buyer will see. */
@@ -152,9 +152,12 @@ export function sellerReportRoutes() {
     const row = await load(rt.db, site.id, c.req.param("id"));
     if (row.data) fail(409, "This report is already made. It can't change; make a new one instead.");
     const now = Date.now();
+    const checks = Object.values(JSON.parse(row.checks) as Checks);
+    // "Found again when the report was made" has to be true.
+    if (checks.some((k) => k.started && k.started < now - 86_400_000)) fail(409, "The providers were asked more than a day ago. Start a new report.");
     let data: string;
     try {
-      const report = await buildReport(rt, site, periodOf(row), JSON.parse(row.sections), Object.values(JSON.parse(row.checks) as Checks), now);
+      const report = await buildReport(rt, site, periodOf(row), JSON.parse(row.sections), checks, now);
       data = JSON.stringify(report, null, 1);
     } catch (err) {
       if (err instanceof ReportError) fail(422, err.message);
