@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { forgetSealed, settleInstalls } from "./installs";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
@@ -70,7 +71,11 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   if (Math.floor(now / 600_000) % 2) syncs.reverse();
   for (const sync of syncs) await sync();
 
+  // Apple Ads answers that weren't there yet when the app was first opened.
+  await run("installs", 10 * 60_000, () => settleInstalls(rt, now));
+
   await run("cleanup", 24 * 3_600_000, async () => {
+    await forgetSealed(rt.db, now);
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
     await relinkCheckoutHints(rt);
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);

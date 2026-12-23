@@ -207,6 +207,8 @@ export interface SiteMeta {
   searchConsole?: boolean;
   /** The website's server has reported crawler requests. */
   crawlers?: boolean;
+  /** Members only: an app has reported installs. */
+  installs?: boolean;
   /** Posts on X or Hacker News were found. */
   social?: boolean;
   /** The dashboard has the Visitors tab: always for members, on share links only on a demo instance. */

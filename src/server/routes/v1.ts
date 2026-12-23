@@ -13,6 +13,7 @@ import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/va
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -295,6 +296,12 @@ export function v1Routes() {
     requireRevenue(c);
     const q = await query(c, s);
     return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/installs", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await installReport(c.get("rt").db, q, installGroup(c.req.query("group"))), { currency: s.currency, range: rangeInfo(q) });
   });
 
   app.get("/analytics/breakdowns/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));

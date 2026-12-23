@@ -4,6 +4,7 @@ import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
+import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasSocialPosts, socialReport } from "../services/social";
@@ -196,6 +197,13 @@ export function statsRoutes() {
     return c.json({ range: rangeInfo(q), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
   });
 
+  /** App installs by source. Members only. */
+  app.get("/installs", async (c) => {
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    const q = await statsQuery(c, c.get("site"));
+    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...(await installReport(c.get("rt").db, q, installGroup(c.req.query("group")))) });
+  });
+
   app.get("/crawlers", async (c) => {
     shared(c, "crawlers");
     const q = await statsQuery(c, c.get("site"));
@@ -263,7 +271,7 @@ export function statsRoutes() {
     const db = c.get("rt").db;
     const tabs = sections(c);
     const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
-    const [funnels, goals, imports, searchConsole, crawlers, social] = await Promise.all([
+    const [funnels, goals, imports, searchConsole, crawlers, social, installs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       db.all<{ name: string }>(
         "SELECT DISTINCT name FROM events WHERE site_id = ? AND type = 'goal' AND ts > ? ORDER BY name LIMIT 200",
@@ -276,6 +284,7 @@ export function statsRoutes() {
       db.first<{ oldest: string | null }>("SELECT oldest FROM search_console WHERE site_id = ?", [site.id]),
       db.first("SELECT 1 AS found FROM crawler_stats WHERE site_id = ? LIMIT 1", [site.id]),
       hasSocialPosts(db, site.id),
+      !c.get("isPublic") && hasInstalls(db, site.id),
     ]);
     return c.json({
       site: {
@@ -301,6 +310,8 @@ export function statsRoutes() {
       crawlers: !!crawlers,
       /** Whether posts on X or Hacker News were found: shared dashboards only show the Social page then. */
       social,
+      /** Whether an app of this website has reported installs. Members only. */
+      installs,
       /** Whether this dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
       visitors: showsVisitors(c) && has("visitors"),
       /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */

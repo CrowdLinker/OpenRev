@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
+import { InstallSettings } from "../components/Installs";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
 import { LastTest, TestAccount, type LastTestPayment } from "../components/TestPayments";
@@ -420,6 +421,7 @@ openrev("consent", false);`}
         </Section>
       )}
       <MobileAppsSettings site={site} />
+      <InstallSettings site={site} />
       <Section title="Script options">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

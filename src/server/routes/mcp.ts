@@ -6,6 +6,7 @@ import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
+import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -90,6 +91,12 @@ const TOOLS = [
     description:
       "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
     inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } },
+  },
+  {
+    name: "get_app_installs",
+    description:
+      "Mobile app installs of a period by source, campaign, ad group or ad: installs (clicks and views of the ad apart), reinstalls, and the revenue from those people since. basis says what the source rests on, and none means nobody knows it. apple_totals are Apple's own anonymous totals: never add them to the installs. Filters don't apply.",
+    inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to, group_by: { type: "string", enum: ["campaign", "ad_group", "ad"] } } },
   },
   {
     name: "get_search_keywords",
@@ -205,6 +212,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_revenue_traced":
       return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
+    case "get_app_installs":
+      return { range: rangeInfo(q), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
       return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };

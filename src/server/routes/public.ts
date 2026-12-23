@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getClientIpInfo, publicUrl, type AppEnv } from "../context";
+import { getClientIpInfo, getPeerIp, publicUrl, type AppEnv } from "../context";
 import { geoFromHeaders } from "../lib/geo";
 import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
@@ -8,6 +8,7 @@ import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
+import { postbackRoutes } from "./installs";
 import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
@@ -40,7 +41,7 @@ export function publicRoutes() {
     const { ip, proxied } = getClientIpInfo(c);
     const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
     const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
-    const result = await ingestEvent(rt, body, { ip, userAgent: c.req.header("user-agent") ?? "", geo });
+    const result = await ingestEvent(rt, body, { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo });
     return c.json(result.ok ? { ok: true } : result, 202, corsHeaders);
   };
 
@@ -52,6 +53,10 @@ export function publicRoutes() {
   // aliases (proxies, DataFast-style paths)
   app.options("/api/event", (c) => c.body(null, 204, corsHeaders));
   app.post("/api/event", collect);
+
+  // ---- ad postbacks from iPhones ------------------------------------------------------
+
+  app.route("/api/postbacks", postbackRoutes());
 
   // ---- payment provider webhooks ------------------------------------------------------
 
