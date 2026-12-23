@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
   "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
   "routes/stats.ts": [["recent"], "visitors online"],
+  "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
   "services/archive.ts": [["job"], "copies a day before it's deleted"],
   "services/badge.ts": [["recent"], "visitors today and online"],
@@ -30,6 +31,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/match.ts": [["totals", "paid"], "why a payment has no source: the first day comes from the totals too"],
   "services/mrr.ts": [["paid"], "the visits of subscribers"],
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
+  "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
   "services/raw-rows.ts": [["job"], "deletes a day's rows"],
   "services/retention.ts": [["job"], "RETENTION_DAYS"],
   "services/rollup-reports.ts": [["totals"], "the reports from totals, and raw rows for the days after them"],
