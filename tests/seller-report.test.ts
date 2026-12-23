@@ -7,6 +7,7 @@ import type { Database } from "../src/server/db/types";
 import { mergeMonths, mergeSmall, MIN_CUSTOMERS, namesSomeone, type SellerReport } from "../src/server/lib/seller-report";
 import { createUser } from "../src/server/services/auth";
 import { encryptConfig } from "../src/server/services/integrations";
+import { linkSubscription } from "../src/server/services/payments";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { invalidateSite } from "../src/server/services/sites";
 import { fullRuntime, rollUpAll } from "./rollup-data";
@@ -311,6 +312,22 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const report = (await s.freeze(r.id)).data;
     expect(report.checks[0].different).toBe(7);
     expect(report.evidence.map((e) => e.kind)).toEqual(["signed", "owner"]);
+  });
+
+  it("confirms the first charge after a trial, which the provider lists as a renewal", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    for (const who of ["trial", "other"]) await s.pay({ id: `in_${who}`, day: "2026-02-10", who, sub: `sub_${who}` });
+    // On the same subscription, a payment that the provider lists as the first sale still can't be a renewal.
+    await s.pay({ id: "in_wrong", day: "2026-02-10", who: "trial", sub: "sub_trial", type: "renewal" });
+    await linkSubscription(s.rt.db, s.site, "stripe", { transactionId: "in_trial", subscriptionId: "sub_trial", trialEndedAt: at("2026-02-10") });
+    const data = ["trial", "other"].map((who) => invoice(`in_${who}`, who, "2026-02-10", { billing_reason: "subscription_cycle", subscription: `sub_${who}` }));
+    data.push(invoice("in_wrong", "trial", "2026-02-10", { subscription: "sub_trial" }));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    const rows = await s.rt.db.all<{ transaction_id: string; checked_as: string }>("SELECT transaction_id, checked_as FROM payments ORDER BY transaction_id");
+    expect(rows.map((p) => [p.transaction_id, p.checked_as])).toEqual([["in_other", "different"], ["in_trial", "plain"], ["in_wrong", "different"]]);
   });
 
   it("counts customers, not their subscriptions, before it shows MRR, and rounds it", async () => {

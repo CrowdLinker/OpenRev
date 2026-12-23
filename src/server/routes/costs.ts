@@ -57,7 +57,7 @@ export function costRoutes() {
   app.get("/", async (c) => {
     const site = await load(c, "viewer");
     const q = await statsQuery(c, site);
-    return c.json({ range: rangeInfo(q), currency: site.currency, channels: CHANNELS, ...(await listCosts(c.get("rt").db, q.site, q.range, page(c))) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: site.currency, channels: CHANNELS, ...(await listCosts(c.get("rt").db, q.site, q.range, page(c))) });
   });
 
   // `file: true` marks costs from an uploaded file.
@@ -94,8 +94,8 @@ export function addV1CostRoutes(app: Hono<AppEnv>, { site, query, ok }: V1Tools)
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    const { costs, count, total } = await listCosts(c.get("rt").db, q.site, q.range, page(c));
-    return ok(c, costs, { count, total, currency: s.currency, range: rangeInfo(q) });
+    const { costs, count, total, connected } = await listCosts(c.get("rt").db, q.site, q.range, page(c));
+    return ok(c, costs, { count, total, connected, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.post("/costs", async (c) => {

@@ -25,12 +25,15 @@ export const ACCESS_TTL = 60 * MINUTE;
 /** A connection nobody uses for this long ends: each refresh starts it again. */
 export const REFRESH_TTL = 90 * DAY;
 /**
- * A refresh token works once. For this long after, it still gives new tokens: an app that lost the answer, or that
- * refreshes from two servers at once, isn't cut off. Later, using it again ends the connection.
+ * A refresh token works once. For this long after, it still gives new tokens, so an app that lost the answer or that
+ * refreshes from two servers at once isn't cut off, as long as it then goes on with one of the answers (refreshTokens).
+ * Later, using it again ends the connection.
  */
 export const REFRESH_SLACK = 30_000;
 /** How often it does so before it's refused. */
 export const MAX_REUSES = 5;
+/** How often a connection gets new tokens in 15 minutes. Each stays stored until it expires. An app needs one an hour. */
+export const MAX_REFRESHES = 60;
 /** How long the person's list shows a connection that OpenRev ended because someone may have copied its tokens. */
 const ENDED_KEPT = 30 * DAY;
 /** How long an app's description is used before it's read again. */
@@ -40,6 +43,8 @@ const MAX_DOCUMENT = 20_000;
 export const MAX_UNUSED_APPS = 1000;
 /** A new app is kept at least this long, even beyond that number: its person may still be signing in. */
 export const NEW_APP_KEPT = 15 * MINUTE;
+/** How many apps are kept per person that they opened the consent page of, but never allowed. */
+export const MAX_OPENED_APPS = 50;
 const UNUSED_APP_KEPT = 7 * DAY;
 /** Apps keep the ID they registered with, so it stays valid long after the last connection is gone. */
 const USED_APP_KEPT = 180 * DAY;
@@ -58,12 +63,16 @@ export interface App extends AppDetails {
 
 /** Stores an app that registers itself, and returns its client ID. */
 export async function registerApp(db: Database, app: AppDetails, now = Date.now()): Promise<string> {
-  // Not the ones whose consent page someone is looking at.
-  const unused = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL");
-  if (Number(unused?.n) >= MAX_UNUSED_APPS) {
-    // The oldest make room. Turning new apps away instead would let anyone block everyone's connections.
-    const before = Number(unused?.n) >= 10 * MAX_UNUSED_APPS ? now : now - NEW_APP_KEPT;
-    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL AND created_at < ? ORDER BY created_at LIMIT 100)", [before]);
+  // Not the ones whose consent page someone opened: those have their own limit (opened).
+  const UNUSED = "used_at IS NULL AND opened_at IS NULL";
+  const unused = Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM assistant_clients WHERE ${UNUSED}`))?.n);
+  if (unused >= MAX_UNUSED_APPS) {
+    // The oldest make room. Turning new apps away instead would let anyone block everyone's connections. It says which
+    // ones to keep, not how many to delete, so many registrations at once don't delete more than one would.
+    const makeRoom = (keep: number, before: number) =>
+      db.run(`DELETE FROM assistant_clients WHERE ${UNUSED} AND created_at < ? AND id NOT IN (SELECT id FROM assistant_clients WHERE ${UNUSED} ORDER BY created_at DESC, id LIMIT ?)`, [before, keep]);
+    await makeRoom(MAX_UNUSED_APPS - 100, now - NEW_APP_KEPT);
+    if (unused >= 10 * MAX_UNUSED_APPS) await makeRoom(10 * MAX_UNUSED_APPS - 100, now);
   }
   const id = `app_${randomToken(16)}`;
   await db.run("INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)", [id, app.name, JSON.stringify(app.redirectUris), now]);
@@ -102,20 +111,34 @@ async function readDocument(rt: Runtime, url: URL): Promise<string> {
   }
 }
 
+/**
+ * Notes who last opened the app's consent page, so new registrations don't push the app out. Of the apps a person opened
+ * and never allowed, only the last few stay.
+ */
+async function opened(db: Database, clientId: string, userId: string, now: number) {
+  await db.run("UPDATE assistant_clients SET opened_at = ?, opened_by = ? WHERE id = ? AND used_at IS NULL", [now, userId, clientId]);
+  await db.run(
+    `DELETE FROM assistant_clients WHERE used_at IS NULL AND opened_by = ? AND id <> ?
+       AND id NOT IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_by = ? ORDER BY opened_at DESC, id LIMIT ?)`,
+    [userId, clientId, userId, MAX_OPENED_APPS],
+  );
+}
+
 /** The app behind a client ID. Only for signed-in people: it can make OpenRev read an address the app chose. */
-export async function findApp(rt: Runtime, clientId: string, now = Date.now()): Promise<App> {
-  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null; opened_at: number | null }>("SELECT name, redirect_uris, fetched_at, opened_at FROM assistant_clients WHERE id = ?", [clientId]);
+export async function findApp(rt: Runtime, clientId: string, userId: string, now = Date.now()): Promise<App> {
+  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null; used_at: number | null }>("SELECT name, redirect_uris, fetched_at, used_at FROM assistant_clients WHERE id = ?", [clientId]);
   const url = documentUrl(clientId);
   const known = row && (!url || now - Number(row.fetched_at) < DOCUMENT_TTL);
-  if (known && !row.opened_at) await rt.db.run("UPDATE assistant_clients SET opened_at = ? WHERE id = ?", [now, clientId]);
+  if (known && !row.used_at) await opened(rt.db, clientId, userId, now);
   if (known) return { id: clientId, name: row.name, redirectUris: JSON.parse(row.redirect_uris), site: url && url.host };
   if (!url) throw new OAuthError("invalid_client", "OpenRev doesn't know this app any more. Remove the connection in the app and add it again.");
   const app = appFromDocument(clientId, await readDocument(rt, url));
   await rt.db.run(
-    `INSERT INTO assistant_clients (id, name, redirect_uris, created_at, fetched_at, opened_at) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO assistant_clients (id, name, redirect_uris, created_at, fetched_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, fetched_at = excluded.fetched_at`,
-    [clientId, app.name, JSON.stringify(app.redirectUris), now, now, now],
+    [clientId, app.name, JSON.stringify(app.redirectUris), now, now],
   );
+  if (!row?.used_at) await opened(rt.db, clientId, userId, now);
   return { id: clientId, ...app, site: url.host };
 }
 
@@ -208,8 +231,9 @@ export interface ConnectedAssistant {
   host: string;
   connected_at: number;
   last_used_at: number | null;
-  /** When OpenRev ended the connection, because its code or refresh token was used twice: someone may have copied it. */
   ended_at: number | null;
+  /** Who ended it: the app, or OpenRev because its code or refresh token was used twice, so someone may have copied it. */
+  ended_by: "app" | "openrev" | null;
   /** The websites it can read now. */
   sites: GrantableSite[];
 }
@@ -217,7 +241,7 @@ export interface ConnectedAssistant {
 /** A person's connected assistants, newest first. */
 export async function listAssistants(rt: Runtime, userId: string): Promise<ConnectedAssistant[]> {
   const rows = await rt.db.all<Omit<ConnectedAssistant, "sites">>(
-    "SELECT id, name, host, connected_at, last_used_at, ended_at FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
+    "SELECT id, name, host, connected_at, last_used_at, ended_at, ended_by FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
     [userId],
   );
   if (!rows.length) return [];
@@ -232,7 +256,7 @@ export async function listAssistants(rt: Runtime, userId: string): Promise<Conne
   });
 }
 
-/** Ends a connection: its tokens stop working at once. One that OpenRev ended already leaves the list. */
+/** Ends a connection: its tokens stop working at once. One that has ended already leaves the list. */
 export async function disconnectAssistant(db: Database, id: string, userId: string): Promise<boolean> {
   return (await db.run("DELETE FROM assistants WHERE id = ? AND user_id = ?", [id, userId])).changes > 0;
 }
@@ -266,7 +290,7 @@ function checkHolder(row: Holder | null, input: { clientId: string; resource: st
 
 /** Someone used a code or refresh token that was used before: one of the two copied it, so neither keeps access. */
 async function endCopied(db: Database, row: Holder, now: number): Promise<never> {
-  await db.run("UPDATE assistants SET ended_at = ? WHERE id = ?", [now, row.assistant_id]);
+  await db.run("UPDATE assistants SET ended_at = ?, ended_by = 'openrev' WHERE id = ? AND ended_at IS NULL", [now, row.assistant_id]);
   console.warn(`[openrev] A used code or refresh token of connected assistant ${row.assistant_id} was used again. The assistant was disconnected.`);
   throw new OAuthError("invalid_grant", EXPIRED);
 }
@@ -343,6 +367,15 @@ export async function refreshTokens(db: Database, input: { refreshToken: string;
   );
   checkHolder(row, input);
   if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
+  // Before the token counts as used, so the app can try again later. Not for a used one: trying that again later would end the
+  // connection, and it has its own limit (MAX_REUSES).
+  if (row.used_at === null) {
+    const recent = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_tokens WHERE assistant_id = ? AND kind = 'refresh' AND expires_at > ?", [
+      row.assistant_id,
+      now + REFRESH_TTL - 15 * MINUTE,
+    ]);
+    if (Number(recent?.n) >= MAX_REFRESHES) throw new OAuthError("temporarily_unavailable", "Too many refreshes. Try again in a few minutes.");
+  }
   const source = { table: "assistant_tokens", id } as const;
   const first =
     row.used_at === null &&
@@ -368,14 +401,17 @@ export async function refreshTokens(db: Database, input: { refreshToken: string;
   return endCopied(db, row, now);
 }
 
-/** An app gives up a token (RFC 7009). A refresh token ends the connection. Unknown tokens are ignored. */
-export async function revokeToken(db: Database, token: string, clientId: string): Promise<void> {
+/**
+ * An app gives up a token (RFC 7009). A refresh token ends the connection, and the person's list says so for a while:
+ * someone with a copy could also have sent it. Unknown tokens are ignored.
+ */
+export async function revokeToken(db: Database, token: string, clientId: string, now = Date.now()): Promise<void> {
   const id = await sha256Hex(token);
   const row = await db.first<{ assistant_id: string; kind: string }>(
     "SELECT t.assistant_id, t.kind FROM assistant_tokens t JOIN assistants a ON a.id = t.assistant_id WHERE t.id = ? AND a.client_id = ? AND a.ended_at IS NULL",
     [id, clientId],
   );
-  if (row?.kind === "refresh") await db.run("DELETE FROM assistants WHERE id = ? AND ended_at IS NULL", [row.assistant_id]);
+  if (row?.kind === "refresh") await db.run("UPDATE assistants SET ended_at = ?, ended_by = 'app' WHERE id = ? AND ended_at IS NULL", [now, row.assistant_id]);
   else if (row) await db.run("DELETE FROM assistant_tokens WHERE id = ?", [id]);
 }
 

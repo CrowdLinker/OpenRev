@@ -7,7 +7,7 @@ import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { hasSocialPosts, socialReport } from "../services/social";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
@@ -200,7 +200,7 @@ export function statsRoutes() {
     if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
   });
 
   app.get("/crawlers", async (c) => {
@@ -242,7 +242,7 @@ export function statsRoutes() {
     if (!showsCosts(c)) fail(403, "This public dashboard doesn't share this.");
     const q = await statsQuery(c, c.get("site"));
     const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...report });
+    return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 
   app.get("/mrr/breakdown", async (c) => {

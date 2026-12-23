@@ -42,8 +42,9 @@ webhook event so that a subscription's first payment counts ([details](../revenu
 - **Upgrades and downgrades** show up as expansion or contraction when a payment for a new amount arrives.
 - **Refunds don't change MRR.** It measures recurring commitments; [Revenue](dashboard.md) shows refunds.
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
-  MRR until its next full renewal. With Stripe's default, prorations are added to the next invoice instead, and MRR is
-  only off for that one period.
+  MRR until its next full renewal. For Stripe, `customer.subscription.updated` tells the plan's full price, so MRR uses
+  that (plus the charge's tax rate) instead, unless the subscription has a discount or usage-based or tiered prices.
+  With Stripe's default, prorations are added to the next invoice instead, and MRR is only off for that one period.
 
 ### Billing intervals
 
@@ -52,7 +53,7 @@ OpenRev stores it with each payment:
 
 | Provider | Interval from |
 | --- | --- |
-| Stripe | The price (`recurring.interval`) or billing period of the invoice's subscription line. Without a price, proration lines count only on a first invoice |
+| Stripe | The price (`recurring.interval`) or billing period of the invoice's subscription line. For an invoice with only proration lines, the subscription's interval |
 | Paddle | The price's `billing_cycle`, or the transaction's `billing_period` |
 | Polar | The subscription's or product's `recurring_interval` |
 | Gumroad | The membership's `recurrence` |

@@ -18,7 +18,7 @@ import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { speedReport } from "../services/speed-report";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
@@ -264,7 +264,7 @@ export function v1Routes() {
     requireRevenue(c);
     const q = await query(c, s);
     const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
-    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q) });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
   });
 
   app.get("/analytics/search-keywords", async (c) => {
@@ -311,7 +311,7 @@ export function v1Routes() {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/breakdowns/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));
