@@ -11,8 +11,9 @@ export async function realPostgresDb(): Promise<Database> {
   const admin = await postgresDatabase(TEST_DATABASE_URL!);
   await admin.exec(`CREATE SCHEMA ${schema}`);
   await admin.close?.();
+  // Idle connections close after a second: test files run side by side, and the server takes 100 connections in all.
   // At least two connections: the PostgreSQL lock tests hold one batch open while another request runs.
-  const db = await postgresDatabase(TEST_DATABASE_URL!, { schema, max: Math.max(2, Number(process.env.DATABASE_POOL_SIZE || 10)) });
+  const db = await postgresDatabase(TEST_DATABASE_URL!, { schema, max: Math.max(2, Number(process.env.DATABASE_POOL_SIZE || 10)), idleTimeout: 1 });
   await migrate(db);
   return db;
 }
