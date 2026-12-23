@@ -21,7 +21,7 @@ Copy the token right away: Meta shows it once. Leave **Require App Secret** off 
 
 ### If your token ends after 60 days
 
-Meta offers some businesses only tokens that expire after 60 days. OpenRev can't renew them, so put a reminder in your calendar a few days before.
+Meta offers some businesses only tokens that expire after 60 days. OpenRev can't renew them, so put a reminder in your calendar a few days before. You can paste a new one at any time: **Settings → Data → Meta Ads → Replace the access token**.
 
 When a token has ended, **Settings → Data → Meta Ads** says "Last read failed: Meta no longer accepts the access token: it expired or was revoked. Paste a new one.", with a field for the new token. OpenRev doesn't send an email about it.
 

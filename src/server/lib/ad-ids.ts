@@ -26,11 +26,11 @@ const CLICKS: [AdPlatform, string[]][] = [
   ["meta_ads", ["fbclid"]],
   ["tiktok_ads", ["ttclid"]],
 ];
-const SOURCES: Record<string, AdPlatform> = {
+const SOURCES = new Map<string, AdPlatform>(Object.entries({
   google: "google_ads", googleads: "google_ads", google_ads: "google_ads", adwords: "google_ads",
   facebook: "meta_ads", fb: "meta_ads", instagram: "meta_ads", ig: "meta_ads", meta: "meta_ads", an: "meta_ads", msg: "meta_ads", th: "meta_ads", threads: "meta_ads",
   tiktok: "tiktok_ads",
-};
+} satisfies Record<string, AdPlatform>));
 
 /**
  * Reads the ids from a landing page's parameters. Google adds its campaign (`gad_campaignid`) by itself when
@@ -43,7 +43,7 @@ export function adIds(params: URLSearchParams | null | undefined): AdIds {
   const group = id(params.get("ad_group_id"));
   const ad = id(params.get("ad_id"));
   if (!campaign && !group && !ad) return NONE;
-  const platform = CLICKS.find(([, names]) => names.some((n) => params.has(n)))?.[0] ?? SOURCES[(params.get("utm_source") ?? "").trim().toLowerCase()] ?? null;
+  const platform = CLICKS.find(([, names]) => names.some((n) => params.has(n)))?.[0] ?? SOURCES.get((params.get("utm_source") ?? "").trim().toLowerCase()) ?? null;
   // Without a platform the numbers could be anything, such as the website's own.
   return platform ? { ad_platform: platform, campaign_id: campaign, ad_group_id: group, ad_id: ad } : NONE;
 }

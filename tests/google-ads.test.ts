@@ -98,7 +98,7 @@ describe("ad ids on a landing page", () => {
     expect(ids("gad_campaignid=9001&ad_group_id=501&ad_id=77")).toEqual(["google_ads", "9001", "501", "77"]);
     expect(ids("fbclid=x&utm_id=123456&ad_group_id=5&ad_id=6")).toEqual(["meta_ads", "123456", "5", "6"]);
     expect(ids("utm_source=Facebook&campaign_id=12")).toEqual(["meta_ads", "12", null, null]);
-    for (const q of ["campaign_id=12", "gclid=x", "gclid=x&campaign_id={campaignid}", "utm_source=newsletter&utm_id=7", "gclid=x&utm_id=spring"]) expect(ids(q), q).toEqual([null, null, null, null]);
+    for (const q of ["campaign_id=12", "gclid=x", "gclid=x&campaign_id={campaignid}", "utm_source=newsletter&utm_id=7", "gclid=x&utm_id=spring", "utm_source=constructor&campaign_id=12", "utm_source=__proto__&campaign_id=12"]) expect(ids(q), q).toEqual([null, null, null, null]);
   });
 });
 
@@ -496,6 +496,42 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
       expect((await adAccount(rt.db, site.id, "google_ads"))!.newest).toBeNull();
       site = (await getSite(rt.db, site.id))!;
     }
+  });
+
+  it.runIf(_name === "postgres")("leaves nothing of a sync that was still writing when the currency changed or the website was reset", async () => {
+    for (const change of [() => owner(`/api/sites/${site.id}`, { currency: "EUR" }, "PATCH"), () => owner(`/api/sites/${site.id}/reset`, {})]) {
+      await connect();
+      // A sync under way: it has taken the account and written a day, and isn't done.
+      const writing = rt.db.batch([
+        { sql: "UPDATE ad_accounts SET version = 'sync' WHERE site_id = ?", params: [site.id] },
+        { sql: "INSERT INTO ad_costs (site_id, ad_platform, day, campaign_id, amount, currency, cost) VALUES (?, 'google_ads', '2026-05-10', '9001', 100, 'USD', 100)", params: [site.id] },
+        { sql: "SELECT pg_sleep(0.6)" },
+      ]);
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await change()).status).toBe(200);
+      await writing;
+      expect(await stored()).toEqual([]);
+    }
+  });
+
+  it("changes the currency only together with starting again", async () => {
+    google.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    await connect();
+    await sync();
+    const run = rt.db.batch.bind(rt.db);
+    const batch = vi.spyOn(rt.db, "batch").mockImplementation(async (all) => {
+      if (all.some((s) => s.sql.startsWith("DELETE FROM ad_costs"))) throw new Error("lost");
+      return run(all);
+    });
+    expect((await owner(`/api/sites/${site.id}`, { currency: "EUR" }, "PATCH")).status).toBe(500);
+    batch.mockRestore();
+    expect((await rt.db.first<{ currency: string }>("SELECT currency FROM sites WHERE id = ?", [site.id]))!.currency).toBe("USD");
+    expect(await stored()).toHaveLength(1);
+    // The same currency again reads nothing again
+    expect((await owner(`/api/sites/${site.id}`, { currency: "USD", timezone: "UTC", settings: {} }, "PATCH")).status).toBe(200);
+    expect(await stored()).toHaveLength(1);
+    expect((await owner(`/api/sites/${site.id}`, { currency: "EUR", settings: {} }, "PATCH")).status).toBe(200);
+    expect(await stored()).toEqual([]);
   });
 
   it("keeps the key sealed, and is only for admins who see revenue", async () => {

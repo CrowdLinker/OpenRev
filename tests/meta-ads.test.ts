@@ -7,6 +7,9 @@ import { adAccount, syncAds, syncAllAds } from "../src/server/services/ads";
 import { adsConfigFromEnv } from "../src/server/lib/ad-ids";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { saveCosts } from "../src/server/services/costs";
+import { getSecret } from "../src/server/services/instance";
+import { sealMetaToken } from "../src/server/services/meta-ads";
+import { decryptString } from "../src/server/lib/crypto";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -342,5 +345,142 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     expect(r.ad_platforms).toEqual(["google_ads", "meta_ads"]);
     expect(r.totals.cost).toBe(500 + 700 + 100);
     expect(r.rows.map((x) => [x.ad_platform, x.campaign, x.cost, x.revenue, x.note])).toEqual([["meta_ads", "Launch", 500, 800, null], ["google_ads", "Brand", 100, 300, null]]);
+  });
+
+  it("tries again after an answer that was cut off, instead of taking it for all there is", async () => {
+    meta.state.spend = ["111", "112", "113"].map((ad) => ({ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad, spend: 5 }));
+    await connect();
+    await sync();
+    const before = await stored();
+    for (const broken of ['{"data":[{"campaign_id":"1"', "{}"]) {
+      vi.stubGlobal("fetch", async (input: string) => (new URL(input).searchParams.get("after") ? new Response(broken) : meta.fetchFn(input)));
+      await expect(syncAds(rt, site, await row(), { now: NOW + 7 * 3_600_000 })).rejects.toThrow(/tries again later/);
+      expect(await stored()).toEqual(before);
+    }
+  });
+
+  it("keeps clicks on ads that aren't listed, also when they cost nothing", async () => {
+    meta.state.spend = [
+      { at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 10, clicks: 3 },
+      { at: "2026-06-18T10:00:00Z", campaign: "2", set: "21", ad: "211", spend: 0, clicks: 2, status: "SOMETHING_NEW" },
+    ];
+    await connect();
+    await sync();
+    expect(await stored()).toEqual([["2026-06-18", "0", "", "", 0, 2], ["2026-06-18", "1", "11", "111", 1000, 3]]);
+  });
+
+  it("neither gains nor loses clicks when hours fall on two days", async () => {
+    meta.state.accounts[0].timezone_name = "America/Los_Angeles";
+    // Half of the campaign's clicks came on each day, one click for each ad
+    meta.state.spend = ["1", "2", "3", "4", "5", "6"].map((ad, i) => ({ at: i % 2 ? "2026-06-17T20:00:00Z" : "2026-06-18T06:00:00Z", campaign: "1", set: "11", ad, spend: 1, clicks: 1 }));
+    await connect();
+    await sync();
+    const clicks = (day: string) => stored().then((all) => all.filter((r) => r[0] === day).reduce((sum, r) => sum + Number(r[5]), 0));
+    expect([await clicks("2026-06-17"), await clicks("2026-06-18")]).toEqual([3, 3]);
+    const seen = await rt.db.all<{ n: number }>("SELECT SUM(impressions) AS n FROM ad_costs GROUP BY ad_id");
+    expect(seen.map((r) => Number(r.n))).toEqual([10, 10, 10, 10, 10, 10]);
+  });
+
+  it("never mixes up two accounts connected at the same time", async () => {
+    meta.state.accounts.push({ account_id: "222", name: "Other", currency: "EUR", timezone_name: "UTC" });
+    const secret = await getSecret(rt);
+    for (let i = 0; i < 5; i++) {
+      await rt.db.run("DELETE FROM ad_accounts");
+      const both = await Promise.all(["111", "222"].map((account) => connect({ token: `${TOKEN}${account}`, account })));
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+      const now = await row();
+      expect([await decryptString(secret, now.config), now.currency]).toEqual([`${TOKEN}${now.account_id}`, now.account_id === "111" ? "USD" : "EUR"]);
+    }
+  });
+
+  it("counts someone who came by two ads once where those are one row", async () => {
+    meta.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 5 }, { at: "2026-06-18T10:00:00Z", campaign: "1", set: "12", ad: "121", spend: 5 }];
+    await connect();
+    await buy("2026-06-18", 700, { campaign: "1", set: "11", ad: "111" });
+    await buy("2026-06-18", 700, { campaign: "1", set: "11", ad: "112" });
+    await buy("2026-06-18", 700, { campaign: "1", set: "12", ad: "121" });
+    await rt.db.run("UPDATE sessions SET visitor_id = 'same'");
+    const visitors = async (g: ProfitGroup) => (await report(g)).rows.map((r) => [r.ad_group_id, r.ad_id, r.visitors]);
+    await sync();
+    expect(await visitors("ad")).toEqual(expect.arrayContaining([["11", "111", 1], ["11", "112", 1], ["12", "121", 1]]));
+    meta.state.tooMuch = ["ad"];
+    await syncAds(rt, site, await row(), { now: NOW, recent: true });
+    expect(await visitors("ad")).toEqual([["11", "", 1], ["12", "", 1]]);
+    expect(await visitors("ad_group")).toEqual([["11", undefined, 1], ["12", undefined, 1]]);
+    meta.state.tooMuch = ["ad", "adset"];
+    await syncAds(rt, site, await row(), { now: NOW, recent: true });
+    expect(await visitors("ad")).toEqual([["", "", 1]]);
+    expect(await visitors("ad_group")).toEqual([["", undefined, 1]]);
+  });
+
+  it("tells campaigns of the same name apart in filters, and gives no ids for both together", async () => {
+    meta.state.names = { c1: "Sale", c2: "Sale" };
+    meta.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 5 }, { at: "2026-06-18T10:00:00Z", campaign: "2", set: "21", ad: "211", spend: 3 }];
+    await connect();
+    await buy("2026-06-18", 700, { campaign: "1", set: "11" });
+    await buy("2026-06-18", 200, { campaign: "2", set: "21" });
+    await rt.db.run("UPDATE sessions SET utm_campaign = CASE campaign_id WHEN '1' THEN 'alpha' ELSE 'beta' END");
+    await sync();
+    const q = await buildStatsQuery(rt.db, site, { from: "2026-06-01", to: "2026-06-30", filters: JSON.stringify([{ dim: "utm_campaign", op: "is", values: ["alpha"] }]) }, { revenue: true });
+    expect(q.filters).toHaveLength(1);
+    expect((await profitReport(rt.db, q, "utm_campaign", { now: NOW })).totals).toMatchObject({ cost: 500, revenue: 700 });
+    const all = (await report("utm_campaign")).rows;
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ value: "Sale", cost: 800, revenue: 900, clicks: 2, visitors: 2, note: null });
+    for (const key of ["ad_platform", "campaign_id", "campaign"]) expect(all[0]).not.toHaveProperty(key);
+    expect((await report("ad_group")).rows.map((r) => [r.campaign_id, r.cost])).toEqual([["1", 500], ["2", 300]]);
+    // Who came by both is one visitor, and visits of either are visits of the row
+    await rt.db.run("UPDATE sessions SET visitor_id = 'same', utm_campaign = NULL");
+    expect((await report("utm_campaign")).rows[0]).toMatchObject({ value: "Sale", visitors: 1 });
+    for (const only of ["1", "2"]) {
+      await rt.db.run("DELETE FROM payments");
+      await rt.db.run("UPDATE sessions SET campaign_id = ?", [only]);
+      expect((await report("utm_campaign")).rows[0], only).toMatchObject({ value: "Sale", visitors: 1, note: "costs_without_revenue" });
+    }
+  });
+
+  describe("with several websites", () => {
+    const sites = ["a", "b", "c"].map((id) => `turn-${id}`);
+    const costsOf = async () => (await rt.db.all<{ site_id: string; n: number }>("SELECT site_id, COUNT(*) AS n FROM ad_costs GROUP BY site_id ORDER BY site_id")).map((r) => [r.site_id, Number(r.n)]);
+    const waiting = async () => (await rt.db.all<{ site_id: string }>("SELECT site_id FROM ad_accounts WHERE retry_at IS NOT NULL ORDER BY site_id")).map((r) => r.site_id);
+    beforeEach(async () => {
+      const config = await sealMetaToken(rt, TOKEN);
+      for (const id of sites) {
+        await rt.db.run("INSERT INTO sites (id, name, domain, timezone, currency, settings, created_at) VALUES (?, ?, ?, 'UTC', 'USD', '{}', ?)", [id, id, `${id}.example.com`, Date.parse("2026-06-01T00:00:00Z")]);
+        await rt.db.run("INSERT INTO ad_accounts (site_id, ad_platform, account_id, currency, timezone, config, version, created_at) VALUES (?, 'meta_ads', '111', 'USD', 'UTC', ?, ?, 1)", [id, config, id]);
+      }
+    });
+    afterEach(async () => {
+      for (const id of sites) await rt.db.run("DELETE FROM sites WHERE id = ?", [id]);
+    });
+
+    it("gives every account its turn when the other syncs leave no room", async () => {
+      meta.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 5 }];
+      // Two runs of three have too little left for any account; in the third, ads go first, with room for one.
+      for (let i = 0; i < 9; i++) await syncAllAds(rt, NOW + i * 600_000, i % 3 === 2 ? { left: 7, wrote: false } : { left: i % 3 ? 6 : 0, wrote: true });
+      expect(await costsOf()).toEqual(sites.map((id) => [id, 1]));
+      // Once there's nothing left to read, none of them stays in front.
+      for (let i = 9; i < 14; i++) await syncAllAds(rt, NOW + i * 600_000);
+      expect(await waiting()).toEqual([]);
+    });
+
+    it("doesn't blame an account for the run's limit on requests", async () => {
+      meta.state.spend = Array.from({ length: 42 }, (_, i) => ({ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: String(100 + i), spend: 1 }));
+      await rt.db.run("UPDATE ad_accounts SET retry_at = CASE site_id WHEN 'turn-a' THEN 1 WHEN 'turn-b' THEN 2 ELSE 3 END");
+      // 22 requests for the first; the second has more ads by then, and would need 26
+      let asked = 0;
+      vi.stubGlobal("fetch", (input: string) => {
+        if (++asked === 23) meta.state.spend.push(...Array.from({ length: 8 }, (_, i) => ({ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: String(200 + i), spend: 1 })));
+        return meta.fetchFn(input);
+      });
+      await syncAllAds(rt, NOW);
+      expect(asked).toBe(45);
+      expect(await costsOf()).toEqual([["turn-a", 42]]);
+      expect(await rt.db.all("SELECT site_id FROM ad_accounts WHERE last_error IS NOT NULL")).toEqual([]);
+      expect(await waiting()).toEqual(["turn-b", "turn-c"]);
+      asked = 100;
+      await syncAllAds(rt, NOW + 600_000);
+      expect(await costsOf()).toEqual([["turn-a", 42], ["turn-b", 50]]);
+    });
   });
 });

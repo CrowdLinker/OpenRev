@@ -39,6 +39,8 @@ export const VISITS: Record<AdPlatform, { channel: Channel; source: string; name
 
 const HOUR = 3_600_000;
 const MAX_REQUESTS = 25;
+/** No account but the first sends more once a run has sent this many: Cloudflare's free plan allows 50 for all jobs. */
+const LAST_REQUEST = 45;
 const DAY = 86_400_000;
 const RECENT_DAYS = 3;
 const SETTLE_DAYS = 30;
@@ -83,10 +85,15 @@ export function publicAdAccount(r: AdAccountRow) {
 
 /** Saves the account a website reads. Another account than before starts with nothing stored. */
 export async function saveAdAccount(rt: Runtime, site: Site, platform: AdPlatform, account: AdAccount, config: string, now = Date.now()): Promise<AdAccountRow> {
-  const before = await adAccount(rt.db, site.id, platform);
-  const clear = before && (before.account_id !== account.id || before.currency !== account.currency || before.timezone !== account.timezone);
+  // With the website's row locked first, two people connecting at once come one after the other, and with the account's
+  // a sync under way is over: what's stored is compared in the statements themselves, the account last, so one account
+  // never gets the other's access.
+  const other = "EXISTS (SELECT 1 FROM ad_accounts a WHERE a.site_id = ? AND a.ad_platform = ? AND (a.account_id <> ? OR a.currency <> ? OR a.timezone <> ?))";
+  const same = [site.id, platform, account.id, account.currency, account.timezone];
   await rt.db.batch([
-    ...(clear ? disconnectAdStatements(site.id, platform) : []),
+    { sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] },
+    lockAdAccounts(site.id),
+    ...disconnectAdStatements(site.id, platform).reverse().map((s) => ({ sql: `${s.sql} AND ${other}`, params: [...(s.params ?? []), ...same] })),
     {
       sql: `INSERT INTO ad_accounts (site_id, ad_platform, account_id, account_name, login_id, currency, timezone, config, auto_tagging, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, ad_platform) DO UPDATE SET account_name = excluded.account_name, login_id = excluded.login_id, config = excluded.config,
@@ -101,11 +108,18 @@ export function disconnectAdStatements(siteId: string, platform: AdPlatform): St
   return ["ad_accounts", "ad_costs", "ad_names", "ad_tags"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ? AND ad_platform = ?`, params: [siteId, platform] }));
 }
 
+/**
+ * Goes before anything that deletes a website's ad costs: a sync takes the account first and then writes costs, so on
+ * PostgreSQL this waits until one under way is over. Otherwise costs it's still writing would stay.
+ */
+export const lockAdAccounts = (siteId: string): Statement => ({ sql: "UPDATE ad_accounts SET version = version WHERE site_id = ?", params: [siteId] });
+
 /** After the website's timezone or currency changed: days and amounts are stored in those, so they're read again. */
 export function resyncAdStatements(siteId: string, when?: Statement): Statement[] {
   const and = when ? ` AND ${when.sql}` : "";
   const params = [siteId, ...(when?.params ?? [])];
   return [
+    lockAdAccounts(siteId),
     { sql: `DELETE FROM ad_costs WHERE site_id = ?${and}`, params },
     {
       sql: `UPDATE ad_accounts SET oldest = NULL, newest = NULL, recent_synced_at = NULL, settled_at = NULL, version = ? WHERE site_id = ?${and}`,
@@ -251,7 +265,7 @@ async function historyStart(db: Database, site: Site, today: string): Promise<st
 export interface AdSyncResult {
   days: number;
   done: boolean;
-  /** The run's statements were used up. */
+  /** The run's statements or requests were used up. */
   stopped: boolean;
 }
 
@@ -260,7 +274,7 @@ export async function syncAds(
   rt: Runtime,
   site: Site,
   row: AdAccountRow,
-  opts: { now?: number; fetchFn?: FetchFn; budget?: SyncBudget; reader?: AdReader; recent?: boolean } = {},
+  opts: { now?: number; fetchFn?: FetchFn; budget?: SyncBudget; reader?: AdReader; recent?: boolean; outOfRequests?: () => boolean } = {},
 ): Promise<AdSyncResult> {
   const now = opts.now ?? Date.now();
   const budget = opts.budget ?? { left: 600, wrote: false };
@@ -310,6 +324,8 @@ export async function syncAds(
     if ((await adAccount(rt.db, site.id, row.ad_platform))?.version !== version) return { days: 0, done: false, stopped: false };
     return { days: dayNumber(to) - dayNumber(from) + 1, done: to === today ? progress.oldest <= start : !isRecent && from <= start, stopped: false };
   } catch (err) {
+    // The account did nothing wrong: the run had no requests left for it.
+    if (opts.outOfRequests?.()) return { days: 0, done: false, stopped: true };
     const passing = err instanceof AdError ? err.passing : !(err instanceof GoogleError) || err.status === 429 || err.status >= 500;
     await rt.db.run("UPDATE ad_accounts SET last_error = ?, retry_at = ? WHERE site_id = ? AND ad_platform = ? AND version = ?", [
       (err instanceof Error ? err.message : String(err)).slice(0, 500), now + (passing ? RETRY_SOON : RETRY_LATER), site.id, row.ad_platform, row.version,
@@ -318,24 +334,48 @@ export async function syncAds(
   }
 }
 
-/** Called by the scheduler: a round or two for each account, starting from another one each time. */
+/**
+ * Called by the scheduler: a round for each account, starting from another one each time. Accounts a run doesn't get to
+ * are marked as waiting (`retry_at`, in the past) and come first from then on, the longest waiting before the others.
+ * Whichever sync goes first in a run may write as much as it needs, so each of them gets its turn.
+ */
 export async function syncAllAds(rt: Runtime, now = Date.now(), budget: SyncBudget = { left: 600, wrote: false }): Promise<void> {
-  const rows = (await rt.db.all<AdAccountRow>("SELECT * FROM ad_accounts WHERE retry_at IS NULL OR retry_at <= ? ORDER BY site_id, ad_platform", [now])).map(plain);
-  const start = rows.length ? Math.floor(now / 600_000) % rows.length : 0;
-  // Cloudflare limits how many requests one run may send. The next run starts from another account.
+  const rows = (await rt.db.all<AdAccountRow>("SELECT * FROM ad_accounts WHERE retry_at IS NULL OR retry_at <= ? ORDER BY retry_at, site_id, ad_platform", [now])).map(plain);
+  const waiting = rows.filter((r) => r.retry_at !== null);
+  const others = rows.filter((r) => r.retry_at === null);
+  const start = others.length ? Math.floor(now / 600_000) % others.length : 0;
+  const queue = [...waiting, ...others.slice(start), ...others.slice(0, start)];
+  // Cloudflare limits how many requests one run may send, and a big account can need nearly all of them.
   let sent = 0;
-  const fetchFn: FetchFn = (input, init) => (sent++, fetch(input, init));
-  for (let i = 0; i < rows.length && budget.left > 0 && sent < MAX_REQUESTS; i++) {
-    const row = rows[(start + i) % rows.length];
+  let i = 0;
+  for (; i < queue.length && budget.left > 0 && sent < MAX_REQUESTS; i++) {
+    const row = queue[i];
     // Reading the website and where its history starts, and saving how far it got
     budget.left -= 5;
     const site = await getSite(rt.db, row.site_id);
     if (!site) continue;
+    const first = sent === 0;
+    let out = false;
+    const fetchFn: FetchFn = async (input, init) => {
+      if (!first && sent >= LAST_REQUEST) {
+        out = true;
+        throw new Error("No requests left in this run");
+      }
+      sent++;
+      return fetch(input, init);
+    };
     try {
-      if ((await syncAds(rt, site, row, { now, budget, fetchFn })).stopped) break;
+      const { stopped, days, done } = await syncAds(rt, site, row, { now, budget, fetchFn, outOfRequests: () => out });
+      if (stopped) break;
+      // It had nothing to read, so it doesn't stay in front.
+      if (row.retry_at !== null && done && !days) await rt.db.run("UPDATE ad_accounts SET retry_at = NULL WHERE site_id = ? AND ad_platform = ? AND version = ?", [site.id, row.ad_platform, row.version]);
     } catch (err) {
       if (!(err instanceof GoogleError || err instanceof AdError)) console.error(`[openrev] reading ${row.ad_platform} for ${site.id} failed:`, err);
     }
+  }
+  const missed = queue.slice(i).filter((r) => r.retry_at === null).slice(0, 40);
+  if (missed.length) {
+    await rt.db.run(`UPDATE ad_accounts SET retry_at = ? WHERE retry_at IS NULL AND (${missed.map(() => "(site_id = ? AND ad_platform = ?)").join(" OR ")})`, [now, ...missed.flatMap((r) => [r.site_id, r.ad_platform])]);
   }
 }
 

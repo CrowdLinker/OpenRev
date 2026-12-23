@@ -74,8 +74,10 @@ async function list(token: string, path: string, params: Record<string, string>,
     }
     const body = (await res.json().catch(() => null)) as { data?: Row[]; paging?: { next?: string; cursors?: { after?: string } }; error?: MetaErrorBody } | null;
     if (!res.ok || body?.error) explain(res.status, body?.error ?? {});
-    rows.push(...(body?.data ?? []));
-    after = body?.paging?.next ? body.paging.cursors?.after : undefined;
+    // Cut off on the way: taken as the end of the list, the rest would be missing for good.
+    if (!Array.isArray(body?.data)) throw new AdError("Meta's answer can't be read right now. OpenRev tries again later.", true);
+    rows.push(...body.data);
+    after = body.paging?.next ? body.paging.cursors?.after : undefined;
     if (!after) return rows;
   }
   // What's only read in part would look cheaper than it was.
@@ -171,8 +173,8 @@ export const metaAdsReader: AdReader = async (rt, row, { from, to, hourly, siteD
     ad_group_id: str(r.adset_id) || null,
     ad_id: str(r.ad_id) || null,
     amount: num(r.spend),
-    clicks: num(r.inline_link_clicks),
-    impressions: num(r.impressions),
+    clicks: Math.round(num(r.inline_link_clicks)),
+    impressions: Math.round(num(r.impressions)),
   });
   const rows = ads.map(numbers);
   const names = ads.flatMap((r): AdName[] => [
@@ -189,10 +191,13 @@ export const metaAdsReader: AdReader = async (rt, row, { from, to, hourly, siteD
   for (const r of account) {
     const n = numbers(r);
     const s = sums.get(n.day);
-    const amount = n.amount - (s?.amount ?? 0);
+    const rest = n.amount - (s?.amount ?? 0);
     // Every amount may have been rounded to a cent.
-    if (amount <= 0.005 * ((s?.rows ?? 0) + 1) + 1e-6) continue;
-    rows.push({ ...n, campaign_id: UNLISTED, amount, clicks: Math.max(0, n.clicks - (s?.clicks ?? 0)), impressions: Math.max(0, n.impressions - (s?.impressions ?? 0)) });
+    const amount = rest > 0.005 * ((s?.rows ?? 0) + 1) + 1e-6 ? rest : 0;
+    const clicks = Math.max(0, n.clicks - (s?.clicks ?? 0));
+    const impressions = Math.max(0, n.impressions - (s?.impressions ?? 0));
+    if (!amount && !clicks && !impressions) continue;
+    rows.push({ ...n, campaign_id: UNLISTED, amount, clicks, impressions });
     names.push({ level: "campaign", id: UNLISTED, name: "Ads Meta doesn't list" });
   }
   if (!hourly) return { rows, names };
@@ -212,6 +217,22 @@ export const metaAdsReader: AdReader = async (rt, row, { from, to, hourly, siteD
       add(`${n.day}|${whole ? "" : n.campaign_id}`, siteDay(n.day, num(str(r[HOUR_BREAKDOWN]).slice(0, 2))), n);
     }
   }
+  // Clicks and impressions stay whole numbers that add up to the ad's own. What rounding gave a day too much or too
+  // little goes on to the campaign's next ad, so that many small ads don't all end up on the same day.
+  const over = new Map<string, number>();
+  const wholes = (key: string, total: number, shares: Map<string, number>): Map<string, number> => {
+    const exact = [...shares].map(([day, part]) => ({ day, want: total * part + (over.get(`${key}|${day}`) ?? 0), got: 0 }));
+    let left = total;
+    for (const d of exact) left -= d.got = Math.min(left, Math.max(0, Math.floor(d.want)));
+    while (left > 0) {
+      const next = exact.reduce((a, b) => (b.want - b.got > a.want - a.got ? b : a));
+      const more = Math.min(left, Math.max(1, Math.floor(next.want - next.got)));
+      next.got += more;
+      left -= more;
+    }
+    for (const d of exact) over.set(`${key}|${d.day}`, d.want - d.got);
+    return new Map(exact.map((d) => [d.day, d.got]));
+  };
   const placed = rows.flatMap((n): AdNumbers[] => {
     const own = split.get(`${n.day}|${n.campaign_id}`);
     const all = split.get(`${n.day}|`);
@@ -223,14 +244,16 @@ export const metaAdsReader: AdReader = async (rt, row, { from, to, hourly, siteD
       }
       return new Map([[siteDay(n.day, 12), 1]]);
     };
-    const shares = { amount: share("amount"), clicks: share("clicks"), impressions: share("impressions") };
-    const days = new Set([...shares.amount.keys(), ...shares.clicks.keys(), ...shares.impressions.keys()]);
+    const amounts = share("amount");
+    const clicks = wholes(`clicks|${n.day}|${n.campaign_id}`, n.clicks, share("clicks"));
+    const impressions = wholes(`impressions|${n.day}|${n.campaign_id}`, n.impressions, share("impressions"));
+    const days = new Set([...amounts.keys(), ...clicks.keys(), ...impressions.keys()]);
     return [...days].map((day) => ({
       ...n,
       day,
-      amount: n.amount * (shares.amount.get(day) ?? 0),
-      clicks: n.clicks * (shares.clicks.get(day) ?? 0),
-      impressions: n.impressions * (shares.impressions.get(day) ?? 0),
+      amount: n.amount * (amounts.get(day) ?? 0),
+      clicks: clicks.get(day) ?? 0,
+      impressions: impressions.get(day) ?? 0,
     }));
   });
   return { rows: placed, names };

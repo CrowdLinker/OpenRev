@@ -6,7 +6,7 @@ import { money, num, pct } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { AttributionModel, BreakdownRow } from "../lib/types";
 import { RowIcon, rowLabel } from "./Breakdown";
-import { Card, cx, Empty, ErrorBox, Spinner, Tabs } from "./ui";
+import { Button, Card, cx, Empty, ErrorBox, Spinner, Tabs } from "./ui";
 
 type Group = "channel" | "source" | "utm_campaign" | "ad_group" | "ad";
 interface Numbers {
@@ -38,6 +38,7 @@ interface ProfitRow extends Numbers {
   note: "costs_without_visits" | "ad_groups_not_tagged" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
 }
 interface Report {
+  group: Group;
   currency: string;
   attribution: AttributionModel;
   costs_included: boolean;
@@ -85,8 +86,19 @@ const LeftOut = ({ data }: { data: Report }) =>
 export function ProfitStrip() {
   const { statsBase, meta, isPublic } = useSite();
   const [q] = useDashQuery();
-  const { data, loading, error } = useApi<Report>(meta?.showCosts ? `${statsBase}/profit?${toSearch(q, { group: "channel", limit: "1" })}` : null);
-  if (!meta?.showCosts || !data || error) return null;
+  const { data, loading, error, reload } = useApi<Report>(meta?.showCosts ? `${statsBase}/profit?${toSearch(q, { group: "channel", limit: "1" })}` : null);
+  if (!meta?.showCosts) return null;
+  if (error) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-zinc-100 px-4 pt-3 text-sm text-zinc-500 dark:border-zinc-800">
+        Costs and profit couldn&apos;t be loaded.
+        <Button size="sm" loading={loading} onClick={reload}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!data) return null;
   const t = data.totals;
   const item = (label: string, value: ReactNode, hint?: string, tone?: string) => (
     <span className="whitespace-nowrap" title={hint}>
@@ -182,71 +194,78 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
             <Figure label="Cost per new customer" value={t.cost_per_customer === null ? "–" : money(t.cost_per_customer, cur)} sub={`${num(t.new_customers, false)} new, from all channels`} />
             <Figure label="Paid back" value={payback(t)} sub="by all new customers" />
           </div>
-          {/* Phones get two lines a row: seven columns don't fit. */}
-          <ul className="divide-y divide-zinc-100 text-sm md:hidden dark:divide-zinc-800">
-            {data.rows.map((r) => (
-              <li key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}|${r.ad_id}`} className="py-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <Name r={r} group={group} label={label(r)} />
-                  <RowProfit r={r} currency={cur} />
-                </div>
-                <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-zinc-500 tabular">
-                  {r.cost > 0 && <span>Cost {money(r.cost, cur)}</span>}
-                  <span>Revenue {money(r.revenue, cur)}</span>
-                  {r.roas !== null && <span>Return {times(r.roas)}</span>}
-                  {r.cost_per_customer !== null && <span>{money(r.cost_per_customer, cur)} per customer</span>}
-                  {r.paid_back !== null && r.new_customers > 0 && <span>Paid back: {payback(r).toLowerCase()}</span>}
-                </div>
-                {r.note && <div className="mt-1 text-xs text-zinc-500">{NOTES[r.note]}</div>}
-              </li>
-            ))}
-          </ul>
-          <table className="hidden w-full text-sm md:table">
-            <thead className="text-xs text-zinc-500">
-              <tr>
-                <th className="pb-2 text-left font-medium">{group === "ad" ? "Ad" : group === "ad_group" ? adGroup : group === "utm_campaign" ? "Campaign" : group === "source" ? "Source" : "Channel"}</th>
-                <th className="pb-2 text-right font-medium">Cost</th>
-                <th className="pb-2 text-right font-medium">Revenue</th>
-                <th className="pb-2 text-right font-medium">Profit</th>
-                <th className="pb-2 text-right font-medium" title="Net revenue for each unit of costs">Return</th>
-                <th className="pb-2 text-right font-medium" title="Costs ÷ customers who paid for the first time">Cost per customer</th>
-                <th className="pb-2 text-right font-medium" title="How long after their first payment the customers won in this period had paid the costs back">Paid back</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((r) => (
-                <tr key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}|${r.ad_id}`} className="border-t border-zinc-100 align-top dark:border-zinc-800">
-                  <td className="max-w-72 py-2 pr-3">
-                    <Name r={r} group={group} label={label(r)} />
-                    {r.note && <div className="mt-0.5 text-xs text-zinc-500">{NOTES[r.note]}</div>}
-                  </td>
-                  <td className="py-2 text-right tabular">{r.cost ? money(r.cost, cur) : "–"}</td>
-                  <td className="py-2 text-right tabular">
-                    {money(r.revenue, cur)}
-                    {r.renewal_revenue !== 0 && (
-                      <div className="text-xs text-zinc-500">
-                        {money(r.new_revenue, cur)} new, {money(r.renewal_revenue, cur)} renewals
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-2 text-right">
-                    <RowProfit r={r} currency={cur} />
-                  </td>
-                  <td className="py-2 text-right tabular">
-                    {times(r.roas)}
-                    {r.new_roas !== null && r.renewal_revenue !== 0 && <div className="text-xs text-zinc-500">{times(r.new_roas)} new</div>}
-                  </td>
-                  <td className="py-2 text-right tabular">
-                    {r.cost_per_customer === null ? "–" : money(r.cost_per_customer, cur)}
-                    {r.cost_per_customer !== null && <div className="text-xs text-zinc-500">{num(r.new_customers, false)} new</div>}
-                  </td>
-                  <td className="py-2 text-right tabular">{payback(r)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {/* The last answer stays until the next one is there: its rows are another grouping's then. */}
+          {data.group !== group ? (
+            error ? null : <Spinner />
+          ) : (
+            <>
+              {/* Phones get two lines a row: seven columns don't fit. */}
+              <ul className="divide-y divide-zinc-100 text-sm md:hidden dark:divide-zinc-800">
+                {data.rows.map((r) => (
+                  <li key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}|${r.ad_id}`} className="py-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <Name r={r} group={group} label={label(r)} />
+                      <RowProfit r={r} currency={cur} />
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-zinc-500 tabular">
+                      {r.cost > 0 && <span>Cost {money(r.cost, cur)}</span>}
+                      <span>Revenue {money(r.revenue, cur)}</span>
+                      {r.roas !== null && <span>Return {times(r.roas)}</span>}
+                      {r.cost_per_customer !== null && <span>{money(r.cost_per_customer, cur)} per customer</span>}
+                      {r.paid_back !== null && r.new_customers > 0 && <span>Paid back: {payback(r).toLowerCase()}</span>}
+                    </div>
+                    {r.note && <div className="mt-1 text-xs text-zinc-500">{NOTES[r.note]}</div>}
+                  </li>
+                ))}
+              </ul>
+              <table className="hidden w-full text-sm md:table">
+                <thead className="text-xs text-zinc-500">
+                  <tr>
+                    <th className="pb-2 text-left font-medium">{group === "ad" ? "Ad" : group === "ad_group" ? adGroup : group === "utm_campaign" ? "Campaign" : group === "source" ? "Source" : "Channel"}</th>
+                    <th className="pb-2 text-right font-medium">Cost</th>
+                    <th className="pb-2 text-right font-medium">Revenue</th>
+                    <th className="pb-2 text-right font-medium">Profit</th>
+                    <th className="pb-2 text-right font-medium" title="Net revenue for each unit of costs">Return</th>
+                    <th className="pb-2 text-right font-medium" title="Costs ÷ customers who paid for the first time">Cost per customer</th>
+                    <th className="pb-2 text-right font-medium" title="How long after their first payment the customers won in this period had paid the costs back">Paid back</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}|${r.ad_id}`} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+                      <td className="max-w-72 py-2 pr-3">
+                        <Name r={r} group={group} label={label(r)} />
+                        {r.note && <div className="mt-0.5 text-xs text-zinc-500">{NOTES[r.note]}</div>}
+                      </td>
+                      <td className="py-2 text-right tabular">{r.cost ? money(r.cost, cur) : "–"}</td>
+                      <td className="py-2 text-right tabular">
+                        {money(r.revenue, cur)}
+                        {r.renewal_revenue !== 0 && (
+                          <div className="text-xs text-zinc-500">
+                            {money(r.new_revenue, cur)} new, {money(r.renewal_revenue, cur)} renewals
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2 text-right">
+                        <RowProfit r={r} currency={cur} />
+                      </td>
+                      <td className="py-2 text-right tabular">
+                        {times(r.roas)}
+                        {r.new_roas !== null && r.renewal_revenue !== 0 && <div className="text-xs text-zinc-500">{times(r.new_roas)} new</div>}
+                      </td>
+                      <td className="py-2 text-right tabular">
+                        {r.cost_per_customer === null ? "–" : money(r.cost_per_customer, cur)}
+                        {r.cost_per_customer !== null && <div className="text-xs text-zinc-500">{num(r.new_customers, false)} new</div>}
+                      </td>
+                      <td className="py-2 text-right tabular">{payback(r)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
           <p className="mt-3 text-xs text-zinc-500">
-            {data.count > data.rows.length && `The first ${data.rows.length} of ${num(data.count, false)}. `}
+            {data.group === group && data.count > data.rows.length && `The first ${data.rows.length} of ${num(data.count, false)}. `}
             Revenue is credited to {CREDIT[data.attribution]}. “Paid back” counts everything the customers won in this period have paid up to today.
             {byAd && ` ${group === "ad" ? "Ads" : `${adGroup}s`} have visits only when the ads' links are tagged with them.`}
           </p>

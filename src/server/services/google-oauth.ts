@@ -36,11 +36,14 @@ export function returnPath(siteId: string, purpose: GooglePurpose): string {
   return `/sites/${encodeURIComponent(siteId)}/settings/${purpose === "search-console" ? "general" : "data"}`;
 }
 
-/** Whether `user` may connect or disconnect Google for the website: its admins and owners, as in `siteForUser`. */
-async function isSiteAdmin(db: Database, siteId: string, user: Pick<AuthUser, "id" | "is_admin">): Promise<boolean> {
+/**
+ * Whether `user` may connect or disconnect Google for the website: its admins and owners, as in `siteForUser`. An ad
+ * account is about costs, so it also takes seeing revenue.
+ */
+async function mayConnect(db: Database, siteId: string, purpose: GooglePurpose, user: Pick<AuthUser, "id" | "is_admin">): Promise<boolean> {
   if (!(await getSite(db, siteId))) return false;
-  const member = (await getMembership(db, siteId, user.id)) ?? (user.is_admin ? { role: "owner" as const } : null);
-  return !!member && roleAtLeast(member.role, "admin");
+  const member = (await getMembership(db, siteId, user.id)) ?? (user.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+  return !!member && roleAtLeast(member.role, "admin") && (purpose !== "google-ads" || member.canSeeRevenue);
 }
 
 /** Starts a sign-in and returns Google's consent page for it. `redirectUri` must be registered on the OAuth client. */
@@ -114,7 +117,7 @@ export async function completeGoogleAuthorization(
   if (!row || row.user_id !== params.user.id || !isGooglePurpose(row.purpose)) return { siteId: null, purpose: null, error: "state" };
   const back = { siteId: row.site_id, purpose: row.purpose };
   if (Number(row.expires_at) < now) return { ...back, error: "expired" };
-  if (!(await isSiteAdmin(rt.db, row.site_id, params.user))) return { siteId: null, purpose: null, error: "forbidden" };
+  if (!(await mayConnect(rt.db, row.site_id, row.purpose, params.user))) return { siteId: null, purpose: null, error: "forbidden" };
   if (params.error) return { ...back, error: params.error === "access_denied" ? "denied" : "exchange" };
   if (!params.code) return { ...back, error: "exchange" };
   const client = oauthClient(rt.config);
@@ -139,13 +142,13 @@ export async function completeGoogleAuthorization(
   if (!tokens.scopes.includes(GOOGLE_SCOPES[row.purpose])) return { ...back, error: "scope" };
 
   const config: StoredConnection = { refresh_token: tokens.refreshToken, scopes: tokens.scopes };
-  // Saved only if the website still exists and the user is still its admin (as in isSiteAdmin): the exchange took time,
+  // Saved only if the website still exists and the user may still connect it (as in mayConnect): the exchange took time,
   // so both are checked again in the statement that saves it.
   const saved = await rt.db.run(
     `INSERT INTO google_connections (site_id, purpose, config, created_by, created_at)
      SELECT ?, ?, ?, ?, CAST(? AS BIGINT)
       WHERE EXISTS (SELECT 1 FROM sites WHERE id = ?)
-        AND (EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ? AND role IN ('owner', 'admin'))
+        AND (EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ? AND role IN ('owner', 'admin')${row.purpose === "google-ads" ? " AND (role = 'owner' OR can_see_revenue = 1)" : ""})
           OR (NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin = 1)))
      ON CONFLICT (site_id, purpose) DO UPDATE SET config = excluded.config, created_by = excluded.created_by, created_at = excluded.created_at`,
     [

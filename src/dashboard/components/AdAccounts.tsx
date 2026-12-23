@@ -354,7 +354,14 @@ function MetaAds({ status }: { status: StatusApi }) {
           {account ? (
             <>
               <Connected account={account} />
-              {account.last_error && form}
+              {account.last_error ? (
+                form
+              ) : (
+                <details>
+                  <summary className="cursor-pointer text-zinc-600 dark:text-zinc-400">Replace the access token</summary>
+                  <div className="mt-3">{form}</div>
+                </details>
+              )}
               <Matching status={status.data!} account={account} />
               <div className="flex flex-wrap gap-2">
                 <Button loading={busy === "sync"} disabled={!!busy} onClick={() => ads.sync(true)}>
