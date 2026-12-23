@@ -20,8 +20,8 @@ import {
 import { fail, readJson, requireUser } from "./helpers";
 
 /**
- * Connecting an assistant to the MCP server by signing in. Two sets of routes: the ones apps call, without a session
- * (oauthRoutes, under /api/oauth), and the ones behind the consent page and Settings (assistantRoutes, under
+ * Connecting an assistant to the MCP server by signing in. Apps find out how from discoveryRoutes (/.well-known). Then
+ * there are two sets of routes: the ones apps call, without a session (oauthRoutes, under /api/oauth), and the ones behind the consent page and Settings (assistantRoutes, under
  * /api/assistants). Rules are in lib/assistants.ts, storage in services/assistants.ts.
  */
 
@@ -48,6 +48,61 @@ function readParams(text: string): Map<string, string> {
     params.set(key, value);
   }
   return params;
+}
+
+// ---------------------------------------------------------------------------
+// How apps find out where to sign in
+// ---------------------------------------------------------------------------
+
+/**
+ * The two documents an app reads first: what the MCP server needs (RFC 9728), and where to sign in (RFC 8414). Apps
+ * look for them at the root of the host, with OpenRev's path at the end: /.well-known/oauth-authorization-server/stats
+ * for https://example.com/stats. A proxy may pass that on as it is, or without the path (docs/self-hosting/sub-path.md).
+ */
+export function discoveryRoutes() {
+  const app = new Hono<AppEnv>();
+  app.get("/:document{(oauth|openid)-[a-z-]+}/:path{.*}?", (c) => {
+    const base = publicUrl(c);
+    const notFound = () => c.json({ error: "Not found" }, 404, { "Cache-Control": "no-store" });
+    // Without https there's no signing in, so apps aren't sent there: they ask for a key instead.
+    if (!secureBase(base)) return notFound();
+    const own = new URL(base).pathname.replace(/^\/|\/$/g, "");
+    const path = (c.req.param("path") ?? "").replace(/\/$/, "");
+    // Never cached: without PUBLIC_URL, the addresses come from the request.
+    const found = (body: Record<string, unknown>) => c.json(body, 200, { "Cache-Control": "no-store" });
+    const document = c.req.param("document");
+    if (document === "oauth-protected-resource" && ["", "mcp", own, `${own}/mcp`].includes(path)) {
+      return found({ resource: `${base}/mcp`, resource_name: "OpenRev", authorization_servers: [base], scopes_supported: [READ], bearer_methods_supported: ["header"] });
+    }
+    if (document === "oauth-authorization-server" && ["", own].includes(path)) {
+      return found({
+        issuer: base,
+        authorization_endpoint: `${base}/oauth/authorize`,
+        token_endpoint: `${base}/api/oauth/token`,
+        registration_endpoint: `${base}/api/oauth/register`,
+        revocation_endpoint: `${base}/api/oauth/revoke`,
+        response_types_supported: ["code"],
+        response_modes_supported: ["query"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        revocation_endpoint_auth_methods_supported: ["none"],
+        scopes_supported: [READ],
+        client_id_metadata_document_supported: true,
+        authorization_response_iss_parameter_supported: true,
+      });
+    }
+    return notFound();
+  });
+  return app;
+}
+
+/** The WWW-Authenticate header of a refused call to /mcp: it tells apps that they can sign in, and where to start. */
+export function signInHint(c: Context<AppEnv>, sentToken: boolean): string | undefined {
+  const base = publicUrl(c);
+  if (!secureBase(base) || base.includes('"')) return undefined;
+  // This address is inside OpenRev's own path, so it works behind a proxy that only passes that path on.
+  return `Bearer ${sentToken ? 'error="invalid_token", ' : ""}resource_metadata="${base}/.well-known/oauth-protected-resource/mcp", scope="${READ}"`;
 }
 
 // ---------------------------------------------------------------------------

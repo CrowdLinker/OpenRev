@@ -12,6 +12,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { signInHint } from "./assistants";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
 
@@ -337,7 +338,11 @@ export function mcpRoutes() {
     // An assistant's access token only counts in the header, and only for this server's own address.
     const connected = bearer.startsWith("ora_") ? await verifyAccessToken(rt.db, bearer, `${publicUrl(c)}/mcp`) : null;
     const key = connected ?? (token ? await verifyApiKey(rt.db, token) : null);
-    if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
+    if (!key) {
+      const hint = signInHint(c, !!token);
+      if (hint) c.header("WWW-Authenticate", hint);
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
+    }
     if (queryKey) deprecatedQueryKey(c, key.id);
     let body: RpcRequest | RpcRequest[];
     try {

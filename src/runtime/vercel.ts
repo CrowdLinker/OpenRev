@@ -136,7 +136,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   async function dashboard(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
-    if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
+    if (/^\/((api|mcp)(\/|$)|\.well-known\/(oauth|openid)-)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
     // With proxy sign-in, OpenRev's own sign-in pages go to the proxy's login page: the app answers them.
     if (proxyAuthEnabled({ proxyAuth }) && isProxyOffPage(path)) return null;
     const basePath = requestBasePath(request.headers.get("x-forwarded-prefix"), prefixConfig);

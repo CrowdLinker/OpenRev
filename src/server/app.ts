@@ -15,7 +15,7 @@ import {
   reportProxyAuthProblems,
   verifyProxyToken,
 } from "./lib/proxy-auth";
-import { assistantRoutes, oauthRoutes } from "./routes/assistants";
+import { assistantRoutes, discoveryRoutes, oauthRoutes } from "./routes/assistants";
 import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
@@ -125,6 +125,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/api/v1", v1Routes());
   app.route("/mcp", mcpRoutes());
   app.route("/api/oauth", oauthRoutes());
+  app.route("/.well-known", discoveryRoutes());
 
   // Dashboard session auth + CSRF protection for cookie-authenticated requests.
   app.use("/api/*", async (c, next) => {

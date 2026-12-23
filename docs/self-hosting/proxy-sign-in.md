@@ -222,6 +222,17 @@ export function proxyIdentity(person, secret) {
 Proxy sign-in works with [Serve OpenRev under a path](sub-path.md). The `next` address includes the path, such as
 `https://example.com/analytics/sites/abc`. Cookies aren't involved.
 
+## Assistants
+
+People can still [connect ChatGPT, Claude and other assistants](../guides/assistants.md). They sign in through the proxy
+on the way. For that:
+
+- Let `/mcp`, `/api/oauth/*` and `/.well-known/oauth-*` through without a sign-in, with their `Authorization` header. The
+  assistants call them from their own servers.
+- Send people back to the full `next` address after they sign in, with everything after its `?`.
+
+Someone the proxy removes loses their assistants too.
+
 ## Security notes
 
 - **Only the proxy may set the header.** The proxy must remove any `X-Proxy-Identity` header the client sent before it

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createVercelHandler } from "../src/runtime/vercel";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -148,6 +149,72 @@ describe.each(engines)("connecting an assistant on %s", (_name, makeDb) => {
     expect((await signedIn(`/api/assistants/${list.json.assistants[0].id}`, { method: "DELETE" })).status).toBe(200);
     expect((await rpc(next.json.access_token, "tools/list")).status).toBe(401);
     expect((await refresh(client, next.json.refresh_token)).json.error).toBe("invalid_grant");
+  });
+});
+
+describe("how apps find out where to sign in", () => {
+  beforeEach(async () => setup(await testDb()));
+  const read = (path: string, headers: Record<string, string> = {}) => call(`/.well-known/${path}`, { headers });
+
+  it("starts from a refused call to the MCP server", async () => {
+    const none = await call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "initialize" } });
+    expect(none.status).toBe(401);
+    expect(none.res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp", scope="analytics:read"`);
+    // API keys get the same message as before.
+    expect(none.json.error).toMatchObject({ code: -32001, message: expect.stringMatching(/API key/) });
+    const bad = await rpc("ora_x", "initialize");
+    expect(bad.res.headers.get("www-authenticate")).toMatch(/^Bearer error="invalid_token", resource_metadata=/);
+
+    for (const path of ["oauth-protected-resource/mcp", "oauth-protected-resource"]) {
+      expect((await read(path)).json).toMatchObject({ resource: MCP, authorization_servers: [BASE], scopes_supported: ["analytics:read"] });
+    }
+    const server = await read("oauth-authorization-server");
+    expect(server.res.headers.get("cache-control")).toBe("no-store");
+    expect(server.json).toMatchObject({
+      issuer: BASE,
+      authorization_endpoint: `${BASE}/oauth/authorize`,
+      token_endpoint: `${BASE}/api/oauth/token`,
+      registration_endpoint: `${BASE}/api/oauth/register`,
+      // What ChatGPT and Claude look for (docs/guides/assistants.md).
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+    });
+  });
+
+  it("works under a path, with the path at the end of the address or taken out by the proxy", async () => {
+    rt.config = { secret: "test-secret", trustForwardedPrefix: true };
+    const prefix = { "X-Forwarded-Prefix": "/team/stats" };
+    const base = `${BASE}/team/stats`;
+    for (const path of ["oauth-authorization-server/team/stats", "oauth-authorization-server"]) expect((await read(path, prefix)).json.issuer, path).toBe(base);
+    for (const path of ["oauth-protected-resource/team/stats/mcp", "oauth-protected-resource/mcp", "oauth-protected-resource/team/stats"]) {
+      expect((await read(path, prefix)).json, path).toMatchObject({ resource: `${base}/mcp`, authorization_servers: [base] });
+    }
+    const refused = await call("/mcp", { body: {}, headers: prefix });
+    expect(refused.res.headers.get("www-authenticate")).toContain(`"${base}/.well-known/oauth-protected-resource/mcp"`);
+    expect((await read("oauth-authorization-server/other", prefix)).status).toBe(404);
+    // The path can come from PUBLIC_URL alone.
+    rt.config = { secret: "test-secret", publicUrl: `${BASE}/stats` };
+    expect((await read("oauth-authorization-server/stats")).json.issuer).toBe(`${BASE}/stats`);
+  });
+
+  it("says nothing about signing in over plain http, or in documents OpenRev doesn't have", async () => {
+    for (const path of ["openid-configuration", "openid-configuration/mcp", "oauth-client", "oauth-authorization-server/mcp"]) {
+      const res = await read(path);
+      expect([res.status, res.json], path).toEqual([404, { error: "Not found" }]);
+    }
+    rt.config.publicUrl = "http://stats.example";
+    expect((await read("oauth-authorization-server")).status).toBe(404);
+    const refused = await call("/mcp", { body: {} });
+    expect([refused.status, refused.res.headers.get("www-authenticate")]).toEqual([401, null]);
+  });
+
+  it("answers on Vercel too, where the dashboard answers other addresses", async () => {
+    const handler = createVercelHandler({ env: { DATABASE_URL: "postgres://x", PUBLIC_URL: BASE }, openDatabase: async () => rt.db, indexHtml: "<html><head></head></html>", waitUntil: () => {} });
+    const res = await handler.fetch(new Request(`${BASE}/.well-known/oauth-protected-resource/mcp`));
+    expect(((await res.json()) as Json).resource).toBe(MCP);
+    expect((await handler.fetch(new Request(`${BASE}/oauth/authorize`))).headers.get("content-type")).toMatch(/html/);
   });
 });
 
