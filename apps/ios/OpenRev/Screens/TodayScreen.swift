@@ -24,7 +24,7 @@ struct TodayScreen: View {
         ScrollView {
             VStack(spacing: 16) {
                 StatusBanner(reading: overview)
-                if let problem = overview.problem, overview.value == nil, !problem.isTemporary {
+                if let problem = overview.problem, overview.value == nil {
                     ProblemView(problem: problem).containerRelativeFrame(.vertical) { height, _ in height * 0.7 }
                 } else {
                     hero

@@ -3,6 +3,7 @@
 //
 //   npm run build && node apps/ios/scripts/test-server.mjs            # stays up until Ctrl+C
 //   node apps/ios/scripts/test-server.mjs --run "swift test"          # runs a command against it, then stops
+//   node apps/ios/scripts/test-server.mjs --days 75                   # only the visits of the last 75 days: a small database
 //
 // It listens on one port:
 //   /             OpenRev
@@ -135,9 +136,14 @@ const later = [];
 db.exec("BEGIN");
 const now = Date.now();
 let writtenAt = now;
+// Payments and customers all stay, so revenue, MRR and customers' names are the same with fewer visits.
+const since = now - Number(option("days", 100_000)) * 86_400_000;
+const isOld = ({ table, row }) =>
+  (table === "events" && row.ts < since) || (table === "sessions" && row.started_at < since) || (table === "visitors" && row.last_seen < since && !row.user_id);
 for await (const line of createInterface({ input: createReadStream(rowsFile) })) {
   const item = JSON.parse(line);
   if (item.table === "funnels") writtenAt = item.row.created_at;
+  if (isOld(item)) continue;
   if (item.at <= now) insert(item);
   else later.push(item);
 }

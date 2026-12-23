@@ -245,7 +245,7 @@ extension LoadProblem {
         switch self {
         case .offline: String(localized: "Check your connection and try again.")
         case .unreachable: String(localized: "It may be down, or only reachable from your own network.")
-        case .timedOut: String(localized: "Large websites can take a while. Try a shorter period.")
+        case .timedOut: String(localized: "Large websites can take a while. Try again, or look at a shorter period.")
         case .signedOut: String(localized: "This token no longer works. Connect the server again to go on.")
         case .notAllowed: String(localized: "Your account can't see this. The website's owner can change that.")
         case .notFound: String(localized: "It may have been deleted.")

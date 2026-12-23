@@ -66,10 +66,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Start an OpenRev with a year of visits
+      - name: Start an OpenRev with made-up visits
         run: |
           npm ci && npm run build
-          node apps/ios/scripts/test-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          # These machines have 7 GB, and a simulator takes most of it: a year of visits would be read from disk each time.
+          node apps/ios/scripts/test-server.mjs --days 75 > "$RUNNER_TEMP/server.log" 2>&1 &
       - name: Build
         timeout-minutes: 20
         run: |
@@ -87,8 +88,9 @@ jobs:
           # The simulator takes all the processors it can get, and OpenRev then answers very slowly.
           pgrep -f "test-server.mjs|dist/server/node.js" | xargs sudo renice -n -15 -p
           sudo mdutil -a -i off || true
+          pkill -f "XCBBuildService|SWBBuildService|SourceKitService" || true
           # What the machine was busy with, for when a test had to wait.
-          while sleep 20; do date -u +%T; top -l 1 -n 6 -o cpu -stats command,cpu,mem | sed -n '3,10p;12,30p'; done > "$RUNNER_TEMP/machine.log" 2>&1 &
+          while sleep 20; do date -u +%T; top -l 1 -n 12 -o mem -stats command,mem | sed -n '3,10p;12,30p'; done > "$RUNNER_TEMP/machine.log" 2>&1 &
       - name: Test
         timeout-minutes: 40
         run: |
