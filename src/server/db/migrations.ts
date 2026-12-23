@@ -565,6 +565,26 @@ CREATE TABLE IF NOT EXISTS invite_sends (
 CREATE INDEX IF NOT EXISTS invite_sends_user_ts ON invite_sends (user_id, ts);
 `,
   },
+  {
+    id: 16,
+    name: "payment links",
+    // The subscription a payment belongs to, when the provider says so in an event of its own instead of on the
+    // payment (Lemon Squeezy's `subscription_created` names the order), with how often that subscription bills when the
+    // event tells. Kept so that it doesn't matter which of the two events arrives first (services/payments.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_links (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  subscription_id TEXT NOT NULL,
+  billing_interval TEXT,
+  billing_interval_count INTEGER,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, transaction_id)
+);
+CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

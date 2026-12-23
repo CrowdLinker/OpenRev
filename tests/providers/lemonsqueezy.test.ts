@@ -159,7 +159,7 @@ describe("lemonsqueezy.parse", () => {
 describe("lemonsqueezy.importHistory", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("pages through orders then subscription invoices", async () => {
+  it("pages through orders, subscription invoices, then subscriptions", async () => {
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       calls.push(url);
@@ -171,6 +171,11 @@ describe("lemonsqueezy.importHistory", () => {
           }),
         );
       }
+      if (url.includes("/subscriptions?")) {
+        // The API refuses the include here: the list is then read without it.
+        if (url.includes("include=variant")) return new Response("{}", { status: 400 });
+        return new Response(json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [{ type: "subscriptions", id: "42", attributes: { order_id: 1001, variant_id: 5, status: "active", created_at: "2024-05-01T10:00:00.000000Z", renews_at: "2024-09-01T10:00:00.000000Z" } }] }));
+      }
       return new Response(
         json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [invoiceEvent("x", {}).data, { ...invoiceEvent("x", { billing_reason: "initial" }).data, id: "5002" }] }),
       );
@@ -181,6 +186,12 @@ describe("lemonsqueezy.importHistory", () => {
     expect(first.nextCursor).toBe("invoices:1");
     const second = await lemonsqueezy.importHistory!({ apiKey: "key" }, first.nextCursor);
     expect(second.payments.map((p) => p.transactionId)).toEqual(["invoice_5001"]);
-    expect(second.nextCursor).toBeNull();
+    expect(second.nextCursor).toBe("subscriptions:1");
+    // Subscriptions name the order that started them, which puts that order's payment in MRR.
+    const third = await lemonsqueezy.importHistory!({ apiKey: "key" }, second.nextCursor);
+    expect(third.payments).toEqual([]);
+    // No interval: months later, `renews_at` is some later renewal, not the end of the first period.
+    expect(third.links).toEqual([{ transactionId: "order_1001", subscriptionId: "42", interval: null }]);
+    expect(third.nextCursor).toBeNull();
   });
 });

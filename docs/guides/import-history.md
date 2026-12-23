@@ -30,6 +30,8 @@ Two more things to know:
   suggests that date for you.
 - **Imports can't overlap.** Delete one import before importing the same days again, for example from another tool.
 - Days are taken as they are in the export: Plausible uses your site's timezone, Google Analytics the property's.
+  They are stored at midnight in your website's time zone at the time of the import, so changing that time zone later
+  can move imported days by one.
 
 Imported days show up in reports once the import is complete. An import that fails keeps none of its rows, so you
 can import the same days again.

@@ -141,6 +141,8 @@ The proxy decides which instance gets which tokens, so it must:
 
 OpenRev sends the access tokens it gets straight to Google's APIs, so reports never pass through the proxy.
 Connections don't carry over: after you add or remove a proxy, connect Google again on each website.
+Before you change or remove the proxy, disconnect Google on each website, so that the proxy ends its tokens; then
+connect again.
 
 ## Using it
 
