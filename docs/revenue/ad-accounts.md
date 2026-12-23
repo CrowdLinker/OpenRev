@@ -51,8 +51,8 @@ OpenRev leaves out Google's click id (`gclid`) on purpose. It points to one clic
 - **History** goes back to when your website, its visits or its payments start, up to three years.
 - **Costs you added by hand** for the same source or campaign (its name, its id or the `utm_campaign` of its links) don't count on the days the account covers. They stay in the list, marked **Replaced by Google Ads**, and count again when you disconnect. A cost with a name of its own, such as "Agency fee", always counts. So does one for a campaign the account doesn't have.
 - **Taxes, fees and credits** that aren't part of a campaign's cost aren't included.
-
 - **Old visits** that `RETENTION_DAYS` has deleted leave their campaigns with costs but without that revenue. The Profit card says how much revenue it is.
+  How many visitors each campaign and ad group brought on those days is lost too.
 
 ## If something doesn't work
 
