@@ -265,7 +265,8 @@ function GeneralSettings({ site }: { site: Site }) {
                 strictHostnames: form.strictHostnames,
                 countTestPayments: form.countTestPayments,
                 hideRevenue: form.hideRevenue,
-                hideSetup: form.hideSetup,
+                // Only when changed: until someone chooses, OpenRev tells whether the list is of use.
+                ...(form.hideSetup !== !!site.settings.hideSetup ? { hideSetup: form.hideSetup } : {}),
               },
             } as Partial<Site>)
           }

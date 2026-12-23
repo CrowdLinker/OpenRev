@@ -34,6 +34,12 @@ describe("the message for AI coding tools", () => {
     expect(text).toContain("without cookies");
   });
 
+  it("doesn't send a checkout in the browser to the server", () => {
+    const text = aiMessage({ ...base, checkout: { provider: "paddle", framework: "browser" } });
+    expect(text).toContain("window.openrev");
+    expect(text).not.toContain("Read the cookie in the request");
+  });
+
   it("reads well for every provider and framework", () => {
     for (const provider of [...PROVIDERS.map((p) => p.id), "api"])
       for (const { id: framework } of FRAMEWORKS)

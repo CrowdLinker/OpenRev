@@ -5,6 +5,7 @@ import { checkoutFor } from "../../shared/checkout";
 import { traceReason } from "../../shared/trace-reasons";
 import { api, useApi, useLocalStorage } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
+import type { Site } from "../lib/types";
 import { AiMessage } from "./AiMessage";
 import { InstallGuide } from "./InstallGuide";
 import { CheckoutCode } from "./Traced";
@@ -31,20 +32,27 @@ const linkClass = "font-medium text-brand-600 hover:underline dark:text-brand-40
 
 /** On the Dashboard, for owners and admins, until every step works or someone closes it. It checks itself. */
 export function SetupChecklist() {
-  const { site, role, isPublic, reloadSite } = useSite();
-  const shown = !!site && !isPublic && canEdit(role) && !site.settings.hideSetup;
+  const { site, role, isPublic } = useSite();
+  if (!site || isPublic || !canEdit(role) || site.settings.hideSetup) return null;
+  // Nothing of one website's list goes over to the next one's.
+  return <Checklist key={site.id} site={site} />;
+}
+
+function Checklist({ site }: { site: Site }) {
+  const { reloadSite } = useSite();
   // Whoever saw it unfinished also gets to see it done. A website that already worked never shows it.
-  const [seen, setSeen] = useLocalStorage(`openrev_setup_${site?.id}`, false);
+  const [seen, setSeen] = useLocalStorage(`openrev_setup_${site.id}`, false);
+  // Nothing more to look at: it works, or it has no reason to show.
   const [finished, setFinished] = useState(false);
-  const { data } = useApi<{ steps: Step[] }>(shown ? `/api/sites/${site.id}/setup` : null, { poll: finished ? undefined : 10_000 });
+  const { data } = useApi<{ steps: Step[]; shown: boolean }>(`/api/sites/${site.id}/setup`, { poll: finished ? undefined : 10_000 });
   const [open, setOpen] = useState<Step["id"] | null>(null);
-  const steps = data?.steps;
+  const steps = data?.shown ? data.steps : undefined;
   const done = !!steps && steps.every((s) => s.state === "done");
   useEffect(() => {
     if (steps && !done && !seen) setSeen(true);
-    if (done) setFinished(true);
-  }, [steps, done, seen, setSeen]);
-  if (!shown || !steps || (done && !seen)) return null;
+    if (done || data?.shown === false) setFinished(true);
+  }, [data, steps, done, seen, setSeen]);
+  if (!steps || (done && !seen)) return null;
 
   const close = async () => {
     await api(`/api/sites/${site.id}`, { method: "PATCH", body: { settings: { hideSetup: true } } });
@@ -109,7 +117,7 @@ function help(s: Step, steps: Step[], site: { id: string; domain: string; settin
       if (s.state === "done") return <p>{provider} sends OpenRev your payments.</p>;
       return <Provider s={s} name={provider} />;
     case "checkout":
-      if (s.state === "done") return <p>{provider} says which visitor bought.</p>;
+      if (s.state === "done") return <p>{site.settings.cookieless ? "OpenRev finds the buyer without cookies." : `${provider} says which visitor bought.`}</p>;
       if (s.state === "problem") return <Reason s={s} />;
       if (!s.provider) return <p>Connect your payment provider first.</p>;
       return (

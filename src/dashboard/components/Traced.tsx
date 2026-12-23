@@ -201,8 +201,16 @@ export function ReasonModal({ reason, provider, sale, onChanged, onClose }: { re
 
 /** The code that passes the visitor's id, for the provider and the framework the person picks (kept per website). */
 export function CheckoutCode({ provider, what = "checkout" }: { provider: string; what?: "checkout" | "subscription" }) {
+  const { site } = useSite();
   const [framework, setFramework] = useFramework();
   const code = checkoutCode(provider, framework, what);
+  if (site?.settings.cookieless)
+    return (
+      <div className="space-y-3">
+        <p className="text-zinc-600 dark:text-zinc-400">Your website is in cookieless mode, so there's no visitor id to pass. Send buyers back to a page of your website after they pay, with OpenRev's script on it.</p>
+        <AiMessage provider={provider} what={what} />
+      </div>
+    );
   const { plain, hint } = checkoutFor(provider);
   const frameworks = frameworksFor(provider);
   return (
@@ -220,6 +228,7 @@ export function CheckoutCode({ provider, what = "checkout" }: { provider: string
             </select>
           </label>
           <CodeBlock code={code} />
+          {!!site?.settings.appIds?.length && <p className="text-zinc-600 dark:text-zinc-400">In your phone app there's no cookie: pass OpenRev.visitorId() instead.</p>}
           <AiMessage provider={provider} what={what} />
         </>
       )}

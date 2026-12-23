@@ -12,6 +12,8 @@ The Dashboard shows a **Set up OpenRev** list to a website's owner and admins un
 
 You don't have to wait for a real sale: make a purchase in your payment provider's test mode, if it has one. It shows here whether your checkout works, and [stays out of your reports](../revenue/README.md#test-payments).
 
+A website that has been in OpenRev for 30 days and sells nothing, or whose sales are traced, doesn't show it unless you turn it on.
+
 **Hide** closes the list for everyone. You can bring it back in **Settings → General → Show the set-up checklist**. Members who aren't admins and share links never show it, and it shows no amounts.
 
 ## Let your AI coding tool do it

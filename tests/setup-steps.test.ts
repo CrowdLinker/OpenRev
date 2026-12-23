@@ -8,7 +8,7 @@ import { setByHand } from "../src/server/services/by-hand";
 import type { NormalizedPayment } from "../src/server/services/payments";
 import { getSecret } from "../src/server/services/instance";
 import { recordPayment } from "../src/server/services/payments";
-import { setupSteps, type SetupStep } from "../src/server/services/setup";
+import { noteRefusal, setupSteps, type SetupStep } from "../src/server/services/setup";
 import { getSite, type Site } from "../src/server/services/sites";
 import { recordTestPayment } from "../src/server/services/test-payments";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -50,8 +50,8 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
   };
   const pay = async (transactionId: string, more: Partial<NormalizedPayment> = {}) =>
     (await recordPayment(rt, site, { provider: "stripe", transactionId, type: "new", amount: 1000, currency: "USD", ...more })).payment;
-  const steps = async () => Object.fromEntries((await setupSteps(rt, site)).map(({ id, ...s }) => [id, s])) as Record<SetupStep["id"], Omit<SetupStep, "id">>;
-  const states = async () => (await setupSteps(rt, site)).map((s) => s.state).join(" ");
+  const steps = async () => Object.fromEntries((await setupSteps(rt, site)).steps.map(({ id, ...s }) => [id, s])) as Record<SetupStep["id"], Omit<SetupStep, "id">>;
+  const states = async () => (await setupSteps(rt, site)).steps.map((s) => s.state).join(" ");
 
   it("goes from nothing to a traced sale", async () => {
     expect(await states()).toBe("todo todo todo todo todo");
@@ -59,6 +59,7 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     expect(await states()).toBe("done done todo todo todo");
     await connect({ webhookSecret: "whsec_x" });
     expect(await steps()).toMatchObject({ provider: { state: "waiting", provider: "stripe" }, checkout: { state: "todo", provider: "stripe" } });
+    await rt.db.run("UPDATE integrations SET last_event_at = 5 WHERE site_id = ?", [site.id]);
     await pay("t1", { timestamp: Date.now() + 1000 });
     expect(await steps()).toMatchObject({ provider: { state: "done" }, checkout: { state: "problem", reason: "no_visitor_id" }, sale: { state: "todo" } });
     await pay("t2", { timestamp: Date.now() + 2000, visitorId: "visitor-first" });
@@ -101,6 +102,54 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     await send("https://example.com/");
     const p = await pay("t1", { timestamp: Date.now() + 1000 });
     await setByHand(rt, site, p.id, { source: "Podcast" });
-    expect(await states()).toBe("done done todo todo todo");
+    expect(await states()).toBe("done done done todo todo");
+  });
+
+  it("stays done when old visits are deleted, and when many invoices follow", async () => {
+    await send("https://example.com/");
+    await connect({ webhookSecret: "whsec_x" }, { last_event_at: 5 });
+    await pay("t1", { timestamp: Date.now() + 1000, visitorId: "visitor-first" });
+    for (let i = 0; i < 25; i++) await pay(`inv-${i}`, { timestamp: Date.now() + 2000 + i, origin: "invoice" });
+    expect(await states()).toBe("done done done done done");
+    await rt.db.run("DELETE FROM sessions WHERE site_id = ?", [site.id]);
+    expect(await states()).toBe("done done done done done");
+  });
+
+  it("a buyer found by email doesn't show that the checkout works, except without cookies", async () => {
+    await send("https://example.com/");
+    await rt.db.run("UPDATE visitors SET email = 'a@example.com' WHERE site_id = ?", [site.id]);
+    await pay("t1", { timestamp: Date.now() + 1000, email: "a@example.com" });
+    expect(await steps()).toMatchObject({ checkout: { state: "todo" }, sale: { state: "done" } });
+    site.settings.cookieless = true;
+    expect((await steps()).checkout.state).toBe("done");
+  });
+
+  it("a failing connection isn't hidden by imported sales, and API payments need no connection", async () => {
+    await pay("t0", { provider: "acme", receivedVia: "api" });
+    expect((await steps()).provider).toEqual({ state: "done", provider: "api" });
+    await connect({ webhookSecret: "whsec_x" }, { last_event_at: 5, last_error: "Invalid webhook signature" });
+    await rt.db.run("DELETE FROM payments WHERE site_id = ?", [site.id]);
+    await pay("t1");
+    expect((await steps()).provider).toMatchObject({ state: "problem", reason: "error" });
+  });
+
+  it("a bot doesn't hide what's wrong with the owner's visits", async () => {
+    await noteRefusal(rt.db, site.id, "bot", "https://example.com/");
+    await noteRefusal(rt.db, site.id, "hostname_not_allowed", "https://other.example.net/");
+    await noteRefusal(rt.db, site.id, "bot", "https://example.com/");
+    expect((await steps()).visit).toMatchObject({ reason: "hostname_not_allowed" });
+  });
+
+  it("doesn't turn up on an older website that sells nothing or already works, unless asked for", async () => {
+    const shown = async (patch: Partial<Site> = {}) => (await setupSteps(rt, { ...site, ...patch })).shown;
+    expect(await shown()).toBe(true);
+    await send("https://example.com/");
+    expect(await shown()).toBe(false);
+    expect(await shown({ created_at: Date.now() })).toBe(true);
+    expect(await shown({ settings: { hideSetup: false } as Site["settings"] })).toBe(true);
+    await pay("t1", { timestamp: Date.now() + 1000 });
+    expect(await shown()).toBe(true);
+    await pay("t2", { timestamp: Date.now() + 2000, visitorId: "visitor-first" });
+    expect(await shown()).toBe(false);
   });
 });
