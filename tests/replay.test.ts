@@ -290,6 +290,25 @@ describe.each([
       left.push(files.size);
     }
     expect(left).toEqual([50, 10, 0]);
+    // Two runs that overlap delete the same files, and don't lose track of the others.
+    const other = await started("session-2");
+    for (let i = 0; i < 90; i++) files.set(`replay/${siteId}/${other}/${i + 1}.gz`, part("x"));
+    await db.run("UPDATE replay_recordings SET parts = 90, deleted_at = ? WHERE id = ?", [NOW, other]);
+    const store = rt.replay!.store!;
+    const { delete: remove } = store;
+    let both = () => {};
+    const met = new Promise<void>((resolve) => (both = resolve));
+    let waiting = 0;
+    store.delete = async (keys) => {
+      if (++waiting === 2) both();
+      await met;
+      await remove(keys);
+    };
+    await Promise.all([purgeRecordings(rt, NOW + HOUR), purgeRecordings(rt, NOW + HOUR)]);
+    store.delete = remove;
+    expect((await row(other))!.parts).toBe(50);
+    for (let i = 0; i < 2; i++) await purgeRecordings(rt, NOW + HOUR);
+    expect(files.size).toBe(0);
   });
 
   it("forgets whose a deleted recording was", async () => {
@@ -307,6 +326,18 @@ describe.each([
     expect(await month()).toBe(2);
     await deleteAllRecordings(rt, siteId);
     expect(await month()).toBe(0);
+    // Deleting a person's does too.
+    await started("session-4");
+    await deleteVisitorRecordings(rt, siteId, "visitor-session-4");
+    expect(await month()).toBe(0);
+  });
+
+  it("gives room back once when a recording is deleted several times at the same moment", async () => {
+    const ids = [];
+    for (let i = 0; i < 12; i++) ids.push(await started(`session-${i}`));
+    const deleted = await Promise.all(ids.flatMap((id) => [1, 2, 3].map(() => deleteRecording(rt, siteId, id))));
+    expect(deleted.filter(Boolean)).toHaveLength(12);
+    expect((await replayUsage(db, (await getSite(db, siteId))!, NOW)).month).toBe(0);
   });
 
   it("limits the visits with a goal per day too: anyone can send goals", async () => {

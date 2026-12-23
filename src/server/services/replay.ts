@@ -413,18 +413,26 @@ async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: 
     await rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [fullJob(site.id), now]);
     return false;
   }
-  await rt.db.batch(rows.flatMap((r) => giveBack(site.id, r.id, dayOf(Number(r.started_at)), now)));
+  await markWhere(rt.db, `site_id = ? AND id IN (${rows.map(() => "?").join(", ")})`, [site.id, ...rows.map((r) => r.id)], now);
   return true;
 }
 
-/** Marks a recording as deleted and takes it off the month. In one transaction, so that it's counted once. */
-const giveBack = (siteId: string, id: string, day: string, now: number): Statement[] => [
-  {
-    sql: "UPDATE replay_days SET removed = removed + 1 WHERE site_id = ? AND day = ? AND EXISTS (SELECT 1 FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL)",
-    params: [siteId, day, id, siteId],
-  },
-  { sql: `UPDATE replay_recordings SET ${DELETED} WHERE id = ? AND site_id = ? AND deleted_at IS NULL`, params: [now, id, siteId] },
-];
+/**
+ * Marks recordings as deleted and takes them off the month. What the UPDATE returns is counted, so that a recording
+ * deleted twice at the same moment gives its room back once.
+ */
+async function markWhere(db: Database, where: string, params: (string | number)[], now = Date.now()): Promise<Marked[]> {
+  const rows = await db.all<Marked & { started_at: number }>(`UPDATE replay_recordings SET ${DELETED} WHERE deleted_at IS NULL AND ${where} RETURNING id, site_id, parts, started_at`, [now, ...params]);
+  const days = new Map<string, { siteId: string; day: string; n: number }>();
+  for (const r of rows) {
+    const day = dayOf(Number(r.started_at));
+    const key = `${r.site_id} ${day}`;
+    days.set(key, { siteId: r.site_id, day, n: (days.get(key)?.n ?? 0) + 1 });
+  }
+  const back: Statement[] = [...days.values()].map((d) => ({ sql: "UPDATE replay_days SET removed = removed + ? WHERE site_id = ? AND day = ?", params: [d.n, d.siteId, d.day] }));
+  for (let i = 0; i < back.length; i += 50) await db.batch(back.slice(i, i + 50));
+  return rows;
+}
 
 export interface ReplayUsage {
   recordings: number;
@@ -493,29 +501,19 @@ function deleteSoon(rt: Runtime, rows: Marked[]) {
   if (keys.length && rt.replay?.store) rt.waitUntil(rt.replay.store.delete(keys.slice(0, deleteBudget(rt))).catch((err) => console.error("[openrev] deleting recordings:", err)));
 }
 
-export async function deleteRecording(rt: Runtime, siteId: string, id: string): Promise<boolean> {
-  const row = await rt.db.first<Marked & { started_at: number }>("SELECT id, site_id, parts, started_at FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL", [id, siteId]);
-  if (!row) return false;
-  await rt.db.batch(giveBack(siteId, id, dayOf(Number(row.started_at)), Date.now()));
-  deleteSoon(rt, [row]);
-  return true;
-}
-
-async function markWhere(rt: Runtime, where: string, params: (string | number)[]): Promise<number> {
-  const rows = await rt.db.all<Marked>(`UPDATE replay_recordings SET ${DELETED} WHERE deleted_at IS NULL AND ${where} RETURNING id, site_id, parts`, [Date.now(), ...params]);
+async function deleteWhere(rt: Runtime, where: string, params: (string | number)[]): Promise<number> {
+  const rows = await markWhere(rt.db, where, params);
   deleteSoon(rt, rows);
   return rows.length;
 }
 
-export async function deleteAllRecordings(rt: Runtime, siteId: string): Promise<number> {
-  const deleted = await markWhere(rt, "site_id = ?", [siteId]);
-  await rt.db.run("UPDATE replay_days SET removed = ordinary + matters WHERE site_id = ?", [siteId]);
-  return deleted;
-}
+export const deleteRecording = async (rt: Runtime, siteId: string, id: string) => (await deleteWhere(rt, "id = ? AND site_id = ?", [id, siteId])) > 0;
+
+export const deleteAllRecordings = (rt: Runtime, siteId: string) => deleteWhere(rt, "site_id = ?", [siteId]);
 
 /** Deletes every recording of a person. Call it before their sessions are deleted. */
 export const deleteVisitorRecordings = (rt: Runtime, siteId: string, visitorId: string) =>
-  markWhere(rt, "site_id = ? AND (visitor_id = ? OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?))", [siteId, visitorId, siteId, visitorId]);
+  deleteWhere(rt, "site_id = ? AND (visitor_id = ? OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?))", [siteId, visitorId, siteId, visitorId]);
 
 /** An upload that began before the row was marked has ended by then. */
 const UPLOAD_MS = 2 * 60_000;
@@ -534,9 +532,10 @@ export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<nu
     whole.push(r);
   }
   if (!whole.length && rows.length) {
-    // One with more files than a run deletes: from the last one down, and the row keeps how far it got.
+    // One with more files than a run deletes: from the last one down, and the row keeps how far it got. Unless another
+    // run that overlaps got there first: both deleted the same files, which count once.
     await store.delete(lastParts(rt, rows[0], left));
-    await db.run("UPDATE replay_recordings SET parts = parts - ? WHERE id = ?", [left, rows[0].id]);
+    await db.run("UPDATE replay_recordings SET parts = ? WHERE id = ? AND parts = ?", [Number(rows[0].parts) - left, rows[0].id, Number(rows[0].parts)]);
     return 0;
   }
   await store.delete(whole.flatMap((r) => lastParts(rt, r, Number(r.parts))));
