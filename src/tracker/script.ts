@@ -118,9 +118,10 @@ interface Payload {
   // In-memory ids keep events of this page consistent even if cookies are blocked.
   const mem: { v: string | null; s: string | null } = { v: null, s: null };
   function uuid(): string {
-    if (w.crypto && (crypto as Crypto).randomUUID) return crypto.randomUUID();
+    if (crypto.randomUUID) return crypto.randomUUID();
+    // Pages without https have no randomUUID.
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
+      const r = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
       return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
     });
   }
