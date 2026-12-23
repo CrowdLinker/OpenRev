@@ -46,6 +46,17 @@ const RUNTIMES: [string, () => Promise<(path: string) => Promise<Response>>][] =
 ];
 
 describe.each(RUNTIMES)("the dashboard's page policy (%s)", (_name, makeGet) => {
+  it("keeps a seller's report out of caches, search engines and frames", async () => {
+    const get = await makeGet();
+    const res = await get(`/report/${"a".repeat(32)}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect((await get("/sites/abc")).headers.get("x-robots-tag")).toBeNull();
+  });
+
   it("runs the build's own scripts only, in no other site's frame", async () => {
     const get = await makeGet();
     const res = await get("/sites/abc");

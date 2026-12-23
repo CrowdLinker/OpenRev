@@ -18,6 +18,7 @@ import {
 import { assistantRoutes, discoveryRoutes, oauthRoutes } from "./routes/assistants";
 import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
+import { isReportPath, REPORT_HEADERS } from "./lib/seller-report";
 import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
 import { setupRoutes } from "./routes/setup";
@@ -83,6 +84,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("X-Frame-Options", c.req.path.startsWith("/share/") ? undefined : "DENY");
+    if (isReportPath(c.req.path)) for (const [name, value] of Object.entries(REPORT_HEADERS)) c.header(name, value);
     // Redirects to a path on this server keep the prefix the request came in under (lib/base-path.ts).
     const location = c.res.headers.get("location");
     const basePath = c.get("basePath");
