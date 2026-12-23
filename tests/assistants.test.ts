@@ -392,6 +392,10 @@ describe("attacks on connecting an assistant", () => {
       expect((await allow(ask(client))).json.error).toMatch(/https/);
       expect((await signedIn("/api/assistants")).json.secure).toBe(false);
     }
+    // Without PUBLIC_URL, a header that anyone can send doesn't change the address.
+    rt.config.publicUrl = undefined;
+    const forged = { "x-forwarded-proto": "https", "x-forwarded-host": "evil.example" };
+    expect((await signedIn("/api/assistants", { headers: forged })).json.address).toMatch(/^https:\/\/(?!evil).*\/mcp$/);
     rt.config.publicUrl = "http://localhost:3000";
     expect((await signedIn("/api/assistants")).json).toMatchObject({ secure: true, address: "http://localhost:3000/mcp" });
   });

@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
-import { getPeerIp, publicUrl, type AppEnv, type AuthUser } from "../context";
+import { getPeerIp, type AppEnv, type AuthUser } from "../context";
 import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
+import { configuredPublicUrl } from "../lib/base-path";
 import { networkOf } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
 import {
@@ -39,8 +40,19 @@ const MAX_REQUESTS = 60;
 const TOO_MANY = "Too many attempts. Try again in a few minutes.";
 const NEEDS_HTTPS = "Connecting by signing in needs https. If OpenRev is on https already, set PUBLIC_URL to its address.";
 
+/**
+ * This OpenRev's own address, for everything about signing in to it. Unlike elsewhere, X-Forwarded-Host doesn't count:
+ * anyone can send it, and a cache on the way could then give others an answer that names another site.
+ */
+export function assistantBase(c: Context<AppEnv>): string {
+  const basePath = c.get("basePath") ?? "";
+  const url = new URL(c.req.url);
+  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
+  return configuredPublicUrl(c.get("rt").config.publicUrl, basePath) ?? `${proto}://${url.host}${basePath}`;
+}
+
 /** The address of the MCP server: what people paste into the assistant, and what tokens are made for. */
-export const mcpAddress = (c: Context<AppEnv>) => `${publicUrl(c)}/mcp`;
+export const mcpAddress = (c: Context<AppEnv>) => `${assistantBase(c)}/mcp`;
 
 /** Reads parameters that may each appear once (OAuth 2.1, section 3.1). Control characters are never part of one. */
 function readParams(text: string): Map<string, string> {
@@ -72,7 +84,7 @@ const tooMany = (c: Context<AppEnv>) => answer(c, 429, { error: "temporarily_una
  */
 async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promise<Response> {
   try {
-    if (!secureBase(publicUrl(c))) throw new OAuthError("invalid_request", NEEDS_HTTPS);
+    if (!secureBase(assistantBase(c))) throw new OAuthError("invalid_request", NEEDS_HTTPS);
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
@@ -201,7 +213,7 @@ class RefusedRequest extends Error {
  * to OpenRev lead anywhere.
  */
 async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): Promise<ConsentRequest> {
-  const base = publicUrl(c);
+  const base = assistantBase(c);
   if (!secureBase(base)) throw new OAuthError("invalid_request", NEEDS_HTTPS);
   if (typeof query !== "string") throw new OAuthError("invalid_request", "The app's request is missing");
   const params = readParams(query);
@@ -240,7 +252,7 @@ export function assistantRoutes() {
     const rt = c.get("rt");
     // Keys too: after changing their password, people see that these still work.
     const keys = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?", [user.id]);
-    return c.json({ address: mcpAddress(c), secure: secureBase(publicUrl(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
+    return c.json({ address: mcpAddress(c), secure: secureBase(assistantBase(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
   });
 
   app.delete("/:id", async (c) => {

@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { publicUrl, VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
+import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
 import { WRITE } from "../lib/assistants";
 import { uuid } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -12,6 +12,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { mcpAddress } from "./assistants";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
 
@@ -335,7 +336,7 @@ export function mcpRoutes() {
     const queryKey = authorization === undefined ? (c.req.query("key") ?? "").trim() : "";
     const token = bearer || queryKey;
     // An assistant's access token only counts in the header, and only for this server's own address.
-    const connected = bearer.startsWith("ora_") ? await verifyAccessToken(rt.db, bearer, `${publicUrl(c)}/mcp`) : null;
+    const connected = bearer.startsWith("ora_") ? await verifyAccessToken(rt.db, bearer, mcpAddress(c)) : null;
     const key = connected ?? (token ? await verifyApiKey(rt.db, token) : null);
     if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
     if (queryKey) deprecatedQueryKey(c, key.id);
