@@ -228,6 +228,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     rules = { ...RULES, excludedPaths: ["/account/*"] };
     await open(`<div id="app" style="height:5000px"></div>`);
     await page.evaluate(() => scrollTo(0, 4000));
+    await page.waitForTimeout(100);
     await page.evaluate(() => {
       const w = window as unknown as { go: (p: string) => void };
       w.go("/two");
