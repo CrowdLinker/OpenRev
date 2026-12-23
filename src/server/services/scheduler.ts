@@ -78,9 +78,6 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   await run("speed-rates", 3 * 3_600_000, () => updateSpeedRates(rt.db, now));
 
-  // A few websites per run, each of them every 6 hours.
-  await run("health", 10 * 60_000, () => runHealthChecks(rt, now));
-
   await run("cleanup", 24 * 3_600_000, async () => {
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
     await relinkCheckoutHints(rt);
@@ -100,6 +97,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
   if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+
+  // A few websites per run, each of them every 6 hours. After the clean-up, which has to fit in the queries of a run.
+  await run("health", 10 * 60_000, () => runHealthChecks(rt, now));
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.

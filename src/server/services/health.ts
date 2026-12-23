@@ -55,9 +55,12 @@ export interface HealthProblem extends Found {
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** Each website is checked this often, and a few per run: D1 allows about 1,000 statements per Worker invocation. */
+/**
+ * Each website is checked this often, and a few per run. On Cloudflare one: its free plan allows 50 queries per run, for
+ * all scheduled jobs together, and a website takes 15 to 20.
+ */
 const EVERY_MS = 6 * HOUR;
-const SITES_PER_RUN = 8;
+const sitesPerRun = (rt: Runtime) => (rt.platform === "cloudflare" ? 1 : 8);
 /** The speed report reads the most, and speed changes slowly. */
 const SPEED_EVERY_MS = DAY;
 /** A problem that comes back this soon goes on: it isn't new, and sends no new alert. */
@@ -428,7 +431,7 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
   const rows = await rt.db.all<Parameters<typeof parseSite>[0] & { ran_at: number | null }>(
     `SELECT s.*, r.ran_at FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data'
-     WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${SITES_PER_RUN}`,
+     WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${sitesPerRun(rt)}`,
     [now - EVERY_MS],
   );
   for (const { ran_at: _ranAt, ...row } of rows) {
