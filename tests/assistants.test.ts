@@ -232,6 +232,23 @@ describe("attacks on connecting an assistant", () => {
     expect(await rt.db.all("SELECT * FROM assistants")).toEqual([]);
   });
 
+  it("a held request: Allow does nothing once the person changed their password, however slowly it's sent", async () => {
+    const query = ask(await register());
+    const body = new TextEncoder().encode(JSON.stringify({ query, sites: ["shop"], user: user.id }));
+    const slow = new ReadableStream({
+      async pull(controller) {
+        // The session was checked before the body is read.
+        const changed = await signedIn("/api/account/password", { body: { current: "supersecret", password: "another-secret" } });
+        expect(changed.status).toBe(200);
+        controller.enqueue(body);
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    const res = await app.request(`${BASE}/api/assistants/allow`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: slow, duplex: "half" } as RequestInit);
+    expect(res.status).toBe(401);
+    expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistants"))!.n).toBe(0);
+  });
+
   it("other people's websites: only one's own can be allowed, even by an instance admin", async () => {
     await rt.db.run("UPDATE users SET is_admin = 1");
     const query = ask(await register());
@@ -331,7 +348,7 @@ describe("attacks on connecting an assistant", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("floods: registrations, failed calls and consent requests are limited, per address and per person", async () => {
+  it("floods: registrations and consent requests are limited, per address and per person", async () => {
     // One connection usually has all IPv6 addresses that share their first 64 bits.
     let n = 0;
     rt.remoteAddress = () => `2001:db8:${peer}:1::${(++n).toString(16)}`;
@@ -339,18 +356,16 @@ describe("attacks on connecting an assistant", () => {
     let last = 0;
     for (let i = 0; i < 300; i++) last = (await call("/api/oauth/register", { body: { redirect_uris: [REDIRECT] } })).status;
     expect(last).toBe(429);
+    // Codes and tokens still work from that address, and wrong ones say so: assistants share theirs with everyone.
     const client = "app_unknown";
     for (let i = 0; i < 101; i++) last = (await refresh(client, `orr_${i}`)).status;
-    expect(last).toBe(429);
-    // Calls that are right still work from that address: assistants share theirs with everyone.
+    expect(last).toBe(400);
     const next = await refresh(good.client, good.refresh);
     expect(next.status).toBe(200);
     const { json } = await allow(ask(good.client));
     expect((await exchange(good.client, new URL(json.url).searchParams.get("code")!)).status).toBe(200);
     expect((await call("/api/oauth/revoke", { form: { client_id: good.client, token: next.json.refresh_token } })).status).toBe(200);
     expect((await rpc(next.json.access_token, "tools/list")).status).toBe(401);
-    rt.remoteAddress = () => "203.0.113.200";
-    expect((await refresh(client, "orr_x")).status).toBe(400);
     for (let i = 0; i < 61; i++) last = (await signedIn("/api/assistants/request", { body: { query: ask(client) } })).status;
     expect(last).toBe(429);
   });
@@ -395,6 +410,9 @@ describe("attacks on connecting an assistant", () => {
     // Without PUBLIC_URL, a header that anyone can send doesn't change the address.
     rt.config.publicUrl = undefined;
     const forged = { "x-forwarded-proto": "https", "x-forwarded-host": "evil.example" };
+    const seen = async (proto: string) => (await signedIn("/api/assistants", { headers: { "x-forwarded-proto": proto } })).json.address as string;
+    expect(await seen("https://evil.example/x")).toMatch(/^https?:\/\/(?!evil)[^/]*\/mcp$/);
+    expect(await seen("HTTPS, http")).toMatch(/^https:\/\/(?!evil)[^/]*\/mcp$/);
     expect((await signedIn("/api/assistants", { headers: forged })).json.address).toMatch(/^https:\/\/(?!evil).*\/mcp$/);
     rt.config.publicUrl = "http://localhost:3000";
     expect((await signedIn("/api/assistants")).json).toMatchObject({ secure: true, address: "http://localhost:3000/mcp" });
