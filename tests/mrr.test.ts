@@ -195,6 +195,55 @@ describe.each([
     expect(breakdown.json.rows).toEqual([expect.objectContaining({ value: "__unattributed__", mrr: 5000, subscribers: 2 })]);
   });
 
+  it("breaks MRR down by many subscribers' visits in one query that looks each visit up", async () => {
+    const site = (await call("/api/sites", { body: { domain: "many.example", timezone: "UTC", currency: "USD" } })).json.site.id;
+    const now = Date.now();
+    const visit = (id: string, source: string, siteOf = site) =>
+      rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+        id, siteOf, `v-${id}`, now - 5 * DAY, now - 5 * DAY, source, "Referral", source === "X" ? "CA" : "US",
+      ]);
+    const pay = (id: string, session: string | null) =>
+      rt.db.run(
+        `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, touch_session_id, subscription_id,
+           billing_interval, billing_interval_count, created_at) VALUES (?, ?, 'stripe', ?, 'new', 1000, 'USD', 1000, 'USD', ?, ?, ?, 'month', 1, ?)`,
+        [`p-${id}`, site, `t-${id}`, now - 5 * DAY, session, `sub-${id}`, now],
+      );
+    for (let i = 0; i < 100; i++) {
+      await visit(`m${i}`, i % 4 ? "Google" : "X");
+      await pay(`m${i}`, `m${i}`);
+    }
+    // A source set by hand, a visit that's gone, and one of another website.
+    await visit("by-hand:p-hand", "My podcast", `by-hand:${site}`);
+    await pay("hand", "by-hand:p-hand");
+    await pay("gone", "nowhere");
+    await visit("foreign", "Secret", siteId);
+    await pay("foreign", "foreign");
+
+    const seen: { sql: string; params: unknown[] }[] = [];
+    const all = rt.db.all;
+    rt.db.all = (async (sql: string, params: unknown[] = []) => {
+      if (/FROM sessions/.test(sql)) seen.push({ sql, params });
+      return all.call(rt.db, sql, params as never);
+    }) as typeof rt.db.all;
+    const rows = async (query: string) =>
+      (await call(`/api/sites/${site}/stats/mrr/breakdown?period=30d&${query}`)).json.rows.map((r: { value: string; mrr: number; subscribers: number }) => [r.value, r.mrr, r.subscribers]);
+    try {
+      expect(await rows("group=source")).toEqual([["Google", 75000, 75], ["X", 25000, 25], ["__unattributed__", 2000, 2], ["My podcast", 1000, 1]]);
+      expect(seen).toHaveLength(1);
+      expect(await rows(`group=source&filters=${encodeURIComponent(JSON.stringify([{ dim: "country", op: "is", values: ["CA"] }]))}`)).toEqual([["X", 25000, 25]]);
+      expect(seen).toHaveLength(3);
+    } finally {
+      rt.db.all = all;
+    }
+    if (_name === "sqlite") {
+      for (const { sql, params } of seen) {
+        const plan = (await rt.db.all<{ detail: string }>("EXPLAIN QUERY PLAN " + sql, params as never)).map((r) => r.detail).join("\n");
+        expect(plan).toContain("SEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)");
+        expect(plan).toMatch(/SEARCH payments USING INDEX payments_\w+ \(site_id=\?/);
+      }
+    }
+  });
+
   it("counts a renewal up to 7 days after a past range's end as continuing, not churn", async () => {
     const other = (await call("/api/sites", { body: { domain: "late.example", timezone: "UTC", currency: "USD" } })).json.site.id;
     const key = (await call(`/api/sites/${other}/keys`, { body: { name: "test" } })).json.key;
