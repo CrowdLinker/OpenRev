@@ -87,7 +87,11 @@ final class ReportsUITests: AppTestCase {
         try open(as: key("OWNER_TOKEN"))
         go(to: "revenue")
         wait(element("revenue"), 40)
-        scroll(to: element("all-payments")).tap()
+        // The figures above it push the list down as they arrive.
+        let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch
+        scroll(to: element("all-payments"))
+        wait(payment, 40)
+        settled(scroll(to: element("all-payments"))).tap()
         wait(element("payments"), 30)
         // The first payment that says where it came from has a visitor.
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch, 30)

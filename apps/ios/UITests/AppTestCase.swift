@@ -80,6 +80,19 @@ class AppTestCase: XCTestCase {
         return element
     }
 
+    /// Waits until something stopped moving, so a tap lands on it.
+    @discardableResult
+    func settled(_ element: XCUIElement) -> XCUIElement {
+        var last = element.frame
+        for _ in 0..<15 {
+            Thread.sleep(forTimeInterval: 0.7)
+            let now = element.frame
+            if now == last { break }
+            last = now
+        }
+        return element
+    }
+
     func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }
 
     /// Saves a picture where the job picks it up, and in the test's results.

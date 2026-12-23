@@ -84,6 +84,8 @@ jobs:
           xcrun simctl bootstatus "$SIMULATOR"
           until [ -f apps/ios/.test-server/server.json ]; do sleep 2; done
           cat "$RUNNER_TEMP/server.log"
+          # The simulator takes all the processors it can get, and OpenRev then answers very slowly.
+          pgrep -f "test-server.mjs|dist/server/node.js" | xargs sudo renice -n -15 -p
       - name: Test
         timeout-minutes: 40
         run: |
