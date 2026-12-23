@@ -64,35 +64,8 @@ struct ConnectScreen: View {
                 } footer: {
                     Text("In your OpenRev on a computer, open /account#phone-app and scan the code there. If there is none, update OpenRev or type its address here.")
                 }
-                Section {
-                    TextField("stats.example.com", text: $address)
-                        .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($focus, equals: .address).submitLabel(.continue)
-                        .onSubmit { Task { await find() } }
-                        .onChange(of: address) { server = nil; problem = nil }
-                        .accessibilityIdentifier("address")
-                    if let server {
-                        Label("OpenRev \(server.version.description) at \(server.address.displayName)", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline).foregroundStyle(Color.money).accessibilityIdentifier("found")
-                    }
-                } header: {
-                    Text("Or type its address")
-                }
-                if let server {
-                    Section {
-                        SecureField("ort_…", text: $token)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .focused($focus, equals: .token).submitLabel(.go)
-                            .onSubmit { Task { await connect(server) } }
-                            .onChange(of: token) { problem = nil }
-                            .accessibilityIdentifier("token")
-                        Link("Make a token in the dashboard", destination: server.address.url.appending(path: "account"))
-                    } header: {
-                        Text("Token")
-                    } footer: {
-                        Text("An account token shows all your websites. A website's own key (or_…) works too.")
-                    }
-                }
+                addressSection
+                if let server { tokenSection(server) }
                 if let problem {
                     Section { Label(problem.text, systemImage: "exclamationmark.triangle").foregroundStyle(.red).accessibilityIdentifier("connection-problem") }
                 }
@@ -121,6 +94,39 @@ struct ConnectScreen: View {
             }
         }
         .interactiveDismissDisabled(isWorking)
+    }
+
+    private var addressSection: some View {
+        Section {
+            TextField("stats.example.com", text: $address)
+                .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($focus, equals: .address).submitLabel(.continue)
+                .onSubmit { Task { await find() } }
+                .onChange(of: address) { server = nil; problem = nil }
+                .accessibilityIdentifier("address")
+            if let server {
+                Label("OpenRev \(server.version.description) at \(server.address.displayName)", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(Color.money).accessibilityIdentifier("found")
+            }
+        } header: {
+            Text("Or type its address")
+        }
+    }
+
+    private func tokenSection(_ server: ServerInfo) -> some View {
+        Section {
+            SecureField("ort_…", text: $token)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($focus, equals: .token).submitLabel(.go)
+                .onSubmit { Task { await connect(server) } }
+                .onChange(of: token) { problem = nil }
+                .accessibilityIdentifier("token")
+            Link("Make a token in the dashboard", destination: server.address.url.appending(path: "account"))
+        } header: {
+            Text("Token")
+        } footer: {
+            Text("An account token shows all your websites. A website's own key (or_…) works too.")
+        }
     }
 
     private func find() async {

@@ -37,16 +37,7 @@ struct BreakdownScreen: View {
             VStack(spacing: 16) {
                 if !filters.isEmpty { FilterTitle(filters: filters) }
                 StatusBanner(reading: reading)
-                Card {
-                    CardContent(reading: reading, height: 480) { rows in
-                        let shown = rows.items.filter(matches)
-                        if shown.isEmpty {
-                            EmptyNote(search.isEmpty ? "Nothing in this period." : "Nothing matches.")
-                        } else {
-                            BreakdownRows(dimension: dimension, rows: shown, filters: filters, sort: sort, showsMoney: showsMoney)
-                        }
-                    }
-                }
+                list
             }
             .pageLayout()
         }
@@ -56,26 +47,43 @@ struct BreakdownScreen: View {
         .refreshable { await window.pulled() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if related.count > 1 {
-                        Picker("Show", selection: Binding { dimension } set: { chosen = $0 }) {
-                            ForEach(related) { Label { Text($0.title) } icon: { Image(systemName: $0.symbol) }.tag($0) }
-                        }
-                    }
-                    if showsMoney {
-                        Picker("Order", selection: $sort) {
-                            Text("Most visitors").tag(BreakdownSort.visitors)
-                            Text("Most revenue").tag(BreakdownSort.revenue)
-                            Text("Best conversion").tag(BreakdownSort.conversionRate)
-                        }
-                    }
-                } label: {
-                    Label("Show and order", systemImage: "arrow.up.arrow.down")
-                }
-                .accessibilityIdentifier("order")
+                orderMenu
             }
         }
         .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters + filters), sort: sort, limit: 500))
+    }
+
+    private var list: some View {
+        Card {
+            CardContent(reading: reading, height: 480) { rows in
+                let shown = rows.items.filter(matches)
+                if shown.isEmpty {
+                    EmptyNote(search.isEmpty ? "Nothing in this period." : "Nothing matches.")
+                } else {
+                    BreakdownRows(dimension: dimension, rows: shown, filters: filters, sort: sort, showsMoney: showsMoney)
+                }
+            }
+        }
+    }
+
+    private var orderMenu: some View {
+        Menu {
+            if related.count > 1 {
+                Picker("Show", selection: Binding { dimension } set: { chosen = $0 }) {
+                    ForEach(related) { Label { Text($0.title) } icon: { Image(systemName: $0.symbol) }.tag($0) }
+                }
+            }
+            if showsMoney {
+                Picker("Order", selection: $sort) {
+                    Text("Most visitors").tag(BreakdownSort.visitors)
+                    Text("Most revenue").tag(BreakdownSort.revenue)
+                    Text("Best conversion").tag(BreakdownSort.conversionRate)
+                }
+            }
+        } label: {
+            Label("Show and order", systemImage: "arrow.up.arrow.down")
+        }
+        .accessibilityIdentifier("order")
     }
 }
 
@@ -98,25 +106,7 @@ struct FunnelScreen: View {
             VStack(spacing: 16) {
                 if !filters.isEmpty { FilterTitle(filters: filters) }
                 StatusBanner(reading: reading)
-                Card {
-                    CardContent(reading: reading, height: 420) { rows in
-                        if let last = rows.items.last {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(formats.percent(last.conversionRate)).font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
-                                Text("get from the first step to the last").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            .padding(.bottom, 12)
-                            .accessibilityElement(children: .combine)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(rows.items.enumerated()), id: \.offset) { index, item in
-                                if index > 0 { drop(item) }
-                                step(index, item)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: 720)
+                steps.frame(maxWidth: 720)
             }
             .pageLayout()
         }
@@ -125,6 +115,27 @@ struct FunnelScreen: View {
         .refreshable { await window.pulled() }
         .reading(reading, .funnel(funnel.id, site.scope(settings.period, settings.filters + filters)))
         .accessibilityIdentifier("funnel")
+    }
+
+    private var steps: some View {
+        Card {
+            CardContent(reading: reading, height: 420) { rows in
+                if let last = rows.items.last {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(formats.percent(last.conversionRate)).font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
+                        Text("get from the first step to the last").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.bottom, 12)
+                    .accessibilityElement(children: .combine)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(rows.items.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { drop(item) }
+                        step(index, item)
+                    }
+                }
+            }
+        }
     }
 
     private func step(_ index: Int, _ item: FunnelResult) -> some View {

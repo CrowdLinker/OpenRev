@@ -34,30 +34,7 @@ struct VisitorsScreen: View {
         @Bindable var window = window
         List {
             if search.isEmpty { now }
-            Section {
-                ForEach(list.items) { visitor in
-                    NavigationLink(value: Route.visitor(id: visitor.id, name: visitor.displayName)) { VisitorRow(visitor: visitor) }
-                }
-                if list.hasMore {
-                    ProgressView().frame(maxWidth: .infinity).onAppear { Task { await list.more(site.client, page) } }
-                } else if list.items.isEmpty {
-                    if let problem = list.problem {
-                        ProblemView(problem: problem)
-                    } else if list.hasLoaded, !list.isLoading {
-                        EmptyNote(search.isEmpty ? "Nobody in this period." : "Nobody matches. Search looks for names, emails and user ids.")
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 120)
-                    }
-                }
-            } header: {
-                HStack {
-                    Text(settings.period.title)
-                    Spacer()
-                    if app.seesRevenue(site) {
-                        Toggle("Customers only", isOn: $customersOnly).toggleStyle(.button).controlSize(.small).textCase(nil)
-                    }
-                }
-            }
+            everyone
         }
         .searchable(text: $search, isPresented: $window.isSearching, prompt: Text("Name, email or user id"))
         .refreshable { await window.pulled() }
@@ -68,6 +45,33 @@ struct VisitorsScreen: View {
             await list.start(site.client, page)
         }
         .accessibilityIdentifier("visitors")
+    }
+
+    private var everyone: some View {
+        Section {
+            ForEach(list.items) { visitor in
+                NavigationLink(value: Route.visitor(id: visitor.id, name: visitor.displayName)) { VisitorRow(visitor: visitor) }
+            }
+            if list.hasMore {
+                ProgressView().frame(maxWidth: .infinity).onAppear { Task { await list.more(site.client, page) } }
+            } else if list.items.isEmpty {
+                if let problem = list.problem {
+                    ProblemView(problem: problem)
+                } else if list.hasLoaded, !list.isLoading {
+                    EmptyNote(search.isEmpty ? "Nobody in this period." : "Nobody matches. Search looks for names, emails and user ids.")
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                }
+            }
+        } header: {
+            HStack {
+                Text(settings.period.title)
+                Spacer()
+                if app.seesRevenue(site) {
+                    Toggle("Customers only", isOn: $customersOnly).toggleStyle(.button).controlSize(.small).textCase(nil)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var now: some View {

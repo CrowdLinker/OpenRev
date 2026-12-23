@@ -16,18 +16,7 @@ struct SettingsScreen: View {
         NavigationStack {
             Form {
                 ForEach(app.accounts) { account in
-                    Section {
-                        LabeledContent("Websites", value: account.websites.count.formatted())
-                        if account.kind != .demo {
-                            LabeledContent("Signed in with") {
-                                Text(account.isPaired ? "Code from the dashboard" : account.kind == .website ? "Website key" : "Account token")
-                            }
-                            Link("Open the dashboard", destination: account.address.url)
-                        }
-                        Button(account.kind == .demo ? "Leave the demo" : "Disconnect", role: .destructive) { leaving = account }
-                    } header: {
-                        Text(account.title)
-                    }
+                    section(account)
                 }
                 Section { Button("Connect another OpenRev", systemImage: "plus") { window.sheet = .connect } }
                 if !app.accounts.contains(where: { $0.kind == .demo }) {
@@ -55,6 +44,21 @@ struct SettingsScreen: View {
             } message: { account in
                 Text(account.kind == .demo ? "You can come back to it any time." : "Its key and saved figures are deleted from this device. Your OpenRev keeps everything.")
             }
+        }
+    }
+
+    private func section(_ account: Account) -> some View {
+        Section {
+            LabeledContent("Websites", value: account.websites.count.formatted())
+            if account.kind != .demo {
+                LabeledContent("Signed in with") {
+                    Text(account.isPaired ? "Code from the dashboard" : account.kind == .website ? "Website key" : "Account token")
+                }
+                Link("Open the dashboard", destination: account.address.url)
+            }
+            Button(account.kind == .demo ? "Leave the demo" : "Disconnect", role: .destructive) { leaving = account }
+        } header: {
+            Text(account.title)
         }
     }
 }
