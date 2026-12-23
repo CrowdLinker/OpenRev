@@ -4,6 +4,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
+import { unnamePayments, withoutErased } from "./erase";
 import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
@@ -185,11 +186,13 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
   const page = await provider.importHistory(config, cursor);
   let imported = 0;
-  for (const p of page.payments) {
+  const sent = page.payments.map((p) => ({ ...p, provider: provider.id }));
+  for (const p of await withoutErased(rt.db, site.id, sent)) {
     // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
-    await recordPayment(rt, site, { ...p, provider: provider.id }, { explain: false });
+    await recordPayment(rt, site, p, { explain: false, checked: true });
     imported++;
   }
+  await unnamePayments(rt.db, site.id, sent);
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
   return { imported, nextCursor: page.nextCursor };

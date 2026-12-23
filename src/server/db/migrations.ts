@@ -657,6 +657,7 @@ CREATE TABLE IF NOT EXISTS erased (
   created_at BIGINT NOT NULL,
   PRIMARY KEY (site_id, hash)
 );
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
 `,
   },
 ];

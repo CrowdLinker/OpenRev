@@ -4,7 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { sha256Hex } from "../src/server/lib/crypto";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
-import { erasePerson, MAX_SAME_PERSON, previewErase, TooManyVisitors } from "../src/server/services/erase";
+import { erasePerson, MANY, MaybePlaceholder, previewErase } from "../src/server/services/erase";
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
 import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
@@ -76,13 +76,102 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await payment("tx-bob")).toEqual(bob);
   });
 
-  it.each([
-    ["email", { email: " Jane@Example.com " }],
-    ["user id", { userId: "usr-jane" }],
-  ])("finds the same person by %s", async (_by, who) => {
+  it("finds them by email or user id, and lists what else may be theirs", async () => {
     await people();
-    expect(await erasePerson(rt, site, who)).toMatchObject({ visitors: 2, payments: 1 });
+    const byEmail = { visitors: 1, payments: 1, others: { visitors: [], emails: [], userIds: ["usr-jane"] } };
+    expect(await previewErase(rt, site, { email: " Jane@Example.com " })).toMatchObject(byEmail);
+    // The payment has an email that wasn't asked for.
+    expect(await previewErase(rt, site, { userId: "usr-jane" })).toMatchObject({ visitors: 2, payments: 0, others: { emails: [JANE] } });
+    expect(await erasePerson(rt, site, { userId: "usr-jane" }, { also: { emails: [JANE] } })).toMatchObject({ visitors: 2, payments: 1, others: { visitors: [], emails: [], userIds: [] } });
     expect(await count("visitors")).toBe(1);
+    expect(await everything()).not.toMatch(/jane/i);
+  });
+
+  it("isn't led to someone else by a forged identify call or a shared browser", async () => {
+    await people();
+    // Anyone can send this from a browser console.
+    await event("visitor-evil", { type: "identify", userId: "usr-jane", email: "bob@example.com" } as never);
+    // Bob buys on Jane's laptop.
+    await pay("tx-shared", { visitorId: "visitor-laptop", customerId: "cus_bob2", email: "bob@example.com", name: "Bob" });
+    const counts = await erasePerson(rt, site, { visitorId: "visitor-laptop" });
+    expect(counts).toMatchObject({ visitors: 3, payments: 1, emails: [JANE], others: { emails: ["bob@example.com"] } });
+    expect(await count("visitors", "id = 'visitor-bob' AND name = 'Bob'")).toBe(1);
+    expect(await payment("tx-bob")).toMatchObject({ name: "Bob", visitor_id: "visitor-bob" });
+    // It keeps the name and loses the visit, which is gone.
+    expect(await payment("tx-shared")).toMatchObject({ name: "Bob", customer_id: "cus_bob2", visitor_id: null, last_session_id: null });
+    expect((await pay("tx-bob-3", { type: "renewal", customerId: "cus_bob2", email: "bob@example.com", name: "Bob" })).name).toBe("Bob");
+  });
+
+  it("offers the visitor who paid with this email under another name", async () => {
+    await event("visitor-work");
+    await identify("visitor-work", { name: "Jane Doe", email: "jane@work.example" });
+    await pay("tx-home", { visitorId: "visitor-work", customerId: "cus_home", email: JANE });
+    expect(await previewErase(rt, site, { email: JANE })).toMatchObject({ visitors: 0, payments: 1, others: { visitors: [{ id: "visitor-work", email: "jane@work.example" }] } });
+    expect(await erasePerson(rt, site, { email: JANE }, { also: { visitorIds: ["visitor-work"] } })).toMatchObject({ visitors: 1, payments: 1 });
+    expect(await everything()).not.toMatch(/jane|visitor-work/i);
+  });
+
+  it("finds what's left of a visitor without a profile", async () => {
+    await event("visitor-rest");
+    await db.run("DELETE FROM visitors WHERE site_id = ? AND id = 'visitor-rest'", [site.id]);
+    expect(await erasePerson(rt, site, { visitorId: "visitor-rest" })).toMatchObject({ visits: 1 });
+    expect(await count("events")).toBe(0);
+  });
+
+  it("lets someone else use the browser afterwards", async () => {
+    await people();
+    await erasePerson(rt, site, { visitorId: "visitor-laptop" });
+    await event("visitor-laptop");
+    await identify("visitor-laptop", { userId: "usr-carl", name: "Carl", email: "carl@example.com" });
+    expect(await count("visitors", "name = 'Carl'")).toBe(1);
+    expect(await pay("tx-carl", { visitorId: "visitor-laptop", email: "carl@example.com", name: "Carl" })).toMatchObject({ name: "Carl", visitor_id: "visitor-laptop" });
+    // Without any name it could be either.
+    expect((await pay("tx-who", { visitorId: "visitor-laptop", name: "Jane Doe" })).name).toBeNull();
+  });
+
+  /** The runtime, with something that happens just before the first batch that has this SQL. */
+  const interrupted = (sql: string, first: () => Promise<unknown>): Runtime => {
+    let done = false;
+    const between = Object.create(db) as Database;
+    between.batch = async (statements) => {
+      if (!done && statements.some((s) => s.sql.includes(sql))) {
+        done = true;
+        await first();
+      }
+      return db.batch(statements);
+    };
+    return { ...rt, db: between };
+  };
+
+  it("wins against what was checked before and stored after", async () => {
+    await people();
+    const erase = () => erasePerson(rt, site, { email: JANE }, { also: { userIds: ["usr-jane"] } });
+    await recordPayment(interrupted("INSERT INTO payments", erase), site, { provider: "stripe", transactionId: "tx-late", type: "new", amount: 5, currency: "USD", customerId: "cus_late", email: JANE, name: "Jane Doe" });
+    expect(await payment("tx-late")).toMatchObject(NAMELESS);
+    expect(await everything()).not.toMatch(/jane/i);
+    for (const store of [
+      (r: Runtime) => identifyVisitor(r, site, { visitorId: "visitor-x", userId: "usr-kim", name: "Kim", email: "kim@example.com" }),
+      (r: Runtime) => ingestEvent(r, { type: "identify", websiteId: site.id, href: "https://example.com/", visitorId: "visitor-y", userId: "usr-kim", email: "kim@example.com" } as never, meta),
+    ]) {
+      await db.run("DELETE FROM erased WHERE site_id = ?", [site.id]);
+      await event("visitor-kim");
+      await identify("visitor-kim", { userId: "usr-kim", email: "kim@example.com" });
+      await store(interrupted("UPDATE visitors SET user_id", () => erasePerson(rt, site, { email: "kim@example.com" })));
+      expect(await everything()).not.toMatch(/kim@|usr-kim/i);
+    }
+  });
+
+  it("also deletes a recording that starts while it runs", async () => {
+    await people();
+    const start = () =>
+      db.run("INSERT INTO replay_recordings (id, site_id, session_id, visitor_id, started_at, last_at) SELECT ?, site_id, id, visitor_id, 0, 0 FROM sessions WHERE site_id = ? AND visitor_id = 'visitor-laptop'", [
+        `${site.id}-rec`,
+        site.id,
+      ]);
+    await erasePerson(interrupted("DELETE FROM sessions", start), site, { visitorId: "visitor-laptop" });
+    expect(await count("replay_recordings")).toBe(1);
+    expect(await count("replay_recordings", "deleted_at IS NULL")).toBe(0);
+    expect(await everything()).not.toContain("visitor-laptop");
   });
 
   it("can erase one visitor and leave the others with the same email", async () => {
@@ -107,25 +196,56 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
   it("counts first without deleting anything, and says when there's nothing", async () => {
     await people();
     const before = await everything();
-    expect(await previewErase(rt, site, { email: JANE })).toMatchObject({ visitors: 2, payments: 1 });
+    expect(await previewErase(rt, site, { email: JANE })).toMatchObject({ visitors: 1, payments: 1 });
     expect(await everything()).toBe(before);
     expect(await erasePerson(rt, site, { email: "nobody@example.com" })).toBeNull();
     expect(await erasePerson(rt, site, { visitorId: "visitor-none" })).toBeNull();
     expect(await everything()).toBe(before);
   });
 
-  it("refuses an email that many visitors share", async () => {
-    for (let i = 0; i <= MAX_SAME_PERSON; i++) {
+  it("leaves a customer alone that another visitor has too, when only one visitor is erased", async () => {
+    await people();
+    await pay("tx-phone", { visitorId: "visitor-phone", customerId: "cus_jane", email: JANE, name: "Jane Doe" });
+    await db.run("UPDATE visitors SET email = ? WHERE site_id = ? AND id = 'visitor-phone'", [JANE, site.id]);
+    expect(await erasePerson(rt, site, { visitorId: "visitor-phone" }, { related: false })).toMatchObject({ visitors: 1, payments: 1 });
+    expect((await payment("tx-1"))!.name).toBe("Jane Doe");
+    // The same browser doesn't get its name back.
+    await event("visitor-phone");
+    await identify("visitor-phone", { userId: "usr-jane", email: JANE });
+    expect(await count("visitors", "id = 'visitor-phone' AND email IS NULL AND user_id IS NULL")).toBe(1);
+  });
+
+  it("asks before it erases an email that many share", async () => {
+    for (let i = 0; i <= MANY; i++) {
       await db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, email) VALUES (?, ?, 0, 0, 'test@example.com')", [site.id, `visitor-many-${i}`]);
     }
-    await expect(erasePerson(rt, site, { email: "test@example.com" })).rejects.toThrow(TooManyVisitors);
-    expect(await count("visitors")).toBe(MAX_SAME_PERSON + 1);
+    await expect(erasePerson(rt, site, { email: "test@example.com" })).rejects.toThrow(MaybePlaceholder);
+    expect(await count("visitors")).toBe(MANY + 1);
+    expect(await previewErase(rt, site, { email: "test@example.com" })).toMatchObject({ visitors: MANY + 1, many: true });
     expect(await erasePerson(rt, site, { visitorId: "visitor-many-3" }, { related: false })).toMatchObject({ visitors: 1 });
+    expect(await erasePerson(rt, site, { email: "test@example.com" }, { confirmMany: true })).toMatchObject({ visitors: MANY, more: false });
+    expect(await count("visitors")).toBe(0);
+    // The same for orders without an account.
+    for (const name of ["Ann", "Ben", "Cid", "Dan"]) await pay(`tx-${name}`, { email: "guest@example.com", name });
+    await expect(erasePerson(rt, site, { email: "guest@example.com" })).rejects.toThrow(MaybePlaceholder);
+    expect(await count("payments", "name IS NOT NULL")).toBe(4);
   });
+
+  it("takes several calls for a very long history, and gets to the end", async () => {
+    const add = (table: string, columns: string, row: (i: number) => string, n: number) =>
+      Promise.all(Array.from({ length: n / 100 }, (_, k) => db.run(`INSERT INTO ${table} (${columns}) VALUES ${Array.from({ length: 100 }, (_, i) => row(k * 100 + i)).join(", ")}`)));
+    await add("visitors", "site_id, id, first_seen, last_seen, email", (i) => `('${site.id}', 'visitor-l${i}', 0, 0, '${JANE}')`, 2000);
+    await add("payments", "id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, email, created_at", (i) => `('${site.id}-${i}', '${site.id}', 'stripe', 'tx-l${i}', 'new', 1, 'USD', 1, 'USD', 0, '${JANE}', 0)`, 1600);
+    let calls = 0;
+    for (let more = true; more && calls < 10; calls++) more = !!(await erasePerson(rt, site, { visitorId: "visitor-l7" }, { confirmMany: true }))?.more;
+    expect(calls).toBeLessThan(6);
+    expect(await count("visitors")).toBe(0);
+    expect(await count("payments", "email IS NOT NULL")).toBe(0);
+  }, 30_000);
 
   it("doesn't let a later webhook, import or identify bring them back", async () => {
     await people();
-    await erasePerson(rt, site, { email: JANE });
+    await erasePerson(rt, site, { visitorId: "visitor-laptop" });
     // The same payment delivered again, a renewal known by one id each, a refund, and a new purchase with the email.
     const full = { name: "Jane Doe", description: "Plan for Jane", visitorId: "visitor-laptop" };
     await pay("tx-1", { ...full, customerId: "cus_jane", email: JANE, ref: "cs_jane" });
@@ -133,8 +253,12 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await pay("tx-renewal-2", { type: "renewal", name: "Jane Doe", customerId: "cus_other", subscriptionId: "sub_1" });
     await pay("tx-refund", { type: "refund", name: "Jane Doe", relatedTransactionId: "tx-1" });
     await pay("tx-new", { ...full, provider: "paddle", email: "JANE@example.com" });
+    // What came with the new purchase is known from then on, whatever the next payment says.
+    await pay("tx-new-2", { ...full, visitorId: null, customerId: "cus_new", subscriptionId: "sub_new", email: JANE });
+    await pay("tx-new-3", { type: "renewal", name: "Jane Doe", subscriptionId: "sub_new", customerId: "cus_newer", email: "j.doe@example.com" });
+    await pay("tx-new-4", { type: "refund", name: "Jane Doe", customerId: "cus_new" });
     const rows = await db.all<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND transaction_id <> 'tx-bob'", [site.id]);
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(8);
     for (const row of rows) expect(row, row.transaction_id).toMatchObject(NAMELESS);
     expect(new Set(rows.map((r) => r.customer_id)).size).toBe(1);
     // Their browser still has its cookie. Its visits count, without a name.
@@ -164,7 +288,8 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await erasePerson(rt, site, { email: JANE });
     await event("visitor-laptop");
     expect(await erasePerson(rt, site, { visitorId: "visitor-laptop" })).toMatchObject({ visitors: 1, payments: 0 });
-    expect(await count("visitors")).toBe(1);
+    // Bob, and the phone that only has the user id in common.
+    expect(await count("visitors")).toBe(2);
   });
 
   describe("over HTTP", () => {
@@ -192,7 +317,11 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
       expect(await (await post(url, "owner", body)).json()).toMatchObject({ erased: false, visitors: 2, payments: 1, emails: [JANE] });
       const admin = await (await post(url, "admin", body)).json();
       expect(admin).toMatchObject({ erased: false, visitors: 2 });
-      for (const key of ["payments", "emails", "user_ids", "userIds"]) expect(admin).not.toHaveProperty(key);
+      // Someone who only paid looks like someone who isn't there.
+      await pay("tx-only", { email: "only@example.com" });
+      const answers = await Promise.all(["only@example.com", "none@example.com"].map(async (email) => (await post(url, "admin", { email, preview: true })).json()));
+      expect(answers[0]).toEqual(answers[1]);
+      for (const key of ["payments", "emails", "user_ids", "userIds", "others"]) expect(admin).not.toHaveProperty(key);
       expect(await count("visitors")).toBe(3);
       expect(await (await post(url, "owner", { visitor_id: "visitor-laptop" })).json()).toMatchObject({ erased: true });
       expect(await count("visitors")).toBe(1);
@@ -201,7 +330,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
 
     it("refuses what isn't clear, and erases nothing", async () => {
       const url = `/api/sites/${site.id}/erase`;
-      for (const bad of [{}, { email: "jane" }, { email: JANE, user_id: "usr-jane" }, { email: JANE, preview: "true" }, { email: JANE, related: false }, { visitor_id: "visitor-laptop", related: "no" }]) {
+      for (const bad of [{}, { email: "jane" }, { email: JANE, user_id: "usr-jane" }, { email: JANE, preview: "true" }, { email: JANE, related: false }, { visitor_id: "visitor-laptop", related: "no" }, { email: JANE, also: [] }, { email: JANE, also: { emails: "x" } }, { email: JANE, confirm_many: 1 }]) {
         expect((await post(url, "owner", bad)).status, JSON.stringify(bad)).toBe(422);
       }
       expect(await count("visitors")).toBe(3);

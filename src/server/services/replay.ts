@@ -511,9 +511,12 @@ export const deleteRecording = async (rt: Runtime, siteId: string, id: string) =
 
 export const deleteAllRecordings = (rt: Runtime, siteId: string) => deleteWhere(rt, "site_id = ?", [siteId]);
 
-/** Deletes every recording of a person. Call it before their sessions are deleted. */
-export const deleteVisitorRecordings = (rt: Runtime, siteId: string, visitorId: string) =>
-  deleteWhere(rt, "site_id = ? AND (visitor_id = ? OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?))", [siteId, visitorId, siteId, visitorId]);
+/** Deletes every recording of these visitors (up to 40). Call it before their sessions are deleted. */
+export function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds: string | string[]) {
+  const ids = [visitorIds].flat();
+  const own = `visitor_id IN (${ids.map(() => "?").join(", ")})`;
+  return deleteWhere(rt, `site_id = ? AND (${own} OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND ${own}))`, [siteId, ...ids, siteId, ...ids]);
+}
 
 /** An upload that began before the row was marked has ended by then. */
 const UPLOAD_MS = 2 * 60_000;

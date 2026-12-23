@@ -7,7 +7,7 @@ import { isValidClientId, randomToken, uuid } from "../lib/ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
-import { wasErased } from "./erase";
+import { unnameErased, wasErased } from "./erase";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
@@ -407,7 +407,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           visitorId,
         ],
       });
-      if (email) afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+      afterCommit = async () => {
+        if (email) await attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+        await unnameErased(db, site.id, { visitorId, email, userId });
+      };
       break;
     }
     case "payment": {
@@ -429,7 +432,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           params: [email, site.id, visitorId],
         });
       }
-      afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+      afterCommit = async () => {
+        await attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+        if (email) await unnameErased(db, site.id, { visitorId, email });
+      };
       break;
     }
   }
@@ -494,6 +500,7 @@ export async function identifyVisitor(
     },
   ]);
   if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  await unnameErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200) });
 }
 
 /** Records a goal on behalf of a visitor from the server (API, payment providers). */
