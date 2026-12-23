@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/server/db/types";
-import { deleteOldRows } from "../src/server/services/retention";
+import { deleteOldRows, startOf } from "../src/server/services/retention";
 import { runScheduled } from "../src/server/services/scheduler";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -57,10 +57,10 @@ describe.each([
     await fill(db);
     const cutoff = NOW - 30 * DAY;
     expect(await deleteOldRows(db, cutoff, { batches: 2, until: Infinity, rows: 10 })).toBe(false);
-    expect(await count(db, "events")).toBe(40);
-    expect(await count(db, "sessions")).toBe(60);
+    // One batch of each.
+    expect([await count(db, "events"), await count(db, "sessions")]).toEqual([50, 50]);
     expect(await deleteOldRows(db, cutoff, { batches: 100, until: 0, rows: 10 })).toBe(false);
-    expect(await count(db, "events")).toBe(40);
+    expect([await count(db, "events"), await count(db, "sessions")]).toEqual([50, 50]);
     let runs = 0;
     while (!(await deleteOldRows(db, cutoff, { batches: 2, until: Infinity, rows: 10 }))) runs++;
     expect(runs).toBeGreaterThan(2);
@@ -87,6 +87,36 @@ describe.each([
     await db.close?.();
   });
 
+  it("gets to every website, however many have something to delete before each run", async () => {
+    const db = await makeDb();
+    const cutoff = NOW - 30 * DAY;
+    // More websites than one run has batches for, one of them with a backlog that never ends.
+    const arrive = async (run: number) => {
+      const statements = [];
+      for (let s = 0; s < 80; s++) {
+        for (let i = 0; i < (s === 7 ? 40 : 1); i++) {
+          statements.push(
+            { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path) VALUES (?, ?, 's', 'v', ?, 'pageview', '/')", params: [`${run}-${s}-${i}`, `site-${s}`, cutoff - 1000 + run] },
+            { sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'v', ?, ?, 'Direct')", params: [`${run}-${s}-${i}`, `site-${s}`, cutoff - 1000 + run, cutoff - 1000 + run] },
+          );
+        }
+      }
+      await db.batch(statements);
+    };
+    const busy = "site_id = 'site-7'";
+    for (let run = 1; run <= 8; run++) {
+      await arrive(run);
+      await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 }, 1000 + run);
+      // Nothing of another website waits for more than three runs.
+      const old = [cutoff - 1000 + run - 3];
+      expect(await db.first(`SELECT id FROM sessions WHERE started_at <= ? AND NOT ${busy}`, old)).toBeNull();
+      expect(await db.first(`SELECT id FROM events WHERE ts <= ? AND NOT ${busy}`, old)).toBeNull();
+    }
+    for (let run = 9; run <= 14; run++) await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 }, 1000 + run);
+    expect([await count(db, "events"), await count(db, "sessions")]).toEqual([0, 0]);
+    await db.close?.();
+  });
+
   it("runs from the scheduler only when RETENTION_DAYS is set", async () => {
     const db = await makeDb();
     await fill(db);
@@ -107,4 +137,14 @@ it("finds the end of a batch from the index alone", async () => {
     ["a", 1],
   );
   expect(plan.map((r) => r.detail).join("\n")).toMatch(/USING COVERING INDEX events_site_ts/);
+});
+
+it("starts each run where the last one ended, and at every website in time", () => {
+  for (const count of [1, 2, 37, 38, 74, 80, 370]) {
+    for (const every of [1, 10]) {
+      const starts = new Set(Array.from({ length: count }, (_, i) => startOf(i * every, count, 37)));
+      // Every ten minutes (Cloudflare) is still close enough to every website for a run to reach it.
+      expect(starts.size).toBeGreaterThanOrEqual(Math.ceil(count / every));
+    }
+  }
 });

@@ -108,6 +108,18 @@ describe.each([
     }
   });
 
+  it("compares with a part of a day in the past, from its raw rows", async () => {
+    // Until 10:20 on a day whose raw rows are there, though the days before it have only totals left.
+    const q = query(raw, "2026-09-20", "2026-10-28");
+    const to = q.range.to - DAY + 10.33 * 3_600_000;
+    const site = { ...rolled, raw_from: q.range.to - 5 * DAY };
+    const of = async (s: Site) => (await stats.overview(db, { ...q, site: s, range: { ...q.range, previous: { from: q.range.from, to } } })).previous!;
+    expect(splitRange(site, q.range.from, to)?.cut).toBe(q.range.to - DAY);
+    const [a, b] = [await of(raw), await of(site)];
+    expect(exact(b)).toEqual(exact(a));
+    about(b.visitors, a.visitors);
+  });
+
   it("covers only the days with raw rows under filters, and says so", async () => {
     const window = { ...rolled, raw_from: rolled.rolled_until! - 20 * DAY };
     const filters = [{ dim: "country" as const, op: "is" as const, values: ["US"] }];

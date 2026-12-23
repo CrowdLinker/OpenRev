@@ -1,6 +1,6 @@
 import type { Database, SqlValue } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
-import { formatLocalDate, type BucketPlan, type Interval } from "../lib/time";
+import { formatLocalDate, startOfLocalDay, type BucketPlan, type Interval } from "../lib/time";
 import { GAPS, OTHER, PROP_SEPARATOR, parseProps } from "./rollups";
 import type { Site } from "./sites";
 import type { Dimension, StatsQuery } from "./stats";
@@ -27,7 +27,10 @@ export interface Split {
 
 /** How to read [from, to) from the totals, or null when the raw rows are all there and few enough to read. */
 export function splitRange(site: Site, from: number, to: number): Split | null {
-  const cut = Math.min(site.rolled_until ?? 0, to);
+  let cut = Math.min(site.rolled_until ?? 0, to);
+  // A range that ends within a day (compare=elapsed): that day comes from its raw rows, if they're there.
+  const day = startOfLocalDay(site.timezone, to);
+  if (day < cut && day >= (site.raw_from ?? 0)) cut = day;
   if (cut <= from) return null;
   const gone = from < (site.raw_from ?? 0);
   return gone || (to - from > LONG && cut - from >= 0.8 * (to - from)) ? { from, to, cut } : null;

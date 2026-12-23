@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import { rollupProblems } from "./rollups";
 
 /**
  * Instance usage: pageviews per calendar month in UTC, for the whole instance and per website.
@@ -30,7 +31,15 @@ export interface UsageReport {
   months: UsageMonth[];
   /** Every website, in the order they were added, with the same months. */
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
+  /**
+   * With RAW_MAX_GB: days that can't be added up, after a few tries. The website's later days wait for them, so the
+   * database keeps growing. Left out when there are none.
+   */
+  problems?: { site: string; day: string; since: string; differs: string[] }[];
 }
+
+/** A day is only worth telling about when it failed this many times: a goal for an old visit can get in the way once. */
+const PROBLEM_TRIES = 3;
 
 /** Start of the UTC calendar month `offset` months from the one containing `t`. */
 export function monthStart(t: number, offset = 0): number {
@@ -79,13 +88,16 @@ export function usageCountQuery(now: number, previous: number) {
   };
 }
 
+const withProblems = (problems: NonNullable<UsageReport["problems"]>) => (problems.length ? { problems } : {});
+
 /** Pageviews in the current UTC month so far and the `months` whole months before it. */
 export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
-  const [sites, counts] = await Promise.all([
+  const [sites, counts, problems] = await Promise.all([
     db.all<{ id: string; name: string; domain: string; raw_from: number | null }>("SELECT id, name, domain, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
+    rollupProblems(db),
   ]);
 
   const perSite = new Map(sites.map((s) => [s.id, labels.map(() => 0)]));
@@ -112,5 +124,9 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     to: new Date(now).toISOString(),
     months: series(total),
     sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
+    ...withProblems(sites.flatMap((s) => {
+      const p = problems.get(s.id);
+      return p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: new Date(p.day).toISOString(), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
+    })),
   };
 }

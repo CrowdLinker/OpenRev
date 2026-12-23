@@ -4,6 +4,7 @@ import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
 import { recordServerGoal } from "../src/server/services/ingest";
 import { checkDay, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
+import { pageviewUsage } from "../src/server/services/usage";
 import { runScheduled } from "../src/server/services/scheduler";
 import { offsetAt } from "../src/server/lib/time";
 import { getSite } from "../src/server/services/sites";
@@ -211,6 +212,49 @@ describe.each([
     expect(await rollUpAll(await fullRuntime(db), NOW)).toBe(1);
   });
 
+  it("says which day can't be added up, and goes on with the other websites", async () => {
+    db = await makeDb();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await fillSite(db, { end: END, days: 3, perDay: 5 });
+    await fillSite(db, { end: END, days: 3, perDay: 5, site: "rollup-site-0002" });
+    // One website's visits can't be read right, and later not at all.
+    let throws = false;
+    const failing: Database = {
+      ...db,
+      first: async <T>(sql: string, params?: never[]) => {
+        const row = await db.first<T>(sql, params);
+        if (!sql.includes("COUNT(*) AS visits") || (params as unknown[])?.[0] !== SITE) return row;
+        if (throws) throw new Error("timed out");
+        return { ...row, bounces: 1000 } as T;
+      },
+    };
+    const rt = await fullRuntime(failing);
+    expect(await rollUp(rt, NOW, { days: 4, until: Infinity })).toBe(3);
+    expect((await pageviewUsage(db, { now: NOW })).problems).toBeUndefined();
+    // Another try doesn't take the place of the website that works.
+    await rollUp(rt, NOW + 1000, { days: 4, until: Infinity });
+    throws = true;
+    await expect(rollUp(rt, NOW + 2000, { days: 4, until: Infinity })).rejects.toThrow("timed out");
+    expect((await pageviewUsage(db, { now: NOW })).problems).toEqual([
+      { site: SITE, day: new Date(END - 3 * DAY).toISOString(), since: new Date(NOW).toISOString(), differs: ["failed: timed out"] },
+    ]);
+    expect(error).toHaveBeenCalled();
+    // Solved: the note goes too.
+    expect(await rollUpAll(await fullRuntime(db), NOW)).toBe(3);
+    expect((await pageviewUsage(db, { now: NOW })).problems).toBeUndefined();
+  });
+
+  it("gets to every website when there are more than one run can do", async () => {
+    db = await makeDb();
+    const rows = Array.from({ length: 30 }, (_, i) => i);
+    await db.batch(rows.map((i) => ({ sql: "INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.com', 'x', 'UTC', 'USD', '{}', 0)", params: [`many-${i}`] })));
+    await db.batch(rows.flatMap((i) => [1, 2, 3].map((d) => ({ sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'v', ?, ?, 'Direct')", params: [`${i}-${d}`, `many-${i}`, END - d * DAY, END - d * DAY] }))));
+    const rt = await fullRuntime(db);
+    for (let run = 0; run < 5; run++) expect(await rollUp(rt, NOW, { days: 6, until: Infinity })).toBe(6);
+    // The first day of each, before the second of any.
+    expect((await db.all<Row>("SELECT site_id FROM rollup_days GROUP BY site_id")).length).toBe(30);
+  });
+
   it("adds up the values beyond the biggest ones as one", async () => {
     db = await makeDb();
     const site = await fillSite(db, { end: END, days: 1, perDay: 5 });
@@ -289,7 +333,7 @@ it("reads only a day's rows and its visitors' own, never a website's whole past"
   const plans: string[] = [];
   const explain = async (sql: string, params?: never[]) => {
     // The oldest row that has no totals yet: the index gives it at once.
-    if (sql.includes("SELECT MIN(started_at)")) return;
+    if (/SELECT MIN\((o\.)?started_at\)/.test(sql)) return;
     for (const row of await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)) if (/^(SEARCH|SCAN) (o|sessions|events)\b/.test(row.detail)) plans.push(row.detail);
   };
   const watched: Database = {
