@@ -10,6 +10,7 @@ import type { Database, Statement } from "../src/server/db/types";
 import { buildStatsQuery } from "../src/server/routes/helpers";
 import type { AdName, AdNumbers } from "../src/server/services/ad-types";
 import { adAccount, syncAds } from "../src/server/services/ads";
+import { saveCosts } from "../src/server/services/costs";
 import { profitReport } from "../src/server/services/profit";
 import { getSite, type Site } from "../src/server/services/sites";
 import { testRuntime } from "./helpers";
@@ -53,6 +54,14 @@ describe("ad costs on local D1", () => {
     await expect(db.all(terms(1000))).rejects.toThrow(/too many terms/);
     const many = Array.from({ length: 101 }, () => "?").join(", ");
     await expect(db.all(`SELECT ${many}`, Array.from({ length: 101 }, () => 1))).rejects.toThrow(/too many SQL variables/);
+  });
+
+  it("undoes a save of costs that someone else's came before", async () => {
+    let first = true;
+    const during: Runtime = { ...rt, db: { ...db, batch: async (list) => (first && ((first = false), await saveCosts(rt, site, [{ amount: 9, from: "2026-05-01", to: "2026-05-31", source: "Bing" }], { origin: "api", now: NOW })), db.batch(list)) } };
+    expect(await saveCosts(during, site, [{ amount: 1, date: "2026-05-02", source: "Bing" }], { origin: "api", now: NOW })).toMatchObject([{ status: "conflict", conflict_total: 900 }]);
+    expect(await db.first("SELECT COUNT(*) AS n FROM costs")).toEqual({ n: 1 });
+    await db.run("DELETE FROM costs");
   });
 
   it("stores 30 days read by the hour, and reports them", async () => {

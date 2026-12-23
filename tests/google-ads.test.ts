@@ -417,6 +417,20 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     expect(await groups()).toEqual([["Shoes", 100, 0, "ad_groups_not_tagged"], ["", 0, 700, "revenue_without_costs"]]);
   });
 
+  it("waits for the exchange rates of past days", async () => {
+    google.state.accounts["111"].currency = "EUR";
+    google.state.spend = [{ at: "2026-06-10T10:00:00Z", campaign: "9001", micros: 1_000_000 }];
+    let down = true;
+    const get = google.fetchFn;
+    vi.stubGlobal("fetch", async (u: string, i?: RequestInit) => (down && String(u).includes("frankfurter") ? new Response("down", { status: 503 }) : get(u, i)));
+    await connect();
+    await expect(sync()).rejects.toThrow(/exchange rates/);
+    expect(await adAccount(rt.db, site.id, "google_ads")).toMatchObject({ last_error: expect.stringMatching(/exchange rates/), newest: null, retry_at: NOW + 3_600_000 });
+    down = false;
+    for (let i = 0; i < 5 && !(await sync()).done; i++);
+    expect(await rt.db.first("SELECT amount, cost FROM ad_costs")).toMatchObject({ amount: 100, cost: 200 });
+  });
+
   it("still knows that a campaign had visits after old ones are deleted", async () => {
     google.state.spend = [{ at: "2026-05-10T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }, { at: "2026-05-10T10:00:00Z", campaign: "9002", micros: 500_000 }];
     await visit("a", "2026-05-10", { campaign: "9001", group: "501" });
