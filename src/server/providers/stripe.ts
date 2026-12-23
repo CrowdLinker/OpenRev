@@ -258,6 +258,8 @@ export const stripe: PaymentProvider = {
   ],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
   },
@@ -265,7 +267,7 @@ export const stripe: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parseStripeEvent(event);
+    return { ...parseStripeEvent(event), test: event.livemode === false };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -282,20 +284,20 @@ export const stripe: PaymentProvider = {
       for (const s of list.data ?? []) {
         if (s.mode === "subscription") continue; // counted through invoices
         const p = fromCheckoutSession(s);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test: s.livemode === false });
       }
     } else if (phase === "invoices") {
       list = await stripeGet(key, `invoices?${qs}&status=paid`);
       for (const inv of list.data ?? []) {
         const p = fromInvoice(inv);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test: inv.livemode === false });
       }
     } else {
       list = await stripeGet(key, `charges?${qs}`);
       for (const ch of list.data ?? []) {
         if (!ch.amount_refunded) continue;
         const r = parseStripeEvent({ type: "charge.refunded", created: ch.created, data: { object: ch } });
-        payments.push(...r.payments);
+        payments.push(...r.payments.map((p) => ({ ...p, test: ch.livemode === false })));
       }
     }
     const data = (list.data ?? []) as Obj[];

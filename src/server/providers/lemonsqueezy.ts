@@ -253,6 +253,8 @@ export const lemonsqueezy: PaymentProvider = {
   ],
   metadataHint: "checkout_data.custom: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
       algorithm: "sha256",
@@ -266,7 +268,7 @@ export const lemonsqueezy: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parseLemonSqueezyEvent(event, req.headers.get("x-event-name"));
+    return { ...parseLemonSqueezyEvent(event, req.headers.get("x-event-name")), test: event.data?.attributes?.test_mode === true };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {

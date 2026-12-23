@@ -28,7 +28,7 @@ OpenRev records captured Razorpay payments (Standard Checkout, Payment Links, In
 
    `payment.captured` and `order.paid` describe the same payment and are recorded once.
 
-Test mode and live mode have separate webhooks; create one OpenRev integration for each.
+Test mode and live mode have separate webhooks; create one OpenRev integration for each. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
 ## 3. Pass the visitor id at checkout
 
