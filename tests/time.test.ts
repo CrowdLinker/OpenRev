@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localParts, planBuckets, startOfLocalDay, zonedTime } from "../src/server/lib/time";
+import { comparedSoFar, localParts, planBuckets, resolveRange, startOfLocalDay, zonedTime } from "../src/server/lib/time";
 
 const local = (tz: string, utcMs: number) => {
   const p = localParts(tz, utcMs);
@@ -52,5 +52,48 @@ describe("day buckets across a spring-forward midnight", () => {
     const [sep5, sep6, sep7] = plan.buckets.map((b) => b.start);
     expect(sep6 - sep5).toBe(24 * 3_600_000);
     expect(sep7 - sep6).toBe(23 * 3_600_000);
+  });
+});
+
+describe("comparedSoFar", () => {
+  const HOUR = 3_600_000;
+  const now = Date.UTC(2026, 5, 15, 10, 30);
+
+  it("compares today with yesterday until the same time", () => {
+    const today = resolveRange("UTC", { period: "today" }, now);
+    expect(comparedSoFar(today, "UTC", now).previous).toEqual({ from: today.from - 24 * HOUR, to: now - 24 * HOUR });
+    expect(comparedSoFar(today, "UTC", now)).toMatchObject({ from: today.from, to: today.to });
+  });
+
+  it("cuts longer periods that aren't over by the same amount", () => {
+    const month = resolveRange("UTC", { period: "30d" }, now);
+    expect(comparedSoFar(month, "UTC", now).previous).toEqual({ from: month.from - 30 * 24 * HOUR, to: now - 30 * 24 * HOUR });
+  });
+
+  it("leaves periods that are over alone, and never goes backwards for future ones", () => {
+    const yesterday = resolveRange("UTC", { period: "yesterday" }, now);
+    expect(comparedSoFar(yesterday, "UTC", now)).toEqual(yesterday);
+    const future = resolveRange("UTC", { from: "2027-01-01", to: "2027-01-02" }, now);
+    const { previous } = comparedSoFar(future, "UTC", now);
+    expect(previous.to).toBe(previous.from);
+  });
+
+  it("compares the same times on the clock when the clocks changed", () => {
+    const tz = "America/New_York";
+    const previous = (now: number, period = "today") => comparedSoFar(resolveRange(tz, { period }, now), tz, now).previous;
+    // 01:30 on the day with 23 hours, and 10:30 with an hour less behind it.
+    expect(previous(Date.UTC(2026, 2, 8, 6, 30))).toEqual({ from: Date.UTC(2026, 2, 7, 5), to: Date.UTC(2026, 2, 7, 6, 30) });
+    expect(previous(Date.UTC(2026, 2, 8, 14, 30))).toEqual({ from: Date.UTC(2026, 2, 7, 5), to: Date.UTC(2026, 2, 7, 15, 30) });
+    // The day after: 02:30 didn't exist the day before, when clocks went from 02:00 to 03:00.
+    expect(previous(Date.UTC(2026, 2, 9, 6, 30))).toEqual({ from: Date.UTC(2026, 2, 8, 5), to: Date.UTC(2026, 2, 8, 7) });
+    // The day with 25 hours, and seven days with the change in them.
+    expect(previous(Date.UTC(2026, 10, 1, 15, 30))).toEqual({ from: Date.UTC(2026, 9, 31, 4), to: Date.UTC(2026, 9, 31, 14, 30) });
+    expect(previous(Date.UTC(2026, 2, 10, 14, 30), "7d")).toEqual({ from: Date.UTC(2026, 1, 25, 5), to: Date.UTC(2026, 2, 3, 15, 30) });
+  });
+
+  it("compares the last 24 hours by their length", () => {
+    const at = Date.UTC(2026, 2, 8, 14, 30);
+    const day = resolveRange("America/New_York", { period: "24h" }, at);
+    expect(comparedSoFar(day, "America/New_York", at).previous).toEqual({ from: day.from - 24 * HOUR, to: at - 24 * HOUR });
   });
 });
