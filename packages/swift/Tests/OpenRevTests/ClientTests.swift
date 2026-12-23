@@ -65,6 +65,156 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(box.id, "visitor-web-0001")
     }
 
+    /// Apple, answering when the test says so.
+    private final class FakeApple: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: [@Sendable ([String: JSON]) -> Void] = []
+        private var count = 0
+        var asked: Int { lock.withLock { count } }
+        var source: InstallSource { { done in self.lock.withLock { self.count += 1; self.waiting.append(done) } } }
+
+        func answer(_ facts: [String: JSON]) {
+            let blocks = lock.withLock { defer { waiting = [] }; return waiting }
+            for block in blocks { block(facts) }
+        }
+    }
+
+    private func installs(_ app: FakeApp) -> [[String: JSON]] { app.server.events.filter { $0["type"]?.text == "install" } }
+
+    func testReportsAnInstallOnceWithWhatAppleSays() {
+        let app = FakeApp()
+        let apple = FakeApple()
+        app.launch(install: apple.source)
+        app.client.screen("Home")
+        app.settle()
+        XCTAssertEqual(app.server.events.map { $0["type"]?.text }, ["pageview"], "the install waits for Apple, screens don't")
+        apple.answer(["firstGotAt": .int(1_700_000_000_000), "appleToken": .string("token")])
+        app.settle()
+        let install = installs(app).first?["install"]?.fields
+        XCTAssertEqual(install?["installedAt"]?.number, 1_749_999_940_000)
+        XCTAssertEqual(install?["firstGotAt"]?.number, 1_700_000_000_000)
+        XCTAssertEqual(install?["appleToken"]?.text, "token")
+        XCTAssertTrue(Client.isId(install?["id"]?.text ?? ""))
+        app.kill()
+        app.launch(install: apple.source)
+        app.client.screen("Home")
+        app.settle()
+        XCTAssertEqual(installs(app).count, 1, "once")
+        XCTAssertEqual(apple.asked, 1)
+    }
+
+    func testALinkThatNamesTheVisitorReportsTheInstallAgain() {
+        let app = FakeApp()
+        app.launch(install: { $0(["appleToken": .string("token")]) })
+        app.settle()
+        for _ in 0..<2 { app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001") }
+        app.settle()
+        let sent = installs(app)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent.last?["visitorId"]?.text, "visitor-web-0001")
+        XCTAssertEqual(Set(sent.map { $0["install"]?.fields?["id"]?.text }).count, 1)
+        XCTAssertEqual(sent.map { $0["install"]?.fields?["appleToken"]?.text }, ["token", nil], "Apple's token is for one use")
+    }
+
+    func testAnAppThatHadTheSDKBeforeReportsNoInstall() {
+        let app = FakeApp()
+        app.launch()
+        app.kill()
+        app.launch(install: { $0([:]) })
+        app.settle()
+        XCTAssertEqual(installs(app).count, 0)
+    }
+
+    func testAnInstallCountsWhenTheyOptIn() {
+        let app = FakeApp()
+        app.server.mode = "offline"
+        app.launch(install: { $0([:]) })
+        app.settle()
+        app.client.setOptOut(true)
+        app.settle()
+        app.kill()
+        app.server.mode = "ok"
+        let apple = FakeApple()
+        // An update of the app meanwhile changes nothing: the first launch saw the install.
+        app.launch(install: apple.source, installedAt: 5)
+        XCTAssertEqual(apple.asked, 0, "Apple isn't asked while they're opted out")
+        XCTAssertEqual(app.server.events.count, 0)
+        app.client.setOptOut(false)
+        app.settle()
+        apple.answer([:])
+        app.settle()
+        XCTAssertEqual(installs(app).count, 1)
+        XCTAssertEqual(installs(app).first?["install"]?.fields?["installedAt"]?.number, 1_749_999_940_000)
+    }
+
+    func testAShortFirstVisitStillReportsTheInstall() {
+        let app = FakeApp()
+        let apple = FakeApple()
+        app.launch(hold: 2000, install: apple.source)
+        app.client.screen("Home")
+        app.settle()
+        XCTAssertEqual(apple.asked, 1, "Apple is asked before the wait for a link is over")
+        app.client.background()
+        let box = Box()
+        app.client.idle { box.id = "idle" }
+        app.settle()
+        XCTAssertNil(box.id, "iOS has to give the app time until Apple answered")
+        apple.answer([:])
+        app.settle()
+        XCTAssertEqual(installs(app).count, 1)
+        XCTAssertEqual(box.id, "idle")
+    }
+
+    func testAnInstallSurvivesAnOptOutWhileTheStorageIsLocked() throws {
+        let app = FakeApp()
+        app.server.mode = "offline"
+        app.launch(install: { $0([:]) })
+        app.settle()
+        app.kill()
+        app.server.mode = "ok"
+        let state = app.folder.appendingPathComponent("state.json")
+        let saved = try Data(contentsOf: state)
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)  // exists, but can't be read
+        app.launch(install: { $0([:]) })
+        app.client.setOptOut(true)
+        app.settle()
+        try FileManager.default.removeItem(at: state)
+        try saved.write(to: state)
+        app.client.screen("Secret")
+        app.settle()
+        XCTAssertEqual(app.server.events.count, 0)
+        app.client.setOptOut(false)
+        app.settle()
+        XCTAssertEqual(installs(app).count, 1)
+    }
+
+    func testWhatWasLeftForAnotherWebsiteIsDropped() {
+        let app = FakeApp()
+        app.server.mode = "offline"
+        app.launch()
+        app.client.track("old", nil)
+        app.settle()
+        app.kill()
+        app.server.mode = "ok"
+        app.launch(info: FakeApp.info(websiteId: "site5678"))
+        app.client.track("new", nil)
+        app.settle()
+        XCTAssertEqual(app.server.names, ["new"])
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    func testKnowsWhenTheAppWasInstalled() {
+        let times = Install.times() ?? [:]
+        let now = Date().timeIntervalSince1970 * 1000
+        for name in ["installedAt", "updatedAt"] {
+            let time = times[name]?.number ?? 0
+            XCTAssertGreaterThan(time, 1_600_000_000_000, name)
+            XCTAssertLessThanOrEqual(time, now + 1000, name)
+        }
+    }
+    #endif
+
     func testALinkWithoutACampaignLeavesTheOneAHeldEventCarries() {
         let app = FakeApp()
         app.launch(url: "https://example.com/open?utm_source=email", hold: 1000)

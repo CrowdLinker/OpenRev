@@ -13,12 +13,20 @@ struct SavedState: Codable, Sendable, Equatable {
         var id: String
         var last: Double
     }
+    /// What there is to say about this install, for the server. `due`: it has yet to be told.
+    struct Install: Codable, Sendable, Equatable {
+        var id: String
+        var facts: [String: JSON] = [:]
+        var due = true
+    }
     var visitor: Visitor
     var session: Session?
     var optedOut = false
     var referrerRead = false
     /// Campaign parameters of the last link, until an event carries them.
     var campaign: [[String]] = []
+    /// Nil for an app that had an older version of the SDK when it was installed.
+    var install: Install?
 }
 
 /// Keeps the state and the events that are still to be sent, one file per event, so writing or removing one never
@@ -43,6 +51,9 @@ struct Store {
             .appendingPathComponent(app, isDirectory: true)
             .appendingPathComponent("OpenRev", isDirectory: true)
     }
+
+    /// Whether the app has been started with the SDK before. Quick enough for the main thread.
+    var isNew: Bool { !FileManager.default.fileExists(atPath: state.path) }
 
     func prepare() {
         try? FileManager.default.createDirectory(at: events, withIntermediateDirectories: true)

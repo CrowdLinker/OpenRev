@@ -7,9 +7,10 @@ It only repeats what a store, an ad platform or your own website says. When nobo
 **Unknown**. OpenRev never guesses, and it doesn't use the advertising id, anything that needs Apple's tracking
 prompt, the clipboard, or a device's fingerprint.
 
-> **The SDKs don't send installs yet.** This is the server's part. The next versions of the
-> [Android](android.md), [Swift](ios-and-mac.md) and [React Native](mobile-apps.md) SDKs send them by themselves. Until
-> then, an app can [send the event itself](#the-install-event).
+The [Android](android.md#installs) and [Swift](ios-and-mac.md#installs) SDKs report installs by themselves.
+
+> **The React Native SDK doesn't send installs yet.** Its next version does. Until then, an app can
+> [send the event itself](#the-install-event).
 
 ## What it can and can't know
 
@@ -27,7 +28,7 @@ prompt, the clipboard, or a device's fingerprint.
 - **Updates aren't installs.** When you add the SDK to an app people already have, they aren't counted. Someone who
   got an update before opening the app for the first time isn't either: the two look the same.
 - **Reinstalls** have their own column and aren't in the installs. On an iPhone, Apple says when a person first got the
-  app, also on another device. On Android nothing says it for certain, so a reinstall there can count as an install.
+  app, also on another device. On Android nothing says it for certain, so a reinstall there can count as an install. Clearing the app's data can too.
 - **Revenue since** is what these people have paid after the install, up to today, not only in the period you chose.
   Refunds of these payments are taken off, once OpenRev also has the payment they're for.
   It needs payments that are [linked to the app's visitor](mobile-apps.md#revenue). With **cookieless mode** on, the
@@ -53,7 +54,7 @@ tab) and ad.
 ## Apple Ads
 
 An iPhone app can ask Apple which of its own ads led to the install, without the tracking prompt. It's off until the
-app turns it on. The app then gets a code from Apple and hands it to OpenRev. Your OpenRev server asks Apple at
+app turns it on, in Swift with [`appleAds: true`](ios-and-mac.md#installs). The app then gets a code from Apple and hands it to OpenRev. Your OpenRev server asks Apple at
 `api-adservices.apple.com`, so it must be able to reach that address, and deletes the code after the answer.
 
 - Apple gives numbers, not names: the campaign shows as "Campaign 542370539".
@@ -108,7 +109,8 @@ To get them:
 
    Use a proxy or a rewrite, not a redirect: Apple doesn't say that iPhones follow redirects for these.
 4. The app has to set a "conversion value" at least once after the install, or the iPhone sends no report. Many ad
-   networks' SDKs do that already. Leave it to them if you use one.
+   networks' SDKs do that already. Leave it to them if you use one. Otherwise pass
+   [`applePostbacks: true`](ios-and-mac.md#installs).
 
 ## The install event
 

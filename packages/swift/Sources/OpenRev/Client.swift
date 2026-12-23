@@ -80,6 +80,14 @@ final class Client: @unchecked Sendable {
     private var heldCampaign: [[String]] = []
     private var whenReady: [() -> Void] = []
 
+    private var installSource: InstallSource?
+    private var installTimes: InstallTimes?
+    /// The install's event waits for what Apple says.
+    private var askingApple = false
+    private var askedApple = false
+    /// Apple's token is for one use, within a day: not kept with the other facts.
+    private var appleToken: JSON?
+
     private var sending: String?
     /// Events the server failed on while it took others, in this round and over several.
     private var skipped: Set<String> = []
@@ -112,14 +120,18 @@ final class Client: @unchecked Sendable {
 
     /// Loads what the last launch left. With `hold`, events aren't sent until the app has been on its first screen, or in
     /// front without one, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
-    /// start here: a slow launch can take longer than that.
-    func start(hold: Double) {
+    /// start here: a slow launch can take longer than that. With `times`, a new install is reported
+    /// too, once `install` has said what Apple knows.
+    func start(hold: Double, install: InstallSource? = nil, times: InstallTimes? = nil) {
         queue.async { [self] in
+            installSource = install
+            installTimes = times
             holding = hold > 0
             holdTime = hold
             // Launched in the background: events still go out.
             if holding { clock.after(max(hold, Self.longestHold), queue) { [weak self] in self?.release() } }
             _ = load()
+            reportInstall()
             pump()
         }
     }
@@ -190,10 +202,15 @@ final class Client: @unchecked Sendable {
             state?.optedOut = value
             save()
             if value {
+                // An install that wasn't sent yet counts if they opt in later.
+                if events.contains(where: { $0.payload["type"] == .string("install") }) { state?.install?.due = true }
+                save()
                 for event in events { store.removeEvent(event.key) }
                 events = []
                 drafts = []
                 heldCampaign = []
+            } else {
+                reportInstall()
             }
         }
     }
@@ -216,6 +233,7 @@ final class Client: @unchecked Sendable {
         let time = clock.now()
         queue.async { [self] in
             enterForeground(time)
+            reportInstall()
             pump()
         }
     }
@@ -241,7 +259,7 @@ final class Client: @unchecked Sendable {
     /// Calls back once nothing is being sent: everything went out, or it has to wait.
     func idle(_ done: @escaping @Sendable () -> Void) {
         queue.async { [self] in
-            if sending == nil { done() } else { whenIdle.append(done) }
+            if sending == nil && !askingApple { done() } else { whenIdle.append(done) }
         }
     }
 
@@ -267,6 +285,7 @@ final class Client: @unchecked Sendable {
                 state = saved
             } else {
                 state = SavedState(visitor: .init(id: Self.newId(), createdAt: clock.now()))
+                if let facts = installTimes?() { state?.install = .init(id: Self.newId(), facts: facts) }
                 save()
             }
         } catch {
@@ -281,9 +300,15 @@ final class Client: @unchecked Sendable {
         let saved = store.loadEvents()
         lastNumber = saved.last.map { Store.number(of: $0.key) } ?? 0
         if state?.optedOut == true {
+            // An install that wasn't sent yet counts if they opt in later.
+            if saved.contains(where: { $0.payload["type"] == .string("install") }) { state?.install?.due = true }
+            save()
             for event in saved { store.removeEvent(event.key) }
         } else {
-            events = saved.map { Event(key: $0.key, payload: $0.payload) }
+            for (key, payload) in saved {
+                // An update of the app moved it to another website: what's left belongs to the old one.
+                if payload["websiteId"] == .string(info.websiteId) { events.append(Event(key: key, payload: payload)) } else { store.removeEvent(key) }
+            }
         }
         return true
     }
@@ -311,6 +336,7 @@ final class Client: @unchecked Sendable {
         {
             // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
             state?.visitor.id = id
+            state?.install?.due = true
             log?("visitor id from \(source): \(id)")
             changed = true
         }
@@ -330,6 +356,37 @@ final class Client: @unchecked Sendable {
             store.saveEvent(draft.key, events[i].payload)
         }
         save()
+        reportInstall()
+    }
+
+    /// Tells the server about the install, once, and again when a link says who the visitor is. The server counts an
+    /// install's id once, whatever arrives.
+    private func reportInstall() {
+        guard let install = state?.install, install.due, state?.optedOut == false, !askingApple else { return }
+        // Not after the hold: a first visit can be over by then.
+        if let installSource, !askedApple {
+            askingApple = true
+            return installSource { [weak self] facts in
+                guard let self else { return }
+                self.queue.async { [self] in
+                    askingApple = false
+                    askedApple = true
+                    appleToken = facts["appleToken"]
+                    state?.install?.facts.merge(facts.filter { $0.key != "appleToken" }) { $1 }
+                    save()
+                    reportInstall()
+                    if sending == nil { endRound() }
+                }
+            }
+        }
+        guard !holding else { return }
+        var facts = install.facts
+        facts["id"] = .string(install.id)
+        facts["appleToken"] = appleToken
+        guard record("install", ["install": .object(facts)], clock.now()) else { return }
+        appleToken = nil
+        state?.install?.due = false
+        save()
     }
 
     private func release() {
@@ -340,6 +397,7 @@ final class Client: @unchecked Sendable {
         let blocks = whenReady
         whenReady = []
         for block in blocks { block() }
+        reportInstall()
         pump()
     }
 
@@ -368,11 +426,13 @@ final class Client: @unchecked Sendable {
         queue.async { [self] in record(type, data.compactMapValues { $0 }, time) }
     }
 
-    private func record(_ type: String, _ data: [String: JSON], _ time: Double) {
-        guard load(), state?.optedOut == false else { return }
+    /// Whether the event is on its way.
+    @discardableResult
+    private func record(_ type: String, _ data: [String: JSON], _ time: Double) -> Bool {
+        guard load(), state?.optedOut == false else { return false }
         guard events.count < (waiting ? Self.maxQueued : Self.maxPending) else {
             log?("the queue is full: \(type) dropped")
-            return
+            return false
         }
         let id = Self.newId()
         var payload = data
@@ -393,6 +453,7 @@ final class Client: @unchecked Sendable {
         events.append(Event(key: key, payload: payload))
         save()
         pump()
+        return true
     }
 
     /// Who did it, in which session and where. The first event of a session carries the campaign.
@@ -480,6 +541,7 @@ final class Client: @unchecked Sendable {
         if !skipped.isEmpty && failures == 0 { retry(after: Self.retryDelays[0]) }
         skipped = []
         countedRound = []
+        if askingApple { return }
         let blocks = whenIdle
         whenIdle = []
         for block in blocks { block() }
