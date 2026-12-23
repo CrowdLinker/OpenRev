@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { getPeerIp, type AppEnv, type AuthUser } from "../context";
 import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
 import { configuredPublicUrl } from "../lib/base-path";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { networkOf } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
 import {
@@ -18,6 +20,7 @@ import {
   type App,
   type Tokens,
 } from "../services/assistants";
+import { SESSION_COOKIE } from "../services/auth";
 import { fail, readJson, requireUser } from "./helpers";
 
 /**
@@ -33,7 +36,6 @@ const attempts = new RateLimiter(15 * 60_000);
  * (MAX_UNUSED_APPS).
  */
 const MAX_REGISTRATIONS = 300;
-const MAX_FAILURES = 100;
 /** Per person and 15 minutes: each can make OpenRev read an address that an app chose. */
 const MAX_REQUESTS = 60;
 
@@ -47,7 +49,9 @@ const NEEDS_HTTPS = "Connecting by signing in needs https. If OpenRev is on http
 export function assistantBase(c: Context<AppEnv>): string {
   const basePath = c.get("basePath") ?? "";
   const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
+  // The first one, when several proxies added theirs.
+  const sent = c.req.header("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
+  const proto = sent === "http" || sent === "https" ? sent : url.protocol.replace(":", "");
   return configuredPublicUrl(c.get("rt").config.publicUrl, basePath) ?? `${proto}://${url.host}${basePath}`;
 }
 
@@ -75,12 +79,10 @@ function answer(c: Context<AppEnv>, status: 200 | 201 | 400 | 401 | 429, body: R
   return c.json(body, status, { "Cache-Control": "no-store", Pragma: "no-cache" });
 }
 
-const tooMany = (c: Context<AppEnv>) => answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
-
 /**
- * Runs a route that apps call. Failed calls count towards a limit per address, and don't log what was sent. The limit
- * only changes the answer to calls that fail: others at the same address must not be able to stop one with a valid code
- * or token. Those are too long to guess, so it isn't the limit that protects them.
+ * Runs a route that apps call, without logging what was sent. Failed calls aren't limited: codes and tokens are too long
+ * to guess, and assistants share their addresses, so a limit would only let others there keep an app from learning that
+ * its connection has ended.
  */
 async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promise<Response> {
   try {
@@ -88,9 +90,6 @@ async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promis
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
-    const peer = `failed:${networkOf(getPeerIp(c))}`;
-    if (attempts.limited(peer, MAX_FAILURES)) return tooMany(c);
-    attempts.record(peer);
     return answer(c, err.code === "invalid_client" ? 401 : 400, { error: err.code, error_description: err.message });
   }
 }
@@ -123,7 +122,7 @@ export function oauthRoutes() {
       if (typeof body !== "object" || body === null || Array.isArray(body)) throw new OAuthError("invalid_client_metadata", "Send a JSON object");
       const details = appFromRegistration(body as Record<string, unknown>);
       const peer = `register:${networkOf(getPeerIp(c))}`;
-      if (attempts.limited(peer, MAX_REGISTRATIONS)) return tooMany(c);
+      if (attempts.limited(peer, MAX_REGISTRATIONS)) return answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
       attempts.record(peer);
       const id = await registerApp(c.get("rt").db, details);
       return answer(c, 201, {
@@ -290,14 +289,17 @@ export function assistantRoutes() {
     const picked = new Set(body.sites);
     const sites = (await grantableSites(c.get("rt"), user.id)).filter((site) => picked.delete(site.id));
     if (picked.size) fail(400, "You no longer have access to one of these websites. Reload the page.");
-    const code = await allowApp(c.get("rt").db, {
+    const rt = c.get("rt");
+    const code = await allowApp(rt.db, {
       userId: user.id,
+      by: proxyAuthEnabled(rt.config) ? "proxy" : { session: getCookie(c, SESSION_COOKIE) ?? "" },
       app: request.app,
       redirectUri: request.redirectUri,
       challenge: request.challenge,
       resource: mcpAddress(c),
       sites,
     });
+    if (!code) fail(401, "You were signed out. Sign in and try again.");
     return c.json({ url: request.back({ code }) });
   });
 
