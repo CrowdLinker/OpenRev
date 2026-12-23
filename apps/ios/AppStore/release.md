@@ -5,7 +5,7 @@ Everything here is prepared, except what only the owner of the Apple account can
 ## Once
 
 1. **Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/)** if you haven't (99 USD a year). As a company you need a D-U-N-S number, and Apple can take some days to confirm it. The company's name then shows as the seller.
-2. **Decide on the app's id.** It's `si.openrev.app` in `Config/App.xcconfig`, and can never change after the first upload.
+2. **Check the app's id.** It's `com.crowdlinker.openrev` in `Config/App.xcconfig`, and can never change after the first upload. In a fork, use your own.
 3. **On a Mac with Xcode 26**, sign in under Settings, Accounts. Create `Config/Local.xcconfig` with your team's id (git ignores the file):
    ```
    DEVELOPMENT_TEAM = your team's id

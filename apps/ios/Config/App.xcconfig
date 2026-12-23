@@ -1,8 +1,8 @@
 // Put your own values in Config/Local.xcconfig (git ignores it), for example:
 //   DEVELOPMENT_TEAM = ABCDE12345
 //   APP_ID = com.example.openrev
-APP_ID = si.openrev.app
-APP_GROUP = group.si.openrev.app
+APP_ID = com.crowdlinker.openrev
+APP_GROUP = group.com.crowdlinker.openrev
 
 MARKETING_VERSION = 1.0
 CURRENT_PROJECT_VERSION = 1

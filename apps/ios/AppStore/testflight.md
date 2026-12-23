@@ -10,7 +10,7 @@ It uses a distribution certificate and two profiles that you make once, and a ke
 
 ## Before you start
 
-- The app's id can never change after the first upload. This guide uses `si.openrev.app`. In a fork, use your own everywhere.
+- The app's id can never change after the first upload. This guide uses `com.crowdlinker.openrev`. In a fork, use your own everywhere.
 - You need the Account Holder or Admin role, and any computer with a terminal that has `openssl` (macOS and Linux do, on Windows use Git Bash).
 - Work in an empty folder that isn't inside the repository.
 
@@ -18,9 +18,9 @@ It uses a distribution certificate and two profiles that you make once, and a ke
 
 At [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list), under Identifiers:
 
-1. **+**, App Groups, Continue. Description `OpenRev`, identifier `group.si.openrev.app`. Continue, Register.
-2. **+**, App IDs, Continue, App, Continue. Description `OpenRev`, Explicit, `si.openrev.app`. Tick **App Groups**. Continue, Register.
-3. The same again with description `OpenRev Widgets` and `si.openrev.app.widgets`, also with **App Groups**.
+1. **+**, App Groups, Continue. Description `OpenRev`, identifier `group.com.crowdlinker.openrev`. Continue, Register.
+2. **+**, App IDs, Continue, App, Continue. Description `OpenRev`, Explicit, `com.crowdlinker.openrev`. Tick **App Groups**. Continue, Register.
+3. The same again with description `OpenRev Widgets` and `com.crowdlinker.openrev.widgets`, also with **App Groups**.
 4. Open each of the two app ids. Next to App Groups choose Configure, tick the group from step 1, Continue, Save.
 
 ## 2. Certificate
@@ -35,13 +35,13 @@ The certificate is valid for a year. An account can have only a few, so don't re
 
 ## 3. Profiles
 
-Under Profiles: **+**, **App Store Connect** (under Distribution), Continue. Choose `si.openrev.app`, then the certificate from step 2, name it `OpenRev App Store`, Generate, Download. Save it as `app.mobileprovision`.
+Under Profiles: **+**, **App Store Connect** (under Distribution), Continue. Choose `com.crowdlinker.openrev`, then the certificate from step 2, name it `OpenRev App Store`, Generate, Download. Save it as `app.mobileprovision`.
 
-The same again for `si.openrev.app.widgets`, named `OpenRev Widgets App Store`, saved as `widgets.mobileprovision`.
+The same again for `com.crowdlinker.openrev.widgets`, named `OpenRev Widgets App Store`, saved as `widgets.mobileprovision`.
 
 ## 4. The app in App Store Connect
 
-In [Apps](https://appstoreconnect.apple.com/apps): **+**, New App. iOS, the name from [listing.md](listing.md), English (U.S.), bundle id `si.openrev.app`, SKU `openrev-ios`. No key can do this step for you.
+In [Apps](https://appstoreconnect.apple.com/apps): **+**, New App. iOS, the name from [listing.md](listing.md), English (U.S.), bundle id `com.crowdlinker.openrev`, SKU `openrev-ios`. No key can do this step for you.
 
 ## 5. The key
 
