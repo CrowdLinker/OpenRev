@@ -424,8 +424,8 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const [d, setD] = useState({ dateOrder: "mdy" as DateOrder, decimal: "." as Decimal, currency, source: "", channel: "", from: "", to: "" });
   const [onConflict, setOnConflict] = useState<OnConflict>("skip");
   const [preview, setPreview] = useState<Result[] | null>(null);
-  /** What replacing the costs in the way would save. */
-  const [replacing, setReplacing] = useState<Result[] | null>(null);
+  /** What would be saved with the choice made about costs in the way. */
+  const [chosen, setChosen] = useState<Result[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
 
@@ -457,13 +457,13 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
     };
   }, [base, costs, missing]);
 
-  // A row can be in the way of a later one that wouldn't be saved otherwise, so replacing is counted by itself.
+  // A row can be in the way of a later one that wouldn't be saved otherwise, so each choice is counted by itself.
   useEffect(() => {
-    setReplacing(null);
-    if (onConflict !== "replace" || !preview) return;
+    setChosen(null);
+    if (onConflict === "skip" || !preview) return;
     const ctrl = new AbortController();
-    api<{ results: Result[] }>(base, { body: { costs, dry_run: true, on_conflict: "replace" }, signal: ctrl.signal })
-      .then((r) => setReplacing(r.results))
+    api<{ results: Result[] }>(base, { body: { costs, dry_run: true, on_conflict: onConflict }, signal: ctrl.signal })
+      .then((r) => setChosen(r.results))
       .catch((e) => !ctrl.signal.aborted && setError(e));
     return () => ctrl.abort();
   }, [base, costs, onConflict, preview]);
@@ -488,8 +488,8 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   /** Rows in the way of each other: replacing saved costs doesn't help those. */
   const inFile = preview?.filter((r) => r.conflict_index !== undefined).length ?? 0;
   const willSave = (results: Result[] | null) => results?.filter((r) => r.status === "created" || r.status === "updated").length ?? 0;
-  const toSave = onConflict === "replace" ? willSave(replacing) : willSave(preview) + (onConflict === "keep" ? conflicts : 0);
-  const counted = preview && (onConflict !== "replace" || replacing);
+  const counted = onConflict === "skip" ? preview : chosen;
+  const toSave = willSave(counted);
 
   const save = async () => {
     setSaving(true);
