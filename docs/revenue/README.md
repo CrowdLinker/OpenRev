@@ -14,7 +14,7 @@ The tracking script gives each visitor an id, stored in the first-party cookie `
 
 An id from the checkout (steps 1 and 2) only counts when the tracker has seen that visitor on your website. Apps often put their own user id in Stripe's `client_reference_id` or a `visitor_id` metadata key; OpenRev then falls back to steps 3–5 instead of trusting an id it has never seen. A success page that reports the checkout also replaces such an id later, whenever it arrives.
 
-Payments that can't be linked still count toward totals and show as **Unattributed**.
+Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
 
 OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`. `unknown` means the payment was linked before OpenRev kept this.
 
@@ -39,6 +39,20 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `unknown` | What's stored doesn't tell. | |
 
 Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
+
+## Revenue traced
+
+**Revenue traced** is the share of your revenue that OpenRev credits to a visit. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
+
+It covers first payments and renewals. Refunds don't count, and filters don't change it. A sale that came from a direct visit counts as traced: OpenRev knows the visit.
+
+Some sales could never be traced, so the share leaves them out and shows them apart:
+
+- **From before OpenRev**: sales made before the script saw its first visit, renewals of those, and renewals of subscriptions whose first sale OpenRev doesn't have.
+- **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand.
+- **Not checked yet**: after upgrading, older payments that OpenRev hasn't looked at yet.
+
+Members who can't see revenue don't see it, and neither do share links.
 
 ## Attribution models
 
