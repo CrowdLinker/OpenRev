@@ -57,7 +57,7 @@ const proxy = http.createServer((req, res) => {
   const forward = () =>
     req.pipe(
       http
-        .request({ host: "127.0.0.1", port: innerPort, method: req.method, path: req.url.slice(prefix.length) || "/", headers }, (answer) => {
+        .request({ host: "127.0.0.1", port: innerPort, method: req.method, path: req.url.slice(prefix.length) || "/", headers, agent: false }, (answer) => {
           res.writeHead(answer.statusCode, answer.headers);
           answer.pipe(res);
         })
@@ -108,7 +108,10 @@ const exported = spawnSync(swift, ["run", "-c", "release", "--package-path", kit
   // Inside `xcodebuild` or `swift test`, the parent's build settings would leak in.
   env: { ...process.env, SDKROOT: undefined },
 });
-if (exported.status !== 0) stop(1);
+if (exported.status !== 0) {
+  console.error(exported.error ? `Couldn't run ${swift}: ${exported.error.message}. Set SWIFT to where it is.` : "Couldn't write the demo data.");
+  stop(1);
+}
 
 const db = new DatabaseSync(join(folder, option("database", "openrev.db")), { timeout: 10_000 });
 const statements = new Map();
@@ -158,11 +161,23 @@ db.exec("ANALYZE");
 db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 await startServer();
 
+// Some people stay, so the live screens have something at any hour.
+const start = Date.now();
+const guests = db.prepare("SELECT * FROM sessions WHERE site_id = 'demo-lumen' ORDER BY started_at DESC LIMIT 9").all().map((visit, i) => {
+  const at = start - i * 40_000;
+  const row = { ...visit, id: `guest-${i}`, visitor_id: `guest-${i}`, started_at: at, last_seen_at: start, pageviews: 1, goals: 0, is_new: 1, exit_page: visit.entry_page };
+  insert({ table: "sessions", row });
+  insert({ table: "visitors", row: { site_id: visit.site_id, id: row.visitor_id, first_seen: at, last_seen: start, sessions: 1 } });
+  insert({ table: "events", row: { id: `guest-${i}`, site_id: visit.site_id, session_id: row.id, visitor_id: row.visitor_id, ts: at, type: "pageview", path: visit.entry_page, hostname: visit.hostname } });
+  return row.id;
+});
+
 // Visits go on while tests run: each row is added when its time comes.
 later.sort((a, b) => a.at - b.at);
 timer = setInterval(() => {
+  db.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id IN (${guests.map(() => "?").join()})`).run(Date.now(), ...guests);
   while (later.length && later[0].at <= Date.now()) insert(later.shift());
-}, 2000);
+}, 5000);
 
 const invite = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "viewer@example.com", role: "viewer" } });
 const inviteToken = new URL(invite.json.url).pathname.split("/").pop();

@@ -84,9 +84,10 @@ struct WebsiteRow: View {
         if let now = overview.value {
             let visitors = Text("\(formats.count(now.visitors)) visitors").foregroundStyle(.secondary)
             if isCompact {
-                HStack(spacing: 6) {
-                    if let revenue = now.revenue { Text(formats.money(revenue, site.currency)).foregroundStyle(Color.money).fontWeight(.medium) }
-                    visitors
+                let revenue = now.revenue.map { Text(formats.money($0, site.currency)).foregroundStyle(Color.money).fontWeight(.medium) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { revenue; visitors }
+                    VStack(alignment: .leading) { revenue; visitors }
                 }
                 .monospacedDigit().lineLimit(1)
             } else {

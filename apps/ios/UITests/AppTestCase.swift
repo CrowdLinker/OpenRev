@@ -57,10 +57,21 @@ class AppTestCase: XCTestCase {
             let row = element("section-\(section)")
             // In portrait and narrow windows the sidebar hides.
             if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
-            wait(row).tap()
+            wait(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         } else {
             wait(app.tabBars.buttons[section.capitalized]).tap()
         }
+    }
+
+    /// Scrolls down until it can be touched.
+    @discardableResult
+    func scroll(to element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<14 {
+            if element.waitForExistence(timeout: 1.5), element.isHittable { return element }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTFail("\(element) didn't show up", file: file, line: line)
+        return element
     }
 
     func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }

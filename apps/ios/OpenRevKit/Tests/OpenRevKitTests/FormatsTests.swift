@@ -69,7 +69,8 @@ private let egypt = Formats(locale: Locale(identifier: "ar_EG"))
         #expect(Trend(12, 10).change == 0.2)
         #expect(Trend(-5, -10).direction == .up)
         #expect(Trend(5, 0).change == nil)
-        #expect(Trend(0, 0).direction == .flat)
+        #expect(Trend(0, 0).direction == nil)
+        #expect(Trend(5, 5).direction == .flat)
         #expect(Trend(nil, 5).change == nil)
     }
 

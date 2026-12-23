@@ -146,7 +146,7 @@ extension View {
 
 /// Side by side when there's room, below each other when not.
 struct Columns<Content: View>: View {
-    var minimum: CGFloat = 340
+    var minimum: CGFloat = 310
     @ViewBuilder let content: Content
 
     var body: some View {

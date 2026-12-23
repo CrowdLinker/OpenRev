@@ -243,7 +243,7 @@ struct PaymentRow: View {
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(payment.kind == .refund ? Color.red : payment.kind == .new ? .money : .primary)
                 Group {
-                    if showsDate { Text(formats.dateAndTime(payment.date, in: site.timeZone)) } else { Text(formats.time(payment.date, in: site.timeZone)) }
+                    if showsDate { Text(formats.shortDay(payment.date, in: site.timeZone)) } else { Text(formats.time(payment.date, in: site.timeZone)) }
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }

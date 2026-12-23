@@ -199,7 +199,7 @@ struct DemoWorld: Sendable {
             func time(_ random: inout DemoRandom) -> Int64 {
                 while true {
                     let hour = random.unit() * 24
-                    if random.unit() < 0.56 + 0.44 * sin((hour - 8.5) / 24 * 2 * .pi) { return dayStart + Int64(hour * 3_600_000) }
+                    if random.unit() < 0.68 + 0.32 * sin((hour - 8.5) / 24 * 2 * .pi) { return dayStart + Int64(hour * 3_600_000) }
                 }
             }
             for _ in 0..<count { arrivals.append((time(&random), nil)) }

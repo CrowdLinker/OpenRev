@@ -94,16 +94,21 @@ struct TodayScreen: View {
 
     private func comparison(_ metric: Metric) -> some View {
         let before = overview.loaded?.report.previous
-        return HStack(spacing: 6) {
-            ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), before.flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
-            if let before, let value = metric.value(before) {
-                // Servers before `compare=elapsed` compare with all of yesterday, and the words must say so.
-                let text = metric.text(value, currency: site.currency, formats)
-                Text(overview.loaded?.report.previousRange != nil ? "\(text) yesterday by now" : "\(text) yesterday")
-                    .foregroundStyle(.secondary)
-            }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { comparisonParts(metric, before) }
+            VStack(alignment: .leading, spacing: 2) { comparisonParts(metric, before) }
         }
         .lineLimit(1).minimumScaleFactor(0.7)
+    }
+
+    @ViewBuilder private func comparisonParts(_ metric: Metric, _ before: Metrics?) -> some View {
+        ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), before.flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
+        if let before, let value = metric.value(before) {
+            // Servers before `compare=elapsed` compare with all of yesterday, and the words must say so.
+            let text = metric.text(value, currency: site.currency, formats)
+            Text(overview.loaded?.report.previousRange != nil ? "\(text) yesterday by now" : "\(text) yesterday")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var online: some View {
@@ -114,12 +119,14 @@ struct TodayScreen: View {
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 12).padding(.vertical, 7)
         .background(Color.money.opacity(0.13), in: .capsule)
-        .opacity(live.value == nil ? 0 : 1)
+        // Who was online when the figures were saved says nothing.
+        .opacity(live.value == nil || live.problem != nil ? 0 : 1)
     }
 
     @ViewBuilder private var race: some View {
-        if let points = today.value?.items, let before = yesterday.value?.items {
+        if let points = today.value?.items {
             let now = Date.now
+            let before = yesterday.value?.items ?? []
             DayRaceChart(
                 today: DayRaceChart.samples(points, main, until: now), yesterday: DayRaceChart.samples(before, main, until: .distantFuture), color: main.color,
                 axis: { main.text($0, currency: site.currency, formats) }
@@ -130,9 +137,12 @@ struct TodayScreen: View {
         }
     }
 
+    /// Three fit on the smallest iPhone, and fewer as the text grows.
+    @ScaledMetric(relativeTo: .footnote) private var figureWidth = 88.0
+
     private var figures: some View {
         let metrics: [Metric] = showsMoney ? [.visitors, .conversionRate, .revenuePerVisitor] : [.visits, .pageviews, .bounceRate]
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: figureWidth), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14) {
             ForEach(metrics) { metric in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(metric == .revenuePerVisitor ? "Per visitor" : metric.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)

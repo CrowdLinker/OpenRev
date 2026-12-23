@@ -1,9 +1,12 @@
 #if DEBUG
 import Foundation
 import OpenRevKit
+import SwiftUI
 
 /// How UI tests start the app: with nothing saved, and already connected when they aren't about connecting.
 enum Testing {
+    static var look: ColorScheme? { ProcessInfo.processInfo.environment["LOOK"].map { $0 == "dark" ? .dark : .light } }
+
     static func model() -> AppModel? {
         let environment = ProcessInfo.processInfo.environment
         guard ProcessInfo.processInfo.arguments.contains("-ui-testing") else { return nil }

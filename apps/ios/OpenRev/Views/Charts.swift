@@ -21,13 +21,17 @@ struct TimelineChart: View {
     let axis: (Double) -> String
     @Binding var selection: Int?
     @Environment(\.formats) private var formats
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var touched: Double?
 
     private var domain: ClosedRange<Double> { -0.5...(Double(max(1, values.count)) - 0.5) }
 
+    /// Half a bar's width, in buckets.
+    private var half: Double { values.count > 31 ? 0.4 : 0.34 }
+
     /// A few buckets with room for their labels.
     private var marks: [Double] {
-        let step = max(1, Int((Double(values.count) / 5).rounded(.up)))
+        let step = max(1, Int((Double(values.count) / (typeSize.isAccessibilitySize ? 2 : 5)).rounded(.up)))
         return stride(from: values.count < 4 ? 0 : step / 2, to: values.count, by: step).map(Double.init)
     }
 
@@ -35,7 +39,10 @@ struct TimelineChart: View {
         Chart {
             ForEach(values) { item in
                 if isTotal && values.count <= 62 {
-                    BarMark(x: .value("When", Double(item.index)), y: .value("Value", item.value), width: .ratio(values.count > 31 ? 0.8 : 0.66))
+                    RectangleMark(
+                        xStart: .value("When", Double(item.index) - half), xEnd: .value("When", Double(item.index) + half), yStart: .value("Value", 0.0),
+                        yEnd: .value("Value", item.value)
+                    )
                         .foregroundStyle(color.opacity(selection == nil || selection == item.index ? (item.index == unfinished ? 0.45 : 1) : 0.3))
                         .cornerRadius(values.count > 31 ? 1.5 : 3)
                 } else {
@@ -58,6 +65,7 @@ struct TimelineChart: View {
             }
         }
         .chartXScale(domain: domain)
+        .modifier(FlatScale(isFlat: values.allSatisfy { $0.value == 0 }))
         .chartXAxis {
             AxisMarks(values: marks) { mark in
                 AxisValueLabel(anchor: .top) {
@@ -82,6 +90,14 @@ struct TimelineChart: View {
     }
 }
 
+/// Puts zero at the bottom when there is nothing else to draw.
+private struct FlatScale: ViewModifier {
+    let isFlat: Bool
+    func body(content: Content) -> some View {
+        if isFlat { content.chartYScale(domain: 0...1).chartYAxis(.hidden) } else { content }
+    }
+}
+
 /// Today so far against the day before, both adding up hour by hour.
 struct DayRaceChart: View {
     struct Sample: Identifiable {
@@ -95,6 +111,7 @@ struct DayRaceChart: View {
     let color: Color
     let axis: (Double) -> String
     @Environment(\.formats) private var formats
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Adds up hourly points. The last one ends now, not at the full hour.
     static func samples(_ points: [OpenRevKit.Point], _ metric: Metric, until now: Date) -> [Sample] {
@@ -130,8 +147,9 @@ struct DayRaceChart: View {
             }
         }
         .chartXScale(domain: 0...24)
+        .modifier(FlatScale(isFlat: (today + yesterday).allSatisfy { $0.value == 0 }))
         .chartXAxis {
-            AxisMarks(values: [0.0, 6, 12, 18]) { mark in
+            AxisMarks(values: typeSize.isAccessibilitySize ? [0.0, 12] : [0.0, 6, 12, 18]) { mark in
                 AxisValueLabel { if let value = mark.as(Double.self) { Text(hour(value)).fixedSize() } }
             }
         }

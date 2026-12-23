@@ -130,6 +130,11 @@ public struct Formats: Sendable, Hashable {
         date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).weekday(.wide).day().month(.wide))
     }
 
+    /// `Dec 22`.
+    public func shortDay(_ date: Date, in timeZone: TimeZone) -> String {
+        date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).day().month(.abbreviated))
+    }
+
     public func dateAndTime(_ date: Date, in timeZone: TimeZone) -> String {
         date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).day().month(.abbreviated).year().hour().minute())
     }
@@ -163,7 +168,7 @@ public struct Trend: Hashable, Sendable {
 
     public init(_ current: Double?, _ previous: Double?) {
         guard let current, let previous else { change = nil; return }
-        if previous == 0 { change = current == 0 ? 0 : nil } else { change = (current - previous) / abs(previous) }
+        if previous == 0 { change = nil } else { change = (current - previous) / abs(previous) }
     }
 
     public var direction: Direction? {

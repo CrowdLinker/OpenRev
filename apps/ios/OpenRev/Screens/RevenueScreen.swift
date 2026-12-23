@@ -171,10 +171,11 @@ extension Double {
 /// Small figures with their names.
 struct Facts: View {
     let items: [(LocalizedStringResource, String)]
+    @ScaledMetric(relativeTo: .footnote) private var width = 88.0
     init(_ items: [(LocalizedStringResource, String)]) { self.items = items }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
             ForEach(items.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(items[index].0).font(.footnote).foregroundStyle(.secondary)

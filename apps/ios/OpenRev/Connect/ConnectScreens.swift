@@ -185,7 +185,7 @@ struct PairScreen: View {
             Image("Logo").resizable().scaledToFit().frame(width: 68, height: 68).accessibilityHidden(true)
             Text("Connect to \(host)?").font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text("Only go on if this is your OpenRev.").foregroundStyle(.secondary)
-            if let problem { Text(problem.text).font(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center) }
+            if let problem { Text(problem.text).font(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             VStack(spacing: 10) {
                 Button { Task { await pair() } } label: {
                     Group { if isWorking { ProgressView() } else { Text("Connect") } }.frame(maxWidth: .infinity).padding(.vertical, 6)

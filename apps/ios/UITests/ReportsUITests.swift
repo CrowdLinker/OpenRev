@@ -6,6 +6,7 @@ final class ReportsUITests: AppTestCase {
         try open(as: key("OWNER_TOKEN"), arguments: arguments)
         wait(element("headline"), 40)
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch, 40)
+        Thread.sleep(forTimeInterval: 4)
         shot("\(look)-1-today")
 
         go(to: "reports")
@@ -18,9 +19,9 @@ final class ReportsUITests: AppTestCase {
 
         go(to: "revenue")
         wait(element("revenue"), 30)
-        wait(text(containing: "Subscribers"), 30)
+        Thread.sleep(forTimeInterval: 4)
         shot("\(look)-5-revenue")
-        app.swipeUp()
+        scroll(to: text(containing: "Subscribers"))
         shot("\(look)-6-revenue-below")
 
         go(to: "visitors")
@@ -29,13 +30,12 @@ final class ReportsUITests: AppTestCase {
     }
 
     func testTourLight() throws {
-        XCUIDevice.shared.appearance = .light
+        app.launchEnvironment["LOOK"] = "light"
         try tour("light")
     }
 
     func testTourDark() throws {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
+        app.launchEnvironment["LOOK"] = "dark"
         try tour("dark")
     }
 
@@ -49,13 +49,13 @@ final class ReportsUITests: AppTestCase {
         wait(element("chart"), 30)
 
         // Touching the chart tells a bucket's figures.
-        let chart = element("chart")
+        let chart = scroll(to: element("chart"))
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.6, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
 
+        for _ in 0..<4 where !element("metric-revenue").isHittable { app.swipeDown() }
         element("metric-revenue").tap()
         let all = element("all-channel")
-        for _ in 0..<4 where !all.isHittable { app.swipeUp(velocity: .slow) }
-        all.tap()
+        scroll(to: all).tap()
         let search = wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Organic Search'")).firstMatch, 30)
         shot("breakdown")
         search.tap()
@@ -80,9 +80,8 @@ final class ReportsUITests: AppTestCase {
     func testFollowsAPersonAndAFunnel() throws {
         try open(as: key("OWNER_TOKEN"))
         go(to: "revenue")
-        let all = wait(element("all-payments"), 40)
-        for _ in 0..<6 where !all.isHittable { app.swipeUp(velocity: .slow) }
-        all.tap()
+        wait(element("revenue"), 40)
+        scroll(to: element("all-payments")).tap()
         wait(element("payments"), 30)
         // The first payment that says where it came from has a visitor.
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch, 30)
@@ -93,8 +92,7 @@ final class ReportsUITests: AppTestCase {
 
         go(to: "reports")
         let funnel = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Homepage to paid'")).firstMatch
-        for _ in 0..<10 where !(funnel.exists && funnel.isHittable) { app.swipeUp() }
-        funnel.tap()
+        scroll(to: funnel).tap()
         wait(text(containing: "first step"), 30)
         shot("funnel")
     }
@@ -165,7 +163,9 @@ final class ReportsUITests: AppTestCase {
         wait(app.buttons["Settings"]).tap()
         wait(app.buttons["Disconnect"]).tap()
         shot("settings")
-        app.buttons.matching(identifier: "Disconnect").allElementsBoundByIndex.last?.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Disconnect'"))
+        XCTAssertGreaterThan(confirm.count, 1)
+        confirm.allElementsBoundByIndex.first { $0.isHittable }?.tap()
         wait(element("connect"), 20)
     }
 }

@@ -19,7 +19,7 @@ struct PeriodControls: ViewModifier {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if width == .compact {
                         HStack(spacing: 10) {
-                            PeriodMenu { sheet = .period }.frame(maxWidth: .infinity)
+                            PeriodMenu { sheet = .period }
                             FilterButton { sheet = .filters }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)

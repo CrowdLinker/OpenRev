@@ -98,7 +98,14 @@ jobs:
           exit $status
       - name: Smaller pictures
         if: always()
-        run: cd "$RUNNER_TEMP/screens" && for f in *.png; do sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls
+        # The iPad is held sideways, but its pictures come out upright.
+        run: |
+          cd "$RUNNER_TEMP/screens"
+          for f in *.png; do
+            if [ "${{ matrix.name }}" = iPad ]; then sips -r 270 "$f" > /dev/null; fi
+            sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" > /dev/null
+          done
+          ls
       - uses: actions/upload-artifact@v4
         if: always()
         with:

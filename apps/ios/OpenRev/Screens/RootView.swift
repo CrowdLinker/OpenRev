@@ -26,6 +26,9 @@ struct RootView: View {
         }
         .environment(window)
         .environment(\.formats, Formats(locale: locale))
+        #if DEBUG
+        .preferredColorScheme(Testing.look)
+        #endif
         .focusedSceneValue(\.window, window)
         .sheet(item: $window.sheet) { sheet in
             Group {
