@@ -1,14 +1,14 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { getPeerIp, type AppEnv, type Runtime } from "../src/server/context";
-import { isPublicIp, publicHttpsUrl } from "../src/server/lib/net";
+import { isPublicIp, networkOf, publicHttpsUrl } from "../src/server/lib/net";
 import { matchPath } from "../src/server/lib/validate";
 import { postPublic, publicLookup } from "../src/runtime/public-post";
 
 describe("outbound URL guard", () => {
   it("classifies IP literals", () => {
     for (const ip of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"]) expect(isPublicIp(ip), ip).toBe(true);
-    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "2001:db8::1", "224.0.0.1"]) {
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "2001:db8::1", "2002:7f00:1::1", "2001:0:a00:1::1", "224.0.0.1"]) {
       expect(isPublicIp(ip), ip).toBe(false);
     }
   });
@@ -38,6 +38,12 @@ describe("outbound URL guard", () => {
 });
 
 describe("peer address for rate limits", () => {
+  it("counts IPv6 by the first 64 bits, and IPv4 in full", () => {
+    expect(networkOf("2001:db8:1:2::1")).toBe(networkOf("2001:db8:1:2:ffff:1:2:3"));
+    expect(networkOf("2001:db8:1:2::1")).not.toBe(networkOf("2001:db8:1:3::1"));
+    for (const other of ["10.0.0.1", "::ffff:10.0.0.1", "::ffff:10.0.0.2", "unknown"]) expect(networkOf(other)).toBe(other);
+  });
+
   const peer = async (rt: Partial<Runtime>, headers: Record<string, string>) => {
     const app = new Hono<AppEnv>();
     app.use("*", async (c, next) => {
