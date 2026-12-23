@@ -100,7 +100,8 @@ Every day of a website is a folder, `openrev/<website id>/<date>_<start>/`, with
 
 - `sessions-001.ndjson.gz` and `events-001.ndjson.gz`, and more when there are more than 5,000 rows: one row per line, as
   JSON, with the columns of the database.
-- `manifest.json`: the number of rows, and a SHA-256 of each file's content.
+- `manifest.json`: the number of rows, and a SHA-256 of each file's content. `"incomplete": true` means that some of the
+  day's visits were gone already when it was archived, such as those of a person you deleted.
 
 A year at 1 million pageviews a month takes about 1 GB. OpenRev never reads the archive again. It's for you: DuckDB, for
 example, opens it as it is.
