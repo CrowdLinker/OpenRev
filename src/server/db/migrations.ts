@@ -594,7 +594,6 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
     // the day's visitors came before, so visitors can be counted over many days without counting anyone twice.
     // sites.rolled_until: every day before it has totals. sites.raw_from: raw rows before it may be gone.
     // sites.rollup_version changes when a day that's being added up is out of date. rollup_days.redo: to be added up again.
-    // erased: a person's rows were taken out of the day, so that may give fewer (eraseStatements).
     // Rows are kept in the order of their key alone (WITHOUT ROWID), which halves their size; PostgreSQL has no such
     // tables, so migrationSql leaves those words out there.
     sql: `
@@ -624,7 +623,6 @@ CREATE TABLE IF NOT EXISTS rollup_days (
   g8 INTEGER NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL,
   redo INTEGER NOT NULL DEFAULT 0,
-  erased INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (site_id, ts)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS rollup_hours (
