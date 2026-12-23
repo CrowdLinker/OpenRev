@@ -7,7 +7,7 @@ final class StoreUITests: AppTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         var hours = 19 - calendar.component(.hour, from: .now)
-        if hours < -12 { hours += 24 }
+        if hours > 12 { hours -= 24 }
         // These names count the other way round.
         return hours == 0 ? "Etc/GMT" : "Etc/GMT\(hours > 0 ? "-" : "+")\(abs(hours))"
     }
