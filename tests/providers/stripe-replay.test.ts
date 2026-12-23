@@ -125,7 +125,7 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
       ? { type: "subscription", proration, price: { recurring: { interval: old, interval_count: 1 } } }
       : { parent: { type: "subscription_item_details", subscription_item_details: { proration } } }),
   });
-  const paid = (id: string, billing_reason: string, at: number, lines: { amount: number }[], tax = 0) => {
+  const paid = (id: string, billing_reason: string, at: number, lines: { amount: number; [k: string]: unknown }[], tax = 0) => {
     const total = lines.reduce((n, l) => n + l.amount, 0) + tax;
     const total_taxes = tax ? [{ amount: tax, tax_behavior: "exclusive" }] : [];
     const object = { id, customer: "cus_1", currency: "usd", billing_reason, amount_paid: total, total, total_taxes, status_transitions: { paid_at: at }, subscription: "sub_1", lines: { data: lines } };
