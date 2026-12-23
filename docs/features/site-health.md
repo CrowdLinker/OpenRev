@@ -10,21 +10,21 @@ Most of it works from what OpenRev already has, and there's nothing to turn on. 
 | Problem | When it's listed |
 |---|---|
 | No pageviews | None for at least 3 hours, while the same hours of both last weeks had 20 or more. The tracking code is probably gone or blocked, or the website is down |
-| A page gives an error | At least 3 visitors in 7 days got a server error (or another error than "not found") on it |
+| A page gives an error | At least 3 visitors in 7 days got a server error (or another error than "not found") on it. One that comes and goes is listed while it still happens, to one load in ten or to 20 visits a week |
 | A page doesn't exist | At least 3 visitors in 7 days got a 404 or 410. It says where they came from: the page they saw before it, which probably has the wrong link, or the other website |
 | Payments aren't linked to visits | At least 3 payments and one in five of the last 30 days can't be credited to a visit, for a reason you can fix |
 | A page gets no visits any more | It had 50 pageviews or more in each of two weeks, also on the same days, and none in the last 3 days, while the rest of the website went on |
 | A page is slow | [Page speed](../tracking/page-speed.md) is on and the page's LCP, INP or CLS is poor by Google's limits. The ten with the most visitors are listed |
 
-Problems with ad clicks come first: a broken page that visitors reach from ads you pay for is marked **Fix now**.
+A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits and 10 slow ones are listed at a time.
 
 Each website is checked every 6 hours (less often on an instance with more than about 280 websites). A problem ends by
 itself and is then listed for 30 days under **No longer there**. A broken page ends when OpenRev sees it working, or when
 nobody met it broken for 30 days. A page without visits ends when they return, or after 30 days. Admins can **Ignore** a
 problem that isn't one, and it stays ignored when it comes back.
 
-Screens of your [mobile apps](../tracking/mobile-apps.md) don't count here. A page on another host than your website's
-domain is named with that host. In cookieless mode a visitor is new every day, so the same person on 3 days counts as 3.
+Screens of your [mobile apps](../tracking/mobile-apps.md) don't count here. A broken page on another host than your
+website's domain is named with that host; slow pages and those without visits are by path only. In cookieless mode a visitor is new every day, so the same person on 3 days counts as 3.
 
 ## A daily look at your website
 
@@ -75,9 +75,11 @@ removes its problems from the list.
 - A page **without the tracking code** can't report itself. If your 404 page doesn't have it, broken links to it stay
   unseen, so put the code on that page too.
 - In a **single-page app**, only the page that was loaded has a status, not the ones shown after it. Many such apps
-  answer 200 for pages that don't exist, which looks like a normal page.
+  answer 200 for pages that don't exist, which looks like a normal page. Some hosts do the opposite and answer 404 for
+  pages the app then shows, such as GitHub Pages with a `404.html`: **Ignore** those.
 - Pages that ask to sign in (401, 403) aren't counted as broken.
 - With `RETENTION_DAYS` under 21, OpenRev can't tell what's normal, so pages that lose their visits aren't found (under 14, nor is a whole website that does).
+- Pageviews come from browsers, and anyone can send some. Made-up ones can add a problem that isn't there, or end one.
 - With fewer than 20 pageviews in a week, the page says there are **too few visits to tell**.
 
 ## Alerts

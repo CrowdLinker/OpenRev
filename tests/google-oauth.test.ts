@@ -270,7 +270,7 @@ describe.each([
   it("builds Google's consent URL with the purpose's one scope, offline access and PKCE", async () => {
     const siteId = await newSite("authorize.example.com");
     expect((await call("/api/instance")).json.googleOAuth).toBe(true);
-    expect((await call(`/api/sites/${siteId}/google`)).json).toEqual({ available: true, connections: { ga4: null, "search-console": null } });
+    expect((await call(`/api/sites/${siteId}/google`)).json).toEqual({ available: true, connections: { ga4: null, "search-console": null, "google-ads": null } });
 
     for (const purpose of ["ga4", "search-console"] as const) {
       const url = await authorize(siteId, purpose);
@@ -341,7 +341,7 @@ describe.each([
     expect(await rt.db.first("SELECT COUNT(*) AS n FROM google_oauth_states WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
 
     const status = await call(`/api/sites/${siteId}/google`);
-    expect(status.json.connections).toEqual({ ga4: { connected_by: "owner@example.com", created_at: expect.any(Number) }, "search-console": null });
+    expect(status.json.connections).toEqual({ ga4: { connected_by: "owner@example.com", created_at: expect.any(Number) }, "search-console": null, "google-ads": null });
     expect(JSON.stringify(status.json)).not.toContain("rt-secret");
   });
 
@@ -543,6 +543,37 @@ describe.each([
       expect(await rt.db.first("SELECT COUNT(*) AS n FROM google_connections WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
     } finally {
       google.state.onExchange = undefined;
+    }
+  });
+
+  it("connects Google Ads only for who still sees revenue when Google answers", async () => {
+    const siteId = await newSite("revenue.example.com");
+    const google = fakeGoogle({ domain: "revenue.example.com" });
+    vi.stubGlobal("fetch", google.fetchFn);
+    rt.config = { ...rt.config, googleAds: true };
+    const see = (yes: number) => rt.db.run("UPDATE site_members SET role = 'admin', can_see_revenue = ? WHERE site_id = ? AND user_id = ?", [yes, siteId, admin2Id]);
+    const start = async (purpose: string) => new URL((await call(`/api/sites/${siteId}/google/${purpose}/authorize`, { body: {}, cookie: admin2 })).json.url);
+    const finish = (url: URL) => callback({ state: url.searchParams.get("state")!, code: google.approve(url) }, admin2);
+    try {
+      await see(1);
+      let url = await start("google-ads");
+      await see(0);
+      expect(await finish(url)).toBe("/?google_error=forbidden");
+      expect(google.requests).toHaveLength(0);
+      // Taken away while Google answers
+      await see(1);
+      url = await start("google-ads");
+      google.state.onExchange = () => see(0);
+      expect(await finish(url)).toBe("/?google_error=forbidden");
+      expect(await rt.db.first("SELECT COUNT(*) AS n FROM google_connections WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
+      // The other connections aren't about money.
+      expect(await finish(await start("ga4"))).toBe(`/sites/${siteId}/settings/data?google=ga4`);
+      google.state.onExchange = undefined;
+      await see(1);
+      expect(await finish(await start("google-ads"))).toBe(`/sites/${siteId}/settings/data?google=google-ads`);
+    } finally {
+      google.state.onExchange = undefined;
+      rt.config = { ...rt.config, googleAds: false };
     }
   });
 

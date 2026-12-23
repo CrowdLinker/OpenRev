@@ -18,6 +18,7 @@ import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref 
 import { pagePolicy } from "../server/lib/page-policy";
 import { isReportPath, REPORT_HEADERS } from "../server/lib/seller-report";
 import type { Database } from "../server/db/types";
+import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
@@ -89,6 +90,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           resendApiKey: env.RESEND_API_KEY || undefined,
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
           ...googleOAuthConfigFromEnv(env),
+          ...adsConfigFromEnv(env),
           provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",

@@ -4,8 +4,8 @@ import { api, useApi } from "../lib/api";
 import { useAuth } from "../lib/context";
 import { Button } from "./ui";
 
-/** What a website connects Google for: importing GA4 history, or Search Console. */
-export type GooglePurpose = "ga4" | "search-console";
+/** What a website connects Google for: importing GA4 history, Search Console, or Google Ads. */
+export type GooglePurpose = "ga4" | "search-console" | "google-ads";
 
 export interface GoogleConnections {
   available: boolean;

@@ -80,8 +80,12 @@ const MIN_EXPECTED = 20;
 const MIN_WEEKLY = 50;
 /** And in the same three days of each week: a page can have its visits on one day of the week. */
 const MIN_SAME_DAYS = 10;
-/** Loads of each broken page that are looked at for where visitors came from. */
-const MAX_LOADS = 200;
+/** Visits to each broken page that are looked at for where visitors came from. */
+const MAX_LOADS = 30;
+/** Events of a visit that are read to find the page before. */
+const MAX_EVENTS = 300;
+/** Visits in a week that meet a server error, before it counts however rare it is. */
+const MANY_VISITS = 20;
 /** Payments that must be missing a visit for the same reason, and the least share of all payments. */
 const MIN_UNTRACED = 3;
 const MIN_UNTRACED_SHARE = 0.2;
@@ -93,12 +97,13 @@ const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 /** Leaves out screens of the website's apps: they come in whatever happens to the website. */
 function web(site: Site): { sql: string; params: SqlValue[] } {
-  const ids = (site.settings.appIds ?? []).slice(0, 10);
+  const ids = (site.settings.appIds ?? []).slice(0, 20);
   return ids.length ? { sql: ` AND COALESCE(e.hostname, '') NOT IN (${marks(ids)})`, params: ids } : { sql: "", params: [] };
 }
 
 /** Pages are named by path, and by host too when it isn't the website's own domain. */
 export const pageName = (site: Site, host: string | null, path: string) => (!host || host === site.domain ? path : host + path);
+const isExcludedPath = (site: Site, path: string) => !!site.settings.excludedPaths?.some((p) => p.trim() && matchPath(p.trim(), path));
 const pathOf = (target: string) => target.slice(Math.max(0, target.indexOf("/")));
 
 /** The same time of day so many weeks ago, also when the clocks changed in between. */
@@ -128,95 +133,118 @@ async function scriptQuiet(db: Database, site: Site, last: number, now: number):
 /** Statuses that say something's wrong. Asking to sign in, or turning someone away, is what such a page should do. */
 const BAD = "e.status >= 400 AND e.status NOT IN (401, 403, 429)";
 
+const parseDetail = (r: ProblemRow) => JSON.parse(r.detail) as Record<string, unknown>;
+const isOpen = (r: ProblemRow, ...kinds: HealthKind[]) => r.ended_at === null && kinds.includes(r.kind);
+
+/** Room for new problems of a kind, next to the open ones. Ignored ones take none. */
+const room = (max: number, open: ProblemRow[]) => Math.max(0, max - open.filter((r) => !r.ignored).length);
+
 /**
  * Broken pages that visitors reach. A page that was found broken stays so until it's seen working, or nobody met it
  * broken for a month: no news isn't good news.
+ *
+ * Anyone can send pageviews, so what's read and kept is limited per page and per visit.
  */
-async function brokenPages(db: Database, site: Site, open: ProblemRow[], now: number): Promise<Found[]> {
+async function brokenPages(db: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<Found[]> {
   const week = now - 7 * DAY;
-  const month = now - 30 * DAY;
   const w = web(site);
-  const earlier = open.filter((r) => r.ended_at === null && (r.kind === "not_found" || r.kind === "page_error")).slice(0, 2 * MAX_PER_KIND);
-  const paths = [...new Set(earlier.map((r) => pathOf(r.target)))];
-  const rows = await db.all<{ hostname: string | null; path: string; bad: number; visits: number; paid: number; last_bad: number }>(
-    `SELECT e.hostname, e.path, COUNT(*) AS bad, COUNT(DISTINCT e.session_id) AS visits, MAX(e.ts) AS last_bad,
-            COUNT(DISTINCT CASE WHEN s.channel LIKE 'Paid%' AND s.entry_page = e.path THEN e.session_id END) AS paid
-     FROM events e JOIN sessions s ON s.id = e.session_id
-     WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND ${BAD}${w.sql}
-     GROUP BY e.hostname, e.path
-     HAVING COUNT(DISTINCT e.visitor_id) >= ${MIN_VISITORS}${paths.length ? ` OR e.path IN (${marks(paths)})` : ""}
-     ORDER BY visits DESC, last_bad DESC LIMIT ${4 * MAX_PER_KIND}`,
-    [site.id, week, ...w.params, ...paths],
+  const host = "COALESCE(e.hostname, ?)";
+  const allowed = (path: string) => !isExcludedPath(site, path);
+  const open = known.filter((r) => isOpen(r, "not_found", "page_error") && allowed(pathOf(r.target)));
+  const rows = await db.all<{ host: string; path: string }>(
+    `SELECT ${host} AS host, e.path FROM events e
+     WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND ${BAD}${w.sql} GROUP BY e.hostname, e.path
+     HAVING COUNT(DISTINCT e.visitor_id) >= ${MIN_VISITORS} ORDER BY COUNT(DISTINCT e.session_id) DESC, e.path LIMIT 200`,
+    [site.domain, site.id, week, ...w.params],
   );
-  const known = new Map(earlier.map((r) => [r.target, r]));
-  const all = new Map(rows.map((r) => [pageName(site, r.hostname, r.path), { ...r, status: 0, from: [] as unknown[] }]));
-  // Those nobody met this week.
-  for (const r of earlier) {
-    const lastBad = n((JSON.parse(r.detail) as { last_bad?: number }).last_bad);
-    if (!all.has(r.target) && lastBad > month) all.set(r.target, { hostname: null, path: pathOf(r.target), bad: 0, visits: 0, paid: 0, last_bad: lastBad, status: 0, from: [] });
-  }
-  if (!all.size) return [];
-  const names = [...new Set([...all.values()].map((r) => r.path))].slice(0, 80);
-  const fine = new Map(
-    (
-      await db.all<{ hostname: string | null; path: string; last_ok: number; week: number }>(
-        `SELECT e.hostname, e.path, MAX(e.ts) AS last_ok, SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS week FROM events e
-         WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.status IS NOT NULL AND NOT (${BAD})${w.sql} AND e.path IN (${marks(names)})
-         GROUP BY e.hostname, e.path`,
-        [week, site.id, month, ...w.params, ...names],
-      )
-    ).map((r) => [pageName(site, r.hostname, r.path), r]),
-  );
-  // Where they came from: of each page's latest loads, the page before it in the visit (not itself, after a reload), or
-  // for a visit's first page where the visit came from. COALESCE keeps SQLite on the events_session index.
-  const loads = await db.all<{ hostname: string | null; path: string; status: number; session_id: string; previous: string | null; referrer: string | null; source: string | null }>(
-    `SELECT x.hostname, x.path, x.status, x.session_id, s.referrer, s.source,
-            (SELECT p.path FROM events p WHERE p.session_id = x.session_id AND COALESCE(p.type, '') = 'pageview' AND p.ts < x.ts AND p.path <> x.path ORDER BY p.ts DESC LIMIT 1) AS previous
-     FROM (SELECT e.hostname, e.path, e.status, e.ts, e.session_id, ROW_NUMBER() OVER (PARTITION BY e.hostname, e.path ORDER BY e.ts DESC) AS nr
-           FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND ${BAD}${w.sql} AND e.path IN (${marks(names)})) x
-     JOIN sessions s ON s.id = x.session_id WHERE x.nr <= ${MAX_LOADS} ORDER BY x.ts DESC`,
-    [site.id, week, ...w.params, ...names],
-  );
-  const byPage = new Map<string, typeof loads>();
-  for (const l of loads) {
-    const name = pageName(site, l.hostname, l.path);
-    byPage.set(name, [...(byPage.get(name) ?? []), l]);
+  const pages = new Map<string, { host: string; path: string; old?: ProblemRow }>();
+  for (const old of open) pages.set(old.target, { host: old.target.slice(0, old.target.indexOf("/")) || site.domain, path: pathOf(old.target), old });
+  let left = room(2 * MAX_PER_KIND, open);
+  for (const r of rows) {
+    const target = pageName(site, r.host, r.path);
+    // Longer than a name can be: made up.
+    if (pages.has(target) || r.host.length > 253 || !r.path.startsWith("/") || !allowed(r.path)) continue;
+    if (!ignored.has(`not_found ${target}`) && !ignored.has(`page_error ${target}`) && left-- <= 0) continue;
+    pages.set(target, r);
   }
 
   const found: Found[] = [];
-  for (const [target, r] of all) {
-    const ok = fine.get(target);
-    const old = known.get(target);
-    const mine = byPage.get(target) ?? [];
-    const before = old ? (JSON.parse(old.detail) as { status: number; from?: unknown[] }) : null;
-    const status = n(mine[0]?.status ?? before?.status);
-    // Seen working since: fixed. But a server's error can come and go: that counts while it still happens, in one load in ten.
-    const comesAndGoes = status >= 500 && n(r.last_bad) > now - DAY && n(r.bad) >= (n(r.bad) + n(ok?.week)) / 10;
-    if (!status || (n(ok?.last_ok) > n(r.last_bad) && !comesAndGoes)) continue;
-    const from = new Map<string, { page?: string; address?: string; source?: string; visits: number }>();
-    const counted = new Set<string>();
-    for (const l of mine) {
-      if (counted.has(l.session_id)) continue;
-      counted.add(l.session_id);
-      const link = l.previous !== null ? { page: l.previous } : l.referrer ? { address: l.referrer } : { source: l.source ?? "Direct" };
-      const key = JSON.stringify(link);
-      from.set(key, { ...link, visits: (from.get(key)?.visits ?? 0) + 1 });
+  const targets = [...pages];
+  // D1 takes 100 parameters: a host and a path for each page, and up to 20 app ids.
+  for (let at = 0; at < targets.length; at += 35) {
+    const some = targets.slice(at, at + 35);
+    const [paths, hosts] = [[...new Set(some.map(([, p]) => p.path))], [...new Set(some.map(([, p]) => p.host))]];
+    const these = `${w.sql} AND e.path IN (${marks(paths)}) AND ${host} IN (${marks(hosts)})`;
+    const params = [...w.params, ...paths, site.domain, ...hosts];
+    const [bad, fine, loads] = await Promise.all([
+      db.all<{ host: string; path: string; bad: number; visits: number; paid: number; last_bad: number }>(
+        `SELECT MIN(${host}) AS host, e.path, COUNT(*) AS bad, COUNT(DISTINCT e.session_id) AS visits, MAX(e.ts) AS last_bad,
+                COUNT(DISTINCT CASE WHEN s.channel LIKE 'Paid%' AND s.entry_page = e.path THEN e.session_id END) AS paid
+         FROM events e JOIN sessions s ON s.id = e.session_id
+         WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND ${BAD}${these} GROUP BY e.hostname, e.path`,
+        [site.domain, site.id, week, ...params],
+      ),
+      db.all<{ host: string; path: string; last_ok: number; week: number }>(
+        `SELECT MIN(${host}) AS host, e.path, MAX(e.ts) AS last_ok, SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS week FROM events e
+         WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.status IS NOT NULL AND NOT (${BAD})${these} GROUP BY e.hostname, e.path`,
+        [site.domain, week, site.id, now - 30 * DAY, ...params],
+      ),
+      // Where they came from: of each page's latest visits, the page before it (not itself, after a reload), or for a
+      // visit's first page where the visit came from. Very long visits are only read in part.
+      db.all<{ host: string; path: string; status: number; previous: string | null; referrer: string | null; source: string | null }>(
+        `SELECT y.host, y.path, y.status, s.referrer, s.source,
+                (SELECT p.path FROM (SELECT path, ts, type FROM events WHERE session_id = y.session_id LIMIT ${MAX_EVENTS}) p
+                 WHERE p.type = 'pageview' AND p.ts < y.ts AND p.path <> y.path ORDER BY p.ts DESC LIMIT 1) AS previous
+         FROM (SELECT x.*, ROW_NUMBER() OVER (PARTITION BY x.host, x.path ORDER BY x.ts DESC) AS nr
+               FROM (SELECT ${host} AS host, e.path, e.status, e.ts, e.session_id, ROW_NUMBER() OVER (PARTITION BY e.session_id, e.hostname, e.path ORDER BY e.ts) AS again
+                     FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND ${BAD}${these}) x WHERE x.again = 1) y
+         JOIN sessions s ON s.id = y.session_id WHERE y.nr <= ${MAX_LOADS} ORDER BY y.ts DESC LIMIT ${35 * MAX_LOADS}`,
+        [site.domain, site.id, week, ...params],
+      ),
+    ]);
+    const nameOf = (r: { host: string; path: string }) => pageName(site, r.host, r.path);
+    const badBy = new Map(bad.map((r) => [nameOf(r), r]));
+    const fineBy = new Map(fine.map((r) => [nameOf(r), r]));
+    for (const [target, { old }] of some) {
+      const before = old ? (parseDetail(old) as { status: number; last_bad: number; from?: unknown[]; looked_at?: number }) : null;
+      const b = badBy.get(target);
+      const ok = fineBy.get(target);
+      const mine = loads.filter((l) => nameOf(l) === target);
+      const status = n(mine[0]?.status ?? before?.status);
+      const lastBad = n(b?.last_bad ?? before?.last_bad);
+      if (!status || lastBad <= now - 30 * DAY) continue;
+      // Seen working since: fixed. But a server's error can come and go: that counts while it still happens, to one load
+      // in ten or to many visits.
+      const comesAndGoes = status >= 500 && lastBad > now - DAY && (n(b?.visits) >= MANY_VISITS || n(b?.bad) >= (n(b?.bad) + n(ok?.week)) / 10);
+      if (n(ok?.last_ok) > lastBad && !comesAndGoes) continue;
+      const from = new Map<string, { page?: string; address?: string; source?: string; visits: number }>();
+      for (const l of mine) {
+        const link = l.previous !== null ? { page: l.previous } : l.referrer ? { address: l.referrer } : { source: l.source ?? "Direct" };
+        const key = JSON.stringify(link);
+        from.set(key, { ...link, visits: (from.get(key)?.visits ?? 0) + 1 });
+      }
+      const gone = status === 404 || status === 410;
+      found.push({
+        kind: gone ? "not_found" : "page_error",
+        target,
+        level: gone && !n(b?.paid) ? "medium" : "high",
+        visits: n(b?.visits),
+        revenue: 0,
+        detail: {
+          status,
+          paid_visits: n(b?.paid),
+          last_bad: lastBad,
+          from: mine.length ? [...from.values()].sort((a, c) => c.visits - a.visits).slice(0, 5) : (before?.from ?? []),
+          looked_at: mine.length || n(before?.looked_at),
+        },
+      });
     }
-    const gone = status === 404 || status === 410;
-    found.push({
-      kind: gone ? "not_found" : "page_error",
-      target,
-      level: gone && !n(r.paid) ? "medium" : "high",
-      visits: n(r.visits),
-      revenue: 0,
-      detail: { status, paid_visits: n(r.paid), last_bad: n(r.last_bad), from: mine.length ? [...from.values()].sort((a, b) => b.visits - a.visits).slice(0, 5) : (before?.from ?? []) },
-    });
   }
-  return found.sort((a, b) => b.visits - a.visits).slice(0, 2 * MAX_PER_KIND);
+  return found;
 }
 
 /** Pages whose visits stopped, while the same days of both earlier weeks had some. It goes on until they get visits again. */
-async function quietPages(db: Database, site: Site, open: ProblemRow[], now: number): Promise<{ found: Found[]; known: number; views: number }> {
+async function quietPages(db: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<{ found: Found[]; known: number; views: number }> {
   const w = web(site);
   const [week, quiet] = [now - 7 * DAY, now - 3 * DAY];
   const at = (t: number, weeks: number) => weeksAgo(site.timezone, t, weeks);
@@ -227,9 +255,7 @@ async function quietPages(db: Database, site: Site, open: ProblemRow[], now: num
     [week, week, quiet, at(quiet, 1), at(now, 1), site.id, at(quiet, 1), ...w.params],
   );
   const result = { found: [] as Found[], known: n(totals?.known), views: n(totals?.views) };
-  const excluded = (path: string) => !!site.settings.excludedPaths?.some((p) => p.trim() && matchPath(p.trim(), path));
-
-  const earlier = open.filter((r) => r.kind === "page_quiet" && r.ended_at === null && n(r.started_at) > now - 30 * DAY && !excluded(r.target)).slice(0, MAX_PER_KIND);
+  const earlier = known.filter((r) => isOpen(r, "page_quiet") && n(r.started_at) > now - 30 * DAY && !isExcludedPath(site, r.target)).slice(0, 70);
   if (earlier.length) {
     const alive = await db.all<{ path: string }>(
       `SELECT DISTINCT e.path FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} AND e.path IN (${marks(earlier)})`,
@@ -238,20 +264,22 @@ async function quietPages(db: Database, site: Site, open: ProblemRow[], now: num
     const back = new Set(alive.map((r) => r.path));
     for (const r of earlier) if (!back.has(r.target)) result.found.push({ kind: "page_quiet", target: r.target, level: "medium", visits: 0, revenue: 0, detail: JSON.parse(r.detail) });
   }
-  // Only while the rest of the website is about as busy as before: otherwise it isn't about this page.
-  if (n(totals?.quiet) < n(totals?.before) / 2) return result;
-  const stopped = await db.all<{ path: string; week2: number; week3: number }>(
-    `SELECT e.path, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS week2, SUM(CASE WHEN e.ts < ? THEN 1 ELSE 0 END) AS week3
+  const stopped = await db.all<{ path: string; week2: number; week3: number; before: number }>(
+    `SELECT e.path, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS week2, SUM(CASE WHEN e.ts < ? THEN 1 ELSE 0 END) AS week3,
+            SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS before
      FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} GROUP BY e.path
      HAVING MAX(e.ts) < ? AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_WEEKLY} AND SUM(CASE WHEN e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_WEEKLY}
         AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS} AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS}
      ORDER BY week2 DESC LIMIT 100`,
-    [now - 14 * DAY, week, now - 14 * DAY, site.id, now - 21 * DAY, ...w.params, quiet, now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), at(quiet, 2), at(now, 2)],
+    [now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), site.id, now - 21 * DAY, ...w.params, quiet, now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), at(quiet, 2), at(now, 2)],
   );
+  // Only while the rest of the website is about as busy as before: otherwise it isn't about these pages.
+  const rest = n(totals?.before) - stopped.reduce((sum, r) => sum + n(r.before), 0);
+  if (n(totals?.quiet) < Math.max(MIN_SAME_DAYS, rest / 2)) return result;
   const listed = new Set(result.found.map((f) => f.target));
+  let left = room(MAX_PER_KIND, earlier);
   for (const r of stopped) {
-    if (result.found.length >= MAX_PER_KIND) break;
-    if (listed.has(r.path) || excluded(r.path)) continue;
+    if (listed.has(r.path) || isExcludedPath(site, r.path) || (!ignored.has(`page_quiet ${r.path}`) && left-- <= 0)) continue;
     result.found.push({ kind: "page_quiet", target: r.path, level: "medium", visits: 0, revenue: 0, detail: { usual_pageviews: Math.min(n(r.week2), n(r.week3)) } });
   }
   return result;
@@ -276,32 +304,40 @@ async function paymentsUntraced(db: Database, site: Site, now: number): Promise<
  * Poor pages, from the speed report. Those with the most visitors, not the most revenue: the choice itself would tell
  * members who don't see revenue which pages earn.
  */
-async function slowPages(db: Database, site: Site, now: number): Promise<Found[]> {
+async function slowPages(db: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<Found[]> {
   if (!site.settings.speed) return [];
   const report = await speedReport(db, { site, range: resolveRange(site.timezone, { period: "30d" }, now), filters: [], revenue: false }, { timezone: site.timezone, limit: 500 });
+  const open = known.filter((r) => isOpen(r, "slow_page"));
+  const listed = new Set(open.map((r) => r.target));
+  let left = room(MAX_SLOW, open);
   return report.pages
     .flatMap((p) => {
       const poor = CORE_METRICS.filter((m) => p[m] && !p[m]!.few && p[m]!.rating === "poor").sort((a, b) => p[b]!.poor - p[a]!.poor)[0];
       return poor && p.visitors > 0 ? [{ kind: "slow_page" as const, target: p.page, level: "medium" as const, visits: p.visitors, revenue: 0, detail: { metric: poor, p75: p[poor]!.p75 } }] : [];
     })
     .sort((a, b) => b.visits - a.visits)
-    .slice(0, MAX_SLOW);
+    // One that's listed stays while it's slow, also when others get more visitors.
+    .filter((f) => listed.has(f.target) || ignored.has(`slow_page ${f.target}`) || left-- > 0);
 }
 
 /** What visitors who saw each page paid in the last 30 days, like the dashboard's Pages report. */
 export async function pageRevenue(db: Database, site: Site, found: Found[], now: number): Promise<void> {
+  // Slow pages and those without visits are paths, on any host; the others are of one host.
+  const onHost = (f: Found) => f.kind !== "slow_page" && f.kind !== "page_quiet";
   const mine = found.filter((f) => f.target.includes("/"));
-  const paths = [...new Set(mine.map((f) => pathOf(f.target)))].slice(0, 90);
-  if (!paths.length) return;
-  const rows = await db.all<{ path: string; revenue: number }>(
-    `SELECT x.path, SUM(x.revenue) AS revenue FROM (
-       SELECT DISTINCT p.id, p.revenue, e.path FROM payments p
-       JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'pageview' AND e.ts <= p.ts
-       WHERE p.site_id = ? AND p.ts >= ? AND p.visitor_id IS NOT NULL AND e.path IN (${marks(paths)})) x GROUP BY x.path`,
-    [site.id, now - 30 * DAY, ...paths],
-  );
-  const by = new Map(rows.map((r) => [r.path, n(r.revenue)]));
-  for (const f of mine) f.revenue = by.get(pathOf(f.target)) ?? 0;
+  for (const [some, byHost] of [[mine.filter(onHost), true], [mine.filter((f) => !onHost(f)), false]] as const) {
+    const paths = [...new Set(some.map((f) => pathOf(f.target)))].slice(0, 90);
+    if (!paths.length) continue;
+    const rows = await db.all<{ host: string | null; path: string; revenue: number }>(
+      `SELECT x.host, x.path, SUM(x.revenue) AS revenue FROM (
+         SELECT DISTINCT p.id, p.revenue, e.path, ${byHost ? "e.hostname" : "NULL"} AS host FROM payments p
+         JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'pageview' AND e.ts <= p.ts
+         WHERE p.site_id = ? AND p.ts >= ? AND p.visitor_id IS NOT NULL AND e.path IN (${marks(paths)})) x GROUP BY x.host, x.path`,
+      [site.id, now - 30 * DAY, ...paths],
+    );
+    const by = new Map(rows.map((r) => [pageName(site, r.host, r.path), n(r.revenue)]));
+    for (const f of some) f.revenue = by.get(f.target) ?? 0;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -318,23 +354,25 @@ interface RunResult {
   speed_at?: number;
 }
 
+const problemKey = (f: { kind: string; target: string }) => `${f.kind} ${f.target}`;
+
 /** The problems that are there, or ended so lately that they'd go on, and those someone ignored. */
 export async function knownProblems(db: Database, siteId: string, now: number) {
   const [rows, ignored] = await Promise.all([
     db.all<ProblemRow>("SELECT * FROM health_problems WHERE site_id = ? AND (ended_at IS NULL OR ended_at > ?) ORDER BY started_at", [siteId, now - SAME_PROBLEM_MS]),
     db.all<{ kind: string; target: string }>("SELECT DISTINCT kind, target FROM health_problems WHERE site_id = ? AND ignored = 1 LIMIT 1000", [siteId]),
   ]);
-  return { rows, ignored };
+  return { rows, ignored: new Set(ignored.map(problemKey)) };
 }
 
 /** The statements that write what began, changed and ended among the problems of `kinds`, and which are new. */
 export function problemChanges(siteId: string, found: Found[], known: Awaited<ReturnType<typeof knownProblems>>, kinds: readonly HealthKind[], now: number): { statements: Statement[]; news: Found[] } {
-  const key = (f: { kind: string; target: string }) => `${f.kind} ${f.target}`;
+  const key = problemKey;
   // The latest of each: one that ended and began again within three days is one problem.
   const rows = new Map(known.rows.map((r) => [key(r), r]));
   const seen = new Set(found.map(key));
   // Ignored stays ignored, however often it ends and comes back.
-  const ignored = new Set(known.ignored.map(key));
+  const { ignored } = known;
   const statements: Statement[] = [];
   const news: Found[] = [];
   for (const f of found) {
@@ -383,29 +421,28 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   const [before, known, lastRow] = await Promise.all([
     db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'data'", [site.id]),
     knownProblems(db, site.id, now),
-    db.first<{ ts: number }>(`SELECT e.ts FROM events e WHERE e.site_id = ? AND e.type = 'pageview'${w.sql} ORDER BY e.ts DESC LIMIT 1`, [site.id, ...w.params]),
+    db.first<{ ts: number }>(`SELECT e.ts FROM events e WHERE e.site_id = ? AND e.type = 'pageview'${w.sql} AND e.ts > ? ORDER BY e.ts DESC LIMIT 1`, [site.id, ...w.params, now - 30 * DAY]),
   ]);
   const old = JSON.parse(before?.result ?? "{}") as RunResult;
-  const open = known.rows;
-  const last = n(lastRow?.ts);
-  // Never used: there's nothing to say.
-  if (!last) return [];
+  const { rows: open, ignored } = known;
+  const last = n(lastRow?.ts ?? old.last_pageview);
 
-  const result: RunResult = { at: now, last_pageview: last };
+  const result: RunResult = { at: now, last_pageview: last || undefined };
   const found: Found[] = [];
   let skipSpeed = false;
-  if (last < now - 30 * DAY) {
+  if (!lastRow) {
     // Nothing for a month: that it stopped is all that's left to say, if it was noticed.
     const quiet = open.find((r) => r.kind === "script_quiet" && r.ended_at === null);
     if (quiet) found.push({ kind: quiet.kind, target: quiet.target, level: quiet.level, visits: 0, revenue: 0, detail: JSON.parse(quiet.detail) });
+    found.push(...(await paymentsUntraced(db, site, now)));
     result.views = 0;
   } else {
-    const q = await quietPages(db, site, open, now);
+    const q = await quietPages(db, site, open, ignored, now);
     result.views = q.views;
     result.known = q.known;
-    found.push(...(await scriptQuiet(db, site, last, now)), ...(await brokenPages(db, site, open, now)), ...q.found, ...(await paymentsUntraced(db, site, now)));
+    found.push(...(await scriptQuiet(db, site, last, now)), ...(await brokenPages(db, site, open, ignored, now)), ...q.found, ...(await paymentsUntraced(db, site, now)));
     skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
-    if (!skipSpeed) found.push(...(await slowPages(db, site, now)));
+    if (!skipSpeed) found.push(...(await slowPages(db, site, open, ignored, now)));
     result.speed_at = skipSpeed ? old.speed_at : now;
     await pageRevenue(db, site, found, now);
   }
@@ -414,7 +451,8 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   const { statements, news } = problemChanges(site.id, found, known, kinds, now);
   statements.push({ sql: "UPDATE health_runs SET result = ? WHERE site_id = ? AND kind = 'data'", params: [JSON.stringify(result), site.id] });
   await db.batch(statements);
-  return before?.result ? news : [];
+  // The first time there are visits, what was already wrong isn't news.
+  return old.last_pageview ? news : [];
 }
 
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
@@ -437,7 +475,8 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
 }
 
 export function deleteOldHealth(db: Database, now = Date.now()) {
-  return db.run("DELETE FROM health_problems WHERE ended_at < ?", [now - KEEP_MS]);
+  // An ignored one is how OpenRev knows to stay quiet about it.
+  return db.run("DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", [now - KEEP_MS]);
 }
 
 // ---------------------------------------------------------------------------
@@ -490,9 +529,12 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
     }
     case "not_found":
     case "page_error": {
-      const from = (d.from as { page?: string; address?: string; source?: string }[] | undefined)?.[0];
+      const from = (d.from as { page?: string; address?: string; source?: string; visits: number }[] | undefined)?.[0];
       const name = from && oneLine(from.page !== undefined ? `your page ${from.page}` : from.address ? hostOf(from.address) : from.source);
-      const where = !name ? "" : name === "Direct" ? " Most opened it directly, without a link OpenRev can see." : ` Most came from ${name}.`;
+      const some = n(from?.visits);
+      const looked = n(d.looked_at);
+      const direct = name === "Direct";
+      const where = !name || !looked ? "" : some > looked / 2 ? (direct ? " Most opened it directly, without a link OpenRev can see." : ` Most came from ${name}.`) : direct ? "" : ` ${some} of the last ${looked} came from ${name}.`;
       const paid = n(d.paid_visits) ? ` ${count(d.paid_visits, "visit")} came from ads you pay for.` : "";
       const text = f.visits ? `${count(f.visits, "visit")} ended up there in the last 7 days.${where}${paid}` : "Nobody ended up there in the last 7 days, but OpenRev hasn't seen it work since either.";
       return f.kind === "not_found"
@@ -631,11 +673,11 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
 /** Hides a problem from the list and from alerts, also when it comes back, or shows it again. False when there's no such problem. */
 export async function ignoreProblem(db: Database, siteId: string, p: { kind: string; target: string; ignored: boolean; revenue: boolean }): Promise<boolean> {
   if (p.kind === "payments_untraced" && !p.revenue) return false;
-  // Every time it was there, so that showing it again holds too.
+  // Every time it was there, so that showing it again holds too, also after it ended.
   const res = await db.run(
     `UPDATE health_problems SET ignored = ? WHERE site_id = ? AND kind = ? AND target = ?
-       AND EXISTS (SELECT 1 FROM health_problems o WHERE o.site_id = ? AND o.kind = ? AND o.target = ? AND o.ended_at IS NULL)`,
-    [p.ignored ? 1 : 0, siteId, p.kind, p.target, siteId, p.kind, p.target],
+       AND (? = 0 OR EXISTS (SELECT 1 FROM health_problems o WHERE o.site_id = ? AND o.kind = ? AND o.target = ? AND o.ended_at IS NULL))`,
+    [p.ignored ? 1 : 0, siteId, p.kind, p.target, p.ignored ? 1 : 0, siteId, p.kind, p.target],
   );
   return res.changes > 0;
 }

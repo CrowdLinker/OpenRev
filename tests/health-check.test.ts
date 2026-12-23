@@ -236,7 +236,7 @@ it("is turned on and off by admins only", async () => {
     if (set) cookie = set.split(";")[0];
     return { status: res.status, json: (await res.json()) as any };
   };
-  await call("/api/auth/setup", "POST", { email: "a@shop.test", password: "long enough password" });
+  await call("/api/auth/signup", "POST", { email: "a@shop.test", password: "long enough password" });
   const made = await call("/api/sites", "POST", { domain: "shop.test", timezone: "UTC", currency: "USD" });
   const id = made.json.site.id;
   expect((await call(`/api/sites/${id}`, "PATCH", { settings: { siteCheck: true } })).json.site.settings.siteCheck).toBe(true);

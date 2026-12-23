@@ -312,7 +312,7 @@ export function classify(input: AttributionInput): Attribution {
     medium,
   );
   const paidSearchMedium = /^(paid[_-]?search|sem)$/.test(medium);
-  const hasSearchClick = clickIds.some((c) => c === "gclid" || c === "gbraid" || c === "wbraid" || c === "msclkid");
+  const hasSearchClick = clickIds.some((c) => c === "gclid" || c === "gbraid" || c === "wbraid" || c === "gad_campaignid" || c === "msclkid");
   const hasSocialClick = clickIds.some((c) => ["ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"].includes(c));
   const kind: Kind | null = known?.kind ?? utmHost?.kind ?? (utmName ? (KIND_BY_NAME.get(utmName) ?? null) : null);
 
@@ -348,4 +348,4 @@ export function classify(input: AttributionInput): Attribution {
   return { referrer, referrerDomain, source, channel };
 }
 
-export const CLICK_ID_PARAMS = ["gclid", "gbraid", "wbraid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"];
+export const CLICK_ID_PARAMS = ["gclid", "gbraid", "wbraid", "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"];

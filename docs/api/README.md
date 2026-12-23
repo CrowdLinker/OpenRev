@@ -158,7 +158,7 @@ Current MRR, `subscribers`, `new_mrr`, `new_subscribers` and `churned_mrr` in th
 
 ### `GET /analytics/profit`
 
-[Costs next to the revenue they brought in](../revenue/costs.md#profit-and-return). Params: date range, filters, `attribution`, `group` (`channel`, `source` or `utm_campaign`, default `channel`), `limit` (1–1000, default 50).
+[Costs next to the revenue they brought in](../revenue/costs.md#profit-and-return). Params: date range, filters, `attribution`, `group` (`channel`, `source`, `utm_campaign`, or for connected ad accounts `ad_group` (at Meta: ad set) or `ad`; default `channel`), `limit` (1–1000, default 50).
 
 Each row has a `value` (with `group=source` also its `channel`) and these numbers, amounts in minor units. `totals` has the same for everything together.
 
@@ -170,9 +170,10 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 | `new_customers_revenue`, `paid_back` | What those customers have paid up to today, and its share of `cost` (1 = all of it). |
 | `payback_days` | Days after their first payment by which they had paid the costs back; `null` if they haven't. |
 | `visitors` | With `group=source`: of the source in all its channels. |
-| `note` | `costs_without_visits`, `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
+| `ad_platform`, `campaign_id`, `ad_group_id`, `ad_id`, `clicks`, `impressions` | With `group=utm_campaign`, `ad_group` or `ad`, for campaigns of a connected ad account: its own ids and counts. A row that adds up several campaigns of the same name has only the counts. |
+| `note` | `costs_without_visits`, `ad_groups_not_tagged` (the ads' links don't say which one it was: tag them for [Google](../revenue/ad-accounts.md#tag-your-links) or [Meta](../revenue/meta-ads.md#tag-your-ads)), `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
 
-`attribution` is the model in use. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
+`attribution` is the model in use. `ad_platforms` lists the connected ad accounts. By ad group or ad, only their rows are listed (Google's costs come by ad group, so `ad` has one row for each of those), and `totals` still has everything. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
 
 ### `GET /analytics/traced`
 
@@ -304,7 +305,7 @@ Each cost in `costs` gets a result with its `index` and a `status`: `created`, `
 
 ### `GET /costs`
 
-The costs in the range, latest first, in minor units: `amount` in its own `currency`, `cost` in the website's, and `in_range` for the part that falls in the range. `total` adds those up. Params: date range, `limit` (1–500, default 50), `offset`. Filters don't change the list.
+The costs in the range, latest first, in minor units: `amount` in its own `currency`, `cost` in the website's, and `in_range` for the part that falls in the range. `total` adds those up, together with `connected`: what each [connected ad account](../revenue/costs.md#from-google-ads-and-meta-ads) cost in the range. A cost with `replaced_by` is one whose days such an account covers, so it doesn't count there. Params: date range, `limit` (1–500, default 50), `offset`. Filters don't change the list.
 
 ### `PATCH /costs/{id}`, `DELETE /costs/{id}`
 

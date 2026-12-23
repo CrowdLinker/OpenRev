@@ -37,8 +37,20 @@ function visit(s: Site, ts: number, pages: (string | [string, number | null])[],
 function steady(s: Site, path: string | [string, number | null], from: number, to: number, views: number, o: Parameters<typeof visit>[3] = {}): Statement[] {
   return Array.from({ length: views }, (_, i) => visit(s, Math.round(from + ((to - from) * i) / views), [path], o)).flat();
 }
+/** Many rows per INSERT: a row each takes most of this file's time. */
 async function write(db: Database, statements: Statement[]) {
-  for (let i = 0; i < statements.length; i += 300) await db.batch(statements.slice(i, i + 300));
+  const bySql = new Map<string, Statement[]>();
+  for (const st of statements) {
+    if (!bySql.has(st.sql)) bySql.set(st.sql, []);
+    bySql.get(st.sql)!.push(st);
+  }
+  for (const [sql, rows] of bySql) {
+    const [head, values] = sql.split(" VALUES ");
+    for (let i = 0; i < rows.length; i += 500) {
+      const some = rows.slice(i, i + 500);
+      await db.run(`${head} VALUES ${some.map(() => values).join(", ")}`, some.flatMap((r) => r.params ?? []));
+    }
+  }
 }
 type Report = { checked_at: number | null; status_share: number | null; problems: HealthProblem[]; ignored: HealthProblem[]; ended: HealthProblem[] };
 const report = async (db: Database, s: Site, now: number, revenue = true) => (await healthReport(db, s, { revenue, now })) as Report;
@@ -334,7 +346,111 @@ describe.each([
     expect(sent[0].title).not.toMatch(/[\n\u202e]/);
     expect(sent[0].title + sent[0].text).not.toContain("https://");
     expect(sent[0].text.split("\n")).toHaveLength(2);
-    expect(sent[0].text).toContain("Most came from evil.example.");
+    expect(sent[0].text).toContain("Most came from evil.\u200bexample.");
+    await db.close?.();
+  });
+
+  it("isn't slowed down or stopped by made-up visits and names", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    const long: Statement[] = [];
+    const broken = Array.from({ length: 40 }, (_, i) => `/b${i}`);
+    for (const p of broken) for (let i = 0; i < 3; i++) long.push(...visit(s, NOW - DAY + i, [[p, 404]]));
+    // One visit with thousands of pageviews, on every broken page.
+    long.push(...visit(s, NOW - 4 * DAY, Array.from({ length: 2000 }, (_, i) => [broken[i % 40], 404] as [string, number]), { visitor: "robot" }));
+    // One visitor on thousands of hosts, at a page that's broken, and three with an endless name.
+    for (let i = 0; i < 1000; i++) long.push(...visit(s, NOW - HOUR, [["/b0", 404]], { visitor: "robot", host: `h${i}.shop.test` }));
+    for (let i = 0; i < 3; i++) long.push(...visit(s, NOW - HOUR, [["/x", 404]], { host: `${"a".repeat(4000)}.shop.test` }));
+    await write(db, long);
+    const started = performance.now();
+    await runHealthChecks(rt, NOW);
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect((await report(db, s, NOW + 6 * HOUR)).problems.map((p) => p.target).sort()).toEqual([...broken].sort());
+    const event = { type: "pageview", websiteId: s.id, href: `https://${"a.".repeat(130)}shop.test/`, visitorId: "visitor-long-1", sessionId: "session-long-1" };
+    expect(await ingestEvent(rt, event, { ip: "1.2.3.4", userAgent: "Mozilla/5.0 (Macintosh) Chrome/140.0", geo: null })).toEqual({ ok: false, reason: "hostname_not_allowed" });
+    await db.close?.();
+  });
+
+  it("doesn't end a broken page because others have more visits, and gives new ones room when some are ignored", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const s = await site(db);
+    await alert(s);
+    const pages = (from: number, count: number, t: number, visits: number) => Array.from({ length: count }, (_, i) => Array.from({ length: visits }, (_, k) => visit(s, t + k * 1000, [[`/b${from + i}`, 404]]))).flat(2);
+    await write(db, [...steady(s, "/", NOW - 5 * DAY, NOW, 50), ...pages(0, 40, NOW - DAY, 3)]);
+    await runHealthChecks(rt, NOW);
+    await write(db, pages(40, 30, NOW + HOUR, 9));
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    const r = await report(db, s, NOW + 6 * HOUR);
+    expect(r.ended).toEqual([]);
+    expect(r.problems).toHaveLength(40);
+    expect(sent).toEqual([]);
+    for (const p of r.problems) await ignoreProblem(db, s.id, { kind: p.kind, target: p.target, ignored: true, revenue: true });
+    await runHealthChecks(rt, NOW + 12 * HOUR);
+    const later = await report(db, s, NOW + 12 * HOUR);
+    expect([later.problems.length, later.ignored.length, later.ended.length]).toEqual([30, 40, 0]);
+    expect(sent).toHaveLength(1);
+    await db.close?.();
+  });
+
+  it("needs three visitors on each host, and counts the revenue of that host", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    await write(db, [1, 2, 3].flatMap((h) => visit(s, NOW - h * HOUR, [["/x", 404]])));
+    await runHealthChecks(rt, NOW);
+    await write(db, [
+      ...visit(s, NOW + HOUR, [["/x", 404]], { host: "eu.shop.test" }),
+      ...[1, 2, 3].flatMap((h) => visit(s, NOW + h * HOUR, [["/y", 404]], { host: "eu.shop.test" })),
+      ...visit(s, NOW + HOUR, ["/y"], { visitor: "rich" }),
+      { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id) VALUES (?, ?, 'stripe', 'x', ?, 'new', 5000, 'USD', 5000, 'USD', 0, 'rich')", params: [`rich-${s.id}`, s.id, NOW + 2 * HOUR] },
+    ]);
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    expect((await report(db, s, NOW + 6 * HOUR)).problems.map((p) => [p.target, p.revenue])).toEqual([["/x", 0], ["eu.shop.test/y", 0]]);
+    await db.close?.();
+  });
+
+  it("finds the main page of a website that stops, and a server error among many good loads", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    await write(db, [
+      ...steady(s, "/landing", NOW - 25 * DAY, NOW - 3.5 * DAY, 2000),
+      ...steady(s, "/", NOW - 25 * DAY, NOW, 1250),
+      ...steady(s, "/checkout", NOW - 5 * DAY, NOW, 600),
+      ...steady(s, ["/checkout", 500], NOW - 2 * DAY, NOW - HOUR, 25),
+    ]);
+    await runHealthChecks(rt, NOW);
+    expect((await report(db, s, NOW)).problems.map((p) => [p.kind, p.target])).toEqual([["page_error", "/checkout"], ["page_quiet", "/landing"]]);
+    await db.close?.();
+  });
+
+  it('says "most" only of more than half', async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    await write(db, Array.from({ length: 10 }, (_, i) => visit(s, NOW - HOUR - i, [["/gone", 404]], { referrer: i < 2 ? "https://evil.example/x" : `https://site${i}.example/` })).flat());
+    await runHealthChecks(rt, NOW);
+    expect((await report(db, s, NOW)).problems[0].text).toContain("2 of the last 10 came from evil.example.");
+    await db.close?.();
+  });
+
+  it("goes on when all visits are gone, counts no app however many there are, and forgets excluded pages", async () => {
+    const { db, rt } = await setup();
+    const apps = Array.from({ length: 20 }, (_, i) => `com.shop.app${i}`);
+    const s = await site(db, { appIds: apps });
+    await write(db, [...steady(s, "/", NOW - 20 * DAY, NOW - 2 * DAY, 1800), ...steady(s, "/Home", NOW - 20 * DAY, NOW, 400, { host: apps[19] }), ...[1, 2, 3].flatMap((h) => visit(s, NOW - 2 * DAY - h * HOUR, [["/gone", 404]]))]);
+    await runHealthChecks(rt, NOW);
+    expect((await report(db, s, NOW)).problems.map((p) => p.kind)).toEqual(["script_quiet", "not_found"]);
+    await db.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ appIds: apps, excludedPaths: ["/gone"] }), s.id]);
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    expect((await report(db, s, NOW + 6 * HOUR)).problems.map((p) => p.kind)).toEqual(["script_quiet"]);
+    await db.run("DELETE FROM events WHERE site_id = ?", [s.id]);
+    await runHealthChecks(rt, NOW + 90 * DAY);
+    expect(await report(db, s, NOW + 90 * DAY)).toMatchObject({ checked_at: NOW + 90 * DAY, pageviews: 0, enough: false });
+    // Ignoring lasts, and can be undone after a problem ended.
+    const p = { kind: "not_found", target: "/gone", revenue: true };
+    expect(await ignoreProblem(db, s.id, { ...p, ignored: true })).toBe(false);
+    await db.run("UPDATE health_problems SET ignored = 1 WHERE site_id = ? AND kind = 'not_found'", [s.id]);
+    await deleteOldHealth(db, NOW + 400 * DAY);
+    expect(await ignoreProblem(db, s.id, { ...p, ignored: false })).toBe(true);
     await db.close?.();
   });
 

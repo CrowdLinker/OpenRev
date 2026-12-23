@@ -25,6 +25,7 @@ interface Problem {
   fix: string;
   started_at: number;
   ended_at: number | null;
+  ignored: boolean;
 }
 
 interface HealthResponse {
@@ -172,7 +173,7 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
 }
 
 export function HealthPage() {
-  const { statsBase, role } = useSite();
+  const { site, statsBase, role } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
   if (error) return <ErrorBox error={error} />;
   if (!d) return <Spinner />;
@@ -195,14 +196,14 @@ export function HealthPage() {
       ) : !d.problems.length && !d.enough ? (
         <Card className="p-4">
           <Empty title="Too few visits to tell" icon={<HeartPulse className="h-6 w-6" />}>
-            {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : `The last pageview came in on ${day(d.last_pageview!)}.`} OpenRev needs more to tell
+            {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : d.last_pageview ? `The last pageview came in on ${day(d.last_pageview)}.` : "No pageviews of your website came in yet."} OpenRev needs more to tell
             what's normal.
           </Empty>
         </Card>
       ) : !d.problems.length ? (
         <Card className="p-4">
           <Empty title="No problems found" icon={<CheckCircle2 className="h-6 w-6 text-money-500" />}>
-            Visits keep coming in, and OpenRev found nothing wrong among them.
+            OpenRev found nothing wrong in your visits. The last pageview came in {timeAgo(d.last_pageview!)}.
           </Empty>
         </Card>
       ) : (
@@ -229,6 +230,11 @@ export function HealthPage() {
             {d.ended.map((p) => (
               <li key={`${p.kind} ${p.target} ${p.started_at}`} className="flex flex-wrap items-center gap-x-3 py-2">
                 <span className="min-w-0 flex-1 break-words">{p.title}</span>
+                {p.ignored && canEdit(role) && (
+                  <Button size="sm" variant="ghost" onClick={() => void api(`/api/sites/${site!.id}/health/ignore`, { body: { kind: p.kind, target: p.target, ignored: false } }).then(reload)}>
+                    Stop ignoring
+                  </Button>
+                )}
                 <span className="text-xs text-zinc-500">
                   {day(p.started_at)} to {day(p.ended_at!)}
                 </span>
