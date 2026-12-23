@@ -15,24 +15,26 @@ import { SiteLayout } from "./pages/SiteLayout";
 import { SitesPage } from "./pages/Sites";
 
 /** Where to sign in. Someone who was connecting an assistant comes back to it, with everything the app sent along. */
-const loginPath = (location: string) => (location === "/oauth/authorize" ? `/login?next=${encodeURIComponent(location + window.location.search)}` : "/login");
+const loginPath = (location: string) => (/^\/oauth\/authorize\/?$/i.test(location) ? `/login?next=${encodeURIComponent(location + window.location.search)}` : "/login");
 
 export function App() {
   const instance = useApi<Instance>("/api/instance");
   const me = useApi<{ user: User | null }>("/api/auth/me");
-  const [location, navigate] = useLocation();
+  const [location] = useLocation();
 
   const proxy = instance.data?.proxyAuth;
 
   useEffect(() => {
     const onUnauthorized = () => {
-      me.reload();
       // With proxy sign-in, the next render shows ProxySignInPage, which goes to the proxy's login page.
-      if (!proxy) navigate(loginPath(location));
+      if (proxy) me.reload();
+      // Signed out: the routes below go to the login page. Going there while `me` still has the person would send them
+      // straight back here, again and again.
+      else me.setData({ user: null });
     };
     window.addEventListener("openrev:unauthorized", onUnauthorized);
     return () => window.removeEventListener("openrev:unauthorized", onUnauthorized);
-  }, [me, navigate, proxy, location]);
+  }, [me, proxy]);
 
   const signedIn = !!me.data?.user;
   useEffect(() => {
@@ -111,12 +113,12 @@ export function App() {
   return (
     <AuthContext.Provider value={auth}>
       <Switch>
-        <Route path="/login">{user ? <Redirect to={nextPath()} /> : !instance.data.hasUsers ? <Redirect to="/signup" /> : <LoginPage />}</Route>
+        <Route path="/login">{user ? <Redirect to={nextPath()} replace /> : !instance.data.hasUsers ? <Redirect to="/signup" /> : <LoginPage />}</Route>
         <Route path="/signup">{user ? <Redirect to="/" /> : <SignupPage />}</Route>
         <Route path="/invite/:token">{(p) => <InvitePage token={p.token} />}</Route>
         <Route path="/forgot-password">{user ? <Redirect to="/" /> : <ForgotPasswordPage />}</Route>
         <Route path="/reset-password" component={ResetPasswordPage} />
-        <Route path="/oauth/authorize">{user ? <AuthorizePage /> : <Redirect to={instance.data.hasUsers ? loginPath(location) : "/signup"} />}</Route>
+        <Route path="/oauth/authorize">{user ? <AuthorizePage /> : <Redirect to={instance.data.hasUsers ? loginPath(location) : "/signup"} replace />}</Route>
         <Route>{!user ? <Redirect to={instance.data.hasUsers ? "/login" : "/signup"} /> : pages}</Route>
       </Switch>
     </AuthContext.Provider>

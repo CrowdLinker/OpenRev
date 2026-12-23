@@ -14,10 +14,11 @@ import { AuthCard } from "./Auth";
 interface Consent {
   app: {
     name: string;
-    /** The site that vouches for the name, or null when the app chose the name itself. */
-    site: string | null;
-    /** Where the person goes back to. */
+    /** The address where the app describes itself, if it does. */
+    source: string | null;
+    /** Where the person goes back to: the host, and the whole address. */
     host: string;
+    address: string;
     /** Whether that's an app on the person's own computer. */
     local: boolean;
   };
@@ -40,6 +41,31 @@ function Warning({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Whether the page has been in front for a second, since `shown`. A site could open a window over this page and have
+ * the person double-click there: the window closes on the first click, and the second one lands here.
+ */
+function useSettled(shown: boolean): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!shown) return;
+    let timer: number | undefined;
+    const restart = () => {
+      window.clearTimeout(timer);
+      setSettled(false);
+      if (document.visibilityState === "visible" && document.hasFocus()) timer = window.setTimeout(() => setSettled(true), 1000);
+    };
+    restart();
+    const events = [[window, "focus"], [window, "blur"], [document, "visibilitychange"]] as const;
+    for (const [target, name] of events) target.addEventListener(name, restart);
+    return () => {
+      window.clearTimeout(timer);
+      for (const [target, name] of events) target.removeEventListener(name, restart);
+    };
+  }, [shown]);
+  return settled;
+}
+
 export function AuthorizePage() {
   const [query] = useState(() => window.location.search.slice(1));
   const [consent, setConsent] = useState<Consent | null>(null);
@@ -48,15 +74,13 @@ export function AuthorizePage() {
   const [failed, setFailed] = useState<unknown>(null);
   const [leaving, setLeaving] = useState<"allow" | "cancel" | null>(null);
 
+  const settled = useSettled(!!consent);
+
   useEffect(() => {
     let shown = true;
     api<Consent>("/api/assistants/request", { body: { query } }).then(
-      (answer) => {
-        if (!shown) return;
-        setConsent(answer);
-        // With one website there's nothing to choose. With more, the person picks each one.
-        if (answer.sites.length === 1) setPicked([answer.sites[0].id]);
-      },
+      // Nothing is ticked at first, also with a single website: one click never gives access.
+      (answer) => shown && setConsent(answer),
       (err) => shown && setError(err),
     );
     return () => {
@@ -101,27 +125,25 @@ export function AuthorizePage() {
   };
 
   return (
-    <AuthCard wide title={`Connect ${app.name}?`} subtitle={<span className="break-words">It wants to read your OpenRev reports. You're signed in as {user.email}.</span>}>
+    <AuthCard wide title={<>Connect <bdi>{app.name}</bdi>?</>} subtitle={<span className="break-words">It wants to read your OpenRev reports. You're signed in as {user.email}.</span>}>
       <div className="space-y-5">
         <dl className="space-y-3 rounded-lg bg-zinc-50 p-4 text-sm dark:bg-zinc-800/50">
-          {app.site && (
+          {app.source && (
             <div>
               <dt className="text-xs text-zinc-500">App from</dt>
-              <dd className="font-medium break-all">{app.site}</dd>
+              <dd className="max-h-24 overflow-y-auto font-medium break-all">{app.source}</dd>
             </div>
           )}
           <div>
             <dt className="text-xs text-zinc-500">Access goes to</dt>
             <dd className="font-medium break-all">{app.local ? "An app on your computer" : app.host}</dd>
-            {app.local && <dd className="text-xs text-zinc-500">{app.host}</dd>}
+            <dd className="max-h-24 overflow-y-auto text-xs break-all text-zinc-500">{app.address}</dd>
           </div>
         </dl>
-        {(!app.site || app.local) && (
-          <Warning>
-            {!app.site && <>The app chose the name “{app.name}” itself, and OpenRev doesn't check names. </>}
-            {app.local ? "Only continue if you started connecting it on this computer just now." : "Only continue if you know the address above."}
-          </Warning>
-        )}
+        <Warning>
+          The app chose its name itself, and OpenRev can't check it. Only continue if you started connecting it just now
+          {app.local ? " on this computer." : ", and you know the address above."}
+        </Warning>
 
         <div>
           <h2 className="text-sm font-medium">It can read</h2>
@@ -183,7 +205,7 @@ export function AuthorizePage() {
           >
             Cancel
           </Button>
-          <Button variant="primary" className="flex-1" loading={leaving === "allow"} disabled={!picked.length || !!leaving} onClick={allow}>
+          <Button variant="primary" className="flex-1" loading={leaving === "allow"} disabled={!picked.length || !!leaving || !settled} onClick={allow}>
             Allow
           </Button>
         </div>

@@ -238,7 +238,7 @@ export function assistantRoutes() {
   app.get("/", async (c) => {
     const user = requireUser(c);
     const rt = c.get("rt");
-    // Keys too: after changing their password, people see everything that still has access.
+    // Keys too: after changing their password, people see that these still work.
     const keys = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?", [user.id]);
     return c.json({ address: mcpAddress(c), secure: secureBase(publicUrl(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
   });

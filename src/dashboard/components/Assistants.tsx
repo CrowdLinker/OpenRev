@@ -1,4 +1,3 @@
-import { Plug, Unplug } from "lucide-react";
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
 import { dateTime, timeAgo } from "../lib/format";
@@ -107,58 +106,21 @@ export function AssistantsSection() {
 }
 
 /**
- * What still has access after a new password, which doesn't end it: shown right after the change, since people often
- * change it because they fear that someone got in. Shows nothing when there's nothing left.
+ * What still works after a new password: shown right after the change, since people often change it because they fear
+ * that someone got in. Shows nothing when there's nothing left.
  */
 export function RemainingAccess() {
-  const { data, error, reload } = useAccess();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<unknown>(null);
+  const { data, error } = useAccess();
   if (error) return <ErrorBox error={error} />;
-  const connected = data?.assistants.filter((assistant) => !assistant.ended_at) ?? [];
-  if (!data || (!connected.length && !data.keys)) return null;
+  if (!data?.keys) return null;
   return (
-    <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-      <p className="font-medium">A new password doesn't end this access:</p>
-      {!!connected.length && (
-        <>
-          <ul className="space-y-1">
-            {connected.map((assistant) => (
-              <li key={assistant.id} className="flex items-start gap-2">
-                <Plug className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0 break-words">
-                  {assistant.name}, {assistant.last_used_at ? `last used ${timeAgo(assistant.last_used_at)}` : "never used"}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <Button
-            size="sm"
-            loading={busy}
-            onClick={async () => {
-              setBusy(true);
-              setFailed(null);
-              try {
-                await api("/api/assistants", { method: "DELETE" });
-                reload();
-              } catch (err) {
-                setFailed(err);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <Unplug className="h-4 w-4" /> {connected.length === 1 ? "Disconnect it" : `Disconnect all ${connected.length} assistants`}
-          </Button>
-          <ErrorBox error={failed} />
-        </>
-      )}
-      {!!data.keys && (
-        <p>
-          {connected.length ? "You also have" : "You have"} {data.keys === 1 ? "1 API key or account token. If someone may have seen it, revoke it" : `${data.keys} API keys and account tokens. If someone may have seen them, revoke them`}:
-          account tokens on your Account page, API keys in each website's settings.
-        </p>
-      )}
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+      <p className="font-medium">
+        {data.keys === 1 ? "Your API key or account token still works" : `Your ${data.keys} API keys and account tokens still work`}
+      </p>
+      <p className="mt-1">
+        If someone may have seen {data.keys === 1 ? "it, revoke it" : "them, revoke them"}: account tokens on your Account page, API keys in each website's settings.
+      </p>
     </div>
   );
 }
