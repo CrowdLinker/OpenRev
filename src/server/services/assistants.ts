@@ -209,11 +209,6 @@ export async function disconnectAssistant(db: Database, id: string, userId: stri
   return (await db.run("DELETE FROM assistants WHERE id = ? AND user_id = ?", [id, userId])).changes > 0;
 }
 
-/** Ends all of a person's connections. */
-export async function disconnectAll(db: Database, userId: string): Promise<void> {
-  await db.run("DELETE FROM assistants WHERE user_id = ?", [userId]);
-}
-
 // ---------------------------------------------------------------------------
 // Tokens
 // ---------------------------------------------------------------------------

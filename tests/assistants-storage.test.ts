@@ -21,7 +21,6 @@ import {
   allowApp,
   cleanAssistants,
   CODE_TTL,
-  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -509,19 +508,6 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const [again] = await listAssistants(rt, user.id);
     expect(await disconnectAssistant(db, again.id, user.id)).toBe(true);
     expect(await listAssistants(rt, user.id)).toEqual([]);
-  });
-
-  it("disconnects all of one person's assistants, and nobody else's", async () => {
-    const { rt, db, user, app, allow, exchange, works } = await setup();
-    const tokens = [await exchange(await allow()), await exchange(await allow())];
-    const code = await allow();
-    const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
-    const theirs = await exchange(await allowApp(db, { userId: other.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }));
-    await disconnectAll(db, user.id);
-    for (const { accessToken } of tokens) expect(await works(accessToken)).toBe(false);
-    await expect(exchange(code)).rejects.toMatchObject({ code: "invalid_grant" });
-    expect(await listAssistants(rt, user.id)).toEqual([]);
-    expect(await works(theirs.accessToken)).toBe(true);
   });
 
   it("refuses a refresh token that's late, or used by another app or server, and keeps it usable", async () => {

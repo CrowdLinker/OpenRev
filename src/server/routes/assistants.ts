@@ -6,7 +6,6 @@ import { RateLimiter } from "../lib/rate-limit";
 import {
   ACCESS_TTL,
   allowApp,
-  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -242,11 +241,6 @@ export function assistantRoutes() {
     // Keys too: after changing their password, people see everything that still has access.
     const keys = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?", [user.id]);
     return c.json({ address: mcpAddress(c), secure: secureBase(publicUrl(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
-  });
-
-  app.delete("/", async (c) => {
-    await disconnectAll(c.get("rt").db, requireUser(c).id);
-    return c.json({ ok: true });
   });
 
   app.delete("/:id", async (c) => {
