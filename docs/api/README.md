@@ -225,7 +225,7 @@ curl -X POST "$OPENREV/api/v1/payments" \
 
 Payments in the range with the attributed session (`source`, `channel`, `country`, `utm_campaign`…). Params: date range, filters, `limit` (1–200, default 50), `offset`.
 
-Payments in responses have a `via` field that says how OpenRev got them: `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's), `import` (read from the provider) or `api` (sent with this endpoint). It is `null` for payments from before OpenRev kept this. Importing past payments fills it in where the provider lists the same payment with the same amount.
+Payments in responses have a `received_via` field that says how OpenRev got them: `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's), `import` (read from the provider) or `api` (sent with this endpoint). It is `null` for payments from before OpenRev kept this. Importing past payments fills it in where the provider lists the same payment with the same amount.
 
 ### `DELETE /payments/{id}`
 

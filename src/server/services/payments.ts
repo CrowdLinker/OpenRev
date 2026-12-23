@@ -8,8 +8,8 @@ import type { Site } from "./sites";
 export type PaymentType = "new" | "renewal" | "refund";
 
 /** How a payment reached OpenRev, from the weakest evidence that it happened to the strongest. */
-export const PAYMENT_VIA = ["api", "webhook_token", "import", "webhook"] as const;
-export type PaymentVia = (typeof PAYMENT_VIA)[number];
+export const RECEIVED_VIA = ["api", "webhook_token", "import", "webhook"] as const;
+export type ReceivedVia = (typeof RECEIVED_VIA)[number];
 
 /** A payment as understood by OpenRev, produced by provider adapters or the Payments API. */
 export interface NormalizedPayment {
@@ -39,7 +39,7 @@ export interface NormalizedPayment {
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
    */
   cumulative?: boolean;
-  via?: PaymentVia;
+  receivedVia?: ReceivedVia;
 }
 
 /** Reserved goals emitted by payment providers (free_trial, subscription_started, ...). */
@@ -78,13 +78,13 @@ export interface PaymentRow {
   description: string | null;
   created_at: number;
   /** Null for payments recorded before OpenRev kept this. */
-  via: PaymentVia | null;
+  received_via: ReceivedVia | null;
 }
 
-const viaRank = (col: string) => `CASE ${col} ${PAYMENT_VIA.map((v, i) => `WHEN '${v}' THEN ${i + 1}`).join(" ")} ELSE 0 END`;
+const viaRank = (col: string) => `CASE ${col} ${RECEIVED_VIA.map((v, i) => `WHEN '${v}' THEN ${i + 1}`).join(" ")} ELSE 0 END`;
 /** On a repeat: stronger evidence replaces weaker, but only when it is about the same payment as stored. */
-const KEEP_BEST_VIA = `CASE WHEN payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
-                                  AND ${viaRank("excluded.via")} > ${viaRank("payments.via")} THEN excluded.via ELSE payments.via END`;
+const KEEP_STRONGEST = `CASE WHEN payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
+                                  AND ${viaRank("excluded.received_via")} > ${viaRank("payments.received_via")} THEN excluded.received_via ELSE payments.received_via END`;
 
 interface AttributionSessions {
   first: string | null;
@@ -241,7 +241,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count, via)
+              billing_interval, billing_interval_count, received_via)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
@@ -256,7 +256,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               description = COALESCE(payments.description, excluded.description),
               billing_interval = COALESCE(payments.billing_interval, excluded.billing_interval),
               billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
-              via = ${KEEP_BEST_VIA}`,
+              received_via = ${KEEP_STRONGEST}`,
       params: [
         id,
         site.id,
@@ -282,7 +282,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         now,
         interval?.unit ?? null,
         interval?.count ?? null,
-        input.via ?? null,
+        input.receivedVia ?? null,
       ],
     },
   ];
@@ -315,8 +315,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   }
   if (existing && input.cumulative && Number(existing.amount) !== signed) {
     statements.push({
-      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, via = ? WHERE id = ?",
-      params: [signed, revenue, ts, input.via ?? null, existing.id],
+      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = ? WHERE id = ?",
+      params: [signed, revenue, ts, input.receivedVia ?? null, existing.id],
     });
   }
   await db.batch(statements);

@@ -151,10 +151,10 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
 
   try {
     const result = await provider.parse(req, config);
-    const via = provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
+    const receivedVia = provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
     const recorded: PaymentRow[] = [];
     for (const p of result.payments) {
-      const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, via });
+      const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
@@ -186,7 +186,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   const page = await provider.importHistory(config, cursor);
   let imported = 0;
   for (const p of page.payments) {
-    await recordPayment(rt, site, { ...p, provider: provider.id, via: "import" });
+    await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia: "import" });
     imported++;
   }
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);

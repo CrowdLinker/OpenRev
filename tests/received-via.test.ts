@@ -26,7 +26,7 @@ describe.each(DATABASES)("how a payment came in (%s)", (_name, make) => {
     await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)", ["s1", user.id, 1]);
     const connect = async (id: string, provider: string, config: Record<string, string>) =>
       rt.db.run("INSERT INTO integrations (id, site_id, provider, config, created_at) VALUES (?, 's1', ?, ?, 1)", [id, provider, await encryptConfig(rt, config)]);
-    const via = async (tx: string) => (await rt.db.first<{ via: string | null }>("SELECT via FROM payments WHERE transaction_id = ?", [tx]))?.via;
+    const via = async (tx: string) => (await rt.db.first<{ received_via: string | null }>("SELECT received_via FROM payments WHERE transaction_id = ?", [tx]))?.received_via;
     return { rt, user, app: createApp(() => rt), site: (await getSite(rt.db, "s1"))!, connect, via };
   }
   const invoice = { id: "in_1", subscription: "sub_1", billing_reason: "subscription_create", amount_paid: 2900, currency: "usd", customer: "cus_1", created: 1_760_000_000 };
@@ -75,13 +75,13 @@ describe.each(DATABASES)("how a payment came in (%s)", (_name, make) => {
   it("keeps the strongest evidence, and follows a refund whose amount grows", async () => {
     const { rt, site, via } = await setup();
     const base: NormalizedPayment = { provider: "stripe", transactionId: "in_1", type: "new", amount: 2900, currency: "USD", timestamp: 1_760_000_000_000 };
-    await recordPayment(rt, site, { ...base, via: "webhook" });
-    await recordPayment(rt, site, { ...base, via: "api" });
-    await recordPayment(rt, site, { ...base, via: "import" });
+    await recordPayment(rt, site, { ...base, receivedVia: "webhook" });
+    await recordPayment(rt, site, { ...base, receivedVia: "api" });
+    await recordPayment(rt, site, { ...base, receivedVia: "import" });
     expect(await via("in_1")).toBe("webhook");
     const refund: NormalizedPayment = { ...base, transactionId: "refund_1", type: "refund", amount: 100, cumulative: true };
-    await recordPayment(rt, site, { ...refund, via: "webhook" });
-    await recordPayment(rt, site, { ...refund, amount: 200, via: "import" });
+    await recordPayment(rt, site, { ...refund, receivedVia: "webhook" });
+    await recordPayment(rt, site, { ...refund, amount: 200, receivedVia: "import" });
     expect(await via("refund_1")).toBe("import");
   });
 });

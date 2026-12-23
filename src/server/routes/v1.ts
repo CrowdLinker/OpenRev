@@ -88,7 +88,7 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
   const provider = clampString(body.provider, 40)?.toLowerCase().replace(/[^a-z0-9_-]/g, "") || "api";
   const { payment, created } = await recordPayment(rt, site, {
     provider,
-    via: "api",
+    receivedVia: "api",
     transactionId,
     type: refunded ? "refund" : renewal ? "renewal" : "new",
     amount: toMinor(amount, currency),
