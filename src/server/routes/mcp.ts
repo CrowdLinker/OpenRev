@@ -8,6 +8,7 @@ import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { buildStatsQuery, rangeInfo } from "./helpers";
@@ -102,6 +103,12 @@ const TOOLS = [
     description:
       "Posts on X and Hacker News that mention or link to the website, with the visits and revenue credited to each (by landing page and time), and the X profiles whose bio links to it.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, platform: { type: "string", enum: ["x", "hn"] }, limit: { type: "number" } } },
+  },
+  {
+    name: "get_page_speed",
+    description:
+      "How fast the website's pages load for real visitors (Core Web Vitals: LCP, INP, CLS, plus FCP and TTFB, 75th percentile with Google's good / needs work / poor), per page, device, country and browser; which pages to fix first by the revenue that passes through them; and how often fast and slow visits convert. A difference between them is a link, not proof that speed caused it.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, device: { type: "string", enum: ["desktop", "mobile", "tablet"] }, limit: { type: "number" } } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
@@ -203,6 +210,10 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
+      return { range: rangeInfo(q), ...money, ...report };
+    }
+    case "get_page_speed": {
+      const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
       return { range: rangeInfo(q), ...money, ...report };
     }
     case "list_funnels": {
