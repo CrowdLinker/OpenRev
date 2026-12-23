@@ -10,6 +10,8 @@ const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "
 /** Events kept while they can't be sent: the first ones. */
 const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
+/** Waits before sending again what couldn't be sent. */
+const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 const CAMPAIGN_PARAMS = /^(utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -105,6 +107,8 @@ export function createClient(options) {
   let away = false; // in the background
   const queue = []; // events OpenRev hasn't confirmed, oldest first
   let sending = null;
+  let retryTimer = null;
+  let failedRounds = 0; // rounds in a row that left something in the queue
   const failures = new Map(); // event id → rounds in which the server failed on it, but took others
 
   let writes = Promise.resolve();
@@ -204,18 +208,34 @@ export function createClient(options) {
     }
   }
 
-  /** Sends what's in the queue, in order, until the server can't be reached. */
+  /** Sends what's in the queue, and tries again later what's left. */
   async function flush() {
+    clearTimeout(retryTimer);
     if (!queue.length) return;
+    const lost = (await round()) === "lost";
+    if (!queue.length) {
+      failedRounds = 0;
+      return;
+    }
+    // An idle connection that was closed meanwhile, or a phone changing networks: worth another try right away.
+    const delay = lost && failedRounds === 0 ? 1000 : RETRY_DELAYS[Math.min(failedRounds, RETRY_DELAYS.length - 1)];
+    failedRounds++;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(flushSoon, delay);
+  }
+
+  /** Sends what's in the queue, in order, until the server can't be reached. Gives the last result. */
+  async function round() {
     const failed = [];
     let sentAfterFailure = false;
+    let result;
     while (failed.length < queue.length) {
       const event = queue[failed.length];
       sending = event;
       if (event.type === "engagement") saveQueue();
-      const result = await post(event);
+      result = await post(event);
       sending = null;
-      if (queue[failed.length] !== event) return; // opted out meanwhile
+      if (queue[failed.length] !== event) return result; // opted out meanwhile
       if (result === "failed" && failed.length < 3) {
         // One event the server fails on must not hold back the others.
         failed.push(event);
@@ -237,6 +257,7 @@ export function createClient(options) {
       }
     }
     saveQueue();
+    return result;
   }
 
   let chain = Promise.resolve();

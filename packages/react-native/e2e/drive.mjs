@@ -94,7 +94,8 @@ async function started(start) {
 }
 
 const e2e = async (path) => {
-  const res = await fetch(`${base}/e2e/${path}`);
+  // Again if the connection failed: while this script waits for a screenshot, the server closes the idle one.
+  const res = await fetch(`${base}/e2e/${path}`).catch(() => fetch(`${base}/e2e/${path}`));
   if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
   return res.json();
 };

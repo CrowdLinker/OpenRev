@@ -273,7 +273,6 @@
   },
   {
     "name": "sends queued events again by itself once the network is back",
-    "skip": { "react-native": "sends them with the next event, or when the app comes back" },
     "steps": [["network", "offline"], ["track", "a"], ["wait", 30000], ["network", "ok"], ["wait", 60000]],
     "expect": [["v1 s1 goal /", { "name": "a" }]]
   },

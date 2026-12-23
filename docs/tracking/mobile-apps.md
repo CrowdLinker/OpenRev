@@ -85,8 +85,8 @@ page and end on an app screen, and revenue made in the app keeps the source that
   "App" with your app versions.
 - A session ends after 30 minutes without events, as on the website. Time in the app counts toward visit duration.
 - Locations come from the IP address. With **cookieless mode** on, app visitors are counted with the daily hash too.
-- Events that can't be sent (offline) are kept on the device, up to 50. They're sent again with the next event, or when
-  the app comes back to the foreground, also after it was closed.
+- Events that can't be sent (offline) are kept on the device, up to 50, also when the app is closed. The SDK keeps
+  trying while the app is open.
 - A campaign on the link that opens the app goes on the first event of the visit, whether that's a screen, a goal or
   `identify`.
 

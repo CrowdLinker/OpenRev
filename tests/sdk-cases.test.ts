@@ -20,7 +20,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 async function run(c: Case): Promise<Payload[]> {
   const storage = new Map<string, string>();
   const received = new Map<string, Payload>();
-  let t = 1_750_000_000_000;
   let network = "ok";
   let poison = "";
   let poisonStatus = 500;
@@ -44,7 +43,6 @@ async function run(c: Case): Promise<Payload[]> {
       platform: { os: "ios", osVersion: "17.4", device: "phone", language: "en-CA" },
       storage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) },
       initialURL,
-      now: () => t,
       fetch: fetchFn,
     });
 
@@ -55,7 +53,7 @@ async function run(c: Case): Promise<Payload[]> {
     else if (step === "poison") ((poison = a), (poisonStatus = b ?? 500));
     else if (step === "launchURL") client = start(a);
     else if (step === "restart") client = null;
-    else if (step === "wait") (app(), (t += a));
+    else if (step === "wait") (app(), await vi.advanceTimersByTimeAsync(a));
     else if (step === "screen") await app().screen(a);
     else if (step === "track") for (let i = 0; i < (times ?? 1); i++) await app().track(a, b ?? undefined);
     else if (step === "identify") await app().identify(a);
@@ -63,8 +61,8 @@ async function run(c: Case): Promise<Payload[]> {
     else if (step === "optOut") await app().optOut(a);
     else if (step === "link") await app().handleURL(a);
     else if (step === "installReferrer") await app().setInstallReferrer(a);
-    else if (step === "background") (app().background(), await new Promise((r) => setTimeout(r, 5)));
-    else if (step === "foreground") (app().foreground(), await new Promise((r) => setTimeout(r, 5)));
+    else if (step === "background") (app().background(), await vi.advanceTimersByTimeAsync(0));
+    else if (step === "foreground") (app().foreground(), await vi.advanceTimersByTimeAsync(0));
     else throw new Error(`Unknown step ${step}`);
   }
   return [...received.values()];
@@ -89,9 +87,11 @@ describe("shared SDK cases (React Native)", () => {
   beforeEach(() => {
     vi.stubGlobal("URLSearchParams", OldReactNativeSearchParams);
     vi.stubGlobal("URL", undefined);
+    vi.useFakeTimers({ now: 1_750_000_000_000 });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   for (const c of cases as unknown as Case[]) {
