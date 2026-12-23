@@ -49,19 +49,23 @@ async function creditVisitor(db: Database, siteId: string, p: PaymentRow, visito
 }
 
 /**
- * The sale a refund gives back, so that it takes the money from the visit that got it. Without `related`, the
- * provider's id of that sale: the customer's last one before it, of the same amount if there is one.
+ * The sale a refund gives back, so that it takes the money from the visit that got it. The provider's id of that sale,
+ * `related`, isn't stored. Without it, the refund may be for any earlier sale of at least its amount, so it only gets an
+ * answer when that's the same for all of them.
  */
 async function saleOf(db: Database, siteId: string, p: PaymentRow, related?: string | null): Promise<PaymentRow | null> {
   if (related) {
     return db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND id <> ? LIMIT 1", [siteId, p.provider, related, related, p.id]);
   }
   if (!p.customer_id && !p.subscription_id) return null;
-  return db.first<PaymentRow>(
-    `SELECT * FROM payments WHERE ${SAME_CUSTOMER} AND type <> 'refund' AND ts <= ? ORDER BY CASE WHEN amount = ? THEN 0 ELSE 1 END, ts DESC, id LIMIT 1`,
-    [...sameCustomer(siteId, p), Number(p.ts), -Number(p.amount)],
+  const sales = await db.all<PaymentRow>(
+    `SELECT * FROM payments WHERE ${SAME_CUSTOMER} AND type <> 'refund' AND ts <= ? AND amount >= ? ORDER BY CASE WHEN amount = ? THEN 0 ELSE 1 END, ts DESC, id LIMIT ${MOST}`,
+    [...sameCustomer(siteId, p), Number(p.ts), -Number(p.amount), -Number(p.amount)],
   );
+  return new Set(sales.map(creditedTo)).size === 1 ? sales[0] : null;
 }
+
+const creditedTo = (p: PaymentRow) => (p.last_session_id ? `visitor ${p.visitor_id}` : "");
 
 /** Links a stored payment without a visit like another payment of its customer, a refund like its sale. Returns whether it did. */
 export async function linkLikeCustomer(db: Database, siteId: string, p: PaymentRow, related?: string | null): Promise<boolean> {
