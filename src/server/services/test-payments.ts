@@ -6,7 +6,7 @@ import { getSite, type Site } from "./sites";
 
 /**
  * Payments made in a provider's test mode. They aren't revenue, so they stay out of `payments` and every report, but
- * whether they find their visitor shows if the checkout works. Kept for 30 days, without the amount or the buyer.
+ * whether they find their visitor shows if the checkout works. Kept for 30 days, without the amount, name or email.
  */
 export interface TestPaymentRow {
   site_id: string;
@@ -17,6 +17,7 @@ export interface TestPaymentRow {
   ts: number;
   received_at: number;
   ref: string | null;
+  customer_id: string | null;
   visitor_id: string | null;
   session_id: string | null;
   match_method: MatchMethod | null;
@@ -39,31 +40,50 @@ const KEPT_MS = 30 * 86_400_000;
  * back, already was. Figures from before OpenRev told them apart stay as they are, and a refund still undoes its sale.
  */
 export async function countsAsRevenue(db: Database, site: Site, provider: string, p: NormalizedPayment): Promise<boolean> {
+  const id = p.transactionId.slice(0, 200);
+  const related = p.relatedTransactionId?.slice(0, 200) || id;
+  const stored = (table: "payments" | "test_payments") =>
+    db.first(`SELECT 1 AS ok FROM ${table} WHERE site_id = ? AND provider = ? AND (transaction_id IN (?, ?) OR ref = ?) LIMIT 1`, [site.id, provider, id, related, related]);
+  if (await stored("payments")) return true;
+  if (p.type !== "refund") return !!site.settings.countTestPayments;
+  // The sale was left out, so its refund is too, even if the website counts tests by now.
+  if (await stored("test_payments")) return false;
   if (site.settings.countTestPayments) return true;
-  const related = p.relatedTransactionId?.slice(0, 200) || p.transactionId.slice(0, 200);
-  return !!(await db.first("SELECT 1 AS ok FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id IN (?, ?) OR ref = ?) LIMIT 1", [
+  // Stripe may name another id than the one a subscription's sale is stored under. A test customer never has real
+  // payments, so if theirs were counted and add up to at least this refund, it's for one of them.
+  if (!p.customerId) return false;
+  const counted = await db.first<{ amount: number | null }>("SELECT SUM(amount) AS amount FROM payments WHERE site_id = ? AND provider = ? AND customer_id = ? AND currency = ?", [
     site.id,
     provider,
-    p.transactionId.slice(0, 200),
-    related,
-    related,
-  ]));
+    p.customerId.slice(0, 200),
+    p.currency.toUpperCase(),
+  ]);
+  return Number(counted?.amount ?? 0) >= Math.abs(p.amount) && Math.abs(p.amount) > 0;
 }
 
-/** Stores a test payment and what it's linked to. A later event of the same payment can only add the visit. */
-export async function recordTestPayment(rt: Runtime, site: Site, integrationId: string, p: NormalizedPayment): Promise<void> {
+/**
+ * Stores a test payment and what it's linked to. A later event of the same payment can only add to that: Stripe sends
+ * one for the checkout and one for the subscription's invoice, which doesn't know about the checkout.
+ */
+export async function recordTestPayment(rt: Runtime, site: Site, integrationId: string, input: NormalizedPayment): Promise<void> {
   const now = Date.now();
+  const p = (await isFirstSale(rt.db, site.id, input)) ? { ...input, type: "new" as const } : input;
   const ts = p.timestamp && Number.isFinite(p.timestamp) ? Math.round(p.timestamp) : now;
   const found = await match(rt, site, p, ts);
   await rt.db.run(
-    `INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, ref, visitor_id, session_id, match_method, match_reason)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, ref, customer_id, visitor_id, session_id, match_method, match_reason)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
        received_at = excluded.received_at,
        ref = COALESCE(test_payments.ref, excluded.ref),
+       customer_id = COALESCE(test_payments.customer_id, excluded.customer_id),
        visitor_id = CASE WHEN test_payments.session_id IS NULL THEN COALESCE(excluded.visitor_id, test_payments.visitor_id) ELSE test_payments.visitor_id END,
-       match_method = CASE WHEN test_payments.session_id IS NULL THEN excluded.match_method ELSE test_payments.match_method END,
-       match_reason = CASE WHEN test_payments.session_id IS NULL THEN excluded.match_reason END,
+       match_method = CASE WHEN test_payments.session_id IS NULL THEN COALESCE(excluded.match_method, test_payments.match_method) ELSE test_payments.match_method END,
+       match_reason = CASE
+         WHEN test_payments.session_id IS NOT NULL OR excluded.session_id IS NOT NULL THEN NULL
+         WHEN excluded.match_reason = 'no_checkout' OR (excluded.visitor_id IS NULL AND test_payments.visitor_id IS NOT NULL)
+           THEN COALESCE(test_payments.match_reason, excluded.match_reason)
+         ELSE excluded.match_reason END,
        session_id = COALESCE(test_payments.session_id, excluded.session_id)`,
     [
       site.id,
@@ -74,12 +94,28 @@ export async function recordTestPayment(rt: Runtime, site: Site, integrationId: 
       ts,
       now,
       p.ref?.slice(0, 200) ?? null,
+      p.customerId?.slice(0, 200) ?? null,
       found.visitor_id,
       found.session_id,
       found.match_method,
       found.match_reason,
     ],
   );
+}
+
+/**
+ * Paystack doesn't tell a subscription's first charge from its renewals, so one without a visitor id is taken for a
+ * renewal. For a customer without an earlier test payment it's the checkout that is being tried.
+ */
+async function isFirstSale(db: Database, siteId: string, p: NormalizedPayment): Promise<boolean> {
+  if (p.provider !== "paystack" || p.type !== "renewal") return false;
+  if (!p.customerId) return true;
+  return !(await db.first("SELECT 1 AS ok FROM test_payments WHERE site_id = ? AND provider = ? AND customer_id = ? AND transaction_id <> ? LIMIT 1", [
+    siteId,
+    p.provider,
+    p.customerId.slice(0, 200),
+    p.transactionId.slice(0, 200),
+  ]));
 }
 
 /** Links a test payment the way recordPayment links a real one, without storing anything. */
@@ -116,10 +152,11 @@ async function match(rt: Runtime, site: Site, p: NormalizedPayment, ts: number) 
  */
 export async function lastTestPayments(rt: Runtime, siteId: string): Promise<Map<string, LastTest>> {
   const rows = await rt.db.all<TestPaymentRow>(
-    `SELECT t.* FROM test_payments t
-      WHERE t.site_id = ? AND t.type = 'new'
-        AND NOT EXISTS (SELECT 1 FROM test_payments l WHERE l.site_id = t.site_id AND l.integration_id = t.integration_id AND l.type = 'new'
-                           AND (l.received_at > t.received_at OR (l.received_at = t.received_at AND l.transaction_id > t.transaction_id)))`,
+    `SELECT t.* FROM integrations i
+       JOIN test_payments t ON t.site_id = i.site_id AND t.provider = i.provider
+        AND t.transaction_id = (SELECT l.transaction_id FROM test_payments l WHERE l.site_id = i.site_id AND l.integration_id = i.id AND l.type = 'new'
+                                 ORDER BY l.received_at DESC, l.transaction_id DESC LIMIT 1)
+      WHERE i.site_id = ?`,
     [siteId],
   );
   const site = rows.some((r) => !r.session_id) ? await getSite(rt.db, siteId) : null;

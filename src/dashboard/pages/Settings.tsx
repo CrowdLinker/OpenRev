@@ -714,7 +714,14 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
               }
             >
               {f.type === "select" ? (
-                <select className="input" value={config[f.key] ?? ""} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}>
+                <select
+                  className="input"
+                  value={config[f.key] ?? ""}
+                  onChange={(e) => {
+                    setConfig({ ...config, [f.key]: e.target.value });
+                    if (f.key === "environment") setTestMode(e.target.value === "test" || e.target.value === "sandbox");
+                  }}
+                >
                   <option value="">—</option>
                   {f.options?.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -733,7 +740,13 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
           <ErrorBox error={error} />
           <div className="flex justify-between gap-2">
             {!integration ? (
-              <Button variant="ghost" onClick={() => setProviderId("")}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setProviderId("");
+                  setTestMode(false);
+                }}
+              >
                 ← All providers
               </Button>
             ) : (
