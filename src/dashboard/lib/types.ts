@@ -38,6 +38,7 @@ export interface SiteSettings {
   excludedHostnames?: string[];
   cookieless?: boolean;
   allowLocalhost?: boolean;
+  countTestPayments?: boolean;
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;

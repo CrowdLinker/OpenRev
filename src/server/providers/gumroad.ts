@@ -47,8 +47,6 @@ export function parseGumroadPing(b: Obj): ProviderResult {
     subscriptionId: str(b.subscription_id),
   };
 
-  if (truthy(b.test)) return { payments, ignored: "test purchase (made by the seller)" };
-
   if (resource === "refund" || (resource === "sale" && truthy(b.refunded))) {
     if (amount <= 0) return { payments, ignored: "refund without amount" };
     payments.push({
@@ -104,6 +102,7 @@ export const gumroad: PaymentProvider = {
   events: ["sale", "refund"],
   metadataHint: "URL parameter on the product link: ?openrev_visitor_id=…",
 
+  marksTests: true,
   signsWebhooks: () => false,
 
   async verify(req: WebhookRequest, config) {
@@ -113,6 +112,7 @@ export const gumroad: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const body = parseBody(req);
     if (!body) return { payments: [], ignored: "empty or invalid body" };
-    return parseGumroadPing(body);
+    // The seller's own test purchases.
+    return { ...parseGumroadPing(body), test: truthy(body.test) };
   },
 };
