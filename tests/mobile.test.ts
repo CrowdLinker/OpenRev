@@ -138,6 +138,16 @@ describe.each([
     expect((await ingestEvent(rt, event, { ip: "1.2.3.4", userAgent: OKHTTP, geo: null })).ok).toBe(true);
   });
 
+  it("answers an app's events the same when page speed is on: the files it names are for browsers", async () => {
+    const { json } = await call(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { speed: true } } });
+    expect(json.site.settings.speed).toBe(true);
+    const event = { type: "pageview", websiteId: siteId, visitorId: "visitor-speed-01", sessionId: "session-speed-01" };
+    const send = async (href: string) => (await call("/api/events", { body: { ...event, href } })).json;
+    expect(await send("app://com.lumen.app/Home")).toEqual({ ok: true });
+    expect(await send("https://lumen.app/")).toEqual({ ok: true, load: ["speed"] });
+    await call(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { speed: false } } });
+  });
+
   it("records screens, goals and the device from the SDK", async () => {
     const client = sdk();
     await client.screen("Home");
