@@ -116,6 +116,7 @@ describe.each([
     await db.run("UPDATE events SET ts = ? WHERE id = ?", [now - 30_000, views.find((v) => v.path === "/a")!.id]);
     await speed([{ href: "https://shop.test/", age: 10, restored: true, lcp: 30 }]);
     expect((await lcps()).map((r) => r[1])).toEqual([null, null, null]);
+    expect(await speed([{ href: "https://shop.test/", age: 41 * 60_000, lcp: 900 }])).toEqual({ ok: false, reason: "unknown_page" });
     await speed([{ href: "https://shop.test/", age: 59_900, lcp: 900 }]);
     expect(await lcps()).toEqual([["/", 900], ["/a", null], ["/", null]]);
     await db.close?.();

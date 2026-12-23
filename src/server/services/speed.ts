@@ -28,6 +28,8 @@ const MAX_REQUESTS = 60;
 const requests = new RateLimiter(30 * 60_000, 10_000);
 const MAX_LOADS = 5;
 const loads = new RateLimiter(30 * 60_000, 20_000);
+/** How far a measurement's age may be from its pageview: clocks can stop while a computer sleeps. */
+const MAX_OFF_MS = 30 * 60_000;
 /** A busy website measures about this many pageviews a day: enough for its percentiles, and it bounds what's written. */
 export const SPEED_DAILY_TARGET = 2000;
 /** How long the counters are kept: a year, and the month to compare it with. */
@@ -87,7 +89,8 @@ export async function recordSpeed(rt: Runtime, site: Site, body: { sessionId?: s
     const viewed = now - (typeof page.age === "number" && page.age > 0 ? page.age : 0);
     const off = (v: { ts: number }) => Math.abs(Number(v.ts) - viewed);
     const view = views.filter((v) => v.path === path).sort((a, b) => off(a) - off(b))[0];
-    if (!view) continue;
+    // Far from any view of the visit: it was measured in another one.
+    if (!view || (!page.restored && off(view) > MAX_OFF_MS)) continue;
     const columns = SPEED_METRICS.map((m) => speedColumn(m, page[m])).filter((c) => c !== null);
     if (!columns.length) continue;
     const load = `${visit} ${path}`;

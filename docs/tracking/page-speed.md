@@ -30,7 +30,7 @@ Not every browser can measure everything. Chrome, Edge and other Chromium browse
 - **One visit can't outweigh the others.** At most five loads of the same page count per visit in half an hour.
 - **Busy websites are sampled.** Above about 2,000 pageviews a day, OpenRev measures a part of the visits, so that about 2,000 pageviews a day are measured. The part is set again every 3 hours. A visit is measured as a whole or not at all.
 
-A visitor who leaves before the page has finished loading isn't measured. So a page that loads so slowly that people give up looks a little better than it is.
+A visitor who leaves before the page has finished loading isn't measured. So a page that loads so slowly that people give up looks a little better than it is. A page opened in a background tab has no LCP, FCP or CLS: nobody was waiting for it.
 
 ### Single-page apps
 
