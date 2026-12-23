@@ -138,6 +138,7 @@ export function Tabs<T extends string>({
       {tabs.map((t) => (
         <button
           key={t.value}
+          type="button"
           onClick={() => onChange(t.value)}
           className={cx(
             "rounded-md font-medium transition",
