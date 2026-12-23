@@ -62,13 +62,16 @@ struct VisitorScreen: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Facts(
-                (profile.revenue.map { [("Paid", formats.money($0, site.currency, .regular))] } ?? [])
-                    + [
-                        ("Visits", formats.count(profile.sessions.count)),
-                        ("Pages", formats.count(profile.sessions.reduce(0) { $0 + $1.pageviews })),
-                    ])
+            Facts(facts(profile))
         }
+    }
+
+    private func facts(_ profile: VisitorProfile) -> [(LocalizedStringResource, String)] {
+        var facts: [(LocalizedStringResource, String)] = []
+        if let revenue = profile.revenue { facts.append(("Paid", formats.money(revenue, site.currency, .regular))) }
+        facts.append(("Visits", formats.count(profile.sessions.count)))
+        facts.append(("Pages", formats.count(profile.sessions.reduce(0) { $0 + $1.pageviews })))
+        return facts
     }
 
     private func about(_ profile: VisitorProfile) -> some View {
