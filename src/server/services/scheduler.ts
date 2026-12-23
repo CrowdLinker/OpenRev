@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
+import { rollUp } from "./rollups";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { getRates } from "../lib/currency";
@@ -75,6 +76,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
+
+  // Daily totals of a database that's filling up. Before old rows go, so that their days are added up first.
+  if (rt.config.rawMaxGb) await run("rollups", 60_000, () => rollUp(rt, now));
 
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;

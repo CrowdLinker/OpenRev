@@ -1046,7 +1046,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
+  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "rollup_days", "rollup_hours", "rollup_stats", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
   const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
@@ -1057,6 +1057,8 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   // A reset keeps the Search Console connection but syncs its history again.
   else {
     out.push({ sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] });
+    // Daily totals start over with the new data.
+    out.push({ sql: "UPDATE sites SET rolled_until = NULL, raw_from = NULL WHERE id = ?", params: [siteId] });
     // Social monitoring stays set up and looks for posts again.
     out.push({ sql: "UPDATE social_config SET x_since_id = NULL, x_checked_at = NULL, x_users_checked_at = NULL, hn_checked_at = NULL WHERE site_id = ?", params: [siteId] });
   }

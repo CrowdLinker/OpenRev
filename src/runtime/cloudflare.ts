@@ -14,6 +14,7 @@ import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 
 export interface Env {
@@ -31,6 +32,7 @@ export interface Env {
   SMTP_PASSWORD?: string;
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
+  RAW_MAX_GB?: string | number;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -99,6 +101,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+      rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
       demoMode: env.DEMO_MODE === "true",
       // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
       shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),

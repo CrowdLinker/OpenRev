@@ -21,6 +21,7 @@
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | `false` | `true`: email alerts and digests only go to people who can see the website in OpenRev, and other addresses are refused when an alert is saved. See [Email](#email). |
 | `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. |
+| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. For now nothing reads the totals and nothing is deleted. On PostgreSQL the size is an estimate. |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
@@ -50,6 +51,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `SMTP_PASSWORD` | secret |
 | `OPENREV_EMAIL_FROM` | var |
 | `RETENTION_DAYS` | var |
+| `RAW_MAX_GB` | var |
 | `GOOGLE_CLIENT_ID` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |

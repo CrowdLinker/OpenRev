@@ -9,6 +9,7 @@ import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
+import { lateGoalStatements } from "./rollups";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
@@ -505,8 +506,10 @@ export async function recordServerGoal(
   // Goals belong to a visit: without one we'd have to invent a "Direct" session, which would distort stats.
   if (!last) return { ok: false, reason: "unknown_visitor" };
   const ts = goal.timestamp ?? Date.now();
+  const props = sanitizeProps(goal.props);
   await rt.db.batch([
-    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, sanitizeProps(goal.props)),
+    ...(rt.config.rawMaxGb || site.rolled_until ? await lateGoalStatements(rt.db, site.id, { sessionId: last.id, visitorId: goal.visitorId, name, ts, props }) : []),
+    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };

@@ -1,4 +1,5 @@
 import type { Database, SqlValue } from "../db/types";
+import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { planBuckets, type Interval, type ResolvedRange } from "../lib/time";
 import type { AttributionModel, Site } from "./sites";
 
@@ -11,28 +12,7 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
 // Dimensions & filters
 // ---------------------------------------------------------------------------
 
-export const SESSION_DIMENSIONS = {
-  channel: "channel",
-  source: "source",
-  referrer: "referrer_domain",
-  utm_source: "utm_source",
-  utm_medium: "utm_medium",
-  utm_campaign: "utm_campaign",
-  utm_term: "utm_term",
-  utm_content: "utm_content",
-  ref: "ref",
-  entry_page: "entry_page",
-  exit_page: "exit_page",
-  hostname: "hostname",
-  country: "country",
-  region: "region",
-  city: "city",
-  device: "device",
-  browser: "browser",
-  os: "os",
-} as const;
-
-export type SessionDimension = keyof typeof SESSION_DIMENSIONS;
+export { SESSION_DIMENSIONS, type SessionDimension };
 export const EVENT_DIMENSIONS = ["page", "goal", "outbound"] as const;
 export type EventDimension = (typeof EVENT_DIMENSIONS)[number];
 export type Dimension = SessionDimension | EventDimension;
