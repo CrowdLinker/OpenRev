@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { cleanAssistants } from "./assistants";
+import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
@@ -47,7 +48,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await run(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, () => runScheduledAlerts(rt, now));
   }
 
-  await run("fx-rates", 6 * 3_600_000, () => getRates(rt.db, now));
+  await run("fx-rates", 6 * 3_600_000, async () => {
+    await getRates(rt.db, now);
+    await convertWaitingCosts(rt);
+  });
 
   // Alert destinations saved before they were encrypted (or before OPENREV_SECRET was set) are encrypted with the
   // current key. Each run looks at up to 200 alerts (D1 runs about 1,000 statements per invocation) and updates those

@@ -63,6 +63,69 @@ describe("React Native SDK package", () => {
     expect(sent).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("gives up on a request without an answer after 30 seconds, and sends the event again", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: { id: string; name: string }[] = [];
+      let hang = true;
+      const client = createClient({
+        ...options([]),
+        fetch: ((_url: string, init?: RequestInit) => {
+          sent.push(JSON.parse(String(init?.body)));
+          return hang ? new Promise(() => {}) : Promise.resolve(new Response("{}"));
+        }) as typeof fetch,
+      });
+      const first = client.track("a");
+      await vi.advanceTimersByTimeAsync(29_000);
+      const second = client.track("b");
+      hang = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all([first, second]);
+      expect(sent.map((e) => e.name)).toEqual(["a", "a", "b"]);
+      expect(sent[0].id).toBe(sent[1].id);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never throws or rejects for what an app passes, or when the storage fails", async () => {
+    const sent: string[] = [];
+    const broken = () => Promise.reject(new Error("no storage"));
+    const client = createClient({ ...options(sent), storage: { getItem: broken, setItem: broken } });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await client.track("circular", circular as never);
+    await client.identify(null as never);
+    await client.payment(null as never);
+    await client.handleURL(undefined as never);
+    await client.setInstallReferrer(null as never);
+    await client.screen(undefined as never);
+    await client.track("fine");
+    expect(sent.filter((x) => x.startsWith("{")).map((x) => JSON.parse(x)).map((e) => e.name ?? e.type)).toEqual(["payment", "pageview", "fine"]);
+  });
+
+  it("sends nothing more after opting out while a request is on its way", async () => {
+    const names: string[] = [];
+    const store = new Map<string, string>();
+    let fail!: (err: Error) => void;
+    const client = createClient({
+      ...options([]),
+      storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+      fetch: ((_url: string, init?: RequestInit) => {
+        names.push(JSON.parse(String(init?.body)).name);
+        return new Promise((_, reject) => (fail = reject));
+      }) as typeof fetch,
+    });
+    const calls = [client.track("a"), client.track("b")];
+    await vi.waitFor(() => expect(names).toEqual(["a"]));
+    await client.optOut(true);
+    fail(new Error("offline"));
+    await Promise.all(calls);
+    expect(names).toEqual(["a"]);
+    expect(store.get("openrev:queue")).toBe("[]");
+  });
+
   it("reads an install referrer that isn't percent-encoded", async () => {
     const sent: string[] = [];
     const client = createClient(options(sent));
