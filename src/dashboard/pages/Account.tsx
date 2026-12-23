@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Smartphone } from "lucide-react";
 import { encode } from "uqr";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -124,7 +124,7 @@ export function AccountPage() {
       )}
       {phoneSectionShown() && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
-        <KeysList key={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
+        <KeysList version={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>
       {user?.is_admin ? <AdminSection signupEnabled={!!instance?.signupEnabled} proxy={!!proxy} onChange={refresh} /> : null}
       {user?.is_admin ? <UsageSection /> : null}
@@ -159,18 +159,17 @@ function QrCode({ text }: { text: string }) {
 }
 
 function PhoneSection({ onPaired }: { onPaired: () => void }) {
-  const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [pairing, setPairing] = useState<{ id: string; code: string; until: number } | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "waiting" | "paired" | "expired">("idle");
   const [error, setError] = useState<unknown>(null);
-  const known = useRef<Set<string>>(new Set());
-  const tokenIds = async () => (await api<{ tokens: Row[] }>("/api/account/tokens")).tokens.map((t) => String(t.id));
 
   const start = async () => {
     setError(null);
     setStatus("loading");
     try {
-      known.current = new Set(await tokenIds());
-      setPairing(await api("/api/account/pairing", { body: {} }));
+      const { id, code, expiresIn } = await api<{ id: string; code: string; expiresIn: number }>("/api/account/pairing", { body: {} });
+      // By this computer's clock, which may not agree with the server's.
+      setPairing({ id, code, until: Date.now() + expiresIn });
       setStatus("waiting");
     } catch (err) {
       setError(err);
@@ -178,18 +177,26 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
     }
   };
 
-  // While the code shows, look for the phone's new token every 3 seconds, until it's there or the code runs out.
+  // While the code shows, look every 3 seconds whether it has become a phone's token, until it runs out.
   useEffect(() => {
     if (status !== "waiting" || !pairing) return;
+    let alive = true;
     const timer = setInterval(async () => {
-      if (Date.now() >= pairing.expiresAt) return setStatus("expired");
-      const ids = await tokenIds().catch(() => null);
-      if (ids?.some((id) => !known.current.has(id))) {
+      // Before looking: a phone that connects at the last moment still counts.
+      const isOver = Date.now() >= pairing.until;
+      const list = await api<{ tokens: Row[] }>("/api/account/tokens").catch(() => null);
+      if (!alive) return;
+      if (list?.tokens.some((token) => token.id === pairing.id)) {
         setStatus("paired");
         onPaired();
+      } else if (isOver) {
+        setStatus("expired");
       }
     }, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [status, pairing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const link = pairing ? pairingLink(publicBase(), pairing.code) : "";

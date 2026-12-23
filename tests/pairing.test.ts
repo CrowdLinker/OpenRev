@@ -40,7 +40,7 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
     if (set?.startsWith("openrev_auth=")) cookie = set.split(";")[0];
     return { status: res.status, headers: res.headers, json: (await res.json()) as Json };
   }
-  const newCode = async () => (await call("/api/account/pairing", { body: {}, signedIn: true })).json as { code: string; expiresAt: number };
+  const newCode = async () => (await call("/api/account/pairing", { body: {}, signedIn: true })).json as { id: string; code: string; expiresIn: number };
   const pair = (code: unknown, device: unknown = "Jane's iPhone") => call("/api/v1/pair", { body: { code, device } });
   const tokens = async () => (await call("/api/account/tokens", { signedIn: true })).json.tokens as Json[];
 
@@ -54,9 +54,9 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
   afterEach(() => void vi.restoreAllMocks());
 
   it("exchanges a code once for an account token named after the device", async () => {
-    const { code, expiresAt } = await newCode();
+    const { id, code, expiresIn } = await newCode();
     expect(code).toMatch(/^[a-f0-9]{40}$/);
-    expect(expiresAt - Date.now()).toBeGreaterThan(PAIRING_TTL - 60_000);
+    expect(expiresIn).toBe(PAIRING_TTL);
     expect(await tokens()).toEqual([]);
 
     const paired = await pair(code);
@@ -65,7 +65,8 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
     const token = paired.json.data.token as string;
     const sites = await call("/api/v1/websites", { key: token });
     expect(sites.json.data).toMatchObject([{ domain: "example.com", role: "owner" }]);
-    expect(await tokens()).toMatchObject([{ name: "Jane's iPhone", prefix: token.slice(0, 10) }]);
+    // The code's id is the token's, which is how the page that shows the code knows that this phone has connected.
+    expect(await tokens()).toMatchObject([{ id, name: "Jane's iPhone", prefix: token.slice(0, 10) }]);
 
     expect((await pair(code)).status).toBe(400);
     expect(await tokens()).toHaveLength(1);

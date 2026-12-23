@@ -133,17 +133,19 @@ const PAIRING = "pair:";
 export const NOT_A_PAIRING = `key_hash NOT LIKE '${PAIRING}%'`;
 
 /** Creates a one-time code that `claimPairing` exchanges for an account token. A new code replaces the last one. */
-export async function createPairing(db: Database, userId: string): Promise<{ code: string; expiresAt: number }> {
+export async function createPairing(db: Database, userId: string): Promise<{ id: string; code: string; expiresIn: number }> {
+  // The token keeps this id once a phone has it, so whoever shows the code can tell it from other new tokens.
+  const id = uuid();
   const code = randomToken(20);
   const now = Date.now();
   await db.batch([
     { sql: `DELETE FROM api_keys WHERE user_id = ? AND key_hash LIKE '${PAIRING}%'`, params: [userId] },
     {
       sql: "INSERT INTO api_keys (id, key_hash, prefix, name, user_id, site_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",
-      params: [uuid(), PAIRING + (await sha256Hex(code)), "ort_", "Waiting for a phone", userId, now],
+      params: [id, PAIRING + (await sha256Hex(code)), "ort_", "Waiting for a phone", userId, now],
     },
   ]);
-  return { code, expiresAt: now + PAIRING_TTL };
+  return { id, code, expiresIn: PAIRING_TTL };
 }
 
 /** Exchanges a pairing code for a new account token named after the device. Null when it's wrong, used or expired. */
