@@ -11,6 +11,7 @@ import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
+import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
@@ -389,6 +390,33 @@ function NotesSection({ site }: { site: Site }) {
 
 // ---------------------------------------------------------------------------
 
+function SpeedToggle({ site }: { site: Site }) {
+  const { reloadSite } = useSite();
+  const [on, setOn] = useState(!!site.settings.speed);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  async function change(speed: boolean) {
+    setBusy(true);
+    setOn(speed);
+    setError(undefined);
+    try {
+      await api(`/api/sites/${site.id}`, { method: "PATCH", body: { settings: { speed } } });
+      reloadSite();
+    } catch (e) {
+      setOn(!speed);
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-3">
+      <Toggle checked={on} onChange={change} disabled={busy} label="Measure page speed" help={SPEED_HELP} />
+      <ErrorBox error={error} />
+    </div>
+  );
+}
+
 function TrackingSettings({ site }: { site: Site }) {
   const trackerBase = useTrackerBase();
   return (
@@ -398,6 +426,9 @@ function TrackingSettings({ site }: { site: Site }) {
         <div className="mt-5">
           <VerifyInstall siteId={site.id} />
         </div>
+      </Section>
+      <Section title="Page speed" description="Core Web Vitals from real visitors, next to what your pages earn.">
+        <SpeedToggle site={site} />
       </Section>
       <Section title="Track goals" description="Measure signups, clicks, downloads… and see which channels drive them.">
         <p className="mb-2 text-sm text-zinc-600 dark:text-zinc-400">With JavaScript (add the queue snippet to your &lt;head&gt; so early calls aren't lost):</p>
