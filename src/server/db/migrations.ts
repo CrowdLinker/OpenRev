@@ -643,6 +643,22 @@ CREATE TABLE IF NOT EXISTS replay_days (
 );
 `,
   },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

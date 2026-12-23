@@ -33,6 +33,17 @@ A live globe of current visitors, a list of active visitors with their current p
 
 Search visitors by name, email, user id or visitor id, show only customers, or visitors who completed a goal. A visitor profile shows lifetime revenue, days to convert, the first touch, custom properties and the full **journey**: every session with its source, every page, goal, outbound click and payment.
 
+### Erasing a person
+
+Owners and admins can erase someone who asks for it: **Erase this person** on a visitor's profile, or the same button beside the email of a payment without a visitor. OpenRev first shows what it found. The [API](../api/README.md#erase) does the same.
+
+- **Deleted:** the visitor and any other visitor with the same email or user id, their visits, events, goals, name, email, user id and properties, and their [recordings](session-replay.md). Switch off "Also other visitors" to erase only the visitor you're looking at.
+- **Kept without a name:** their payments. The amounts still count in your revenue, but no longer for a source, because the visit they came from is gone. The provider's ids of the payment and its subscription stay, since refunds and renewals need them.
+- **Changed reports:** visits and goals are counted from the visits themselves, so numbers for past days go down a little.
+- **They don't come back.** OpenRev keeps a list of scrambled values (not the email itself) that recognises the person. A payment that arrives later from a webhook or an import counts, without a name, email or source, and `identify` calls for them are ignored. That also holds if they become a customer again. Deleting the website deletes the list. Resetting it keeps the list.
+- **Not covered:** your payment provider, alerts and emails already sent, and backups. If you restore a backup, erase the person again. In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) someone gets a new id every day, so OpenRev can't find their other visits.
+- Sharing an email or user id doesn't always mean one person: when more than 20 visitors do, OpenRev erases nothing and says so.
+
 ## Revenue
 
 Net revenue, new revenue, renewals, refunds, payments, average order value and customers; revenue by channel, referrer, campaign, country and landing page; **customer lifetime value** by first touch; and every payment with its attributed source.

@@ -49,6 +49,7 @@ import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { importRoutes } from "./imports";
 import { deleteSiteRecordings } from "../services/replay";
+import { eraseRoute } from "./erase";
 import { replayRoutes } from "./replay";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
@@ -354,6 +355,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/replay", replayRoutes());
+  app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
 
   // ---- team -------------------------------------------------------------------
 
@@ -1050,7 +1052,8 @@ export function siteRoutes() {
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
   const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
+  // A reset keeps the list of erased people: they stay out when payments are imported again.
+  const config = ["erased", "site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },

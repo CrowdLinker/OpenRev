@@ -7,6 +7,7 @@ import { isValidClientId, randomToken, uuid } from "../lib/ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
+import { wasErased } from "./erase";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
@@ -378,6 +379,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const userId = clampString(body.userId, 200);
       if (!userId && !body.email) return { ok: false, reason: "missing_user_id" };
       const email = isEmail(body.email) ? body.email.toLowerCase() : isEmail(userId) ? userId!.toLowerCase() : null;
+      // The visit counts, the name stays away.
+      if (await wasErased(db, site.id, { visitorId, email, userId })) break;
       const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [
         site.id,
         visitorId,
@@ -412,6 +415,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const ref = clampString(body.ref, 200);
       const email = isEmail(body.email) ? body.email.toLowerCase() : null;
       if (!ref && !email) return { ok: false, reason: "missing_ref" };
+      if (await wasErased(db, site.id, { visitorId, email })) break;
       if (ref) {
         statements.push({
           sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)
@@ -466,6 +470,7 @@ export async function identifyVisitor(
   const now = Date.now();
   const email = isEmail(input.email) ? input.email.toLowerCase() : isEmail(input.userId) ? input.userId!.toLowerCase() : null;
   const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [site.id, input.visitorId]);
+  if (await wasErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200) })) return;
   const custom = sanitizeProps(input.props);
   const merged = custom || existing?.props ? { ...(existing?.props ? JSON.parse(existing.props) : {}), ...(custom ?? {}) } : null;
   await db.batch([

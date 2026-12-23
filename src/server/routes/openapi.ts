@@ -179,6 +179,30 @@ export function openApiSpec(base: string) {
         },
       },
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }], responses: ok("Profile") } },
+      "/erase": {
+        post: {
+          summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  description: "One of visitor_id, email or user_id.",
+                  properties: {
+                    visitor_id: { type: "string" },
+                    email: { type: "string" },
+                    user_id: { type: "string" },
+                    related: { type: "boolean", description: "Also visitors and payments with the same email or user id (default true)." },
+                    preview: { type: "boolean", description: "Only count what would go (default false)." },
+                  },
+                },
+              },
+            },
+          },
+          responses: ok("What was erased"),
+        },
+      },
       "/payments": {
         get: {
           summary: "Payments in the range with attribution",

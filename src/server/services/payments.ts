@@ -3,6 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
+import { withoutErased } from "./erase";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -190,8 +191,9 @@ export interface RecordResult {
  * Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id.
  * `explain: false` leaves the reason of one without a source to `explainOldPayments`.
  */
-export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
+export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
+  const input = await withoutErased(db, site.id, sent);
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
   if (!input.transactionId) throw new Error("transactionId is required");

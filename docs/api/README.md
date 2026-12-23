@@ -182,6 +182,20 @@ Visitors seen in the range, with identity, first-touch source and lifetime reven
 
 Full profile: `visitor` (identity and custom properties), `sessions`, `events` (pageviews, goals, outbound clicks), `payments`, `revenue`. Visitors identified with the same `user_id` are merged (cross-device).
 
+## Erase
+
+### `POST /erase`
+
+Erases a person: visitors, visits, events, goals, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
+
+```json
+{ "email": "jane@example.com", "preview": true }
+```
+
+Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
+
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `payments`, `emails` and `user_ids` if the key can see revenue. `404` means there's nothing about this person, `409` that more than 20 visitors share the email or user id.
+
 ## Payments
 
 ### `POST /payments`
