@@ -216,16 +216,55 @@ describe.each(DATABASES)("costs (%s)", (_name, makeDb) => {
     expect((await save([{ amount: "x" }, { ...cost, date: "2026-06-02" }])).map((r) => r.status)).toEqual(["error", "created"]);
   });
 
+  it("refuses an id that's used twice in one request", async () => {
+    const cost = { id: "77", amount: 10, date: "2026-06-01", source: "Google" };
+    const results = await save([cost, { ...cost, date: "2026-06-02", amount: 20 }]);
+    expect(results.map((r) => r.status)).toEqual(["created", "error"]);
+    expect((await all()).map((c) => c.amount)).toEqual([1000]);
+  });
+
+  it("says how much a replacement would delete", async () => {
+    await save(Array.from({ length: 5 }, (_, i) => ({ id: `d${i}`, amount: 100, date: `2026-06-0${i + 1}`, source: "Google" })));
+    const month = { amount: 50, from: "2026-05-15", to: "2026-06-30", source: "Google" };
+    expect((await save([month]))[0]).toMatchObject({ status: "conflict", conflict_count: 5, conflict_total: 50000 });
+    await save([month], { onConflict: "replace" });
+    expect((await all()).map((c) => c.amount)).toEqual([5000]);
+  });
+
+  it("can be sent again with keep, any number of times", async () => {
+    const cost = { amount: 50, date: "2026-06-01", source: "Google" };
+    const list = [cost, cost, { ...cost, amount: 5 }];
+    for (let i = 0; i < 3; i++) await save(list, { onConflict: "keep" });
+    expect((await all()).map((c) => c.amount).sort((a, b) => a - b)).toEqual([500, 5000, 5000]);
+    // Once kept, they aren't asked about again either.
+    expect((await save(list)).map((r) => r.status)).toEqual(["unchanged", "unchanged", "unchanged"]);
+  });
+
+  it("isn't fooled by channels it filled in itself", async () => {
+    await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, source, utm_campaign) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ["s-pmax", siteId, "v-pmax", NOW - 1000, NOW, "Display", "Google", "pmax"]);
+    await save([{ amount: 3000, from: "2026-06-01", to: "2026-06-30", source: "Google", campaign: "pmax" }]);
+    expect((await all())[0]).toMatchObject({ channel: "Display", channel_auto: true });
+    expect((await save([{ amount: 5, date: "2026-06-03", source: "Google" }]))[0].status).toBe("conflict");
+    expect((await save([{ amount: 5, date: "2026-06-03", source: "Google", channel: "Paid Search" }]))[0].status).toBe("conflict");
+    await rt.db.run("DELETE FROM sessions WHERE id = 's-pmax'");
+  });
+
+  it("counts costs from before the first visit in All time", async () => {
+    await save([{ amount: 7, date: "2021-03-01", source: "Google" }]);
+    const { total } = await listCosts(rt.db, site, resolveRange(site.timezone, { period: "all" }, NOW, NOW - 86_400_000), { now: NOW });
+    expect(total).toBe(700);
+  });
+
   it("saves nothing in a dry run", async () => {
     expect(await save([{ amount: 1, date: "2026-06-01", source: "Google" }], { dryRun: true })).toEqual([{ index: 0, status: "created" }]);
     expect(await all()).toEqual([]);
   });
 
-  it("saves a full request", async () => {
-    const costs = Array.from({ length: 500 }, (_, i) => ({ id: `c${i}`, amount: 1, date: "2026-06-01", source: "Google", campaign: `c${i}` }));
+  it("saves a full file", async () => {
+    const costs = Array.from({ length: 5000 }, (_, i) => ({ id: `c${i}`, amount: 1, date: "2026-06-01", source: "Google", campaign: `c${i}` }));
     expect(new Set((await save(costs)).map((r) => r.status))).toEqual(new Set(["created"]));
     expect(new Set((await save(costs)).map((r) => r.status))).toEqual(new Set(["unchanged"]));
-    expect(await all()).toHaveLength(500);
+    expect(Number((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM costs"))!.n)).toBe(5000);
   });
 
   it("changes a cost, field by field", async () => {
@@ -278,6 +317,10 @@ describe.each(DATABASES)("costs (%s)", (_name, makeDb) => {
     expect((await all())[0]).toMatchObject({ amount: 8000, currency: "EUR", cost: 10000 });
     expect(asked.some((u) => u.includes("2026-03-01..2026-03-08"))).toBe(true);
     const gbp = { ...site, currency: "GBP" };
+    // Read before it's converted: already in the new currency, at today's rate.
+    const before = await listCosts(rt.db, gbp, resolveRange(site.timezone, { period: "all" }, NOW), { now: NOW });
+    expect(before.total).toBeGreaterThan(5000);
+    expect(before.total).not.toBe(10000);
     await recomputeCosts(rt, gbp);
     expect(await rt.db.first("SELECT cost, cost_currency FROM costs WHERE id = ?", [id!])).toMatchObject({ cost: 5000, cost_currency: "GBP" });
     const rates = await ratesOn(rt.db, ["2026-03-08", "2026-05-01"], fetch, NOW);

@@ -22,7 +22,7 @@ Click **Upload a file** and choose a CSV. You see what each row will do before a
 - **Reports from Google Ads and Meta Ads** work as they are downloaded. Add the **Day** segment (Google) or the **By day** breakdown (Meta), so each day gets its own costs. Without days, the amounts are spread over the report's period.
 - **Your own list** needs a first row with column names. OpenRev knows `date` (or `from` and `to`, or `month`), `amount`, `currency`, `source`, `campaign`, `channel`, `name`, `clicks`, `impressions` and `id`.
 
-Total rows and rows with an amount of zero are left out. Several rows for the same thing and days, such as one per device, are added up. Uploading a newer version of the same report corrects the amounts and doesn't count anything twice.
+Total rows and rows with an amount of zero are left out. Several rows for the same campaign and days, such as one per ad group, ad or device, are added up. If a date or an amount can be read two ways, OpenRev asks. A file can have 5,000 costs. Uploading a newer version of the same report corrects the amounts and doesn't count anything twice.
 
 ## Let an AI assistant copy them
 
@@ -35,7 +35,7 @@ It uses the tool `add_costs`, with a key of someone who is an admin of the websi
 ## The same cost never counts twice
 
 - A cost that arrives again for the same source, campaign, channel, name and days replaces the first one. So does a cost with the same `id`, also when its days or campaign changed.
-- A cost for something that already has a cost on one of those days isn't saved right away. An example is a Google Ads report by day, when you typed in the month's Google bill before. OpenRev shows the older cost and asks: replace it, or keep both because it's other money.
+- A cost for something that already has a cost on one of those days isn't saved right away. An example is a Google Ads report by day, when you typed in the month's Google bill before. OpenRev shows what's there and asks: replace it, or keep both because it's other money. Replacing deletes the older costs whole, with all their days.
 
 Each cost shows where it came from: typed in, a file, the API or an AI assistant.
 

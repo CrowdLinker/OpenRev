@@ -2,7 +2,7 @@ import { Pencil, Plus, Trash2, Upload, Wallet } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
-import { costsOf, decodeFile, readCostFile, type CostFile, type CostInput, type DateOrder } from "../lib/costs-csv";
+import { costsOf, decodeFile, readCostFile, type CostFile, type DateOrder, type Decimal } from "../lib/costs-csv";
 import { bucketLabel, currencyDigits, money, num } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { Row } from "../lib/types";
@@ -20,6 +20,7 @@ export interface Cost {
   currency: string;
   cost: number;
   channel: string | null;
+  channel_auto: boolean;
   source: string | null;
   campaign: string | null;
   name: string | null;
@@ -42,6 +43,8 @@ interface Result {
   error?: string;
   conflict?: Cost;
   conflict_index?: number;
+  conflict_count?: number;
+  conflict_total?: number;
 }
 type OnConflict = "skip" | "replace" | "keep";
 
@@ -68,6 +71,11 @@ export function Costs({ onChange }: { onChange?: () => void }) {
   const range = toSearch({ ...q, filters: [], interval: undefined });
   useEffect(() => setPage(0), [range]);
   const list = useApi<CostList>(site && !isPublic ? `/api/sites/${site.id}/costs?${range}&limit=${PAGE}&offset=${page * PAGE}` : null);
+  // The last cost of a page was deleted: show the page before it.
+  const count = list.data?.count ?? 0;
+  useEffect(() => {
+    if (count && page * PAGE >= count) setPage(Math.ceil(count / PAGE) - 1);
+  }, [count, page]);
   if (!site || isPublic) return null;
   const edit = canEdit(role);
   const base = `/api/sites/${site.id}/costs`;
@@ -228,17 +236,26 @@ const Options = ({ id, values }: { id: string; values: string[] }) => (
   </datalist>
 );
 
-function Conflict({ cost, onReplace, onKeep, busy }: { cost: Cost; onReplace: () => void; onKeep: () => void; busy: boolean }) {
+function Conflict({ result, currency, onReplace, onKeep, busy }: { result: Result; currency: string; onReplace: () => void; onKeep: () => void; busy: boolean }) {
+  const cost = result.conflict!;
+  const n = result.conflict_count ?? 1;
   return (
     <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
       <p className="font-medium">Is this the same money?</p>
-      <p className="mt-1">
-        There&apos;s already {money(cost.amount, cost.currency)}
-        {cost.repeat && " a month"} for {target(cost)} ({when(cost)}, {ORIGIN[cost.origin].toLowerCase()}).
-      </p>
+      {n === 1 ? (
+        <p className="mt-1">
+          There&apos;s already {money(cost.amount, cost.currency)}
+          {cost.repeat && " a month"} for {target(cost)} ({when(cost)}, {ORIGIN[cost.origin].toLowerCase()}).
+        </p>
+      ) : (
+        <p className="mt-1">
+          There are already {num(n, false)} costs for {target(cost)} on these days, {money(result.conflict_total ?? 0, currency)} in all. The latest is {money(cost.amount, cost.currency)} ({when(cost)}).
+        </p>
+      )}
+      <p className="mt-1">{n === 1 ? "Replacing deletes it, with all its days." : `Replacing deletes all ${num(n, false)}, with all their days.`}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" type="button" loading={busy} onClick={onReplace}>
-          Yes, replace the old one
+          {n === 1 ? "Yes, replace it" : `Yes, replace all ${num(n, false)}`}
         </Button>
         <Button size="sm" type="button" loading={busy} onClick={onKeep}>
           No, keep both
@@ -260,10 +277,10 @@ function CostModal({ cost, channels, currency, onClose, onSaved }: { cost: Cost 
     to: cost?.to ?? "",
     source: cost?.source ?? "",
     campaign: cost?.campaign ?? "",
-    channel: cost?.channel ?? "",
+    channel: cost && !cost.channel_auto ? (cost.channel ?? "") : "",
     name: cost?.name ?? "",
   }));
-  const [conflict, setConflict] = useState<Cost | null>(null);
+  const [conflict, setConflict] = useState<Result | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<typeof f>) => {
@@ -281,7 +298,7 @@ function CostModal({ cost, channels, currency, onClose, onSaved }: { cost: Cost 
       const r = cost
         ? (await api<{ result: Result }>(`${base}/${cost.id}`, { method: "PATCH", body })).result
         : (await api<{ results: Result[] }>(base, { body })).results[0];
-      if (r.status === "conflict") setConflict(r.conflict!);
+      if (r.status === "conflict") setConflict(r);
       else if (r.status === "error") setError(r.error);
       else onSaved(rest);
     } catch (err) {
@@ -357,7 +374,7 @@ function CostModal({ cost, channels, currency, onClose, onSaved }: { cost: Cost 
         </Field>
         <ErrorBox error={error} />
         {conflict ? (
-          <Conflict cost={conflict} busy={busy} onReplace={() => save("replace")} onKeep={() => save("keep")} />
+          <Conflict result={conflict} currency={currency} busy={busy} onReplace={() => save("replace")} onKeep={() => save("keep")} />
         ) : (
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={onClose}>
@@ -374,19 +391,8 @@ function CostModal({ cost, channels, currency, onClose, onSaved }: { cost: Cost 
 }
 
 const rowsText = (n: number) => `${num(n, false)} ${n === 1 ? "row" : "rows"}`;
-const MAX_ROWS = 20_000;
-const CHUNK = 250;
-
-/** Sends costs a few hundred at a time. Results keep their position in `costs`. */
-async function send(siteId: string, costs: CostInput[], opts: { dry_run?: boolean; on_conflict?: OnConflict }, progress?: (done: number) => void, stop?: () => boolean): Promise<Result[]> {
-  const out: Result[] = [];
-  for (let i = 0; i < costs.length && !stop?.(); i += CHUNK) {
-    const { results } = await api<{ results: Result[] }>(`/api/sites/${siteId}/costs?file=1`, { body: { costs: costs.slice(i, i + CHUNK), ...opts } });
-    for (const r of results) out.push({ ...r, index: r.index + i, ...(r.conflict_index === undefined ? {} : { conflict_index: r.conflict_index + i }) });
-    progress?.(Math.min(costs.length, i + CHUNK));
-  }
-  return out;
-}
+/** Costs in one file (MAX_COSTS_PER_FILE in services/costs.ts): it's sent whole, so its rows are compared with each other. */
+const MAX_COSTS = 5000;
 
 const STATUS: Record<Result["status"], { label: string; color: "green" | "zinc" | "amber" | "red" | "brand" }> = {
   created: { label: "New", color: "green" },
@@ -401,34 +407,39 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const known = useKnown();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<{ name: string; data: CostFile } | null>(null);
-  const [d, setD] = useState({ dateOrder: "mdy" as DateOrder, currency, source: "", channel: "", from: "", to: "" });
+  const [d, setD] = useState({ dateOrder: "mdy" as DateOrder, decimal: "." as Decimal, currency, source: "", channel: "", from: "", to: "" });
   const [onConflict, setOnConflict] = useState<OnConflict>("skip");
   const [preview, setPreview] = useState<Result[] | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const read = useMemo(() => (file ? costsOf(file.data, d) : null), [file, d]);
   const costs = useMemo(() => read?.rows.flatMap((r) => (r.cost ? [r.cost] : [])) ?? [], [read]);
   const noDays = file && !file.data.columns.date && !file.data.columns.month;
-  const missing = noDays && (!d.from || !d.to) ? "Say which days the file is about." : null;
+  const missing =
+    noDays && (!d.from || !d.to)
+      ? "Say which days the file is about."
+      : costs.length > MAX_COSTS
+        ? `That's ${num(costs.length, false)} costs. A file can have ${num(MAX_COSTS, false)}: split it, for example by month.`
+        : null;
+  const base = `/api/sites/${site?.id}/costs?file=1`;
 
   // The server says what each row would do: nothing is saved yet.
   useEffect(() => {
     setPreview(null);
-    if (!site || !costs.length || missing || done) return;
-    let stopped = false;
+    if (!costs.length || missing) return;
+    const ctrl = new AbortController();
     setError(null);
     const timer = setTimeout(() => {
-      send(site.id, costs, { dry_run: true }, undefined, () => stopped)
-        .then((r) => !stopped && setPreview(r))
-        .catch((e) => !stopped && setError(e));
+      api<{ results: Result[] }>(base, { body: { costs, dry_run: true }, signal: ctrl.signal })
+        .then((r) => setPreview(r.results))
+        .catch((e) => !ctrl.signal.aborted && setError(e));
     }, 400);
     return () => {
-      stopped = true;
+      ctrl.abort();
       clearTimeout(timer);
     };
-  }, [site, costs, missing, done]);
+  }, [base, costs, missing]);
 
   const open = async (f: File | undefined) => {
     if (!f) return;
@@ -436,8 +447,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
     setFile(null);
     try {
       const data = readCostFile(decodeFile(await f.arrayBuffer()));
-      if (data.rows.length > MAX_ROWS) throw new Error(`The file has ${num(data.rows.length, false)} rows. Split it into files of at most ${num(MAX_ROWS, false)}.`);
-      setD({ dateOrder: data.dateOrder, currency: data.currency ?? currency, source: data.columns.source ? "" : (data.source ?? ""), channel: "", from: data.from ?? "", to: data.to ?? "" });
+      setD({ dateOrder: data.dateOrder, decimal: data.decimal, currency: data.currency ?? currency, source: data.columns.source ? "" : (data.source ?? ""), channel: "", from: data.from ?? "", to: data.to ?? "" });
       setFile({ name: f.name, data });
     } catch (err) {
       setError(err);
@@ -447,21 +457,19 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const count = (s: Result["status"]) => preview?.filter((r) => r.status === s).length ?? 0;
   const conflicts = count("conflict");
   const problems = (read?.rows.filter((r) => r.error).length ?? 0) + count("error");
-  const saving = count("created") + count("updated") + (onConflict === "skip" ? 0 : conflicts);
+  const toSave = count("created") + count("updated") + (onConflict === "skip" ? 0 : conflicts);
 
   const save = async () => {
-    setProgress(0);
-    setDone(true);
+    setSaving(true);
     setError(null);
     try {
-      const results = await send(site!.id, costs, { on_conflict: onConflict }, (n) => setProgress(n / costs.length));
+      const { results } = await api<{ results: Result[] }>(base, { body: { costs, on_conflict: onConflict } });
       const n = results.filter((r) => r.status === "created" || r.status === "updated").length;
       const left = results.filter((r) => r.status === "conflict").length;
       onSaved(`${num(n, false)} ${n === 1 ? "cost" : "costs"} saved from ${file!.name}.${left ? ` ${num(left, false)} left out: there were already costs for the same thing on those days.` : ""}`);
     } catch (err) {
       setError(err);
-      setProgress(null);
-      setDone(false);
+      setSaving(false);
     }
   };
 
@@ -475,7 +483,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   }, [read, preview]);
 
   return (
-    <Modal open onClose={progress === null ? onClose : () => {}} title="Upload costs" wide>
+    <Modal open onClose={saving ? () => {} : onClose} title="Upload costs" wide>
       <div className="space-y-4">
         <input ref={input} type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden" onChange={(e) => (void open(e.target.files?.[0]), (e.target.value = ""))} />
         {!file ? (
@@ -499,7 +507,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="min-w-0 truncate font-medium">{file.name}</span>
-              <Button size="sm" disabled={progress !== null} onClick={() => input.current?.click()}>
+              <Button size="sm" disabled={saving} onClick={() => input.current?.click()}>
                 Choose another file
               </Button>
             </div>
@@ -509,6 +517,14 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                   <select className="input" value={d.dateOrder} onChange={(e) => setD({ ...d, dateOrder: e.target.value as DateOrder })}>
                     <option value="mdy">Month first</option>
                     <option value="dmy">Day first</option>
+                  </select>
+                </Field>
+              )}
+              {file.data.ambiguousAmounts && (
+                <Field label="Amounts in the file" help={`“${file.data.rows.find((r) => /[.,]/.test(r.cells.amount ?? ""))?.cells.amount}” can be read two ways.`}>
+                  <select className="input" value={d.decimal} onChange={(e) => setD({ ...d, decimal: e.target.value as Decimal })}>
+                    <option value=".">1,234.56: the dot marks cents</option>
+                    <option value=",">1.234,56: the comma marks cents</option>
                   </select>
                 </Field>
               )}
@@ -578,7 +594,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                       {(
                         [
                           ["skip", "Leave them out"],
-                          ["replace", "Replace the old costs"],
+                          ["replace", "Replace the old costs: they're deleted, with all their days"],
                           ["keep", "Keep both: it's other money"],
                         ] as const
                       ).map(([value, label]) => (
@@ -603,6 +619,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                             {r.result?.conflict && (
                               <span className="block">
                                 Already there: {money(r.result.conflict.amount, r.result.conflict.currency)} for {target(r.result.conflict)}, {when(r.result.conflict)}
+                                {(r.result.conflict_count ?? 1) > 1 && `, and ${num(r.result.conflict_count! - 1, false)} more`}
                               </span>
                             )}
                           </div>
@@ -622,13 +639,12 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
         )}
         <ErrorBox error={error} />
         <div className="flex items-center justify-end gap-2">
-          {progress !== null && <span className="mr-auto text-xs text-zinc-500">{Math.round(progress * 100)}%</span>}
-          <Button type="button" onClick={onClose} disabled={progress !== null}>
+          <Button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           {file && (
-            <Button variant="primary" onClick={save} loading={progress !== null} disabled={!preview || !saving}>
-              {preview ? `Save ${num(saving, false)} ${saving === 1 ? "cost" : "costs"}` : "Save"}
+            <Button variant="primary" onClick={save} loading={saving} disabled={!preview || !toSave}>
+              {preview ? `Save ${num(toSave, false)} ${toSave === 1 ? "cost" : "costs"}` : "Save"}
             </Button>
           )}
         </div>

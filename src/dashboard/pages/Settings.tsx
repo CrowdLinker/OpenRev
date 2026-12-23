@@ -1470,7 +1470,7 @@ function DataSettings({ site }: { site: Site }) {
       {(role === "owner" || role === "admin") && <ImportHistory />}
       <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
         <div className="flex flex-wrap gap-2">
-          {["sessions", "events", ...(canSeeRevenue ? ["payments"] : []), "visitors"].map((k) => (
+          {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
             <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
               <Button>
                 <Download className="h-4 w-4" /> {k}.csv

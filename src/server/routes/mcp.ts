@@ -11,7 +11,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
-import { COST_TOOLS } from "./costs";
+import { COST_TOOLS, onConflictOf } from "./costs";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
 
@@ -222,8 +222,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "add_costs": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
       if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);
-      const onConflict = args.on_conflict === "replace" || args.on_conflict === "keep" ? args.on_conflict : "skip";
-      return { ...money, results: await saveCosts(rt, site, args.costs, { origin: "assistant", userId: key.userId, onConflict, dryRun: args.dry_run === true }) };
+      return { ...money, results: await saveCosts(rt, site, args.costs, { origin: "assistant", userId: key.userId, onConflict: onConflictOf(args.on_conflict), dryRun: args.dry_run === true }) };
     }
     case "delete_costs": {
       if (!roleAtLeast(role, "admin")) throw new Error("Deleting costs requires the admin role");

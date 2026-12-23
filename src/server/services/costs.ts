@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
-import { convertMinor, currencyDigits, isValidCurrency, toMinor } from "../lib/currency";
+import { convertMinor, currencyDigits, getRates, isValidCurrency, toMinor } from "../lib/currency";
 import { costBetween, dayNumber, daysOverlap, isDay, positionOf } from "../lib/cost-days";
 import { sha256Hex } from "../lib/crypto";
 import { ratesOn } from "../lib/fx-history";
@@ -33,6 +33,8 @@ export interface CostRow {
   cost: number;
   cost_currency: string;
   channel: string | null;
+  /** 1 when nobody chose the channel: it was taken from the visits. */
+  channel_auto: number;
   source: string | null;
   campaign: string | null;
   name: string | null;
@@ -44,8 +46,13 @@ export interface CostRow {
   updated_at: number;
 }
 
-/** Costs in one request. Each is up to one fifth of a statement, so a full request stays far under D1's limits. */
+/** Costs in one request to the API or from an assistant. */
 export const MAX_COSTS_PER_REQUEST = 500;
+/**
+ * Costs in an uploaded file. A file goes in one request, so its rows are compared with each other too. That's 715
+ * statements to save them (ROWS_PER_INSERT): a Worker invocation may run 1,000.
+ */
+export const MAX_COSTS_PER_FILE = 5000;
 /** Costs a website can have: every report reads the ones in its range. */
 export const MAX_COSTS_PER_SITE = 50_000;
 const MAX_AMOUNT = 1_000_000_000;
@@ -67,6 +74,9 @@ export interface CostResult {
   /** With `conflict`: the saved cost in the way, or the position of the one in the same request. */
   conflict?: ReturnType<typeof publicCost>;
   conflict_index?: number;
+  /** With `conflict`: how many saved costs are in the way, and what they add up to in the website's currency. */
+  conflict_count?: number;
+  conflict_total?: number;
 }
 
 type Draft = Omit<CostRow, "id" | "site_id" | "cost_key" | "cost" | "cost_currency" | "origin" | "created_by" | "created_at" | "updated_at">;
@@ -121,6 +131,7 @@ export function parseCost(site: Pick<Site, "currency">, input: unknown): Draft {
     amount: toMinor(amount, currency),
     currency,
     channel,
+    channel_auto: 0,
     source,
     campaign,
     name: text(c.name, 200, "name"),
@@ -130,6 +141,8 @@ export function parseCost(site: Pick<Site, "currency">, input: unknown): Draft {
 }
 
 const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+/** The channel someone chose, not one taken from the visits. */
+const chosen = (c: Draft) => (c.channel_auto ? null : c.channel);
 const differ = (a: string | null, b: string | null) => a !== null && b !== null && !same(a, b);
 
 /** What makes a cost the same one when it arrives again. Taken before a missing channel is filled in: that can change. */
@@ -142,11 +155,11 @@ async function keyOf(d: Draft): Promise<string> {
 /**
  * Whether two costs may be the same money: they share a day, and one is for the other's source or campaign, or for a
  * part of it. Two names say they're different things ("Agency fee", "Ads"), and a cost for a whole channel only stands
- * in the way of another one for the whole channel.
+ * in the way of another one for the whole channel. A channel nobody chose tells nothing apart.
  */
 export function mayBeSame(a: Draft, b: Draft): boolean {
   if (!daysOverlap(a, b)) return false;
-  if (differ(a.channel, b.channel) || differ(a.source, b.source) || differ(a.campaign, b.campaign) || differ(a.name, b.name)) return false;
+  if (differ(chosen(a), chosen(b)) || differ(a.source, b.source) || differ(a.campaign, b.campaign) || differ(a.name, b.name)) return false;
   if (a.source !== null && b.source !== null) return true;
   if (a.campaign !== null && b.campaign !== null) return true;
   const wholeChannel = (c: Draft) => c.source === null && c.campaign === null;
@@ -188,26 +201,29 @@ async function fillChannels(db: Database, site: Site, drafts: Draft[], now: numb
       done.set(k, channel);
     }
     d.channel = channel;
+    d.channel_auto = 1;
   }
 }
 
 const COLUMNS = [
   "id", "site_id", "cost_key", "external_id", "day_from", "day_to", "monthly", "amount", "currency", "cost", "cost_currency",
-  "channel", "source", "campaign", "name", "clicks", "impressions", "origin", "created_by", "created_at", "updated_at",
+  "channel", "channel_auto", "source", "campaign", "name", "clicks", "impressions", "origin", "created_by", "created_at", "updated_at",
 ] as const;
 /** A cost keeps its id, and who added it when, for as long as it's the same cost. */
 const KEPT = new Set<string>(["id", "site_id", "cost_key", "created_by", "created_at"]);
-/** 21 parameters each: D1 allows 100 per statement. */
-const ROWS_PER_INSERT = 4;
+/** Checked, whole numbers: written into the statement, which leaves 14 parameters a row. D1 allows 100 per statement. */
+const NUMBERS = new Set<string>(["monthly", "amount", "cost", "channel_auto", "clicks", "impressions", "created_at", "updated_at"]);
+const ROWS_PER_INSERT = 7;
+const literal = (v: SqlValue) => (v === null ? "NULL" : String(Math.round(Number(v))));
 
 function saveStatements(rows: CostRow[]): Statement[] {
   const out: Statement[] = [];
   for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
     const part = rows.slice(i, i + ROWS_PER_INSERT);
     out.push({
-      sql: `INSERT INTO costs (${COLUMNS.join(", ")}) VALUES ${part.map(() => `(${COLUMNS.map(() => "?").join(", ")})`).join(", ")}
+      sql: `INSERT INTO costs (${COLUMNS.join(", ")}) VALUES ${part.map((r) => `(${COLUMNS.map((c) => (NUMBERS.has(c) ? literal(r[c] as SqlValue) : "?")).join(", ")})`).join(", ")}
             ON CONFLICT (site_id, cost_key) DO UPDATE SET ${COLUMNS.filter((c) => !KEPT.has(c)).map((c) => `${c} = excluded.${c}`).join(", ")}`,
-      params: part.flatMap((r) => COLUMNS.map((c) => r[c] as SqlValue)),
+      params: part.flatMap((r) => COLUMNS.filter((c) => !NUMBERS.has(c)).map((c) => r[c] as SqlValue)),
     });
   }
   return out;
@@ -227,6 +243,7 @@ const numbers = (r: CostRow): CostRow => ({
   monthly: Number(r.monthly),
   amount: Number(r.amount),
   cost: Number(r.cost),
+  channel_auto: Number(r.channel_auto),
   clicks: r.clicks === null ? null : Number(r.clicks),
   impressions: r.impressions === null ? null : Number(r.impressions),
   created_at: Number(r.created_at),
@@ -243,9 +260,10 @@ async function costsOver(db: Database, siteId: string, from: string, to: string 
 }
 
 /** What a cost is for, and when. */
-const TARGET = ["day_from", "day_to", "monthly", "channel", "source", "campaign", "name"] as const;
+const TARGET = ["day_from", "day_to", "monthly", "source", "campaign", "name"] as const;
+const sameTarget = (a: Draft, b: Draft) => chosen(a) === chosen(b) && TARGET.every((f) => a[f] === b[f]);
 /** The fields that change what a cost says. A cost sent again with the same ones is left alone. */
-const CONTENT = [...TARGET, "amount", "currency", "clicks", "impressions"] as const;
+const CONTENT = [...TARGET, "channel", "channel_auto", "amount", "currency", "clicks", "impressions"] as const;
 
 /**
  * Saves costs. Each gets its own result, in order: one that can't be read, or stands in the way of another, doesn't
@@ -304,17 +322,24 @@ export async function saveCosts(
   /** Costs this request already spoke of, with their position in it. */
   const handled = new Map<string, number>();
   const removed = new Set<string>();
+  const times = new Map<string, number>();
   drafts.forEach(({ index: at, draft }, i) => {
-    let key = keys[i];
+    const nth = (times.get(keys[i]) ?? 0) + 1;
+    times.set(keys[i], nth);
+    if (nth > 1 && draft.external_id) {
+      results[at] = { index: at, status: "error", error: `The id "${draft.external_id}" is used twice in this request. Each cost needs its own` };
+      return;
+    }
+    // The second cost for the same thing in one request may be another charge. Once both are kept, it's found again by
+    // its place, so the same list can be sent any number of times.
+    let key = nth === 1 ? keys[i] : `${keys[i]}#${nth}`;
     let existing = byKey.get(key) ?? null;
-    // Twice in one request isn't the same cost arriving again, but may be two charges on one day.
-    const twice = existing && handled.has(existing.id);
-    // Someone who types the same cost again is asked: the first one may have been forgotten, or be another charge.
-    const ask = existing && !draft.external_id && (twice || opts.origin === "manual");
     const inTheWay = new Set<CostRow>();
-    if (ask) inTheWay.add(existing!);
+    // Someone who types the same cost again is asked: the first one may have been forgotten, or be another charge.
+    const typedAgain = existing !== null && !draft.external_id && opts.origin === "manual";
+    if (typedAgain) inTheWay.add(existing!);
     // Whatever else is there was accepted when this cost was first saved, as long as it's for the same thing and days.
-    if (!existing || twice || TARGET.some((f) => existing![f] !== draft[f])) {
+    if (!existing || !sameTarget(existing, draft)) {
       for (const k of targetKeys(draft)) {
         for (const r of targets.get(k) ?? []) {
           // Two ids in one request are two costs: their sender tells them apart.
@@ -324,11 +349,12 @@ export async function saveCosts(
       }
     }
     if (inTheWay.size && onConflict !== "keep") {
-      const first = [...inTheWay][0];
       const fromRequest = [...inTheWay].find((r) => handled.has(r.id));
       if (onConflict === "skip" || fromRequest) {
-        const c = fromRequest ?? first;
-        results[at] = { index: at, status: "conflict", ...(handled.has(c.id) ? { conflict_index: handled.get(c.id) } : { conflict: publicCost(c) }) };
+        const before = [...inTheWay].filter((r) => !handled.has(r.id));
+        results[at] = fromRequest
+          ? { index: at, status: "conflict", conflict_index: handled.get(fromRequest.id) }
+          : { index: at, status: "conflict", ...conflictOf(before) };
         return;
       }
       for (const r of inTheWay) {
@@ -338,12 +364,13 @@ export async function saveCosts(
         byKey.delete(r.cost_key);
         room++;
       }
-    } else if (ask) {
-      // Both stay, so the new one needs a key of its own.
-      key = `both:${uuid()}`;
+    } else if (typedAgain) {
+      let place = 2;
+      while (byKey.has(`${keys[i]}#${place}`)) place++;
+      key = `${keys[i]}#${place}`;
       existing = null;
     }
-    if (existing && CONTENT.every((f) => existing![f] === draft[f])) {
+    if (existing && existing.cost_currency === site.currency && CONTENT.every((f) => existing![f] === draft[f])) {
       handled.set(existing.id, at);
       results[at] = { index: at, status: "unchanged", id: existing.id };
       return;
@@ -377,6 +404,11 @@ export async function saveCosts(
   return opts.dryRun ? results.map(({ id: _id, ...r }) => r) : results;
 }
 
+/** The saved costs in the way of a new one: the first of them, and how much money it's about. */
+function conflictOf(rows: CostRow[]): Pick<CostResult, "conflict" | "conflict_count" | "conflict_total"> {
+  return { conflict: publicCost(rows[0]), conflict_count: rows.length, conflict_total: rows.reduce((sum, r) => sum + r.cost, 0) };
+}
+
 /** Changes one cost. Fields that aren't sent stay. Returns null when there's no such cost. */
 export async function updateCost(
   rt: Runtime,
@@ -390,7 +422,7 @@ export async function updateCost(
   if (!stored) return null;
   const old = numbers(stored);
   const { date, ...changes } = patch;
-  if (date !== undefined) Object.assign(changes, { from: date, to: null });
+  if (date !== undefined) Object.assign(changes, { from: date, to: changes.to ?? null });
   // The last day of a cost that becomes monthly was the end of one payment, not of the months.
   if (changes.repeat === "monthly" && !old.monthly && changes.to === undefined) changes.to = null;
   const draft = parseCost(site, {
@@ -399,7 +431,7 @@ export async function updateCost(
     from: old.day_from,
     to: old.day_to,
     repeat: old.monthly ? "monthly" : null,
-    channel: old.channel,
+    channel: chosen(old),
     source: old.source,
     campaign: old.campaign,
     name: old.name,
@@ -412,11 +444,13 @@ export async function updateCost(
   await fillChannels(rt.db, site, [draft], now);
   const others = (await costsOver(rt.db, site.id, draft.day_from, draft.day_to)).filter((r) => r.id !== id);
   const twin = others.find((r) => r.cost_key === key);
-  const target = TARGET.some((f) => old[f] !== draft[f]);
+  const target = !sameTarget(old, draft);
   // Changing only the amount can't bring in a new conflict: one that was there was accepted.
   const inTheWay = target ? others.filter((r) => r === twin || mayBeSame(draft, r)) : [];
-  if (inTheWay.length && (opts.onConflict ?? "skip") === "skip") return { index: 0, status: "conflict", conflict: publicCost(inTheWay[0]) };
-  if (!target || (twin && opts.onConflict === "keep")) key = target ? `both:${uuid()}` : old.cost_key;
+  if (inTheWay.length && (opts.onConflict ?? "skip") === "skip") return { index: 0, status: "conflict", ...conflictOf(inTheWay) };
+  if (!target) key = old.cost_key;
+  // Both stay, so this one needs a key of its own.
+  else if (twin && opts.onConflict === "keep") key = `${key}#${uuid()}`;
   const rates = draft.currency === site.currency ? {} : (await ratesOn(rt.db, [draft.day_from], fetch, now))(draft.day_from);
   const values: Partial<CostRow> = {
     ...draft,
@@ -452,6 +486,8 @@ export function publicCost(r: CostRow) {
     /** The amount in the website's currency. */
     cost: r.cost,
     channel: r.channel,
+    /** Whether the channel was taken from the visits, as nobody chose one. */
+    channel_auto: !!r.channel_auto,
     source: r.source,
     campaign: r.campaign,
     name: r.name,
@@ -464,10 +500,22 @@ export function publicCost(r: CostRow) {
   };
 }
 
+/** The first day a cost can have. "All time" starts at the first visit or payment, but costs may come before them. */
+const FIRST_DAY = "2000-01-01";
+
 /** A range as positions, up to the end of today: days that haven't come yet have no costs. */
-export function costSpan(tz: string, range: Pick<ResolvedRange, "from" | "to">, now = Date.now()): { from: number; to: number } {
+export function costSpan(tz: string, range: Pick<ResolvedRange, "from" | "to" | "period">, now = Date.now()): { from: number; to: number } {
   const tomorrow = dayNumber(formatLocalDate(tz, now)) + 1;
-  return { from: positionOf(tz, range.from), to: Math.min(positionOf(tz, range.to), tomorrow) };
+  return { from: range.period === "all" ? dayNumber(FIRST_DAY) : positionOf(tz, range.from), to: Math.min(positionOf(tz, range.to), tomorrow) };
+}
+
+/** The costs that share a day with a range, latest first. */
+export async function costsInRange(db: Database, site: Site, range: ResolvedRange): Promise<CostRow[]> {
+  const rows = await costsOver(db, site.id, range.period === "all" ? FIRST_DAY : range.fromDate, range.toDate);
+  if (rows.every((r) => r.cost_currency === site.currency)) return rows;
+  // The website's currency changed and these weren't converted yet (recomputeCosts).
+  const rates = await getRates(db);
+  return rows.map((r) => (r.cost_currency === site.currency ? r : { ...r, cost: convertMinor(r.amount, r.currency, site.currency, rates) }));
 }
 
 /** The costs in a range, latest first, each with its part of the range (`in_range`), and their total. */
@@ -475,9 +523,8 @@ export async function listCosts(db: Database, site: Site, range: ResolvedRange, 
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 500);
   const offset = Math.max(Math.trunc(opts.offset ?? 0) || 0, 0);
   const span = costSpan(site.timezone, range, opts.now);
-  const rows = await costsOver(db, site.id, range.fromDate, range.toDate);
   let total = 0;
-  const all = rows.map((r) => {
+  const all = (await costsInRange(db, site, range)).map((r) => {
     const in_range = costBetween(r, r.cost, span.from, span.to);
     total += in_range;
     return { r, in_range };
@@ -489,18 +536,24 @@ export async function listCosts(db: Database, site: Site, range: ResolvedRange, 
   };
 }
 
-/** Converts every cost again after the website's currency changed. */
+/** Days and currencies converted at once: one statement each, and a Worker invocation may run 1,000. */
+const MAX_CONVERSIONS = 400;
+
+/**
+ * Converts every cost again after the website's currency changed, a day and currency at a time. Costs it doesn't get
+ * to (a failed run, very long histories) are converted at today's rate whenever they're read.
+ */
 export async function recomputeCosts(rt: Runtime, site: Site): Promise<void> {
-  const rows = await unlimitedReads(rt.db).all<Pick<CostRow, "id" | "amount" | "currency" | "day_from">>(
-    "SELECT id, amount, currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ?",
+  const groups = await unlimitedReads(rt.db).all<Pick<CostRow, "currency" | "day_from">>(
+    `SELECT currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ? GROUP BY currency, day_from ORDER BY day_from DESC LIMIT ${MAX_CONVERSIONS}`,
     [site.id, site.currency],
   );
-  if (!rows.length) return;
-  const rates = await ratesOn(rt.db, rows.map((r) => r.day_from));
-  const statements: Statement[] = rows.map((r) => ({
-    // The amount is checked too: the cost may have been changed meanwhile, and converted then.
-    sql: "UPDATE costs SET cost = ?, cost_currency = ? WHERE id = ? AND amount = ? AND currency = ?",
-    params: [convertMinor(Number(r.amount), r.currency, site.currency, rates(r.day_from)), site.currency, r.id, Number(r.amount), r.currency],
+  if (!groups.length) return;
+  const rates = await ratesOn(rt.db, groups.map((g) => g.day_from));
+  const statements: Statement[] = groups.map((g) => ({
+    sql: "UPDATE costs SET cost = CAST(ROUND(amount * CAST(? AS DOUBLE PRECISION)) AS BIGINT), cost_currency = ? WHERE site_id = ? AND currency = ? AND day_from = ? AND cost_currency <> ?",
+    // The rate between two currencies in minor units, from an amount large enough to carry its digits.
+    params: [String(convertMinor(1e10, g.currency, site.currency, rates(g.day_from)) / 1e10), site.currency, site.id, g.currency, g.day_from, site.currency],
   }));
   for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
 }

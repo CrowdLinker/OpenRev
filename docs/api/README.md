@@ -257,9 +257,9 @@ curl -X POST "$OPENREV/api/v1/costs" \
 | `id` | | Your own id. Sending it again replaces the cost, also when its days changed. |
 | `clicks`, `impressions` | | |
 
-Next to `costs` or in the single cost, `on_conflict` says what happens when there's already a cost for the same thing on those days: `skip` (default) doesn't save the new one, `replace` deletes the old one, `keep` keeps both. `"dry_run": true` saves nothing and answers what would happen.
+Next to `costs` or in the single cost, `on_conflict` says what happens when there's already a cost for the same thing on those days: `skip` (default) doesn't save the new one, `replace` deletes all of them, whole, and saves the new one, `keep` keeps everything. A cost for exactly the same thing and days is a correction in each case: give a second charge its own `id` or `name`. `"dry_run": true` saves nothing and answers what would happen.
 
-Each cost in `costs` gets a result with its `index` and a `status`: `created`, `updated`, `unchanged`, `conflict` (with the cost in the way) or `error`. A single cost answers `201` when it's new, `200` when it was there, `409` for a conflict and `422` when it can't be read.
+Each cost in `costs` gets a result with its `index` and a `status`: `created`, `updated`, `unchanged`, `conflict` (with the first cost in the way, and the number and total of all of them in `conflict_count` and `conflict_total`) or `error`. A single cost answers `201` when it's new, `200` when it was there, `409` for a conflict and `422` when it can't be read.
 
 ### `GET /costs`
 

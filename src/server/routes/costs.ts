@@ -1,12 +1,12 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
 import { CHANNELS } from "../lib/referrers";
-import { CostError, deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts, updateCost, type CostOrigin, type CostResult, type OnConflict } from "../services/costs";
+import { CostError, deleteCosts, listCosts, MAX_COSTS_PER_FILE, MAX_COSTS_PER_REQUEST, saveCosts, updateCost, type CostOrigin, type CostResult, type OnConflict } from "../services/costs";
 import type { Site } from "../services/sites";
 import type { StatsQuery } from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, siteForUser, statsQuery } from "./helpers";
 
-function onConflictOf(v: unknown): OnConflict {
+export function onConflictOf(v: unknown): OnConflict {
   if (v === undefined || v === null || v === "") return "skip";
   if (v === "skip" || v === "replace" || v === "keep") return v;
   fail(422, "`on_conflict` must be skip, replace or keep");
@@ -17,7 +17,8 @@ async function save(c: Context<AppEnv>, site: Site, origin: CostOrigin): Promise
   const body = await readJson(c);
   const single = body.costs === undefined;
   const list = single ? [body] : body.costs;
-  if (!Array.isArray(list) || !list.length || list.length > MAX_COSTS_PER_REQUEST) fail(422, `Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);
+  const max = origin === "file" ? MAX_COSTS_PER_FILE : MAX_COSTS_PER_REQUEST;
+  if (!Array.isArray(list) || !list.length || list.length > max) fail(422, `Send between 1 and ${max} costs`);
   const dryRun = body.dry_run === true;
   const results = await saveCosts(c.get("rt"), site, list, {
     origin,
@@ -106,7 +107,7 @@ export function addV1CostRoutes(app: Hono<AppEnv>, { site, query, ok }: V1Tools)
     if (r.status === "error") fail(422, r.error!);
     // The cost in the way comes along, so the caller can decide.
     if (r.status === "conflict") {
-      return c.json({ status: "error", error: { code: 409, message: "There is already a cost for this on these days. Send `on_conflict` as replace or keep." }, data: r }, 409);
+      return c.json({ status: "error", error: { code: 409, message: "There are already costs for this on these days. Send `on_conflict` as replace or keep." }, data: r }, 409);
     }
     return c.json({ status: "success", data: r }, r.status === "created" && !dryRun ? 201 : 200);
   });
@@ -115,7 +116,7 @@ export function addV1CostRoutes(app: Hono<AppEnv>, { site, query, ok }: V1Tools)
     const s = await site(c, "admin");
     requireRevenue(c);
     const r = await change(c, s);
-    if (r.status === "conflict") return c.json({ status: "error", error: { code: 409, message: "There is already a cost for this on these days. Send `on_conflict` as replace or keep." }, data: r }, 409);
+    if (r.status === "conflict") return c.json({ status: "error", error: { code: 409, message: "There are already costs for this on these days. Send `on_conflict` as replace or keep." }, data: r }, 409);
     return ok(c, r);
   });
 
@@ -145,13 +146,13 @@ const idField = { type: "string", description: "Your own id for the cost. Sendin
 const conflictField = {
   type: "string",
   enum: ["skip", "replace", "keep"],
-  description: "What to do when there's already a cost for the same source, campaign or channel on those days: leave the new one out (default), replace the old one, or keep both.",
+  description: "What to do when there's already a cost for the same source, campaign or channel on those days: leave the new one out (default), delete the old ones and save this, or keep all of them. Exactly the same thing and days is a correction either way: a second charge needs its own `id` or `name`.",
 };
 
 /** The API description of /costs, for routes/openapi.ts. */
 export function costPaths(rangeParams: object[], ok: (description: string) => object) {
   const id = [{ name: "id", in: "path", required: true, schema: { type: "string" } }];
-  const conflict = { 409: { description: "There's already a cost for this on these days; `data.conflict` is that cost" }, 422: { description: "The cost can't be read" } };
+  const conflict = { 409: { description: "There's already a cost for this on these days; `data.conflict` is the first one, with their number and total in `conflict_count` and `conflict_total`" }, 422: { description: "The cost can't be read" } };
   const body = (properties: object, required?: string[]) => ({ required: true, content: { "application/json": { schema: { type: "object", ...(required ? { required } : {}), properties } } } });
   return {
     "/costs": {
@@ -193,7 +194,7 @@ export const COST_TOOLS = (websiteProp: object, rangeProps: object) => [
       "For an ad account: send one cost per campaign and day, for days that are over, with the account's own currency, the amount the platform reports as spent, its clicks and impressions, " +
       "`source` as OpenRev shows it (Google, Facebook), and an `id` like google-ads:<account>:<campaign id>:<date>. Then you can send the same days again later: corrected amounts replace the old ones. " +
       "`campaign` must be the utm_campaign of the campaign's links, or its costs can't be put next to its revenue: call get_breakdown with dimension utm_campaign to see the ones OpenRev knows. " +
-      "Each cost gets a result. `conflict` means there's already a cost for the same thing on those days, and nothing was saved: ask the user before you send it again with on_conflict replace or keep.",
+      "Each cost gets a result. `conflict` means there are already costs for the same thing on those days (`conflict_count` of them, adding up to `conflict_total`), and this one wasn't saved: tell the user what's there and ask before you send it again with on_conflict. replace deletes all of the old ones, whole.",
     inputSchema: {
       type: "object",
       required: ["costs"],
