@@ -350,6 +350,7 @@ export function mcpRoutes() {
     if (!key) {
       const hint = signInHint(c, !!token);
       if (hint) c.header("WWW-Authenticate", hint);
+      c.header("Cache-Control", "no-store");
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
     }
     if (queryKey) deprecatedQueryKey(c, key.id);

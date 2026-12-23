@@ -160,6 +160,7 @@ describe("how apps find out where to sign in", () => {
     const none = await call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "initialize" } });
     expect(none.status).toBe(401);
     expect(none.res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp", scope="analytics:read"`);
+    expect(none.res.headers.get("cache-control")).toBe("no-store");
     // API keys get the same message as before.
     expect(none.json.error).toMatchObject({ code: -32001, message: expect.stringMatching(/API key/) });
     const bad = await rpc("ora_x", "initialize");
