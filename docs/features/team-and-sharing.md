@@ -97,6 +97,9 @@ A link that shows revenue publishes it, so only members who can see revenue can 
 share links** off. Admins without **Can see revenue** can turn it on and then create a link without revenue. Members
 without it don't get the address of a link that shows revenue: Settings says one exists.
 
+To show your numbers to one person instead, such as someone who may buy your business, make a
+[seller's report](seller-report.md): a private link that stays as it was on the day you made it.
+
 With the link on, you can also embed a [live badge](live-badge.md) ("3 online · 1,297 visitors today · stats →") that links to it.
 
 ## API keys
