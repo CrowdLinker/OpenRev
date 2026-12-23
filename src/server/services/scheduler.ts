@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteOldRows } from "./retention";
@@ -85,5 +86,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
   await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));
   await run("replay-delete", 60_000, () => purgeRecordings(rt, now));
+
+  // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
+  // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
   return ran;
 }

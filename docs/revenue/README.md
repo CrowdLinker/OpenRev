@@ -16,6 +16,30 @@ An id from the checkout (steps 1 and 2) only counts when the tracker has seen th
 
 Payments that can't be linked still count toward totals and show as **Unattributed**.
 
+OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`. `unknown` means the payment was linked before OpenRev kept this.
+
+## Why a payment has no source
+
+For a payment that isn't credited to a visit, the API gives the reason as `match_reason`:
+
+| Reason | What it means | What helps |
+|---|---|---|
+| `before_script` | OpenRev hadn't seen any visit to your website when the sale was made. | Nothing for sales from before the installation. For a new sale, [check the script](../guides/troubleshooting.md#no-data-at-all). |
+| `no_visitor_id` | The checkout carried no visitor id, and no success page reported it. | Pass `openrev_visitor_id` at checkout, or add the checkout id to your success URL ([provider guides](#providers)). |
+| `script_blocked` | The same, but most of the provider's other recent sales did carry an id. The buyer's browser probably blocked the script. | A [proxy](../tracking/proxy.md). |
+| `unknown_visitor_id` | The checkout sent an id this website has never seen as a visitor, often the app's own user id. | Pass the value of the `openrev_visitor_id` cookie as well. |
+| `no_visit` | The visitor is known, but not from a visit before the sale. | Make sure the script runs on the pages people see before they pay. |
+| `visit_deleted` | The visit has been deleted since (`RETENTION_DAYS`). | Keep visits for longer. |
+| `shared_email` | Several visitors have the buyer's email, so OpenRev doesn't pick one. | Pass the visitor id at checkout. |
+| `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
+| `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
+| `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
+| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history. For trials, put `openrev_visitor_id` in the subscription's metadata. |
+| `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
+| `unknown` | What's stored doesn't tell. | |
+
+Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
+
 ## Attribution models
 
 Choose per website in **Settings → General** (applies retroactively):
