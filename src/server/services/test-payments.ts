@@ -106,7 +106,8 @@ async function match(rt: Runtime, site: Site, p: NormalizedPayment, ts: number) 
         },
         p.relatedTransactionId?.slice(0, 200),
       );
-  return { visitor_id: visitorId, session_id: session, match_method: method, match_reason: reason };
+  // That one is told from the other sales, and real ones don't show whether the test checkout passes the id.
+  return { visitor_id: visitorId, session_id: session, match_method: method, match_reason: reason === "script_blocked" ? "no_visitor_id" : reason };
 }
 
 /**

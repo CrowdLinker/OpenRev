@@ -82,6 +82,13 @@ describe.each(DATABASES)("test payments (%s)", (_name, makeDb) => {
     expect(await count("test_payments")).toBe(1);
   });
 
+  it("don't blame a blocked script because real sales carry an id", async () => {
+    await visit("visitor-dddd");
+    for (const i of ["a", "b", "c", "d"]) await deliver(checkout(`live-${i}`, { customer: null, customer_details: null, metadata: { openrev_visitor_id: "visitor-dddd" } }, true));
+    await deliver(checkout("8", { customer: null, customer_details: null }));
+    expect(await last()).toMatchObject({ match_reason: "no_visitor_id" });
+  });
+
   it("a live payment, and one that doesn't say, always counts", async () => {
     await deliver(checkout("3", {}, true));
     await deliver({ ...checkout("4"), livemode: undefined });
