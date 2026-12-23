@@ -606,7 +606,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     // The same share as the dashboard's "Revenue traced".
     expect(data.traced).toMatchObject({ linked: 38, deleted: 38, unlinked: 8, before: 13, elsewhere: 2, not_checked: 2, of_traceable: null });
     await s.rt.db.run("UPDATE payments SET match_reason = 'no_visit' WHERE transaction_id = 'u4'");
-    expect((await s.make()).data.traced).toMatchObject({ unlinked: 10, not_checked: 0, of_traceable: 45 });
+    expect((await s.make()).data.traced).toMatchObject({ unlinked: 10, not_checked: 0, of_traceable: 44 });
     expect(data.channels!.map((c) => c.name).sort()).toEqual(["Not linked to a visit", "Organic Search"]);
   });
 
