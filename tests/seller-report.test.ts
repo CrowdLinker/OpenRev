@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { newCheck } from "../src/server/services/seller-report-check";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -156,7 +157,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(data.sources!.map((c) => [c.channel, c.name, c.revenue])).toEqual([["Email", "Newsletter", 18_000], ["Organic Search", "Google", 16_000]]);
     expect(data.campaigns!.map((c) => [c.name, c.revenue])).toEqual([["spring", 18_000], ["No campaign", 16_000]]);
     expect(data.customers).toMatchObject({ refunds: 2000, refund_payments: 5, refund_share: 6, biggest_channel: { name: "Email", share: 53 }, biggest: 9 });
-    expect(data.traced).toEqual({ linked: 100, deleted: 0, unlinked: 0, before: 0, of_traceable: 100, at_provider: null });
+    expect(data.traced).toEqual({ linked: 100, deleted: 0, unlinked: 0, before: 0, elsewhere: 0, not_checked: 0, of_traceable: 100, at_provider: null });
     expect(data.mrr!.months.map((m) => [m.mrr, m.subscribers])).toEqual([[12_000, 12], [12_000, 12], [12_000, 12]]);
     expect(data.traffic!.months[0]).toMatchObject({ month: "2026-01", visits: 12, pageviews: 24 });
     expect(data.openrev).toMatch(/^\d+\.\d+/);
@@ -454,6 +455,17 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(await report(() => ({ test_mode: true }))).toEqual(["test", 0, [["test", 100]]]);
   });
 
+  it("says when the owner counts test payments, and knows a connection the owner marked as a test", async () => {
+    const s = await setup(make);
+    await shop(s);
+    expect((await s.make()).data.counts_tests).toBe(false);
+    await s.rt.db.run("UPDATE sites SET settings = ?", [JSON.stringify({ countTestPayments: true })]);
+    expect((await s.make()).data.counts_tests).toBe(true);
+    const row = { id: "i", provider: "stripe", config: await encryptConfig(s.rt, { apiKey: "rk_live_x" }) } as Parameters<typeof newCheck>[1];
+    expect((await newCheck(s.rt, row)).mode).toBe("live");
+    expect((await newCheck(s.rt, Object.assign(row, { test_mode: 1 }))).mode).toBe("test");
+  });
+
   it("doesn't call payments found again real when nothing tells", async () => {
     const s = await setup(make);
     await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "some-key" });
@@ -587,12 +599,12 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const s = await setup(make);
     await shop(s);
     for (let i = 0; i < 6; i++) await s.pay({ id: `u${i}`, day: "2026-02-10", who: `u${i}`, session: null });
-    // Paid before the website was in OpenRev, and again since.
-    await s.pay({ id: "old", day: "2025-12-10", who: "u0", session: null });
     await s.pay({ id: "old2", day: "2026-03-10", who: "u0", session: null, amount: 6000 });
+    for (const [reason, ids] of [["no_visitor_id", "'u0','u1','u2','u3'"], ["outside_website", "'u5'"], ["before_script", "'old2'"]]) await s.rt.db.run(`UPDATE payments SET match_reason = ? WHERE transaction_id IN (${ids})`, [reason]);
     await s.rt.db.run("DELETE FROM sessions WHERE channel = 'Email'");
     const { data } = await s.make();
-    expect(data.traced).toMatchObject({ linked: 38, deleted: 38, unlinked: 10, before: 15, of_traceable: 44 });
+    // The same share as the dashboard's "Revenue traced".
+    expect(data.traced).toMatchObject({ linked: 38, deleted: 38, unlinked: 8, before: 13, elsewhere: 2, not_checked: 2, of_traceable: 45 });
     expect(data.channels!.map((c) => c.name).sort()).toEqual(["Not linked to a visit", "Organic Search"]);
   });
 

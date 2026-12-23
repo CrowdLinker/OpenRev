@@ -27,6 +27,8 @@ import { getProvider } from "../providers";
 import { GRACE_MS, loadSubscriptions, mrrAt, type Subscription } from "./mrr";
 import type { CheckState } from "./seller-report-check";
 import type { Site } from "./sites";
+import type { MatchReason } from "./match";
+import { leftOut } from "./traced";
 import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
 
 /**
@@ -75,6 +77,7 @@ interface PaymentLine {
   email: string | null;
   subscription_id: string | null;
   visitor_id: string | null;
+  match_reason: MatchReason | null;
   received_via: string | null;
   checked_at: number | null;
   checked_as: string | null;
@@ -193,11 +196,8 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const firstPaid = new Map<number, number>();
   const spent = new Map<number, number>();
   const channelOf = new Map<string, string>();
-  /** Money that isn't linked to a visit, by who paid it. */
-  const untraced = new Map<number, number>();
   const subscriber = new Map<string, number>();
   let unknownPayments = 0;
-  let before = 0;
   let firstStored = Infinity;
   const total = sum("");
   const refunds = sum("");
@@ -207,13 +207,13 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const campaigns = new Map<string, Sum>();
   const evidence = new Map<Evidence, Sum>();
   const providers = new Map<string, { provider: string; currency: string; found: number; anonymous: boolean; months: MonthSum[] }>();
-  const traced = { linked: 0, deleted: 0, unlinked: 0, at: 0, ofChecked: 0 };
+  const traced = { linked: 0, deleted: 0, unlinked: 0, before_openrev: 0, outside_website: 0, not_checked: 0, at: 0, ofChecked: 0 };
 
   const attr = attributionColumn(site);
   let last = { ts: -1, id: "" };
   for (;;) {
     const rows = await db.all<PaymentLine>(
-      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.subscription_id, p.visitor_id, p.received_via, p.checked_at, p.checked_as,
+      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.subscription_id, p.visitor_id, p.match_reason, p.received_via, p.checked_at, p.checked_as,
               p.${attr} AS sid, s.channel, s.source, s.utm_campaign AS campaign
        FROM payments p LEFT JOIN sessions s ON s.id = p.${attr}
        WHERE p.site_id = ? AND p.ts < ? AND (p.ts > ? OR (p.ts = ? AND p.id > ?))
@@ -266,9 +266,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
         continue;
       }
       join(entry(evidence, kind, () => sum(kind)), line);
-      traced[p.channel ? "linked" : p.sid ? "deleted" : "unlinked"] += revenue;
-      if (!p.sid && who !== null) untraced.set(who, (untraced.get(who) ?? 0) + revenue);
-      if (!p.sid && who === null && ts < Number(site.created_at)) before += revenue;
+      traced[p.channel ? "linked" : p.sid ? "deleted" : (leftOut(p.match_reason) ?? "unlinked")] += revenue;
       if (p.channel && kind === "checked") {
         traced.ofChecked += revenue;
         if (p.checked_as === "link") traced.at += revenue;
@@ -381,8 +379,6 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const spentBy = new Map<number, number>();
   for (const [i, v] of spent) spentBy.set(customers.root(i), (spentBy.get(customers.root(i)) ?? 0) + v);
 
-  for (const [i, v] of untraced) if ((firstPaidBy.get(customers.root(i)) ?? Infinity) < Number(site.created_at)) before += v;
-
   const report: SellerReport = {
     format: 1,
     site: { name: site.name, domain: site.domain },
@@ -404,6 +400,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     stored_since: formatLocalDate(tz, firstStored).slice(0, 7),
     rounded_to: step,
     months: monthRows,
+    counts_tests: !!(site.settings as { countTestPayments?: boolean }).countTestPayments,
     evidence: EVIDENCE.filter((k) => evidence.has(k)).map((kind) => ({ kind, share: share(evidence.get(kind)!.paid, total.paid) ?? 0 })),
     providers: providerRows,
     checks: checkRows,
@@ -412,9 +409,11 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     traced: {
       linked: share(traced.linked, total.paid),
       deleted: share(traced.deleted, total.paid),
-      unlinked: share(traced.unlinked - before, total.paid),
-      before: share(before, total.paid),
-      of_traceable: share(traced.linked, total.paid - before),
+      unlinked: share(traced.unlinked, total.paid),
+      before: share(traced.before_openrev, total.paid),
+      elsewhere: share(traced.outside_website, total.paid),
+      not_checked: share(traced.not_checked, total.paid),
+      of_traceable: share(traced.linked, traced.linked + traced.deleted + traced.unlinked),
       at_provider: share(traced.at, traced.ofChecked),
     },
   };

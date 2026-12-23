@@ -71,6 +71,8 @@ export interface SellerReport {
   /** What revenue by channel, source and campaign is rounded to. */
   rounded_to: number;
   months: MonthRow[];
+  /** The owner counts payments made in a provider's test mode as revenue. */
+  counts_tests: boolean;
   evidence: { kind: Evidence; share: number }[];
   providers: ProviderRow[];
   /** What was asked at each connected provider when the report was made, and what wasn't. */
@@ -87,9 +89,12 @@ export interface SellerReport {
     linked: Share;
     deleted: Share;
     unlinked: Share;
-    /** Not linked, from customers who first paid before the website was in OpenRev: their first visit was never seen. */
+    /** Not linked, and no set-up could have, as services/traced.ts has it: from before the first visit OpenRev saw,
+     *  sold elsewhere (an invoice, a point of sale), and not looked at yet. */
     before: Share;
-    /** Linked, as a share of everything but `before`. */
+    elsewhere: Share;
+    not_checked: Share;
+    /** Linked, as a share of everything but those three. */
     of_traceable: Share;
     /** Of the linked revenue: where the provider holds the same visitor id. Null when nothing was checked. */
     at_provider: Share;
