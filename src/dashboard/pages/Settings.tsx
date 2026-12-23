@@ -15,6 +15,7 @@ import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
+import { SellerReportSettings } from "./SellerReports";
 
 const TABS = [
   { value: "general", label: "General" },
@@ -24,6 +25,7 @@ const TABS = [
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
+  { value: "report", label: "Seller's report" },
   { value: "data", label: "Data" },
 ];
 
@@ -54,6 +56,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
+        {tab === "report" && <SellerReportSettings site={site} />}
         {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
