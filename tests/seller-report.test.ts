@@ -507,17 +507,20 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect((await s.owner(`${s.reports}/${r.id}/freeze`, {})).status).toBe(409);
   });
 
-  it("doesn't call payments found again real when nothing tells", async () => {
+  it("asks each payment when the key doesn't tell, and calls none real before it knows", async () => {
     const s = await setup(make);
     await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "some-key" });
-    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}` });
-    const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10"));
-    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
-    const r = await s.start();
-    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
-    const report = (await s.freeze(r.id)).data;
-    expect(report.checks[0].mode).toBe("unknown");
-    expect(report.evidence).toEqual([{ kind: "unknown", share: 100 }]);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}`, via: "import" });
+    const before = (await s.make()).data;
+    expect([before.checks[0].mode, before.evidence]).toEqual(["unknown", [{ kind: "unknown", share: 100 }]]);
+    for (const [livemode, mode, kind] of [[true, "live", "checked"], [false, "test", "test"]] as const) {
+      const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10", { livemode }));
+      vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+      const r = await s.start();
+      for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+      const report = (await s.freeze(r.id)).data;
+      expect([report.checks[0].mode, report.evidence]).toEqual([mode, [{ kind, share: 100 }]]);
+    }
   });
 
   it("shows the provider's error, and checks nothing twice", async () => {

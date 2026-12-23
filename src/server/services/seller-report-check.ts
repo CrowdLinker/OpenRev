@@ -58,7 +58,7 @@ export function providerMode(provider: string, config: ProviderConfig): Provider
 }
 
 /** The owner says that this connection is to a test or sandbox account. */
-const ownTest = (row: IntegrationRow) => !!Number((row as { test_mode?: number }).test_mode ?? 0);
+const ownTest = (row: IntegrationRow) => !!Number(row.test_mode);
 
 export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckState> {
   const provider = getProvider(row.provider);

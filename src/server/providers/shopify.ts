@@ -57,8 +57,7 @@ function refundFrom(r: Obj): NormalizedPayment | null {
   let total = 0;
   let currency: string | null = null;
   for (const t of transactions) {
-    // A test order isn't counted, so neither is its refund. Only the transactions say so.
-    if (truthy(t.test) || t.kind !== "refund" || (t.status && t.status !== "success")) continue;
+    if (t.kind !== "refund" || (t.status && t.status !== "success")) continue;
     const c = currencyCode(t.currency);
     const amt = num(t.amount);
     if (!c || amt === null) continue;
@@ -82,7 +81,6 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
   const payments: NormalizedPayment[] = [];
   switch (topic) {
     case "orders/paid": {
-      if (truthy(body.test)) return { payments, ignored: "test order" };
       // X-Shopify-Topic isn't covered by the HMAC, so the signed body itself must be a paid order:
       // other bodies signed with the same shop key (checkouts, draft orders) are ignored.
       if (!["paid", "partially_refunded", "refunded"].includes(String(body.financial_status))) {
@@ -98,9 +96,6 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
     }
     case "refunds/create": {
       const r = refundFrom(body);
-      if (!r && Array.isArray(body.transactions) && body.transactions.some((t: Obj) => truthy(t.test))) {
-        return { payments, ignored: "refund of a test order" };
-      }
       if (!r) return { payments, ignored: "refund without successful refund transactions" };
       payments.push(r);
       break;
@@ -108,7 +103,10 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
     default:
       return { payments, ignored: `unhandled topic ${topic || "(missing X-Shopify-Topic)"}` };
   }
-  return { payments };
+  // Orders say it themselves, refunds on each of their transactions.
+  const transactions: Obj[] = Array.isArray(body.transactions) ? body.transactions : [];
+  const test = topic === "orders/paid" ? truthy(body.test) : transactions.length > 0 && transactions.every((t) => truthy(t.test));
+  return { payments, test };
 }
 
 export const shopify: PaymentProvider = {
@@ -129,6 +127,8 @@ export const shopify: PaymentProvider = {
   ],
   events: ["orders/paid", "refunds/create"],
   metadataHint: "cart attributes: { openrev_visitor_id, openrev_session_id } (set automatically by the tracker)",
+
+  marksTests: true,
 
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
