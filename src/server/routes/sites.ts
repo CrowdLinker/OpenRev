@@ -571,7 +571,8 @@ export function siteRoutes() {
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
-      const [removed] = await db.batch(removal);
+      // Takes the account's row first, as allowing an assistant does (services/assistants.ts).
+      const [, removed] = await db.batch([{ sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [target] }, ...removal]);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
       fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
