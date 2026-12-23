@@ -50,6 +50,8 @@ final class ReportsUITests: AppTestCase {
 
         // Touching the chart tells a bucket's figures.
         let chart = scroll(to: element("chart"))
+        // On a small screen it begins behind the period's button.
+        if chart.frame.midY > app.frame.height * 0.6 { app.swipeUp(velocity: .slow) }
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.6, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
 
         for _ in 0..<4 where !element("metric-revenue").isHittable { app.swipeDown() }

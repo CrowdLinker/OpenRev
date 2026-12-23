@@ -19,7 +19,8 @@ defaults:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # A run takes half an hour, and its pictures are worth the wait: a new push queues behind it.
+  cancel-in-progress: false
 
 jobs:
   package:
