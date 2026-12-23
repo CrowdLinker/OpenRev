@@ -67,6 +67,10 @@ export interface SellerReport {
   months: MonthRow[];
   evidence: { kind: Evidence; share: number; payments: number }[];
   providers: ProviderRow[];
+  /** Providers and currencies with too few customers for a row of their own, put together in the report's currency. */
+  small_providers: { names: string[]; months: ProviderMonth[] } | null;
+  /** The ones that are too few even together. None of their money is anywhere in the report. */
+  left_out_providers: string[];
   traced: {
     /** Shares of the money paid: linked to a visit, linked to a visit that was deleted since, and not linked. */
     linked: Share;
@@ -107,9 +111,16 @@ export interface ProviderRow {
   name: string;
   /** The provider's own currency, not the report's. */
   currency: string;
-  /** Payments minus refunds. Null when there are fewer than MIN_CUSTOMERS customers. */
-  months: { from: string; to: string; amount: number; payments: number }[] | null;
+  months: ProviderMonth[];
   check: ProviderCheck | null;
+}
+
+/** Payments minus refunds. All providers have the same months put together, or the total would give a small one away. */
+export interface ProviderMonth {
+  from: string;
+  to: string;
+  amount: number;
+  payments: number;
 }
 
 export interface ProviderCheck {
@@ -167,8 +178,12 @@ export function mergeSmall<T extends Group>(groups: T[], join: (into: T | null, 
   return { shown, small };
 }
 
-/** Joins each run of months until it has MIN_CUSTOMERS customers. Months without any payment stay as they are. */
-export function mergeMonths<T extends { from: string; to: string; who: Set<number> }>(months: T[], join: (into: T, m: T) => T): T[] {
+/** Joins each run of months until it has `enough` customers. Months without any payment stay as they are. */
+export function mergeMonths<T extends { from: string; to: string; who: Set<number> }>(
+  months: T[],
+  join: (into: T, m: T) => T,
+  enough: (m: T) => boolean = (m) => m.who.size >= MIN_CUSTOMERS,
+): T[] {
   const out: T[] = [];
   let open: T | null = null;
   for (const m of months) {
@@ -177,7 +192,7 @@ export function mergeMonths<T extends { from: string; to: string; who: Set<numbe
       continue;
     }
     open = open ? join(open, m) : m;
-    if (open.who.size >= MIN_CUSTOMERS) {
+    if (enough(open)) {
       out.push(open);
       open = null;
     }
@@ -185,7 +200,7 @@ export function mergeMonths<T extends { from: string; to: string; who: Set<numbe
   // What's left at the end goes with the months before it, back to the last ones with payments.
   while (open && out.length) {
     open = join(out.pop()!, open);
-    if (open.who.size >= MIN_CUSTOMERS) break;
+    if (enough(open)) break;
   }
   if (open) out.push(open);
   return out;

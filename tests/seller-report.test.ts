@@ -171,6 +171,47 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(data.customers!.biggest).toBeGreaterThan(90);
   });
 
+  it("never lets a small provider be worked out from the total and the others", async () => {
+    const s = await setup(make);
+    await shop(s);
+    // One customer a month pays by hand: enough over the period, too few in each month.
+    for (let i = 0; i < 6; i++) await s.pay({ id: `m${i}`, day: `2026-0${1 + (i % 3)}-20`, who: `m${i}`, provider: "api", via: "api", amount: 5000 });
+    const { data } = await s.make();
+    expect(data.months).toHaveLength(3);
+    expect(data.providers.map((p) => p.name)).toEqual(["Payments API", "Stripe"]);
+    // Two customers a month by hand: Stripe's months are put together the same way.
+    for (const p of data.providers) expect(p.months.map((m) => [m.from, m.to])).toEqual([["2026-01", "2026-03"]]);
+    expect(data.providers.map((p) => p.months[0].amount)).toEqual([30_000, 36_000]);
+  });
+
+  it("puts small providers together, in the report's currency", async () => {
+    const s = await setup(make);
+    await shop(s);
+    for (let i = 0; i < 3; i++) await s.pay({ id: `m${i}`, day: "2026-02-20", who: `m${i}`, provider: "api", via: "api" });
+    for (let i = 0; i < 3; i++) await s.pay({ id: `g${i}`, day: "2026-02-20", who: `g${i}`, provider: "gumroad" });
+    await s.rt.db.run("UPDATE payments SET currency = 'EUR', amount = 900 WHERE provider = 'gumroad'");
+    const { data } = await s.make();
+    expect(data.providers.map((p) => p.name)).toEqual(["Stripe"]);
+    expect(data.small_providers!.names).toEqual(["Gumroad · EUR", "Payments API · USD"]);
+    expect(data.small_providers!.months.map((m) => m.amount)).toEqual([0, 6000, 0]);
+    expect(data.left_out_providers).toEqual([]);
+  });
+
+  it("leaves out a provider with a few customers, everywhere, and says so", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const plain = (await s.make()).data;
+    // Two of them also pay with Stripe: they stay customers, without this money.
+    for (const who of ["c1", "c2", "whale"]) await s.pay({ id: `m-${who}`, day: "2026-02-20", who, provider: "api", via: "api", amount: 777_700, sub: `m-${who}` });
+    const { data, text } = await s.make();
+    expect(data.left_out_providers).toEqual(["Payments API · USD"]);
+    expect(data.small_providers).toBeNull();
+    expect(text).not.toContain("7777");
+    const { made_at: _a, left_out_providers: _b, ...rest } = data;
+    const { made_at: _c, left_out_providers: _d, ...before } = plain;
+    expect(rest).toEqual(before);
+  });
+
   it("makes no report for a handful of customers, counting one who paid under two ids once", async () => {
     const s = await setup(make);
     for (let i = 0; i < 4; i++) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `c${i}` });
