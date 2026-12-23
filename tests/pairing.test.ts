@@ -17,12 +17,14 @@ const DATABASES: [string, () => Promise<Database>][] = [
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
 
+// Counts on across databases: they share the limits per address.
+let clients = 0;
+
 describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let app: ReturnType<typeof createApp>;
   let cookie = "";
   let ip = "";
-  let clients = 0;
 
   async function call(path: string, init: { method?: string; body?: unknown; key?: string; signedIn?: boolean } = {}) {
     const headers: Record<string, string> = { "X-Forwarded-For": ip };
