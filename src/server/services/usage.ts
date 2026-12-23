@@ -1,3 +1,4 @@
+import { formatLocalDate } from "../lib/time";
 import type { Database } from "../db/types";
 import { rollupProblems } from "./rollups";
 
@@ -95,7 +96,7 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
   const [sites, counts, problems] = await Promise.all([
-    db.all<{ id: string; name: string; domain: string; raw_from: number | null }>("SELECT id, name, domain, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
+    db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
   ]);
@@ -126,7 +127,7 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
     ...withProblems(sites.flatMap((s) => {
       const p = problems.get(s.id);
-      return p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: new Date(p.day).toISOString(), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
+      return p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: formatLocalDate(s.timezone, p.day), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
     })),
   };
 }
