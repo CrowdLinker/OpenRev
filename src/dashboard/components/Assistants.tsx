@@ -12,8 +12,6 @@ interface ConnectedAssistant {
   connected_at: number;
   last_used_at: number | null;
   ended_at: number | null;
-  /** The app itself, or OpenRev because the connection's sign-in was used twice. */
-  ended_by: "app" | "openrev" | null;
   sites: { id: string; name: string; revenue: boolean }[];
 }
 
@@ -32,7 +30,7 @@ const useAccess = () => useApi<Access>("/api/assistants");
 function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const { name, host, sites, ended_at, ended_by } = assistant;
+  const { name, host, sites, ended_at } = assistant;
   const remove = async () => {
     if (!ended_at && !confirm(`Disconnect ${name}? It stops working at once.`)) return;
     setBusy(true);
@@ -52,10 +50,7 @@ function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; 
         <div className="text-xs break-all text-zinc-500">{host || "An app on your computer"}</div>
         {ended_at ? (
           <p className="mt-1 text-amber-700 dark:text-amber-400">
-            {ended_by === "app"
-              ? `The app disconnected itself on ${dateTime(ended_at)}. If you didn't do that in the app, someone may have copied its sign-in.`
-              : `OpenRev disconnected it on ${dateTime(ended_at)}, because its sign-in was used twice. Someone may have copied it, or the app made a mistake.`}{" "}
-            If you still use it, connect it again.
+            OpenRev disconnected it on {dateTime(ended_at)}, because its sign-in was used twice. Someone may have copied it, or the app made a mistake. If you still use it, connect it again.
           </p>
         ) : (
           <>

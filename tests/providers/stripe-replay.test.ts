@@ -79,11 +79,9 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     for (const e of events) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
 
     const payments = (await r.payments()).map((p) => [p.transaction_id, p.type, Number(p.amount), p.visitor_id, p.source]);
-    // A renewal delivered before anything names the visitor stays without one.
-    const known = events[0] === renewal ? [null, null] : [VISITOR, "producthunt"];
     expect(payments).toEqual([
       ["in_1", "new", 2000, VISITOR, "producthunt"],
-      ["in_2", "renewal", 2000, ...known],
+      ["in_2", "renewal", 2000, VISITOR, "producthunt"],
     ]);
     expect(await r.mrr((START + 20 * DAY) * 1000)).toMatchObject({ mrr: 2000, subscribers: 1, new_subscribers: 1, churned_subscribers: 0 });
     expect(await r.mrr((START + 40 * DAY) * 1000)).toMatchObject({ mrr: 2000, subscribers: 1, churned_subscribers: 0 });

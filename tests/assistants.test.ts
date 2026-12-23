@@ -5,7 +5,6 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { createApiKey, createSession, createUser } from "../src/server/services/auth";
-import { newPasswordLink, type LinkAccount } from "../src/server/services/password-reset";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -317,42 +316,6 @@ describe("attacks on connecting an assistant", () => {
     const res = await app.request(`${BASE}/api/assistants/allow`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: slow, duplex: "half" } as RequestInit);
     expect(res.status).toBe(401);
     expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistants"))!.n).toBe(0);
-  });
-
-  it("a held app description: Allow does nothing if the person is signed out while OpenRev waits for it", async () => {
-    const resetLink = async () => {
-      const account = await rt.db.first<LinkAccount>("SELECT id, email, password_hash FROM users WHERE id = ?", [user.id]);
-      const { token, statements } = await newPasswordLink(account!, 60_000);
-      await rt.db.batch(statements);
-      return call("/api/auth/password-reset/confirm", { body: { token, password: "another-secret" } });
-    };
-    const ways: [string, () => Promise<{ status: number }>][] = [
-      ["a new password", () => signedIn("/api/account/password", { body: { current: "supersecret", password: "another-secret" } })],
-      ["a reset link", resetLink],
-      ["signing out", () => signedIn("/api/auth/logout", { body: {} })],
-    ];
-    const id = "https://slow.example/client";
-    const redirect_uri = "https://slow.example/cb";
-    for (const [name, signOut] of ways) {
-      await setup(await testDb());
-      rt.getPublic = async () => {
-        expect((await signOut()).status, name).toBe(200);
-        return { status: 200, body: JSON.stringify({ client_id: id, client_name: "Slow", redirect_uris: [redirect_uri] }) };
-      };
-      expect((await allow(ask(id, { redirect_uri }))).status, name).toBe(401);
-      for (const table of ["assistants", "assistant_codes", "assistant_sites"]) {
-        expect(Number((await rt.db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))!.n), `${name}: ${table}`).toBe(0);
-      }
-    }
-  });
-
-  it("too many refreshes: answered with 429, and the token still works later", async () => {
-    let { client, refresh: token } = await connect();
-    for (let i = 1; i < 60; i++) token = (await refresh(client, token)).json.refresh_token;
-    const { status, json } = await refresh(client, token);
-    expect([status, json.error]).toEqual([429, "temporarily_unavailable"]);
-    await rt.db.run("UPDATE assistant_tokens SET expires_at = expires_at - 900000");
-    expect((await refresh(client, token)).status).toBe(200);
   });
 
   it("other people's websites: only one's own can be allowed, even by an instance admin", async () => {

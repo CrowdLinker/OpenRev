@@ -600,6 +600,19 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 20,
+    name: "link payments later and by hand",
+    // match_set_by: the payment whose source the owner set by hand, on it and on those of the same customer that followed.
+    // match_before: how it was linked until then, for undoing it. The reasons are worked out again, since a payment
+    // now follows its customer's others (services/link.ts).
+    sql: `
+ALTER TABLE payments ADD COLUMN match_set_by TEXT;
+ALTER TABLE payments ADD COLUMN match_before TEXT;
+CREATE INDEX IF NOT EXISTS payments_set_by ON payments (match_set_by) WHERE match_set_by IS NOT NULL;
+UPDATE payments SET match_reason = NULL WHERE last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced', 'unknown');
+`,
+  },
+  {
     id: 21,
     name: "test payments",
     // See services/test-payments.ts. test_mode: the owner says that this connection is to a test or sandbox account.
@@ -630,12 +643,11 @@ CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
     name: "connected assistants",
     // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
     // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
-    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at` and `opened_by`:
-    // who opened its consent page first, signed in. `used_at`: someone allowed it.
+    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at`: someone signed in
+    // opened its consent page. `used_at`: someone allowed it.
     // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
-    // `resource` is the MCP server's address its tokens are for. `ended_at` and `ended_by`: the connection was
-    // ended by 'openrev', because a code or refresh token was used twice, or by the 'app' itself; the row stays a while to
-    // tell the person.
+    // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
+    // or refresh token was used twice; the row stays a while to tell the person.
     // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
     // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
     // when a code or refresh token was exchanged: a second try with it means that someone copied it. `claim` is which
@@ -649,11 +661,9 @@ CREATE TABLE IF NOT EXISTS assistant_clients (
   created_at BIGINT NOT NULL,
   fetched_at BIGINT,
   opened_at BIGINT,
-  opened_by TEXT,
   used_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS assistant_clients_unused ON assistant_clients (created_at) WHERE used_at IS NULL AND opened_at IS NULL;
-CREATE INDEX IF NOT EXISTS assistant_clients_opened ON assistant_clients (opened_by, opened_at) WHERE used_at IS NULL AND opened_by IS NOT NULL;
 CREATE TABLE IF NOT EXISTS assistants (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -665,8 +675,7 @@ CREATE TABLE IF NOT EXISTS assistants (
   created_at BIGINT NOT NULL,
   connected_at BIGINT,
   last_used_at BIGINT,
-  ended_at BIGINT,
-  ended_by TEXT
+  ended_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
 CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);
