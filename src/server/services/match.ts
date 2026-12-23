@@ -25,10 +25,17 @@ export const MATCH_METHODS = [
   "earlier_sale",
   /** One identified visitor has the payment's email. */
   "email",
+  /** The owner picked the visit from OpenRev's suggestions. */
+  "chosen",
+  /** The owner named the source: there's no visit. */
+  "by_hand",
   /** Traced before OpenRev kept how. */
   "unknown",
 ] as const;
 export type MatchMethod = (typeof MATCH_METHODS)[number];
+
+/** The owner said which visit or source a payment came from, itself or through the sale it follows. OpenRev didn't find it, so it isn't traced. */
+export const SET_BY_HAND = "p.match_set_by IS NOT NULL AND p.last_session_id IS NOT NULL";
 
 /** Why a payment isn't credited to a visit. */
 export const MATCH_REASONS = [
@@ -101,7 +108,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
   return db.first<EarlierSale>(
     `SELECT ${columns} FROM payments
       WHERE id IN (SELECT id FROM payments WHERE site_id = ? AND subscription_id = ? UNION SELECT id FROM payments WHERE site_id = ? AND customer_id = ?)
-        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ?
+        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ? AND match_set_by IS NULL
       ORDER BY CASE WHEN subscription_id = ? THEN 0 ELSE 1 END, ts LIMIT 1`,
     [siteId, p.subscription_id ?? "", siteId, p.customer_id ?? "", p.provider, Number(p.ts), p.id, p.subscription_id ?? ""],
   );
@@ -179,7 +186,7 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
   try {
     const reason = await explainUntraced(rt, site, p, relatedTransactionId);
     // Unless it was traced meanwhile: the success page can report it at the same moment.
-    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL", [reason, p.id]);
+    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_set_by IS NULL", [reason, p.id]);
     return reason;
   } catch (err) {
     console.error(`[openrev] couldn't tell why payment ${p.id} has no source:`, err);
