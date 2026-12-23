@@ -7,6 +7,7 @@ import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
+import { deleteOldTestPayments } from "./test-payments";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
@@ -75,6 +76,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
+    await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await deleteOldSpeed(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);

@@ -38,6 +38,7 @@ export interface SiteSettings {
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
   allowLocalhost?: boolean;
+  countTestPayments?: boolean;
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;

@@ -179,6 +179,8 @@ export const creem: PaymentProvider = {
   events: ["checkout.completed", "subscription.paid", "refund.created", "subscription.trialing", "subscription.scheduled_cancel", "subscription.canceled"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
       algorithm: "sha256",
@@ -192,6 +194,6 @@ export const creem: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parseCreemEvent(event);
+    return { ...parseCreemEvent(event), test: ["test", "sandbox"].includes(event.object?.mode) };
   },
 };
