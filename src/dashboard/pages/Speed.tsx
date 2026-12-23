@@ -81,6 +81,7 @@ function Value({ metric, stat }: { metric: Metric; stat: Stat | null }) {
   return (
     <span className={stat.few ? "text-zinc-400" : RATINGS[stat.rating].text} title={`${stat.few ? "Too few to rely on" : RATINGS[stat.rating].label}: ${loads(stat.samples)}`}>
       {show(metric, stat.p75)}
+      <span className="sr-only"> {stat.few ? "too few to rely on" : RATINGS[stat.rating].label}</span>
     </span>
   );
 }
@@ -162,6 +163,17 @@ function SpeedChart({ points, metric, interval }: { points: SpeedResponse["times
           <rect key={i} x={padL + step * i} y={padT} width={step} height={innerH} fill="transparent" onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)} />
         ))}
       </svg>
+      <table className="sr-only">
+        <caption>{info(metric).label} over time</caption>
+        <tbody>
+          {points.map((p, i) => (
+            <tr key={i}>
+              <th scope="row">{bucketLabel(p.date, interval, true)}</th>
+              <td>{values[i] ? `${show(metric, values[i]!.p75)}, ${values[i]!.few ? "too few to rely on" : RATINGS[values[i]!.rating].label}` : "Nothing measured"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {at && hover !== null && (
         <div className="card pointer-events-none absolute top-2 z-10 w-[180px] p-3 text-xs shadow-lg" style={{ left: Math.min(Math.max(x(hover) - 90, 0), width - 180) }}>
           <div className="mb-1 font-medium text-zinc-500">{bucketLabel(at.p.date, interval, true)}</div>
@@ -184,14 +196,22 @@ function SpeedChart({ points, metric, interval }: { points: SpeedResponse["times
 /** Does slowness cost sales? Conversions of fast and slow visits, without claiming a cause. */
 function FastSlowCard({ d }: { d: SpeedResponse }) {
   const v = d.visits;
+  const { canSeeRevenue, role } = useSite();
   const what = d.converted_by === "goal" ? `completed “${d.goal}”` : "bought";
   let body: ReactNode;
   if (!d.converted_by) {
-    body = <p className="text-sm text-zinc-500">Connect a payment provider, or choose a #1 KPI goal in Settings → General, to see whether visits with slow pages convert less.</p>;
+    body = (
+      <p className="text-sm text-zinc-500">
+        {!canSeeRevenue
+          ? "You can't see revenue on this website, so purchases aren't compared here. "
+          : "There's no purchase or goal to compare yet. "}
+        {canEdit(role) ? `${canSeeRevenue ? "Connect a payment provider, or choose" : "Choose"} a #1 KPI goal in Settings → General.` : "An admin can choose a #1 KPI goal to compare instead."}
+      </p>
+    );
   } else if (!v || v.verdict === "too_little") {
     body = (
       <p className="text-sm text-zinc-500">
-        Too early to tell. This needs at least 100 fast and 100 slow visits, and 10 conversions. So far: {num(v?.fast.visits ?? 0, false)} fast, {num(v?.slow.visits ?? 0, false)} slow,{" "}
+        Too early to tell. This needs at least 100 visits of each kind, and enough conversions to compare. So far: {num(v?.fast.visits ?? 0, false)} fast, {num(v?.slow.visits ?? 0, false)} slow,{" "}
         {num((v?.fast.conversions ?? 0) + (v?.slow.conversions ?? 0), false)} converted.
       </p>
     );
@@ -200,7 +220,7 @@ function FastSlowCard({ d }: { d: SpeedResponse }) {
     body = (
       <>
         <p className="text-sm">
-          {v.verdict === "fast" ? "Visits with fast pages converted more often." : v.verdict === "slow" ? "Visits with slow pages converted more often, so slowness isn't what holds sales back here." : "No clear difference yet: this much can still be chance."}
+          {v.verdict === "fast" ? "Visits with fast pages converted more often." : v.verdict === "slow" ? "Visits with slow pages converted more often." : "No clear difference yet: this much can still be chance."}
         </p>
         <div className="mt-3 space-y-3">
           {(["fast", "slow"] as const).map((k) => (
@@ -221,7 +241,11 @@ function FastSlowCard({ d }: { d: SpeedResponse }) {
             </div>
           ))}
         </div>
-        {v.verdict === "fast" && <p className="mt-3 text-xs text-zinc-500">This is a link, not proof. People with a slow phone or connection may buy less for other reasons too.</p>}
+        {v.verdict !== "none" && (
+          <p className="mt-3 text-xs text-zinc-500">
+            This is a link, not proof. {v.verdict === "fast" ? "People with a slow phone or connection may buy less for other reasons too." : "The pages people see just before they buy may simply be slower ones."}
+          </p>
+        )}
       </>
     );
   }
@@ -290,7 +314,14 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
   const revenue = table === "pages" && d.pages.some((p) => p.revenue !== undefined);
   const samples = (r: Stats) => Math.max(...METRICS.map((m) => r[m.key]?.samples ?? 0));
   const converted = (p?: PageRow) =>
-    p?.visits && p.visits.verdict !== "too_little" ? `${pct(p.visits.fast.conversion_rate)} / ${pct(p.visits.slow.conversion_rate)}` : <span className="text-zinc-400" title="Too few visits or conversions to compare">–</span>;
+    p?.visits && p.visits.verdict !== "too_little" ? (
+      <span
+        className={p.visits.verdict === "none" ? "text-zinc-400" : undefined}
+        title={p.visits.verdict === "none" ? "No clear difference: this can still be chance" : `${p.visits.verdict === "fast" ? "Fast" : "Slow"} visits converted more often`}
+      >
+        {pct(p.visits.fast.conversion_rate)} / {pct(p.visits.slow.conversion_rate)}
+      </span>
+    ) : <span className="text-zinc-400" title="Too few visits or conversions to compare">–</span>;
   return (
     <Card className="p-4">
       <div className="mb-3">
@@ -305,7 +336,7 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
               <tr>
                 <th className="pb-2 text-left font-medium">{table === "pages" ? "Page" : TABLES.find((t) => t.value === table)!.label}</th>
                 {METRICS.map((m) => (
-                  <th key={m.key} className={cx("pb-2 text-right font-medium", m.key !== "lcp" && "hidden sm:table-cell", (m.key === "fcp" || m.key === "ttfb") && "sm:hidden lg:table-cell")} title={m.help}>
+                  <th key={m.key} className={cx("pb-2 text-right font-medium", (m.key === "fcp" || m.key === "ttfb") && "hidden lg:table-cell")} title={m.help}>
                     {m.short}
                   </th>
                 ))}
@@ -327,7 +358,7 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
                     </div>
                   </td>
                   {METRICS.map((m) => (
-                    <td key={m.key} className={cx("py-2 text-right whitespace-nowrap tabular", m.key !== "lcp" && "hidden sm:table-cell", (m.key === "fcp" || m.key === "ttfb") && "sm:hidden lg:table-cell")}>
+                    <td key={m.key} className={cx("py-2 text-right whitespace-nowrap tabular", (m.key === "fcp" || m.key === "ttfb") && "hidden lg:table-cell")}>
                       <Value metric={m.key} stat={r[m.key]} />
                     </td>
                   ))}
@@ -446,7 +477,7 @@ export function SpeedPage() {
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
                   {d.sample_rate < 1 && d.enabled && `This website is busy, so about ${pct(d.sample_rate, d.sample_rate < 0.1 ? 1 : 0)} of visits are measured. `}
-                  Gray numbers rest on fewer than 50 page loads. Not every browser measures everything, and visitors who leave before the page has loaded aren't measured. Days are your website's, and dashboard filters don't apply.
+                  Gray numbers rest on fewer than 50 page loads, or show no clear difference. Not every browser measures everything, and visitors who leave before the page has loaded aren't measured. Days are your website's, and dashboard filters don't apply.
                 </span>
               </p>
             </>

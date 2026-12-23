@@ -27,13 +27,13 @@ Not every browser can measure everything. Chrome, Edge and other Chromium browse
 Every number is the 75th percentile: three out of four page loads were this fast or faster. That's also how Google rates a page. Numbers in gray rest on fewer than 50 page loads: one slow visitor can move them a lot.
 
 - **Over time.** Choose a metric at the top to see it per day, week or month, against Google's two limits.
-- **Fix these pages first.** Pages whose LCP, INP or CLS isn't good, ordered by the revenue of visitors who saw the page, times the share of loads that aren't good. Pages without revenue come after, by visitors.
-- **Do slow pages cost you conversions?** Compares visits with fast pages (LCP up to 2.5 seconds, on average) with slower ones. A conversion is a purchase in that visit after the page was seen, or your #1 KPI goal if you have no purchases. It needs at least 100 visits of each kind and 10 conversions, and it only names a winner when chance alone would give such a difference less than once in a hundred times.
+- **Fix these pages first.** Pages whose LCP, INP or CLS isn't good, ordered by the revenue of visitors who saw the page, times the share of loads that aren't good. Pages without revenue come after, by visitors. The report looks at the 1,000 pages with the most measured loads, and the 60 that earn the most.
+- **Do slow pages cost you conversions?** Compares visits with fast pages (LCP up to 2.5 seconds, on average) with slower ones. A conversion is a first purchase during that visit or within an hour after it, or your #1 KPI goal if you have no purchases. Renewals and refunds aren't counted. It needs at least 100 visits of each kind, and enough conversions that each kind would have at least 5 if speed made no difference. It only names a winner when chance alone would give such a difference about once in a hundred times or less.
 - **Pages, devices, countries, browsers.** The same metrics for each, and for pages the visitors, revenue, and conversion rate of fast and slow visits.
 
 A lower conversion rate for slow visits is a link, not proof. People with an old phone or a poor connection may also buy less for other reasons.
 
-The device tabs narrow everything. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it. Members who can't see revenue get the page without amounts and purchases.
+The device tabs narrow everything but the list of devices. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it. Members who can't see revenue get the page without amounts and purchases.
 
 The same report is in the [API](../api/README.md#get-analyticsspeed) and the MCP tool `get_page_speed`.
 

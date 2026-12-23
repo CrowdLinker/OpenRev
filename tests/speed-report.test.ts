@@ -27,7 +27,7 @@ async function count(db: Database, s: Site, dim: string, value: string, device: 
 }
 
 /** Visits that saw one page with an LCP, of which the first `buyers` bought afterwards. */
-async function visits(db: Database, s: Site, o: { page: string; lcp: number; visits: number; buyers?: number; signups?: number; device?: string; type?: string; before?: boolean }) {
+async function visits(db: Database, s: Site, o: { page: string; lcp: number; visits: number; buyers?: number; signups?: number; device?: string; type?: string; before?: boolean; after?: number }) {
   const tag = `${s.id}-${o.page}-${o.lcp}-${o.device ?? "desktop"}-${o.type ?? ""}`;
   const statements = [];
   for (let i = 0; i < o.visits; i++) {
@@ -40,7 +40,7 @@ async function visits(db: Database, s: Site, o: { page: string; lcp: number; vis
     if (i < (o.buyers ?? 0)) {
       statements.push({
         sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id, first_session_id, last_session_id, touch_session_id) VALUES (?, ?, 'test', ?, ?, ?, 1000, 'USD', 1000, 'USD', 0, ?, ?, ?, ?)",
-        params: [id, s.id, id, o.before ? ts - 1000 : ts + 1000, o.type ?? "new", id, id, id, id],
+        params: [id, s.id, id, o.before ? ts - 1000 : ts + (o.after ?? 1000), o.type ?? "new", id, id, id, id],
       });
     }
     if (i < (o.signups ?? 0)) statements.push({ sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name) VALUES (?, ?, ?, ?, ?, 'goal', 'signup')", params: [`${id}-g`, s.id, id, id, ts + 1000] });
@@ -56,6 +56,9 @@ describe("which converts more often", () => {
     expect(verdict(g(1000, 30), g(1000, 25))).toBe("none");
     expect(verdict(g(99, 50), g(1000, 20))).toBe("too_little");
     expect(verdict(g(1000, 9), g(1000, 0))).toBe("too_little");
+    // One lucky visit in the small group isn't a winner.
+    expect(verdict(g(100, 1), g(10_000, 9))).toBe("too_little");
+    expect(verdict(g(0, 0), g(0, 0))).toBe("too_little");
     expect(verdict(g(1000, 10), g(1000, 0))).toBe("fast");
     expect(verdict(g(200, 200), g(200, 200))).toBe("none");
   });
@@ -75,6 +78,8 @@ describe("what to fix first", () => {
     ];
     expect(fixFirst(pages).map((f) => [f.page, f.metric])).toEqual([["/checkout", "inp"], ["/pricing", "lcp"], ["/blog", "lcp"], ["/refunded", "lcp"]]);
     expect(fixFirst([page("/a", { lcp: stat(0.5) })])[0]).not.toHaveProperty("revenue");
+    // Measured, but without visitors in the range: last, not left out.
+    expect(fixFirst([page("/a", { lcp: stat(1), visitors: 0 }), page("/b", { lcp: stat(0.1) })]).map((f) => f.page)).toEqual(["/b", "/a"]);
   });
 });
 
@@ -115,9 +120,11 @@ describe.each([
     const s = await site(db);
     await visits(db, s, { page: "/pricing", lcp: 1000, visits: 200, buyers: 40 });
     await visits(db, s, { page: "/pricing", lcp: 4000, visits: 150, buyers: 5 });
-    // Neither a renewal nor a payment from before the page was seen says anything about the page.
+    // Neither a renewal, a refund, a payment weeks later, nor a payment from before the page was seen says anything about the page.
     await visits(db, s, { page: "/account", lcp: 4100, visits: 30, buyers: 30, type: "renewal" });
     await visits(db, s, { page: "/account", lcp: 4200, visits: 20, buyers: 20, before: true });
+    await visits(db, s, { page: "/account", lcp: 4300, visits: 5, buyers: 5, type: "refund" });
+    await visits(db, s, { page: "/account", lcp: 4400, visits: 5, buyers: 5, after: 20 * DAY });
     await count(db, s, "page", "/pricing", "desktop", NOW, { l2: 200, l9: 150 });
     const q = query(s, NOW - DAY, NOW + DAY);
     const r = await speedReport(db, q, { timezone: "UTC" });
@@ -128,7 +135,7 @@ describe.each([
       slow: { visits: 150, conversions: 5, conversion_rate: 5 / 150, revenue: 5000 },
       verdict: "fast",
     });
-    expect(r.visits).toMatchObject({ fast: { visits: 200 }, slow: { visits: 200, conversions: 5 } });
+    expect(r.visits).toMatchObject({ fast: { visits: 200 }, slow: { visits: 210, conversions: 5, revenue: 5000 } });
     expect(r.fix_first).toEqual([expect.objectContaining({ page: "/pricing", metric: "lcp", rating: "poor", revenue: 45_000 })]);
     expect((await speedReport(db, q, { timezone: "UTC", device: "mobile" })).visits).toBeNull();
 
@@ -136,6 +143,23 @@ describe.each([
     const hidden = await speedReport(db, { ...q, revenue: false }, { timezone: "UTC" });
     expect(hidden.converted_by).toBeNull();
     expect(JSON.stringify(hidden)).not.toContain("revenue");
+    await db.close?.();
+  });
+
+  it("finds a slow page that earns among more than a thousand busier ones", async () => {
+    const db = await makeDb();
+    const s = await site(db);
+    const statements = [];
+    for (let i = 0; i < 1100; i++) {
+      for (const visitor of ["a", "b"]) statements.push({ sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path) VALUES (?, ?, 's', ?, ?, 'pageview', ?)", params: [`${s.id}-${visitor}-${i}`, s.id, visitor, NOW - 2 * 3_600_000, `/blog/${i}`] });
+      statements.push({ sql: "INSERT INTO speed_stats (site_id, dim, ts, value, device, t0, l0) VALUES (?, 'page', ?, ?, 'desktop', 70, 70)", params: [s.id, startOfLocalDay("UTC", NOW), `/blog/${i}`] });
+    }
+    for (let i = 0; i < statements.length; i += 300) await db.batch(statements.slice(i, i + 300));
+    await visits(db, s, { page: "/checkout", lcp: 7000, visits: 1, buyers: 1 });
+    await count(db, s, "page", "/checkout", "desktop", NOW, { l10: 60, t0: 60 });
+    const r = await speedReport(db, query(s, NOW - DAY, NOW + DAY), { timezone: "UTC" });
+    expect(r.fix_first).toEqual([expect.objectContaining({ page: "/checkout", visitors: 1, revenue: 1000 })]);
+    expect((await speedReport(db, query(s, NOW - DAY, NOW + DAY), { timezone: "UTC", device: "desktop" })).fix_first[0]).toMatchObject({ page: "/checkout", visitors: 1 });
     await db.close?.();
   });
 
