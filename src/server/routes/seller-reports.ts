@@ -9,7 +9,7 @@ import { REPORT_SECTIONS, type ReportSection } from "../lib/seller-report";
 import { formatLocalDate } from "../lib/time";
 import type { IntegrationRow } from "../services/integrations";
 import { buildReport, periodRange, ReportError, type ReportPeriod } from "../services/seller-report";
-import { checkPage, newCheck, type CheckState } from "../services/seller-report-check";
+import { checkPage, countNotFound, newCheck, type CheckState } from "../services/seller-report-check";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
 
 interface ReportRow {
@@ -47,7 +47,7 @@ function publicRow(row: Omit<ReportRow, "data">, base: string) {
     from: row.month_from,
     to: row.month_to,
     sections: JSON.parse(row.sections) as ReportSection[],
-    checks: Object.entries(checks).map(([id, { cursor: _cursor, started: _started, ...c }]) => ({ id, ...c })),
+    checks: Object.entries(checks).map(([id, { cursor: _cursor, started: _started, settings: _settings, ...c }]) => ({ id, ...c })),
     fingerprint: row.fingerprint,
     made_at: row.made_at === null ? null : Number(row.made_at),
     shared: !!Number(row.shared),
@@ -125,7 +125,7 @@ export function sellerReportRoutes() {
     const checks = JSON.parse(row.checks) as Checks;
     const state = checks[c.req.param("integrationId")];
     if (!integration || !state) fail(404, "Integration not found");
-    if (state.done) return c.json({ check: state });
+    if (state.done) return c.json({ check: { ...state, cursor: undefined, settings: undefined } });
     const { from, to } = periodRange(site.timezone, periodOf(row), Date.now());
     let next: CheckState;
     try {
@@ -133,14 +133,16 @@ export function sellerReportRoutes() {
     } catch (err) {
       fail(400, err instanceof Error ? err.message : String(err));
     }
+    checks[integration.id] = next;
+    if (next.done) await countNotFound(rt.db, site.id, checks, integration.id, from, to);
     // Only if nobody read a page meanwhile: a page counted twice would report payments as missing twice.
     const saved = await rt.db.run("UPDATE seller_reports SET checks = ? WHERE id = ? AND checks = ? AND data IS NULL", [
-      JSON.stringify({ ...checks, [integration.id]: next }),
+      JSON.stringify(checks),
       row.id,
       row.checks,
     ]);
     if (!saved.changes) fail(409, "This check is already running in another window.");
-    return c.json({ check: { ...next, cursor: undefined } });
+    return c.json({ check: { ...next, cursor: undefined, settings: undefined } });
   });
 
   /** Adds everything up and freezes it. Nothing is shared yet: the owner first sees what the buyer will see. */

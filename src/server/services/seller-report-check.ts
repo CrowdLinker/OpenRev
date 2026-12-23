@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
-import type { Statement } from "../db/types";
+import type { Database, Statement } from "../db/types";
+import { sha256Hex } from "../lib/crypto";
 import { convertMinor, getRates } from "../lib/currency";
 import type { ProviderMode } from "../lib/seller-report";
 import { getProvider } from "../providers";
@@ -36,6 +37,11 @@ export interface CheckState {
   missingRefunds: number;
   different: number;
   account: string | null;
+  missingBefore: number;
+  notFound: number | null;
+  filtered: boolean;
+  /** Changes when the settings are saved again: the other key may read another account. */
+  settings: string;
 }
 
 /** Whether an integration's settings are for real payments, where they tell. */
@@ -66,6 +72,10 @@ export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckS
     missingRefunds: 0,
     different: 0,
     account: null,
+    missingBefore: 0,
+    notFound: null,
+    filtered: !!(config?.productIds ?? config?.storeId)?.trim(),
+    settings: await sha256Hex(row.config),
   };
 }
 
@@ -95,6 +105,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   if (!provider?.importHistory || state.blocked) throw new Error("This provider's payments can't be looked up.");
   const config = await decryptConfig(rt, row);
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
+  if ((await sha256Hex(row.config)) !== state.settings) throw new Error("This integration's settings changed since the report was started. Start a new report.");
   const now = Date.now();
   const page = await provider.importHistory(config, state.cursor);
   const listed = new Map(page.payments.map((p) => [p.transactionId.slice(0, 200), p]));
@@ -120,15 +131,18 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
     for (const p of page.payments) if (p.test !== undefined && next.mode !== "live") next.mode = p.test ? "test" : "live";
   }
 
-  const marks: Record<"test" | "unknown" | "link" | "plain", string[]> = { test: [], unknown: [], link: [], plain: [] };
+  const marks: Record<"different" | "test" | "unknown" | "link" | "plain", string[]> = { different: [], test: [], unknown: [], link: [], plain: [] };
   const inPeriod = (ts: number) => ts >= from && ts < to;
   for (const [id, p] of listed) {
     const r = stored.get(id);
     if (!r) {
-      if (isTest(p) || !inPeriod(p.timestamp ?? now)) continue;
+      if (isTest(p)) continue;
+      if ((p.timestamp ?? now) < from) next.missingBefore++;
+      if (!inPeriod(p.timestamp ?? now)) continue;
       next.missing++;
       if (p.type === "refund") next.missingRefunds++;
     } else if (!same(p, r, site, rates)) {
+      marks.different.push(r.id);
       if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
     } else marks[isTest(p) ? "test" : isTest(p) === undefined ? "unknown" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);
   }
@@ -141,4 +155,22 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   }
   if (updates.length) await rt.db.batch(updates);
   return next;
+}
+
+/**
+ * How many of the period's payments weren't in what their provider listed. Counted once all look-ups at it are done,
+ * as a website can have two accounts at one provider: the last one to finish gets the number.
+ */
+export async function countNotFound(db: Database, siteId: string, checks: Record<string, CheckState>, id: string, from: number, to: number): Promise<void> {
+  const same = Object.values(checks).filter((c) => c.provider === checks[id].provider && c.started);
+  if (!same.length || same.some((c) => !c.done)) return;
+  const row = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM payments WHERE site_id = ? AND provider = ? AND ts >= ? AND ts < ? AND (checked_at IS NULL OR checked_at < ?)", [
+    siteId,
+    checks[id].provider,
+    from,
+    to,
+    Math.min(...same.map((c) => c.started!)),
+  ]);
+  for (const c of same) c.notFound = null;
+  checks[id].notFound = Number(row?.n ?? 0);
 }
