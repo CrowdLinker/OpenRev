@@ -57,7 +57,8 @@ function refundFrom(r: Obj): NormalizedPayment | null {
   let total = 0;
   let currency: string | null = null;
   for (const t of transactions) {
-    if (t.kind !== "refund" || (t.status && t.status !== "success")) continue;
+    // A test order isn't counted, so neither is its refund. Only the transactions say so.
+    if (truthy(t.test) || t.kind !== "refund" || (t.status && t.status !== "success")) continue;
     const c = currencyCode(t.currency);
     const amt = num(t.amount);
     if (!c || amt === null) continue;
@@ -97,6 +98,9 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
     }
     case "refunds/create": {
       const r = refundFrom(body);
+      if (!r && Array.isArray(body.transactions) && body.transactions.some((t: Obj) => truthy(t.test))) {
+        return { payments, ignored: "refund of a test order" };
+      }
       if (!r) return { payments, ignored: "refund without successful refund transactions" };
       payments.push(r);
       break;
