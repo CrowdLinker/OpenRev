@@ -12,7 +12,7 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
-### After 0.2.2: Docker Compose passes every setting in `.env`
+### Upgrading to 0.2.3: Docker Compose passes every setting in `.env`
 
 The compose files used to pass only part of `.env` to the container, so settings such as `RETENTION_DAYS`,
 `ALERT_EMAILS_MEMBERS_ONLY`, `BASE_PATH` or `DATABASE_URL` did nothing there. Once you update your copy of the compose
@@ -26,7 +26,7 @@ removing it first starts an empty database.
 The dashboard no longer loads the `image` a website sends with [`identify`](../tracking/identify.md): visitors show
 their initials. The image is still stored and returned by the API.
 
-### After 0.2.2: Lemon Squeezy MRR, account tokens over MCP
+### Upgrading to 0.2.3: Lemon Squeezy MRR, account tokens over MCP
 
 - **Lemon Squeezy:** a subscription's first payment now counts toward MRR, where it used to start at the first
   renewal. Select the `subscription_created` event on your Lemon Squeezy webhook if it isn't selected yet. For
