@@ -41,12 +41,16 @@ struct TodayScreen: View {
         .refreshable { await window.pulled() }
         .reading(overview, .overview(site.scope(.today)), every: .seconds(60))
         .reading(today, .timeseries(site.scope(.today), by: .hour), every: .seconds(60))
-        .reading(yesterday, .timeseries(site.scope(.yesterday), by: .hour))
+        .reading(yesterday, .timeseries(site.scope(.yesterday), by: .hour), every: .seconds(600))
         .reading(live, .realtime(websiteID: site.websiteID), every: .seconds(15))
         .reading(sources, .breakdown(.source, site.scope(.today), limit: 6), every: .seconds(60))
         .reading(pages, .breakdown(.page, site.scope(.today), limit: 6), every: .seconds(60))
         .reading(payments, showsMoney ? .payments(site.scope(.last7Days), limit: 6) : nil, every: .seconds(60))
-        .onChange(of: overview.value) { _, metrics in if let metrics { app.learned(metrics, about: site) } }
+        .onChange(of: overview.value) { _, metrics in 
+            guard let metrics else { return }
+            app.learned(metrics, about: site)
+            if let currency = overview.loaded?.report.currency, currency != site.currency { Task { await app.refreshWebsites() } }
+        }
         .accessibilityIdentifier("today")
     }
 
@@ -102,7 +106,7 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private func comparisonParts(_ metric: Metric, _ before: Metrics?) -> some View {
-        ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), before.flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
+        ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), overview.loaded?.report.comparable().flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
         if let before, let value = metric.value(before) {
             // Servers before `compare=elapsed` compare with all of yesterday, and the words must say so.
             let text = metric.text(value, currency: site.currency, formats)
@@ -150,7 +154,7 @@ struct TodayScreen: View {
                         .font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .skeleton(overview.isFirstLoad)
                     ChangeLabel(
-                        trend: Trend(overview.value.flatMap(metric.value), overview.loaded?.report.previous.flatMap(metric.value)),
+                        trend: Trend(overview.value.flatMap(metric.value), overview.loaded?.report.comparable().flatMap(metric.value)),
                         isBetterWhenLower: metric.isBetterWhenLower
                     ).font(.caption)
                 }

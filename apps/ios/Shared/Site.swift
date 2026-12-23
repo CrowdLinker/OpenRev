@@ -50,6 +50,13 @@ nonisolated extension AccountStore {
     func sites() -> [Site] { sites(of: load()) }
 }
 
+nonisolated enum Phrase {
+    /// `1 visitor`, `2 visitors`, `12.4K visitors`.
+    static func visitors(_ count: Int, _ formats: Formats, compact: Bool = true) -> String {
+        count == 1 ? String(localized: "1 visitor") : String(localized: "\(formats.count(count, compact: compact)) visitors")
+    }
+}
+
 nonisolated extension Color {
     /// Money is always this green, and nothing else is.
     static let money = Color("Money")

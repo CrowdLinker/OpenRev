@@ -9,7 +9,7 @@ import OpenRevKit
     var site: String?
 }
 
-nonisolated struct OpenWebsite: AppIntent {
+struct OpenWebsite: AppIntent {
     static let title: LocalizedStringResource = "Open website"
     static let description = IntentDescription("Opens a website's figures in OpenRev.")
     static let openAppWhenRun = true
@@ -43,12 +43,13 @@ nonisolated enum FigurePeriod: String, AppEnum {
 }
 
 nonisolated enum IntentProblem: Error, CustomLocalizedStringResourceConvertible {
-    case notConnected, noRevenue
+    case notConnected, gone, noRevenue
     case load(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notConnected: "Connect an OpenRev in the app first."
+        case .gone: "This website is no longer connected. Choose another one."
         case .noRevenue: "Your account can't see this website's revenue."
         case .load(let text): "\(text)"
         }
@@ -56,19 +57,27 @@ nonisolated enum IntentProblem: Error, CustomLocalizedStringResourceConvertible 
 }
 
 /// Reads a website's totals for an intent.
-@MainActor private func totals(_ website: SiteEntity?, _ period: FigurePeriod) async throws -> (Site, Metrics) {
+@MainActor private func totals(_ website: SiteEntity?, _ period: FigurePeriod) async throws -> (Site, Metrics, currency: String) {
     let sites = AccountStore.live(transport: NetworkTransport(timeout: 20)).sites()
-    guard let site = website.map({ chosen in sites.first { $0.id == chosen.id } }) ?? sites.first else { throw IntentProblem.notConnected }
+    guard let first = sites.first else { throw IntentProblem.notConnected }
+    var site = first
+    if let website {
+        guard let chosen = sites.first(where: { $0.id == website.id }) else { throw IntentProblem.gone }
+        site = chosen
+    }
     do {
-        return (site, try await site.client.load(.overview(site.scope(period.period))).value)
+        let report = try await site.client.load(.overview(site.scope(period.period))).report
+        return (site, report.data, report.currency ?? site.currency)
     } catch let problem as LoadProblem {
         throw IntentProblem.load(problem.title)
     }
 }
 
-nonisolated struct GetRevenue: AppIntent {
+struct GetRevenue: AppIntent {
     static let title: LocalizedStringResource = "Get revenue"
     static let description = IntentDescription("How much a website made in a period.")
+    /// Not for whoever picks up a locked phone.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Website") var website: SiteEntity?
     @Parameter(title: "Period", default: .today) var period: FigurePeriod
@@ -76,19 +85,21 @@ nonisolated struct GetRevenue: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Get the revenue of \(\.$website) for \(\.$period)") }
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<IntentCurrencyAmount> & ProvidesDialog {
-        let (site, metrics) = try await totals(website, period)
+        let (site, metrics, currency) = try await totals(website, period)
         guard let revenue = metrics.revenue else { throw IntentProblem.noRevenue }
         let formats = Formats()
-        let amount = IntentCurrencyAmount(amount: Decimal(Formats.major(revenue, site.currency)), currencyCode: site.currency)
+        let amount = IntentCurrencyAmount(amount: Formats.majorDecimal(revenue, currency), currencyCode: currency)
         return .result(
             value: amount,
-            dialog: "\(site.website.name), \(period.period.title): \(formats.money(revenue, site.currency, .regular)) from \(formats.count(metrics.visitors, compact: false)) visitors.")
+            dialog: "\(site.website.name), \(period.period.title): \(formats.money(revenue, currency, .regular)) from \(Phrase.visitors(metrics.visitors, formats, compact: false)).")
     }
 }
 
-nonisolated struct GetVisitors: AppIntent {
+struct GetVisitors: AppIntent {
     static let title: LocalizedStringResource = "Get visitors"
     static let description = IntentDescription("How many people visited a website in a period.")
+    /// Not for whoever picks up a locked phone.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Website") var website: SiteEntity?
     @Parameter(title: "Period", default: .today) var period: FigurePeriod
@@ -96,8 +107,8 @@ nonisolated struct GetVisitors: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Get the visitors of \(\.$website) for \(\.$period)") }
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {
-        let (site, metrics) = try await totals(website, period)
-        return .result(value: metrics.visitors, dialog: "\(site.website.name), \(period.period.title): \(Formats().count(metrics.visitors, compact: false)) visitors.")
+        let (site, metrics, _) = try await totals(website, period)
+        return .result(value: metrics.visitors, dialog: "\(site.website.name), \(period.period.title): \(Phrase.visitors(metrics.visitors, Formats(), compact: false)).")
     }
 }
 

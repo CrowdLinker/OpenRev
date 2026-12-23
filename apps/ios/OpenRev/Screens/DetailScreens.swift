@@ -188,6 +188,8 @@ struct PaymentsScreen: View {
     private var period: Period { settings.period == .today ? .last30Days : settings.period }
     private var scope: Scope { site.scope(period, settings.filters + filters) }
 
+    private func page(_ offset: Int) -> Endpoint<Rows<Payment>> { .payments(scope, limit: PagedList<Payment>.pageSize, offset: offset) }
+
     private var days: [Day] {
         var days: [Day] = []
         for payment in list.items {
@@ -212,16 +214,17 @@ struct PaymentsScreen: View {
                     }
                 }
             }
-            if list.hasMore {
-                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
-                    .onAppear { Task { await list.more(site.client) { .payments(scope, limit: PagedList<Payment>.pageSize, offset: $0) } } }
+            if let problem = list.problem, !list.items.isEmpty {
+                ListProblem(problem: problem) { if list.hasMore { Task { await list.more(site.client, page) } } else { window.refresh() } }
+            } else if list.hasMore {
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear).onAppear { Task { await list.more(site.client, page) } }
             }
         }
         .overlay { ListState(list: list, empty: "No payments in this period.", symbol: "banknote") }
         .navigationTitle("Payments")
         .refreshable { await window.pulled() }
         .task(id: Trigger(scope: scope, key: site.client.cacheID, refreshes: window.refreshes)) {
-            await list.start(site.client) { .payments(scope, limit: PagedList<Payment>.pageSize, offset: $0) }
+            await list.start(site.client, page)
         }
         .accessibilityIdentifier("payments")
     }

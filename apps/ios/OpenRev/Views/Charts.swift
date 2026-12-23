@@ -135,7 +135,7 @@ struct DayRaceChart: View {
                 PointMark(x: .value("Hour", last.hour), y: .value("Today", last.value)).foregroundStyle(color).symbolSize(60)
             }
         }
-        .chartXScale(domain: 0...24)
+        .chartXScale(domain: 0...Glance.hours(today, yesterday))
         .modifier(FittedScale(values: (today + yesterday).map(\.value)))
         .chartXAxis {
             AxisMarks(values: typeSize.isAccessibilitySize ? [0.0, 12] : [0.0, 6, 12, 18]) { mark in

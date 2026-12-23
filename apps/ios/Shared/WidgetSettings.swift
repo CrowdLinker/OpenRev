@@ -10,6 +10,13 @@ nonisolated struct SiteEntity: AppEntity {
     let name: String
     let server: String
 
+    /// What a widget or shortcut was set to before its account was disconnected. It must not become another website.
+    init(missing id: String) {
+        self.id = id
+        name = String(localized: "No longer connected")
+        server = ""
+    }
+
     init(_ site: Site) {
         id = site.id
         name = site.website.name
@@ -22,7 +29,10 @@ nonisolated struct SiteEntity: AppEntity {
 nonisolated struct SiteQuery: EntityStringQuery {
     private func all() -> [SiteEntity] { AccountStore.live().sites().map(SiteEntity.init) }
 
-    func entities(for ids: [String]) async throws -> [SiteEntity] { all().filter { ids.contains($0.id) } }
+    func entities(for ids: [String]) async throws -> [SiteEntity] {
+        let all = all()
+        return ids.map { id in all.first { $0.id == id } ?? SiteEntity(missing: id) }
+    }
     func entities(matching text: String) async throws -> [SiteEntity] { all().filter { $0.name.localizedStandardContains(text) || $0.server.localizedStandardContains(text) } }
     func suggestedEntities() async throws -> [SiteEntity] { all() }
     func defaultResult() async -> SiteEntity? { all().first }
@@ -35,7 +45,7 @@ nonisolated enum GlanceFigure: String, AppEnum {
     static let caseDisplayRepresentations: [GlanceFigure: DisplayRepresentation] = [.revenue: "Revenue", .visitors: "Visitors"]
 }
 
-nonisolated struct ChooseWebsite: WidgetConfigurationIntent {
+struct ChooseWebsite: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose a website"
     static let description = IntentDescription("Which website the widget shows, and its main figure.")
 

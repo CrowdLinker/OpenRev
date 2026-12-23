@@ -35,6 +35,16 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
     }
 }
 
+extension Report {
+    /// The period before, when a change from it means something. Servers without `compare=elapsed` put a morning next to
+    /// all of yesterday, which looks like a collapse on every normal day.
+    public func comparable(at now: Date = .now) -> Metrics? {
+        guard previousRange == nil, let range, range.to > now, range.to > range.from else { return previous }
+        let length = range.to.timeIntervalSince(range.from)
+        return length < 26 * 3600 || range.to.timeIntervalSince(now) / length > 0.15 ? nil : previous
+    }
+}
+
 /// A list whose unreadable items are skipped.
 public struct Rows<Element: Decodable & Sendable>: Decodable, Sendable {
     public let items: [Element]

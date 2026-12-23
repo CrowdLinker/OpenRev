@@ -99,4 +99,10 @@ private let egypt = Formats(locale: Locale(identifier: "ar_EG"))
         #expect(Formats.flag("") == "🌐")
         #expect(Formats.flag("1x") == "🌐")
     }
+
+    @Test func exactAmounts() {
+        #expect(Formats.majorDecimal(1999, "USD") == Decimal(string: "19.99"))
+        #expect(Formats.majorDecimal(987_654_321_012, "JPY") == Decimal(987_654_321_012))
+        #expect(Formats.majorDecimal(-1005, "KWD") == Decimal(string: "-1.005"))
+    }
 }

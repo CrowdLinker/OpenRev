@@ -69,4 +69,31 @@ import Testing
         }
         await #expect(throws: LoadProblem.self) { try await client.load(.visitor("nobody", websiteID: "demo-lumen")) }
     }
+
+    /// A server without `compare=elapsed` compares a morning with all of yesterday.
+    @Test func comparesOnlyWhatCanBeCompared() throws {
+        func report(hours: Double, elapsed: Bool) throws -> Report<Metrics> {
+            let range = #""range":{"period":"x","from":0,"to":\#(hours * 3_600_000),"interval":"hour","timezone":"UTC"}"#
+            let previous = #""previous":{"visitors":100}"# + (elapsed ? #","previous_range":{"from":-86400000,"to":-50000000}"# : "")
+            return try Client.decode(Report<Metrics>.self, Data(#"{"data":{"visitors":10},\#(range),\#(previous)}"#.utf8))
+        }
+        let morning = Date(timeIntervalSince1970: 10 * 3600), after = Date(timeIntervalSince1970: 24 * 3600)
+        #expect(try report(hours: 24, elapsed: false).comparable(at: morning) == nil)
+        #expect(try report(hours: 24, elapsed: true).comparable(at: morning)?.visitors == 100)
+        #expect(try report(hours: 24, elapsed: false).comparable(at: after)?.visitors == 100)
+        // A few hours of a month hardly matter, half a week does.
+        #expect(try report(hours: 24 * 30, elapsed: false).comparable(at: Date(timeIntervalSince1970: 29.4 * 86400))?.visitors == 100)
+        #expect(try report(hours: 24 * 7, elapsed: false).comparable(at: Date(timeIntervalSince1970: 3 * 86400)) == nil)
+    }
+
+    @Test func todayFromLastNightIsYesterday() throws {
+        let zone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let morning = Date(timeIntervalSince1970: 1_790_120_000), lastNight = morning.addingTimeInterval(-14 * 3600)
+        for period in [Period.today, .yesterday] {
+            let endpoint = Endpoint<Metrics>.overview(Scope(websiteID: "a", period: period))
+            #expect(endpoint.isCurrent(morning.addingTimeInterval(-60), at: morning, in: zone))
+            #expect(!endpoint.isCurrent(lastNight, at: morning, in: zone))
+        }
+        #expect(Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .last30Days)).isCurrent(lastNight, at: morning, in: zone))
+    }
 }

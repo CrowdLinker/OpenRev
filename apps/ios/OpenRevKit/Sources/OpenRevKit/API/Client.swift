@@ -39,7 +39,18 @@ public struct Client: Sendable {
     }
 
     public func load<Value>(_ endpoint: Endpoint<Value>) async throws -> Loaded<Value> {
-        let data = try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query)
+        let data: Data
+        do {
+            data = try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query)
+        } catch let problem as LoadProblem {
+            // What someone may no longer see must not come back from the cache, now or offline.
+            switch problem {
+            case .signedOut: await cache?.removeAll(of: cacheID)
+            case .notAllowed, .notFound: await cache?.remove(key(endpoint))
+            default: break
+            }
+            throw problem
+        }
         guard let report = try? Self.decode(Report<Value>.self, data) else { throw LoadProblem.unreadable }
         let now = Date.now
         await cache?.write(data, for: key(endpoint), date: now)

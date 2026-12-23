@@ -82,7 +82,7 @@ struct ReportsScreen: View {
                     .skeleton(overview.isFirstLoad)
                 Spacer(minLength: 0)
                 ChangeLabel(
-                    trend: Trend(overview.value.flatMap(item.value), overview.loaded?.report.previous.flatMap(item.value)), isBetterWhenLower: item.isBetterWhenLower
+                    trend: Trend(overview.value.flatMap(item.value), overview.loaded?.report.comparable().flatMap(item.value)), isBetterWhenLower: item.isBetterWhenLower
                 ).font(.caption).lineLimit(1).layoutPriority(1)
             }
             .outdated(overview.isOutdated)

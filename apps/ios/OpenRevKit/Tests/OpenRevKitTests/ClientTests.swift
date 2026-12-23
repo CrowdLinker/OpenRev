@@ -62,6 +62,27 @@ private actor Script: Transport {
         await #expect(throws: CancellationError.self) { try await client(Script([.failure(.cancelled)])).load(.websites()) }
     }
 
+    @Test func forgetsWhatSomeoneMayNoLongerSee() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ResponseCache(folder: folder)
+        let totals = #"{"data":{"visitors":5,"revenue":100}}"#
+        let today = Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .today)), week = Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .last7Days))
+        let forbidden = #"{"status":"error","error":{"code":403,"message":"No"}}"#
+        let script = Script([.answer(200, totals), .answer(200, totals), .failure(.timedOut), .answer(403, forbidden), .answer(401, refused)])
+        let client = client(script, cache: cache)
+        _ = try await client.load(today)
+        _ = try await client.load(week)
+        // A server that's away takes nothing away.
+        await #expect(throws: LoadProblem.timedOut) { try await client.load(today) }
+        #expect(await client.saved(today) != nil)
+        await #expect(throws: LoadProblem.self) { try await client.load(today) }
+        #expect(await client.saved(today) == nil)
+        #expect(await client.saved(week) != nil)
+        await #expect(throws: LoadProblem.signedOut) { try await client.load(today) }
+        #expect(await client.saved(week) == nil)
+    }
+
     @Test func savesAnswersPerOwner() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

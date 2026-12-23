@@ -1,20 +1,47 @@
 import OpenRevKit
 import SwiftUI
 
+/// Icons of websites, kept in memory only: a list of who links to someone must not stay on the device after them.
+final class Icons {
+    static let shared = Icons()
+    private let transport = NetworkTransport(timeout: 20)
+    private let images = NSCache<NSURL, UIImage>()
+    private var loading: [URL: Task<UIImage?, Never>] = [:]
+
+    func known(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
+
+    func load(_ url: URL) async -> UIImage? {
+        if let image = known(url) { return image }
+        if let task = loading[url] { return await task.value }
+        let task = Task { [transport] () -> UIImage? in
+            guard let (data, response) = try? await transport.send(URLRequest(url: url)), response.statusCode == 200 else { return nil }
+            return UIImage(data: data)
+        }
+        loading[url] = task
+        let image = await task.value
+        loading[url] = nil
+        if let image { images.setObject(image, forKey: url as NSURL) }
+        return image
+    }
+}
+
 /// A site's icon, through the person's own OpenRev, or its first letter.
 struct SiteIcon: View {
     let domain: String?
     let name: String
     var size: CGFloat = 22
     @Environment(\.site) private var site
+    @State private var image: UIImage?
 
     var body: some View {
         // The demo's websites don't exist, and the demo never touches the network.
         let url = site.account.kind == .demo ? nil : domain.flatMap { site.account.address.favicon(for: $0) }
-        AsyncImage(url: url) { image in
-            image.resizable().scaledToFit()
-        } placeholder: {
-            SiteLetter(name: name)
+        Group {
+            if let image = image ?? url.flatMap(Icons.shared.known) { Image(uiImage: image).resizable().scaledToFit() } else { SiteLetter(name: name) }
+        }
+        .task(id: url) {
+            image = nil
+            if let url { image = await Icons.shared.load(url) }
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: size * 0.24, style: .continuous))

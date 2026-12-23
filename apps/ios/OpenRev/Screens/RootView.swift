@@ -56,16 +56,36 @@ struct RootView: View {
             if let id { app.lastSite = id }
         }
         // Siri, Shortcuts and Spotlight ask for a website before or after there's a window.
-        .onChange(of: Destination.shared.site, initial: true) { _, id in
-            guard let id else { return }
-            if let site = app.site(id) { window.open(site) }
-            Destination.shared.site = nil
+        .onChange(of: Destination.shared.site) { goToDestination() }
+        .onChange(of: phase, initial: true) { _, phase in
+            switch phase {
+            case .active:
+                goToDestination()
+                Task { await app.becameActive() }
+            case .background: Task { await app.refreshWidgets() }
+            default: break
+            }
         }
-        .onChange(of: phase) { _, phase in if phase == .background { Task { await app.refreshWidgets() } } }
+        // Another website, or a changed permission, can take away the section that's open.
+        .onChange(of: site.map(app.seesRevenue), initial: true) { leaveMissingSection() }
+        .onChange(of: window.section) { leaveMissingSection() }
         .onChange(of: window.section) { _, section in savedSection = section.rawValue }
         .onChange(of: app.sites) { _, sites in
             if !sites.contains(where: { $0.id == window.siteID }) { if let first = sites.first { window.open(first) } else { window.siteID = nil } }
         }
+    }
+}
+
+extension RootView {
+    /// The window in front goes there, and only that one.
+    private func goToDestination() {
+        guard phase == .active, let id = Destination.shared.site else { return }
+        Destination.shared.site = nil
+        if let site = app.site(id) { window.open(site) }
+    }
+
+    private func leaveMissingSection() {
+        if let site, !sections(app, site).contains(window.section) { window.section = .today }
     }
 }
 
@@ -134,7 +154,6 @@ struct PadLayout: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .task { await app.refreshWebsites() }
     }
 }
 

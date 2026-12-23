@@ -24,7 +24,11 @@ struct StatusBanner<Value: Decodable & Sendable>: View {
         } else if reading.isSlow {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Still waiting for the server…").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Still waiting for the server…")
+                    if reading.isSaved, let date = reading.loaded?.date { Text("Saved \(date, format: .relative(presentation: .named))") }
+                }
+                .foregroundStyle(.secondary)
                 Spacer()
             }
             .font(.footnote)
@@ -52,6 +56,22 @@ struct ProblemView: View {
             }
         }
         .accessibilityIdentifier("problem")
+    }
+}
+
+/// Under a list that couldn't be brought up to date, or read further.
+struct ListProblem: View {
+    let problem: LoadProblem
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: problem.symbol).accessibilityHidden(true)
+            Text(problem.title)
+            Spacer(minLength: 8)
+            Button("Try again", action: retry).buttonStyle(.bordered).controlSize(.small)
+        }
+        .font(.footnote)
     }
 }
 

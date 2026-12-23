@@ -9,7 +9,15 @@ public protocol Transport: Sendable {
 }
 
 public struct NetworkTransport: Transport {
-    private let session: URLSession
+    private let owner: SessionOwner
+    private var session: URLSession { owner.session }
+
+    /// A session lives until it's told to end, so this ends it with the last copy of the transport.
+    private final class SessionOwner: Sendable {
+        let session: URLSession
+        init(_ session: URLSession) { self.session = session }
+        deinit { session.finishTasksAndInvalidate() }
+    }
 
     /// OpenRev lets one database query run for 30 seconds, and a report can need a few: giving up earlier would throw
     /// away answers that are about to come.
@@ -23,7 +31,7 @@ public struct NetworkTransport: Transport {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpMaximumConnectionsPerHost = 6
         // Redirects come back as answers. Following one could hand the key to another server.
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        owner = SessionOwner(URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil))
     }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

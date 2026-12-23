@@ -67,4 +67,9 @@ import FoundationNetworking
         let glance = try await Glance.load(Client(address: DemoTransport.address, token: DemoTransport.token, transport: Half()), websiteID: website.id)
         #expect(glance.visitors >= 0 && glance.revenueToday.isEmpty && glance.sources.isEmpty && glance.online == nil)
     }
+
+    @Test func longDaysFit() {
+        #expect(Glance.hours([], []) == 24)
+        #expect(Glance.hours([.init(hour: 9, value: 1)], [.init(hour: 25, value: 3)]) == 25)
+    }
 }

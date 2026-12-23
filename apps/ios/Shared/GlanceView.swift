@@ -40,7 +40,7 @@ struct GlanceView: View {
     var body: some View {
         switch content {
         case .figures(let glance, let name, let currency):
-            let day = Day(glance: glance, name: name, currency: currency, figure: glance.revenue == nil ? .visitors : figure, formats: Formats(locale: locale), date: date)
+            let day = Day(glance: glance, name: name, currency: glance.currency ?? currency, figure: glance.revenue == nil ? .visitors : figure, formats: Formats(locale: locale), date: date)
             switch family {
             case .accessoryCircular: CircularGlance(day: day)
             case .accessoryRectangular: RectangularGlance(day: day)
@@ -108,6 +108,7 @@ private struct Change: View {
             .fontWeight(.medium).lineLimit(1)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(text) compared with yesterday"))
+            .privacySensitive(day.isMoney)
         }
     }
 }
@@ -162,7 +163,7 @@ private struct Race: View {
                 PointMark(x: .value("Hour", last.hour), y: .value("Today", last.value)).foregroundStyle(color).symbolSize(45)
             }
         }
-        .chartXScale(domain: 0...24)
+        .chartXScale(domain: 0...Glance.hours(day.today, day.yesterday))
         .chartYScale(domain: 0...max(1, (day.today + day.yesterday).map(\.value).max() ?? 1))
         .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
         .widgetAccentable()
@@ -184,7 +185,7 @@ private struct SmallGlance: View {
             Spacer(minLength: 4)
             HStack {
                 if day.isMoney {
-                    Text("\(day.visitors) visitors")
+                    Text(Phrase.visitors(day.glance.visitors, day.formats))
                 } else if let revenue = day.revenue {
                     Text(revenue).foregroundStyle(Color.money).privacySensitive()
                 }
@@ -274,13 +275,15 @@ private struct CircularGlance: View {
             AccessoryWidgetBackground()
             VStack(spacing: 0) {
                 Image(systemName: day.isMoney ? "banknote" : "person.2.fill").font(.system(size: 11, weight: .semibold))
-                Text(day.main).font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.5).privacySensitive(day.isMoney)
+                Text(day.main).font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.5)
             }
             .padding(5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(day.title))
         .accessibilityValue(Text(day.main))
+        // On all of it, or VoiceOver would say what the screen hides.
+        .privacySensitive(day.isMoney)
     }
 }
 
@@ -296,7 +299,7 @@ private struct RectangularGlance: View {
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             Group {
-                if let age = day.age { Text("As of \(age)") } else if day.isMoney { Text("\(day.visitors) visitors today") } else { Text("visitors today") }
+                if let age = day.age { Text("As of \(age)") } else if day.isMoney { Text("\(Phrase.visitors(day.glance.visitors, day.formats)) today") } else { Text("visitors today") }
             }
             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }

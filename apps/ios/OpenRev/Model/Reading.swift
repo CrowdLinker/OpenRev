@@ -22,7 +22,7 @@ import SwiftUI
     var value: Value? { loaded?.value }
     var isFirstLoad: Bool { loaded == nil && problem == nil }
 
-    func read(_ endpoint: Endpoint<Value>, from client: Client) async {
+    func read(_ endpoint: Endpoint<Value>, from client: Client, in timeZone: TimeZone) async {
         turn += 1
         let turn = turn
         func isCurrent() -> Bool { self.turn == turn && !Task.isCancelled }
@@ -39,7 +39,7 @@ import SwiftUI
             problem = nil
             let saved = await client.saved(endpoint)
             guard isCurrent() else { return }
-            if let saved {
+            if let saved, endpoint.isCurrent(saved.date, in: timeZone) {
                 loaded = saved
                 isOutdated = false
                 isSaved = true
@@ -67,8 +67,8 @@ import SwiftUI
         } catch let found as LoadProblem {
             guard isCurrent() else { return }
             problem = found
-            // Figures of another period, or that this person may no longer see, must not stay under the new title.
-            if isOutdated || !found.isTemporary { loaded = nil }
+            // Figures of another period or day, or that this person may no longer see, must not stay under the new title.
+            if isOutdated || !found.isTemporary || loaded.map({ !endpoint.isCurrent($0.date, in: timeZone) }) == true { loaded = nil }
             isOutdated = false
         } catch {}
     }
@@ -94,11 +94,11 @@ private struct ReadingModifier<Value: Decodable & Sendable>: ViewModifier {
     func body(content: Content) -> some View {
         content.task(id: Trigger(endpoint: endpoint, site: site.id, key: site.client.cacheID, refreshes: window.refreshes, isActive: scenePhase != .background)) {
             guard scenePhase != .background, let endpoint else { return }
-            await reading.read(endpoint, from: site.client)
+            await reading.read(endpoint, from: site.client, in: site.timeZone)
             guard let interval else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: interval) } catch { return }
-                await reading.read(endpoint, from: site.client)
+                await reading.read(endpoint, from: site.client, in: site.timeZone)
             }
         }
     }
@@ -118,8 +118,11 @@ extension View {
     private(set) var isLoading = false
     private(set) var hasMore = false
     private(set) var hasLoaded = false
+    /// What's shown belongs to the period, filters or search chosen before.
+    private(set) var isOutdated = false
     private var turn = 0
     private var owner: String?
+    private var first: Endpoint<Rows<Item>>?
     static var pageSize: Int { 50 }
 
     func start(_ client: Client, _ page: (Int) -> Endpoint<Rows<Item>>) async {
@@ -131,10 +134,17 @@ extension View {
             items = []
             hasLoaded = false
             hasMore = false
+            first = nil
+        }
+        if first != page(0) {
+            first = page(0)
+            isOutdated = !items.isEmpty
+            hasMore = false
         }
         if let saved = await client.saved(page(0)), self.turn == turn, !Task.isCancelled {
             items = saved.value.items
             hasLoaded = true
+            isOutdated = false
         }
         await load(client, page(0), turn, replacing: true)
     }
@@ -159,11 +169,16 @@ extension View {
             }
             hasMore = page.count == Self.pageSize
             hasLoaded = true
+            isOutdated = false
             problem = nil
         } catch let found as LoadProblem {
             guard self.turn == turn, !Task.isCancelled else { return }
             problem = found
-            if !found.isTemporary { items = [] }
+            if isOutdated || !found.isTemporary {
+                items = []
+                hasMore = false
+            }
+            isOutdated = false
         } catch {}
     }
 }

@@ -73,7 +73,7 @@ struct RevenueScreen: View {
                 let interval = settings.granularity ?? series.loaded?.report.range?.interval ?? .day
                 headline(
                     selected.map { formats.bucket($0.label, interval, long: true) } ?? String(localized: "Revenue"), money(selected?.revenue ?? now.revenue),
-                    trend: selected == nil ? Trend(now.revenue, overview.loaded?.report.previous?.revenue) : Trend(nil, nil))
+                    trend: selected == nil ? Trend(now.revenue, overview.loaded?.report.comparable()?.revenue) : Trend(nil, nil))
                 TimelineChart(
                     values: points.enumerated().map { ChartValue(index: $0, label: $1.label, value: $1.revenue ?? 0) }, granularity: interval, isTotal: true,
                     color: .money, axis: { money($0) }, selection: $selection

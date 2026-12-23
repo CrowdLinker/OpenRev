@@ -27,6 +27,8 @@ public struct Glance: Codable, Hashable, Sendable {
     }
 
     public var date: Date
+    /// The amounts' currency. It can change on the server.
+    public var currency: String?
     public var visitors: Int
     public var visitorsBefore: Int?
     /// Nil for people who can't see revenue, like everything about money.
@@ -42,11 +44,12 @@ public struct Glance: Codable, Hashable, Sendable {
     public var sources: [Source]
 
     public init(
-        date: Date, visitors: Int, visitorsBefore: Int? = nil, revenue: Double? = nil, revenueBefore: Double? = nil, conversionRate: Double? = nil,
+        date: Date, currency: String? = nil, visitors: Int, visitorsBefore: Int? = nil, revenue: Double? = nil, revenueBefore: Double? = nil, conversionRate: Double? = nil,
         revenuePerVisitor: Double? = nil, online: Int? = nil, visitorsToday: [Sample] = [], visitorsYesterday: [Sample] = [], revenueToday: [Sample] = [],
         revenueYesterday: [Sample] = [], sources: [Source] = []
     ) {
         self.date = date
+        self.currency = currency
         self.visitors = visitors
         self.visitorsBefore = visitorsBefore
         self.revenue = revenue
@@ -63,6 +66,9 @@ public struct Glance: Codable, Hashable, Sendable {
 
     /// Yesterday's figures must not be shown as today's.
     public func isToday(at now: Date, in timeZone: TimeZone) -> Bool { CalendarDay(date, in: timeZone) == CalendarDay(now, in: timeZone) }
+
+    /// How many hours a chart of these days needs: 25 when the clocks go back.
+    public static func hours(_ days: [Sample]...) -> Double { max(24, days.joined().map(\.hour).max() ?? 24) }
 
     /// Adds up hourly points. The last one ends now, not at the full hour.
     public static func samples(_ points: [Point], until now: Date, _ value: (Point) -> Double?) -> [Sample] {
@@ -89,9 +95,10 @@ public struct Glance: Codable, Hashable, Sendable {
         let report = try await overview.report
         let (points, pointsBefore) = (await hours ?? [], await hoursBefore ?? [])
         let seesRevenue = report.data.revenue != nil
+        let before = report.comparable(at: now)
         return Glance(
-            date: now, visitors: report.data.visitors, visitorsBefore: report.previous?.visitors, revenue: report.data.revenue,
-            revenueBefore: seesRevenue ? report.previous?.revenue : nil, conversionRate: report.data.conversionRate, revenuePerVisitor: report.data.revenuePerVisitor,
+            date: now, currency: report.currency, visitors: report.data.visitors, visitorsBefore: before?.visitors, revenue: report.data.revenue,
+            revenueBefore: seesRevenue ? before?.revenue : nil, conversionRate: report.data.conversionRate, revenuePerVisitor: report.data.revenuePerVisitor,
             online: await live, visitorsToday: samples(points, until: now) { Double($0.visitors) },
             visitorsYesterday: samples(pointsBefore, until: .distantFuture) { Double($0.visitors) },
             revenueToday: seesRevenue ? samples(points, until: now, \.revenue) : [],

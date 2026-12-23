@@ -82,7 +82,7 @@ struct WebsiteRow: View {
 
     @ViewBuilder private var today: some View {
         if let now = overview.value {
-            let visitors = Text("\(formats.count(now.visitors)) visitors").foregroundStyle(.secondary)
+            let visitors = Text(Phrase.visitors(now.visitors, formats)).foregroundStyle(.secondary)
             if isCompact {
                 let revenue = now.revenue.map { Text(formats.money($0, site.currency)).foregroundStyle(Color.money).fontWeight(.medium) }
                 ViewThatFits(in: .horizontal) {

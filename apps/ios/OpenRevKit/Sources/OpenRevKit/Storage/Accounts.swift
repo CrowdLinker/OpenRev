@@ -38,6 +38,7 @@ public protocol SecretStore: Sendable {
     func read(_ id: String) -> String?
     func write(_ secret: String, for id: String) throws
     func remove(_ id: String)
+    func removeAll()
 }
 
 /// The accounts on this device, shared by the app and its widgets.
@@ -65,6 +66,13 @@ public struct AccountStore: Sendable {
         return (try? JSONDecoder().decode([Account].self, from: data)) ?? []
     }
 
+    /// The Keychain outlives the app: keys from before it was deleted would stay on the device without anyone knowing.
+    public func forgetKeysOfAnEarlierInstallation() {
+        guard !FileManager.default.fileExists(atPath: file.path), !FileManager.default.fileExists(atPath: goodbyesFile.path) else { return }
+        secrets.removeAll()
+        save([])
+    }
+
     public func save(_ accounts: [Account]) {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(accounts).write(to: file, options: .atomic)
@@ -87,6 +95,8 @@ public struct AccountStore: Sendable {
         guard let entry = await glances.read(.init(owner: account.keyID, request: website.id)) else { return nil }
         return try? JSONDecoder().decode(Glance.self, from: entry.data)
     }
+
+    public func forgetGlance(at website: Website, of account: Account) async { await glances.remove(.init(owner: account.keyID, request: website.id)) }
 
     public func save(_ glance: Glance, of website: Website, in account: Account) async {
         guard let data = try? JSONEncoder().encode(glance) else { return }
@@ -192,6 +202,14 @@ public struct Keychain: SecretStore {
     public func remove(_ id: String) {
         for inGroup in [true, false] { SecItemDelete(query(id, inGroup: inGroup) as CFDictionary) }
     }
+
+    public func removeAll() {
+        for inGroup in [true, false] {
+            var query = query("", inGroup: inGroup)
+            query[kSecAttrAccount] = nil
+            SecItemDelete(query as CFDictionary)
+        }
+    }
 }
 #endif
 
@@ -203,4 +221,5 @@ public final class MemorySecrets: SecretStore, @unchecked Sendable {
     public func read(_ id: String) -> String? { lock.withLock { values[id] } }
     public func write(_ secret: String, for id: String) { lock.withLock { values[id] = secret } }
     public func remove(_ id: String) { lock.withLock { values[id] = nil } }
+    public func removeAll() { lock.withLock { values = [:] } }
 }

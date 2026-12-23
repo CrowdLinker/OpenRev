@@ -6,6 +6,7 @@ struct PeriodControls: ViewModifier {
     var isShown = true
     @Environment(\.horizontalSizeClass) private var width
     @Environment(ReportSettings.self) private var settings
+    @Environment(\.site) private var site
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
@@ -36,7 +37,7 @@ struct PeriodControls: ViewModifier {
                 .sheet(item: $sheet) { sheet in
                     Group {
                         switch sheet {
-                        case .period: PeriodSheet(period: settings.period)
+                        case .period: PeriodSheet(period: settings.period, today: CalendarDay(.now, in: site.timeZone))
                         case .filters: FiltersSheet()
                         }
                     }
@@ -129,9 +130,12 @@ struct PeriodSheet: View {
     @State private var from: Date
     @State private var to: Date
 
-    init(period: Period) {
-        // The pickers work with the phone's calendar; only their days are used.
-        let today = Date.now
+    /// The website's day, as a date on this device: the pickers work with its calendar, and only their days are used.
+    private let today: Date
+
+    init(period: Period, today day: CalendarDay) {
+        let today = day.date(in: .current)
+        self.today = today
         if case .custom(let first, let last) = period {
             _from = State(initialValue: first.date(in: .current))
             _to = State(initialValue: last.date(in: .current))
@@ -147,8 +151,8 @@ struct PeriodSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    DatePicker("From", selection: $from, in: ...Date.now, displayedComponents: .date)
-                    DatePicker("To", selection: $to, in: ...Date.now, displayedComponents: .date)
+                    DatePicker("From", selection: $from, in: ...today, displayedComponents: .date)
+                    DatePicker("To", selection: $to, in: ...today, displayedComponents: .date)
                 } footer: {
                     Text("Days are those of the website: \(site.timeZone.localizedName(for: .generic, locale: .current) ?? site.timeZone.identifier).")
                 }

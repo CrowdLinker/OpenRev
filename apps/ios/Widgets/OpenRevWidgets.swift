@@ -45,7 +45,7 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
         guard let site = site(settings, store), let glance = await store.glance(at: site.website, of: site.account), glance.isToday(at: .now, in: site.timeZone) else {
             return GlanceEntry(date: .now, content: .example, figure: settings.figure)
         }
-        return entry(glance, site, settings)
+        return entry(glance, site, settings, at: .now)
     }
 
     func timeline(for settings: ChooseWebsite, in context: Context) async -> Timeline<GlanceEntry> {
@@ -57,7 +57,11 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
                 entries: [GlanceEntry(date: now, content: .message(text, symbol: symbol), figure: settings.figure, link: site?.link)],
                 policy: .after(now.addingTimeInterval(minutes * 60)))
         }
-        guard let site = site(settings, store) else { return message(String(localized: "Open OpenRev to connect a website."), "chart.bar.xaxis", again: 360) }
+        guard let site = site(settings, store) else {
+            return store.sites().isEmpty
+                ? message(String(localized: "Open OpenRev to connect a website."), "chart.bar.xaxis", again: 360)
+                : message(String(localized: "This website is no longer connected. Edit the widget to choose another."), "questionmark.folder", again: 360)
+        }
 
         let saved = await store.glance(at: site.website, of: site.account)
         var glance: Glance?
@@ -72,8 +76,10 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
                 glance = new
                 isFresh = true
             } catch LoadProblem.signedOut {
+                await store.forgetAnswers(of: site.account)
                 return message(String(localized: "Signed out. Open OpenRev to connect again."), "key.slash", site, again: 360)
             } catch LoadProblem.notAllowed, LoadProblem.notFound {
+                await store.forgetGlance(at: site.website, of: site.account)
                 return message(String(localized: "You no longer have access to this website."), "lock", site, again: 360)
             } catch {
                 glance = saved
@@ -86,10 +92,12 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
         }
         // Once the website's day is over, its figures aren't today's any more, even if iOS refreshes late.
         let midnight = CalendarDay(now, in: site.timeZone).adding(days: 1).date(in: site.timeZone)
-        let entries = [
-            entry(glance, site, settings),
-            GlanceEntry(date: midnight, content: .message(String(localized: "A new day begins."), symbol: "sun.max"), figure: settings.figure, link: site.link),
-        ]
+        var entries = [entry(glance, site, settings, at: now)]
+        // iOS decides when to refresh. From an hour on, the widget says from when its figures are.
+        let old = glance.date.addingTimeInterval(3601)
+        if old > now, old < midnight { entries.append(entry(glance, site, settings, at: old)) }
+        entries.append(
+            GlanceEntry(date: midnight, content: .message(String(localized: "A new day begins."), symbol: "sun.max"), figure: settings.figure, link: site.link))
         let next = now.addingTimeInterval(isFresh ? 20 * 60 : 15 * 60)
         return Timeline(entries: entries, policy: .after(min(next, midnight.addingTimeInterval(60))))
     }
@@ -97,10 +105,11 @@ nonisolated struct GlanceProvider: AppIntentTimelineProvider {
     private func site(_ settings: ChooseWebsite, _ store: AccountStore) -> Site? {
         let sites = store.sites()
         guard let chosen = settings.website?.id else { return sites.first }
-        return sites.first { $0.id == chosen } ?? sites.first
+        // Never another one instead: it could belong to someone else.
+        return sites.first { $0.id == chosen }
     }
 
-    private func entry(_ glance: Glance, _ site: Site, _ settings: ChooseWebsite) -> GlanceEntry {
-        GlanceEntry(date: .now, content: .figures(glance, name: site.website.name, currency: site.currency), figure: settings.figure, link: site.link)
+    private func entry(_ glance: Glance, _ site: Site, _ settings: ChooseWebsite, at date: Date) -> GlanceEntry {
+        GlanceEntry(date: date, content: .figures(glance, name: site.website.name, currency: site.currency), figure: settings.figure, link: site.link)
     }
 }

@@ -51,6 +51,8 @@ struct ConnectScreen: View {
     @State private var problem: ConnectionProblem?
     @State private var isWorking = false
     @State private var isScanning = false
+    /// Ends with the screen: "Cancel" must not leave something connected.
+    @State private var work: Task<Void, Never>?
     @FocusState private var focus: Field?
 
     private enum Field { case address, token }
@@ -71,7 +73,7 @@ struct ConnectScreen: View {
                 }
                 Section {
                     Button {
-                        Task { if let server { await connect(server) } else { await find() } }
+                        work = Task { if let server { await connect(server) } else { await find() } }
                     } label: {
                         HStack {
                             Spacer()
@@ -94,6 +96,7 @@ struct ConnectScreen: View {
             }
         }
         .interactiveDismissDisabled(isWorking)
+        .onDisappear { work?.cancel() }
     }
 
     private var addressSection: some View {
@@ -101,7 +104,7 @@ struct ConnectScreen: View {
             TextField("stats.example.com", text: $address)
                 .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .focused($focus, equals: .address).submitLabel(.continue)
-                .onSubmit { Task { await find() } }
+                .onSubmit { work = Task { await find() } }
                 .onChange(of: address) { server = nil; problem = nil }
                 .accessibilityIdentifier("address")
             if let server {
@@ -118,7 +121,7 @@ struct ConnectScreen: View {
             SecureField("ort_…", text: $token)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .focused($focus, equals: .token).submitLabel(.go)
-                .onSubmit { Task { await connect(server) } }
+                .onSubmit { work = Task { await connect(server) } }
                 .onChange(of: token) { problem = nil }
                 .accessibilityIdentifier("token")
             Link("Make a token in the dashboard", destination: server.address.url.appending(path: "account"))
@@ -157,7 +160,7 @@ struct ConnectScreen: View {
             let site = try await app.connect(to: server.address, token: token, isPaired: false)
             if let site { window.open(site) }
             dismiss()
-        } catch let found as ConnectionProblem { problem = found } catch { problem = .unreachable(host: server.address.displayName) }
+        } catch let found as ConnectionProblem { problem = found } catch is CancellationError {} catch { problem = .unreachable(host: server.address.displayName) }
     }
 }
 
@@ -167,12 +170,32 @@ extension AppModel {
         let websites: [Website]
         do {
             websites = try await Connector().websites(at: address, token: token)
+            if websites.isEmpty { throw ConnectionProblem.noWebsites }
+            try Task.checkCancellation()
         } catch {
             // Nothing will use the token a code was just exchanged for.
-            if isPaired { store.signOutLater(token, at: address) }
+            if isPaired {
+                store.signOutLater(token, at: address)
+                Task { [store] in await store.finishSigningOut() }
+            }
             throw error
         }
-        return try add(Account(address: address, kind: token.hasPrefix("ort_") ? .person : .website, isPaired: isPaired, websites: websites), token: token)
+        let account = Account(address: address, kind: token.hasPrefix("ort_") ? .person : .website, isPaired: isPaired, websites: websites)
+        let old = await outdated(by: account, token: token)
+        return try add(account, token: token, replacing: old)
+    }
+
+    /// The account a new key takes the place of: the same websites on the same server, or a key that stopped working.
+    /// Someone else's working key on that server stays.
+    private func outdated(by new: Account, token: String) async -> Account? {
+        let ids = Set(new.websites.map(\.id))
+        for old in accounts where old.address == new.address && old.kind == new.kind {
+            if Set(old.websites.map(\.id)) == ids { return old }
+            guard new.kind == .person, let key = store.token(of: old) else { continue }
+            if key == token { return old }
+            do { _ = try await Connector().websites(at: old.address, token: key) } catch ConnectionProblem.tokenRefused { return old } catch {}
+        }
+        return nil
     }
 }
 
@@ -184,6 +207,7 @@ struct PairScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var problem: ConnectionProblem?
     @State private var isWorking = false
+    @State private var work: Task<Void, Never>?
 
     private var host: String { (try? ServerAddress.candidates(for: link.address).first?.displayName) ?? link.address }
 
@@ -194,7 +218,7 @@ struct PairScreen: View {
             Text("Only go on if this is your OpenRev.").foregroundStyle(.secondary)
             if let problem { Text(problem.text).font(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             VStack(spacing: 10) {
-                Button { Task { await pair() } } label: {
+                Button { work = Task { await pair() } } label: {
                     Group { if isWorking { ProgressView() } else { Text("Connect") } }.frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent).disabled(isWorking).accessibilityIdentifier("pair")
@@ -205,6 +229,7 @@ struct PairScreen: View {
         .padding(28)
         .frame(maxWidth: 460)
         .presentationDetents([.medium, .large])
+        .onDisappear { work?.cancel() }
     }
 
     private func pair() async {
@@ -216,6 +241,6 @@ struct PairScreen: View {
             let token = try await connector.pair(at: server.address, code: link.code, device: UIDevice.current.model)
             if let site = try await app.connect(to: server.address, token: token, isPaired: true) { window.open(site) }
             dismiss()
-        } catch let found as ConnectionProblem { problem = found } catch { problem = .pairingFailed(message: "") }
+        } catch let found as ConnectionProblem { problem = found } catch is CancellationError {} catch { problem = .pairingFailed(message: "") }
     }
 }

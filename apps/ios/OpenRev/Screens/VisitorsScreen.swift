@@ -49,9 +49,11 @@ struct VisitorsScreen: View {
     private var everyone: some View {
         Section {
             ForEach(list.items) { visitor in
-                NavigationLink(value: Route.visitor(id: visitor.id, name: visitor.displayName)) { VisitorRow(visitor: visitor) }
+                NavigationLink(value: Route.visitor(id: visitor.id, name: visitor.displayName)) { VisitorRow(visitor: visitor) }.outdated(list.isOutdated)
             }
-            if list.hasMore {
+            if let problem = list.problem, !list.items.isEmpty {
+                ListProblem(problem: problem) { if list.hasMore { Task { await list.more(site.client, page) } } else { window.refresh() } }
+            } else if list.hasMore {
                 ProgressView().frame(maxWidth: .infinity).onAppear { Task { await list.more(site.client, page) } }
             } else if list.items.isEmpty {
                 if let problem = list.problem {

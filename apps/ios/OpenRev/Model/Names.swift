@@ -279,6 +279,7 @@ extension ConnectionProblem {
         case .offline: String(localized: "You're offline.")
         case .badCertificate(let host): String(localized: "The certificate of \(host) isn't valid, so the connection isn't safe.")
         case .notAToken: String(localized: "That isn't a token. Account tokens start with ort_ and website keys with or_.")
+        case .noWebsites: String(localized: "This account has no websites yet. Add one in your OpenRev, then connect again.")
         case .tokenRefused: String(localized: "OpenRev doesn't know this token. It may have been deleted.")
         case .pairingFailed(let message):
             message.isEmpty ? String(localized: "This code didn't work. Codes work once, for 10 minutes. Show a new one and scan it.") : message

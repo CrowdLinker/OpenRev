@@ -72,4 +72,18 @@ import FoundationNetworking
         let before = Account(id: "same", address: address, kind: .person, websites: []), after = Account(id: "same", address: address, kind: .person, websites: [])
         #expect(store.client(for: before).cacheID != store.client(for: after).cacheID)
     }
+
+    /// The Keychain survives deleting the app, the list of accounts doesn't.
+    @Test func forgetsKeysOfAnEarlierInstallation() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let secrets = MemorySecrets()
+        let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "cache"), secrets: secrets)
+        secrets.write("old", for: "gone")
+        store.forgetKeysOfAnEarlierInstallation()
+        #expect(secrets.read("gone") == nil)
+        secrets.write("new", for: "here")
+        store.forgetKeysOfAnEarlierInstallation()
+        #expect(secrets.read("here") == "new", "Only at the very first start")
+    }
 }

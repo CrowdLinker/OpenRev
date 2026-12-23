@@ -15,6 +15,8 @@ public enum ConnectionProblem: Error, Hashable, Sendable {
     case notAToken
     case tokenRefused
     case pairingFailed(message: String)
+    /// The key works, but there's nothing to show yet.
+    case noWebsites
 }
 
 /// Why a report couldn't be loaded.

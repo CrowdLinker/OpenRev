@@ -65,6 +65,8 @@ public actor ResponseCache {
         if writes % 50 == 0 { prune(key.owner) }
     }
 
+    public func remove(_ key: Key) { try? FileManager.default.removeItem(at: file(key)) }
+
     public func removeAll(of owner: String) {
         try? FileManager.default.removeItem(at: folder(of: owner))
     }

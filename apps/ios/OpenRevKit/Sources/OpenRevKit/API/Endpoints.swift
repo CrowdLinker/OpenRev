@@ -11,6 +11,14 @@ public struct Endpoint<Value: Decodable & Sendable>: Sendable, Hashable {
     }
 }
 
+extension Endpoint {
+    /// Whether an answer from `date` is still about the days it was asked for. "Today" from last night is yesterday.
+    public func isCurrent(_ date: Date, at now: Date = .now, in timeZone: TimeZone) -> Bool {
+        guard let period = query.first(where: { $0.name == "period" })?.value, ["today", "yesterday"].contains(period) else { return true }
+        return CalendarDay(date, in: timeZone) == CalendarDay(now, in: timeZone)
+    }
+}
+
 public enum BreakdownSort: String, Sendable, Hashable, CaseIterable {
     case visitors, revenue
     case conversionRate = "conversion_rate"

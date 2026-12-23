@@ -25,9 +25,9 @@ import WidgetKit
         self.store = store
         self.defaults = defaults
         withoutRevenue = Set(defaults.stringArray(forKey: Self.withoutRevenueKey) ?? [])
+        store.forgetKeysOfAnEarlierInstallation()
         accounts = store.load()
         listSites()
-        Task { [store] in await store.finishSigningOut() }
     }
 
     static func live() -> AppModel { AppModel(store: .live(), defaults: .standard) }
@@ -52,10 +52,9 @@ import WidgetKit
 
     // MARK: Accounts
 
-    /// Adds an account, and returns its first website. Connecting the same server again replaces its key.
+    /// Adds an account, in the place of an older one if there is, and returns its first website.
     @discardableResult
-    func add(_ account: Account, token: String) throws -> Site? {
-        let same = accounts.first { $0.address == account.address && $0.kind == account.kind && $0.kind == .person }
+    func add(_ account: Account, token: String, replacing same: Account? = nil) throws -> Site? {
         let oldToken = same.flatMap(store.token)
         let isSameKey = oldToken == token
         let account = Account(
@@ -101,7 +100,13 @@ import WidgetKit
         defaults.set(Array(withoutRevenue), forKey: Self.withoutRevenueKey)
     }
 
-    /// Websites come and go on the server.
+    /// Someone opened the app again, perhaps after days.
+    func becameActive() async {
+        await store.finishSigningOut()
+        await refreshWebsites()
+    }
+
+    /// Websites come and go on the server, and change their name, currency or time zone.
     func refreshWebsites() async {
         for account in accounts where account.kind != .demo {
             guard let websites = try? await store.client(for: account).load(.websites()).value.items, !websites.isEmpty,

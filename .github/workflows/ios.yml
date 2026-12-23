@@ -114,7 +114,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/screens"
           for f in *.png; do
-            if [ "${{ matrix.name }}" = iPad ]; then sips -r 270 "$f" > /dev/null; fi
+            if [ "${{ matrix.name }}" = iPad ] && [[ "$f" != portrait-* ]]; then sips -r 270 "$f" > /dev/null; fi
             sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" > /dev/null
           done
           ls

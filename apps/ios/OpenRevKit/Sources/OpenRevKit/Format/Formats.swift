@@ -43,6 +43,11 @@ public struct Formats: Sendable, Hashable {
         minor / [1, 10, 100, 1000][decimals(of: currency)]
     }
 
+    /// The same without a binary fraction's rounding, for amounts that other apps go on with.
+    public static func majorDecimal(_ minor: Double, _ currency: String) -> Decimal {
+        Decimal(Int64(minor.rounded())) / [1, 10, 100, 1000][decimals(of: currency)]
+    }
+
     public enum MoneyStyle: Sendable {
         /// `$4,123`, and `$412K` from ten thousand: for figures.
         case short
