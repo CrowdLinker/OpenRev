@@ -102,7 +102,7 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     await send("https://example.com/");
     const p = await pay("t1", { timestamp: Date.now() + 1000 });
     await setByHand(rt, site, p.id, { source: "Podcast" });
-    expect(await states()).toBe("done done done todo todo");
+    expect(await states()).toBe("done done todo todo todo");
   });
 
   it("stays done when old visits are deleted, and when many invoices follow", async () => {
@@ -151,5 +151,36 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     expect(await shown()).toBe(true);
     await pay("t2", { timestamp: Date.now() + 2000, visitorId: "visitor-first" });
     expect(await shown()).toBe(false);
+  });
+
+  it("a test that worked doesn't hide real sales after it that aren't linked", async () => {
+    await send("https://example.com/");
+    await connect({ webhookSecret: "whsec_x" }, { last_event_at: 5 });
+    const row = (await rt.db.first<{ id: string }>("SELECT id FROM integrations WHERE site_id = ?", [site.id]))!;
+    const test = { provider: "stripe", type: "new" as const, amount: 1000, currency: "USD", visitorId: "visitor-first" };
+    await recordTestPayment(rt, site, row.id, { ...test, transactionId: "test-1", timestamp: Date.now() + 1000 });
+    expect(await states()).toBe("done done done done done");
+    await pay("live", { timestamp: Date.now() + 60_000 });
+    expect(await steps()).toMatchObject({ checkout: { state: "problem", reason: "no_visitor_id" }, sale: { state: "todo" } });
+    expect((await steps()).checkout.test).toBeUndefined();
+  });
+
+  it("a test from before the script says nothing, and an older sale without a kept method does", async () => {
+    await connect({ webhookSecret: "whsec_x" }, { last_event_at: 5 });
+    const row = (await rt.db.first<{ id: string }>("SELECT id FROM integrations WHERE site_id = ?", [site.id]))!;
+    await recordTestPayment(rt, site, row.id, { provider: "stripe", transactionId: "early", type: "new", amount: 1000, currency: "USD" });
+    await send("https://example.com/");
+    expect((await steps()).checkout.state).toBe("todo");
+    await pay("old", { timestamp: Date.now() + 1000, visitorId: "visitor-first" });
+    await rt.db.run("UPDATE payments SET match_method = 'unknown' WHERE site_id = ?", [site.id]);
+    expect((await steps()).checkout.state).toBe("done");
+  });
+
+  it("old sales of a connection that was removed don't hide that the new one fails", async () => {
+    await pay("t1", { provider: "paddle" });
+    expect((await steps()).provider.state).toBe("todo");
+    await pay("t2", { provider: "acme", receivedVia: "api" });
+    await connect({ webhookSecret: "whsec_x" }, { last_event_at: 5, last_error: "Invalid webhook signature" });
+    expect((await steps()).provider).toMatchObject({ state: "problem", reason: "error" });
   });
 });

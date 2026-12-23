@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { linkLikeCustomer } from "../src/server/services/link";
 import { explainAgain, explainOldPayments } from "../src/server/services/match";
 import { attachVisitorToPayments, recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
@@ -103,6 +104,12 @@ describe.each(DATABASES)("payments follow their customer (%s)", (_name, makeDb) 
     await pay("with id", 10, { visitorId: "visitor-gues" });
     expect(await how("smaller")).toEqual(by("visitor-gues", 20));
     expect((await get("refund")).last_session_id).toBeNull();
+    // The same buyer, but two visits from different sources.
+    await visit("visitor-gues", 9);
+    await pay("again", 8, { visitorId: "visitor-gues" });
+    await pay("either", 4, { type: "refund" });
+    await rt.db.run("UPDATE payments SET visitor_id = NULL, first_session_id = NULL, last_session_id = NULL, touch_session_id = NULL, match_method = NULL WHERE site_id = ? AND transaction_id = 'either'", [site.id]);
+    expect(await linkLikeCustomer(rt.db, site.id, await get("either"))).toBe(false);
   });
 
   it("a refund goes to the visit of its sale, not to a later one", async () => {
