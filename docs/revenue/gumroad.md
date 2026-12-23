@@ -18,7 +18,7 @@ Requests without the right `?token=` are rejected.
 ## 2. Configure the Ping in Gumroad
 
 1. In Gumroad open **Settings → Advanced → Ping**.
-2. Paste the full URL from step 1, **including `?token=…`**, and save. Use **Send test ping** to check that OpenRev receives it (the integration's last event time updates).
+2. Paste the full URL from step 1, **including `?token=…`**, and save. Use **Send test ping** to check that OpenRev receives it (the integration's last event time updates). The test ping has no buyer, so **Settings → Revenue** may say that this test payment isn't linked to a visit. To try your checkout, buy one of your products while signed in as its seller.
 
 ### Optional: refunds
 
@@ -61,7 +61,7 @@ From a server-rendered page you can also build the link with the `openrev_visito
 - `sale_id` is the transaction id; repeated pings for the same sale are recorded once.
 - `is_recurring_charge=true` → **renewal**. Renewals usually have no `url_params`; they are attributed through the buyer's email / purchaser id of the first sale.
 - Refund pings (`resource_name=refund`) record a refund of the full sale price, linked to the sale.
-- Purchases of your own products made from your seller account (`test=true`) and free products are ignored.
+- Purchases of your own products made from your seller account (`test=true`) are [test payments](README.md#test-payments). Free products are ignored.
 
 ## Limitations
 

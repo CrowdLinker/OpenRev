@@ -164,7 +164,8 @@ export const paddle: PaymentProvider = {
   async importHistory(config, cursor): Promise<ImportPage> {
     const key = config.apiKey;
     if (!key) throw new Error("A Paddle API key is required to import past transactions.");
-    const base = /_sdbx_/.test(key) ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
+    const test = /_sdbx_/.test(key);
+    const base = test ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
     // cursor format: "<phase>:<after>" where phase is transactions | adjustments
     const [phase = "transactions", after = ""] = (cursor ?? "transactions:").split(":");
     if (phase !== "transactions" && phase !== "adjustments") throw new Error("Invalid import cursor");
@@ -183,6 +184,6 @@ export const paddle: PaymentProvider = {
     let next: string | null = null;
     if (list.meta?.pagination?.has_more && last) next = `${phase}:${last}`;
     else if (phase === "transactions") next = "adjustments:";
-    return { payments, nextCursor: next };
+    return { payments: payments.map((p) => ({ ...p, test })), nextCursor: next };
   },
 };
