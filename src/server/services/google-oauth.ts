@@ -239,17 +239,18 @@ export async function publicGoogleConnections(db: Database, siteId: string) {
  * Revokes a website's connection at Google, best effort, then deletes it. Returns false when there was none.
  * Google may end the account's whole grant to the OAuth client, so other connections made with the same Google account
  * on this instance can stop working too: they then say to connect again. With `revoke: false` (cancelling the property
- * choice right after signing in) it's only deleted, so those other connections aren't affected.
+ * choice right after signing in) it's only deleted, so those other connections aren't affected. With `createdBy`, only
+ * a connection that person made: one another person has replaced it with stays.
  */
 export async function disconnectGoogle(
   rt: Runtime,
   siteId: string,
   purpose: GooglePurpose,
   fetchFn: typeof fetch = fetch,
-  options: { revoke?: boolean } = {},
+  options: { revoke?: boolean; createdBy?: string } = {},
 ): Promise<boolean> {
   const row = await getConnection(rt.db, siteId, purpose);
-  if (!row) return false;
+  if (!row || (options.createdBy && row.created_by !== options.createdBy)) return false;
   const stored = options.revoke === false ? null : await readConnection(rt, row);
   if (stored && !(await revokeToken(stored.refresh_token, oauthClient(rt.config), fetchFn))) console.warn(`[openrev] Google didn't confirm revoking the ${purpose} connection of website ${siteId}`);
   // Only the connection that was revoked: one saved meanwhile (a new sign-in) stays.

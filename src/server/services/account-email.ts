@@ -80,7 +80,7 @@ function chunks<T>(items: T[], size: number): T[][] {
  * depends on the marker, so it happens only then. The alerts are compared in parts, as D1 binds at most 100 values per
  * statement: the address is put back if any part differs.
  */
-function claim(user: { id: string; email: string }, marker: string, scope: AlertScope, seen: { id: string; config: string }[], guard?: MoveGuard): Statement[] {
+function claim(user: { id: string; email: string }, marker: string, scope: AlertScope, seen: { id: string; config: string }[], guard?: Pick<MoveGuard, "check" | "params">): Statement[] {
   return [
     ...chunks(seen, 90).map((part) => ({ sql: `UPDATE alerts SET config = config WHERE id IN (${part.map(() => "?").join(", ")})`, params: part.map((r) => r.id) })),
     {
@@ -152,9 +152,16 @@ export async function moveAccountEmail(
  *
  * It happens only if the address and the email alerts in scope are still the ones read. Otherwise nothing changes and
  * they're read again. Returns false, with nothing removed, when they changed every time. Each statement of `removal`
- * ends in a WHERE clause, which gets one more condition.
+ * ends in a WHERE clause, which gets one more condition. With `only`, a condition and its values, it also happens only
+ * while that holds.
  */
-export async function removeWithAlerts(db: Database, userId: string, scope: AlertScope, removal: { sql: string; params: SqlValue[] }[]): Promise<boolean> {
+export async function removeWithAlerts(
+  db: Database,
+  userId: string,
+  scope: AlertScope,
+  removal: { sql: string; params: SqlValue[] }[],
+  only?: Pick<MoveGuard, "check" | "params">,
+): Promise<boolean> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const user = await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE id = ?", [userId]);
     if (!user) {
@@ -165,7 +172,7 @@ export async function removeWithAlerts(db: Database, userId: string, scope: Aler
     const marker = `changing:${uuid()}`;
     const { seen, statements, sites } = await emailAlertMoves(db, scope, user.id, user.email.toLowerCase(), null, marker);
     const results = await db.batch([
-      ...claim(user, marker, scope, seen),
+      ...claim(user, marker, scope, seen, only),
       ...statements,
       ...removal.map((r) => ({ sql: `${r.sql} AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)`, params: [...r.params, user.id, marker] })),
       { sql: "UPDATE users SET email = ? WHERE id = ? AND email = ?", params: [user.email, user.id, marker] },
