@@ -21,6 +21,7 @@ import {
   allowApp,
   cleanAssistants,
   CODE_TTL,
+  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -301,12 +302,14 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
 
   it("takes a code once: a second try disconnects, whoever comes first", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { allow, exchange, works, count } = await setup();
+    const { rt, user, allow, exchange, works, refresh } = await setup();
     const code = await allow();
-    const { accessToken } = await exchange(code);
+    const { accessToken, refreshToken } = await exchange(code);
     await expect(exchange(code)).rejects.toMatchObject({ code: "invalid_grant" });
     expect(await works(accessToken)).toBe(false);
-    expect(await count("assistants")).toBe(0);
+    await expect(refresh(refreshToken)).rejects.toMatchObject({ code: "invalid_grant" });
+    // The person can see that it ended, and when.
+    expect(await listAssistants(rt, user.id)).toMatchObject([{ name: "Claude", ended_at: expect.any(Number), sites: [] }]);
   });
 
   it("doesn't let two requests at once use a code", async () => {
@@ -361,6 +364,43 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     await expect(refresh(second.refreshToken, {}, now)).rejects.toMatchObject({ code: "invalid_grant" });
     expect(warn).toHaveBeenCalledTimes(1);
     for (const secret of [first, second].flatMap((t) => [t.accessToken, t.refreshToken])) expect(String(warn.mock.calls[0][0])).not.toContain(secret);
+  });
+
+  it("tells the person for 30 days that a copied token ended a connection, or until they've read it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { rt, db, user, allow, exchange, refresh, works, count } = await setup();
+    const now = Date.now();
+    const end = async () => {
+      const first = await exchange(await allow(undefined, now), {}, now);
+      const second = await refresh(first.refreshToken, {}, now);
+      await expect(refresh(first.refreshToken, {}, now + DAY)).rejects.toMatchObject({ code: "invalid_grant" });
+      return second.accessToken;
+    };
+    const token = await end();
+    const [ended] = await listAssistants(rt, user.id);
+    expect(ended).toMatchObject({ ended_at: now + DAY, sites: [] });
+    await cleanAssistants(db, now + 30 * DAY);
+    expect(await listAssistants(rt, user.id)).toHaveLength(1);
+    expect(await works(token, now)).toBe(false);
+    await cleanAssistants(db, now + 31 * DAY + 1);
+    expect(await count("assistants")).toBe(0);
+    await end();
+    const [again] = await listAssistants(rt, user.id);
+    expect(await disconnectAssistant(db, again.id, user.id)).toBe(true);
+    expect(await listAssistants(rt, user.id)).toEqual([]);
+  });
+
+  it("disconnects all of one person's assistants, and nobody else's", async () => {
+    const { rt, db, user, app, allow, exchange, works } = await setup();
+    const tokens = [await exchange(await allow()), await exchange(await allow())];
+    const code = await allow();
+    const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
+    const theirs = await exchange(await allowApp(db, { userId: other.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }));
+    await disconnectAll(db, user.id);
+    for (const { accessToken } of tokens) expect(await works(accessToken)).toBe(false);
+    await expect(exchange(code)).rejects.toMatchObject({ code: "invalid_grant" });
+    expect(await listAssistants(rt, user.id)).toEqual([]);
+    expect(await works(theirs.accessToken)).toBe(true);
   });
 
   it("refuses a refresh token that's late, or used by another app or server, and keeps it usable", async () => {

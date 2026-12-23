@@ -592,7 +592,8 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
     // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
     // or the address of the app's own description (`fetched_at` says when it was read). `used_at`: someone allowed it.
     // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
-    // `resource` is the MCP server's address its tokens are for. assistant_sites: the websites the person picked, and
+    // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
+    // or refresh token was used twice; the row stays a while to tell the person. assistant_sites: the websites the person picked, and
     // whether they allowed (and had) revenue there.
     // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
     // when a code or refresh token was exchanged: a second try with it means that someone copied it.
@@ -615,7 +616,8 @@ CREATE TABLE IF NOT EXISTS assistants (
   resource TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   connected_at BIGINT,
-  last_used_at BIGINT
+  last_used_at BIGINT,
+  ended_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
 CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);

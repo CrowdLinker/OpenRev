@@ -12,8 +12,8 @@ import { proxySitesFor, seesRevenue } from "./sites";
  * calls /mcp with the access token. Rules without storage are in lib/assistants.ts.
  *
  * A connection acts as the person who made it, within what they allowed. Both are read on every call, so losing a
- * website, revenue or the account takes effect at once. Tokens only count while their row in `assistants` is there:
- * deleting that one row disconnects the assistant, and the daily clean-up removes what's left of it.
+ * website, revenue or the account takes effect at once. Tokens only count while their row in `assistants` is there and
+ * not marked as ended: deleting that one row disconnects the assistant, and the daily clean-up removes what's left.
  */
 
 const MINUTE = 60_000;
@@ -31,6 +31,8 @@ export const REFRESH_TTL = 90 * DAY;
 export const REFRESH_SLACK = 30_000;
 /** How long a used refresh token is remembered, to notice that someone copied it. */
 const USED_REFRESH_KEPT = 30 * DAY;
+/** How long the person's list shows a connection that OpenRev ended because someone may have copied its tokens. */
+const ENDED_KEPT = 30 * DAY;
 /** How long an app's description is used before it's read again. */
 const DOCUMENT_TTL = 5 * MINUTE;
 const MAX_DOCUMENT = 20_000;
@@ -176,6 +178,8 @@ export interface ConnectedAssistant {
   host: string;
   connected_at: number;
   last_used_at: number | null;
+  /** When OpenRev ended the connection, because its code or refresh token was used twice: someone may have copied it. */
+  ended_at: number | null;
   /** The websites it can read now. */
   sites: GrantableSite[];
 }
@@ -183,7 +187,7 @@ export interface ConnectedAssistant {
 /** A person's connected assistants, newest first. */
 export async function listAssistants(rt: Runtime, userId: string): Promise<ConnectedAssistant[]> {
   const rows = await rt.db.all<Omit<ConnectedAssistant, "sites">>(
-    "SELECT id, name, host, connected_at, last_used_at FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
+    "SELECT id, name, host, connected_at, last_used_at, ended_at FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
     [userId],
   );
   if (!rows.length) return [];
@@ -194,13 +198,18 @@ export async function listAssistants(rt: Runtime, userId: string): Promise<Conne
   const now = await grantableSites(rt, userId);
   return rows.map((row) => {
     const own = new Map(picked.filter((p) => p.assistant_id === row.id).map((p) => [p.site_id, Number(p.revenue) === 1]));
-    return { ...row, sites: now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
+    return { ...row, sites: row.ended_at ? [] : now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
   });
 }
 
-/** Ends a connection: its tokens stop working at once. */
+/** Ends a connection: its tokens stop working at once. One that OpenRev ended already leaves the list. */
 export async function disconnectAssistant(db: Database, id: string, userId: string): Promise<boolean> {
   return (await db.run("DELETE FROM assistants WHERE id = ? AND user_id = ?", [id, userId])).changes > 0;
+}
+
+/** Ends all of a person's connections. */
+export async function disconnectAll(db: Database, userId: string): Promise<void> {
+  await db.run("DELETE FROM assistants WHERE user_id = ?", [userId]);
 }
 
 // ---------------------------------------------------------------------------
@@ -213,8 +222,8 @@ export interface Tokens {
   scope: string;
 }
 
-/** What every lookup of a code or token starts from: its connection, whose person still has an account here. */
-const LIVE = "JOIN assistants a ON a.id = t.assistant_id JOIN users u ON u.id = a.user_id AND (u.proxy_role IS NULL OR u.proxy_role <> 'removed')";
+/** What every lookup of a code or token starts from: its connection, not ended, whose person still has an account here. */
+const LIVE = "JOIN assistants a ON a.id = t.assistant_id AND a.ended_at IS NULL JOIN users u ON u.id = a.user_id AND (u.proxy_role IS NULL OR u.proxy_role <> 'removed')";
 
 interface Holder {
   assistant_id: string;
@@ -231,8 +240,8 @@ function checkHolder(row: Holder | null, input: { clientId: string; resource: st
 }
 
 /** Someone used a code or refresh token that was used before: one of the two copied it, so neither keeps access. */
-async function endCopied(db: Database, row: Holder): Promise<never> {
-  await db.run("DELETE FROM assistants WHERE id = ?", [row.assistant_id]);
+async function endCopied(db: Database, row: Holder, now: number): Promise<never> {
+  await db.run("UPDATE assistants SET ended_at = ? WHERE id = ?", [now, row.assistant_id]);
   console.warn(`[openrev] A used code or refresh token of connected assistant ${row.assistant_id} was used again. The assistant was disconnected.`);
   throw new OAuthError("invalid_grant", EXPIRED);
 }
@@ -263,11 +272,11 @@ export async function exchangeCode(
   // Before the code counts as used: someone who only saw the code can't use it up, or end the connection with it.
   if (input.redirectUri !== null && input.redirectUri !== row.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri isn't the address this sign-in returned to");
   if (!(await verifierMatches(input.verifier, row.challenge))) throw new OAuthError("invalid_grant", "code_verifier doesn't match this sign-in");
-  if (row.used_at !== null) return endCopied(db, row);
+  if (row.used_at !== null) return endCopied(db, row, now);
   if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
   // The update is the claim: of two requests at the same moment, one finds the code unused.
   const { changes } = await db.run("UPDATE assistant_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
-  if (!changes) return endCopied(db, row);
+  if (!changes) return endCopied(db, row, now);
   return newTokens(db, row, now, [{ sql: "UPDATE assistants SET connected_at = ? WHERE id = ?", params: [now, row.assistant_id] }]);
 }
 
@@ -282,7 +291,7 @@ export async function refreshTokens(db: Database, input: { refreshToken: string;
   const { changes } = await db.run("UPDATE assistant_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
   if (!changes) {
     const usedAt = row.used_at ?? (await read())?.used_at ?? 0;
-    if (now - Number(usedAt) > REFRESH_SLACK) return endCopied(db, row);
+    if (now - Number(usedAt) > REFRESH_SLACK) return endCopied(db, row, now);
   }
   return newTokens(db, row, now);
 }
@@ -322,10 +331,11 @@ export async function verifyAccessToken(db: Database, token: string, resource: s
 export async function cleanAssistants(db: Database, now = Date.now()): Promise<void> {
   await db.run("DELETE FROM assistant_codes WHERE expires_at < ?", [now - DAY]);
   await db.run("DELETE FROM assistant_tokens WHERE expires_at < ? OR used_at < ?", [now, now - USED_REFRESH_KEPT]);
+  await db.run("DELETE FROM assistants WHERE ended_at < ?", [now - ENDED_KEPT]);
   // Never exchanged, unused for as long as a refresh token lasts, or of a deleted account.
   await db.run(
     `DELETE FROM assistants WHERE (connected_at IS NULL AND created_at < ?)
-       OR (connected_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM assistant_tokens t WHERE t.assistant_id = assistants.id AND t.kind = 'refresh'))
+       OR (connected_at IS NOT NULL AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM assistant_tokens t WHERE t.assistant_id = assistants.id AND t.kind = 'refresh'))
        OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = assistants.user_id)`,
     [now - 60 * MINUTE],
   );
