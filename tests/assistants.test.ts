@@ -269,6 +269,7 @@ describe("attacks on connecting an assistant", () => {
     expect(tools.length).toBeGreaterThan(10);
     expect(tools.every((t) => t.annotations.readOnlyHint === true)).toBe(true);
     expect(await tool(tokens.json.access_token, "add_note", { websiteId: "shop", text: "x" })).toMatch(/only read/);
+    for (const name of ["add_costs", "delete_costs"]) expect(await tool(tokens.json.access_token, name, { websiteId: "shop", costs: [{}], ids: ["x"] }), name).toMatch(/only read/);
     expect(await rt.db.all("SELECT * FROM notes")).toEqual([]);
     // A tool nobody marked as one that only reads can't be called either.
     expect(await tool(tokens.json.access_token, "new_tool")).toMatch(/Unknown tool/);
@@ -370,7 +371,7 @@ describe("attacks on connecting an assistant", () => {
     const query = ask(await register());
     expect((await allow(query, ["blog"], { revenue: true, sites: ["blog"] })).status).toBe(200);
     const { access } = await connect(["blog"]);
-    for (const name of ["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced"]) expect(await tool(access, name, { websiteId: "blog" }), name).toMatch(/^Error: .*revenue/i);
+    for (const name of ["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced", "list_costs"]) expect(await tool(access, name, { websiteId: "blog" }), name).toMatch(/^Error: .*revenue/i);
     expect(JSON.stringify(await tool(access, "get_overview", { websiteId: "blog" }))).not.toMatch(/"(revenue|customers)"/);
     // Allowed to see revenue later: the assistant was connected without it, and stays without.
     await rt.db.run("UPDATE site_members SET can_see_revenue = 1 WHERE site_id = 'blog'");
