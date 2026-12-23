@@ -248,7 +248,6 @@
   },
   {
     "name": "events queued while offline survive the app being killed",
-    "skip": { "react-native": "keeps its queue in memory" },
     "steps": [
       ["network", "offline"],
       ["launchURL", "https://example.com/open?utm_source=newsletter"],
@@ -269,21 +268,24 @@
   },
   {
     "name": "an app killed before the answer arrives doesn't count the event twice",
-    "skip": { "react-native": "keeps its queue in memory" },
     "steps": [["network", "lost"], ["track", "a"], ["restart"], ["network", "ok"], ["track", "b"]],
     "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }]]
   },
   {
     "name": "sends queued events again by itself once the network is back",
-    "skip": { "react-native": "sends them with the next event" },
+    "skip": { "react-native": "sends them with the next event, or when the app comes back" },
     "steps": [["network", "offline"], ["track", "a"], ["wait", 30000], ["network", "ok"], ["wait", 60000]],
     "expect": [["v1 s1 goal /", { "name": "a" }]]
   },
   {
     "name": "sends queued events when the app comes back to the foreground",
-    "skip": { "react-native": "sends them with the next event" },
     "steps": [["network", "offline"], ["track", "a"], ["background"], ["network", "ok"], ["foreground"]],
     "expect": [["v1 s1 goal /", { "name": "a" }]]
+  },
+  {
+    "name": "coming back without having left keeps the engaged time",
+    "steps": [["screen", "Home"], ["wait", 20000], ["foreground"], ["wait", 5000], ["background"], ["wait", 60000], ["background"]],
+    "expect": ["v1 s1 pageview /Home", ["v1 s1 engagement /Home", { "engagedMs": 25000 }]]
   },
   {
     "name": "engaged time isn't counted twice when the answer gets lost",
@@ -292,7 +294,6 @@
   },
   {
     "name": "an event a firewall blocks doesn't hold back the others",
-    "skip": { "react-native": "holds back only what it couldn't send" },
     "steps": [["poison", "bad", 403], ["track", "bad"], ["track", "a"], ["track", "b"], ["track", "c"]],
     "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }], ["v1 s1 goal /", { "name": "c" }]]
   },
@@ -334,7 +335,6 @@
   },
   {
     "name": "an event the server always fails on doesn't hold back the others",
-    "skip": { "react-native": "holds back only what it couldn't send" },
     "steps": [["poison", "bad"], ["track", "bad"], ["track", "a"], ["track", "b"], ["track", "c"]],
     "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }], ["v1 s1 goal /", { "name": "c" }]]
   }

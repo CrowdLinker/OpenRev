@@ -64,7 +64,7 @@ async function run(c: Case): Promise<Payload[]> {
     else if (step === "link") await app().handleURL(a);
     else if (step === "installReferrer") await app().setInstallReferrer(a);
     else if (step === "background") (app().background(), await new Promise((r) => setTimeout(r, 5)));
-    else if (step === "foreground") app().foreground();
+    else if (step === "foreground") (app().foreground(), await new Promise((r) => setTimeout(r, 5)));
     else throw new Error(`Unknown step ${step}`);
   }
   return [...received.values()];
