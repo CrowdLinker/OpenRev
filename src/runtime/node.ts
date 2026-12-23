@@ -9,7 +9,7 @@
 import { serve } from "@hono/node-server";
 import { createWriteStream, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
+import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
@@ -45,6 +46,14 @@ async function openDatabase(): Promise<Database> {
   }
   const path = url.replace(/^sqlite:(\/\/)?/, "").replace(/^file:/, "");
   log(`Using SQLite database at ${resolve(path)}`);
+  // In Docker, DATA_DIR is the volume: a database file elsewhere (a DATABASE_URL from a Node.js set-up, say) is lost
+  // when the container is recreated.
+  if (env.DATA_DIR && path !== ":memory:" && !resolve(path).startsWith(DATA_DIR + sep)) {
+    log(
+      `Warning: DATABASE_URL puts the SQLite database outside DATA_DIR (${DATA_DIR}). In Docker, only DATA_DIR is kept in the volume, so this database is lost when the container is recreated. ` +
+        `To keep it: stop OpenRev, copy the database file into DATA_DIR, and only then remove DATABASE_URL or point it at the copy. Removing DATABASE_URL first starts an empty database.`,
+    );
+  }
   return nodeSqliteDatabase(path);
 }
 
@@ -156,8 +165,7 @@ async function main() {
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
-      googleClientId: env.GOOGLE_CLIENT_ID || undefined,
-      googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+      ...googleOAuthConfigFromEnv(env),
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env),
       proxyAuth: proxyAuthConfigFromEnv(env),

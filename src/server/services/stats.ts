@@ -109,8 +109,9 @@ interface SqlPart {
 function valueCondition(column: string, f: Filter): SqlPart {
   const col = `COALESCE(${column}, '')`;
   if (f.op === "contains" || f.op === "not_contains") {
-    const parts = f.values.map(() => `LOWER(${col}) LIKE ?`);
-    const params = f.values.map((v) => `%${v.toLowerCase().replace(/[%_]/g, "")}%`);
+    // `%` and `_` in the text are matched as themselves, not as LIKE wildcards.
+    const parts = f.values.map(() => `LOWER(${col}) LIKE ? ESCAPE '\\'`);
+    const params = f.values.map((v) => `%${v.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`);
     const sql = `(${parts.join(" OR ")})`;
     return { sql: f.op === "contains" ? sql : `NOT ${sql}`, params };
   }
@@ -726,11 +727,75 @@ export async function goalProperties(db: Database, q: StatsQuery, goal: string) 
 
 export const REALTIME_WINDOW = 5 * 60 * 1000;
 
+/** What share of a website's visitors became customers: overall, and for each channel with enough visitors. */
+interface BuyRates {
+  base: number;
+  byChannel: Map<string, number>;
+}
+
+/** `until`: when a request may read them again. */
+const buyRates = new Map<string, { until: number; rates: BuyRates | null }>();
+const BUY_RATES_TTL = 60 * 60 * 1000;
+/**
+ * How long the other requests leave a read to the one that started it. Longer than any read should take, but not
+ * forever: on Workers, a request whose visitor leaves can stop halfway, and its read then never ends.
+ */
+const BUY_RATES_READING = 5 * 60 * 1000;
+/** How long nobody tries again after a read that failed. */
+const BUY_RATES_RETRY = 60 * 1000;
+
+/**
+ * The rates behind the buyer-intent score. They read 90 days of sessions, and the realtime feed asks every few seconds,
+ * so each process keeps them for an hour. While one request reads them, the others use the last ones, or null if there
+ * are none yet, instead of starting the same read. A read that fails only leaves the score less exact.
+ */
+async function buyRatesOf(db: Database, siteId: string, now: number): Promise<BuyRates | null> {
+  const hit = buyRates.get(siteId);
+  if (hit && now < hit.until) return hit.rates;
+  if (buyRates.size > 5000) buyRates.clear();
+  const last = hit?.rates ?? null;
+  buyRates.set(siteId, { until: now + BUY_RATES_READING, rates: last });
+  const started = Date.now();
+  try {
+    const rates = await readBuyRates(db, siteId, now - 90 * 24 * 60 * 60 * 1000);
+    buyRates.set(siteId, { until: now + BUY_RATES_TTL, rates });
+    return rates;
+  } catch (e) {
+    console.error("Couldn't read the conversion rates for the realtime feed:", e);
+    // Counted from the failure, not from the start: a busy database can take a long time to refuse.
+    buyRates.set(siteId, { until: now + (Date.now() - started) + BUY_RATES_RETRY, rates: last });
+    return last;
+  }
+}
+
+async function readBuyRates(db: Database, siteId: string, since: number): Promise<BuyRates> {
+  // From the customers to their sessions: few rows, and none on a website without payments, which skips the big read.
+  const customers = await db.all<{ channel: string; customers: number }>(
+    `SELECT s.channel, COUNT(DISTINCT s.visitor_id) AS customers
+     FROM (SELECT DISTINCT visitor_id FROM payments WHERE site_id = ? AND type <> 'refund' AND visitor_id IS NOT NULL) p
+     JOIN sessions s ON s.site_id = ? AND s.visitor_id = p.visitor_id AND s.started_at > ?
+     GROUP BY s.channel`,
+    [siteId, siteId, since],
+  );
+  if (!customers.length) return { base: 0, byChannel: new Map() };
+  const visitors = await db.all<{ channel: string; visitors: number }>(
+    "SELECT channel, COUNT(DISTINCT visitor_id) AS visitors FROM sessions WHERE site_id = ? AND started_at > ? GROUP BY channel",
+    [siteId, since],
+  );
+  const bought = new Map(customers.map((r) => [r.channel, n(r.customers)]));
+  const total = visitors.reduce((acc, r) => acc + n(r.visitors), 0);
+  const base = total ? [...bought.values()].reduce((acc, c) => acc + c, 0) / total : 0;
+  return {
+    base,
+    byChannel: new Map(visitors.filter((r) => n(r.visitors) >= 20).map((r) => [r.channel, (bought.get(r.channel) ?? 0) / n(r.visitors)])),
+  };
+}
+
 /** `revenue: false` leaves payments out, and scores buyer intent without what each channel's visitors bought. */
 export async function realtime(db: Database, site: Site, now = Date.now(), opts: { revenue?: boolean } = {}) {
   const withRevenue = opts.revenue !== false;
   const since = now - REALTIME_WINDOW;
-  const [count, sessions, events, payments, perMinute, convRates] = await Promise.all([
+  const [count, sessions, events, payments, perMinute] = await Promise.all([
     db.first<{ visitors: number }>("SELECT COUNT(DISTINCT visitor_id) AS visitors FROM sessions WHERE site_id = ? AND last_seen_at > ?", [
       site.id,
       since,
@@ -765,14 +830,6 @@ export async function realtime(db: Database, site: Site, now = Date.now(), opts:
        FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? GROUP BY m`,
       [site.id, now - 30 * 60 * 1000],
     ),
-    withRevenue
-      ? db.all<{ channel: string; visitors: number; customers: number }>(
-          `SELECT s.channel, COUNT(DISTINCT s.visitor_id) AS visitors,
-                  COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM payments p WHERE p.site_id = s.site_id AND p.visitor_id = s.visitor_id AND p.type <> 'refund') THEN s.visitor_id END) AS customers
-           FROM sessions s WHERE s.site_id = ? AND s.started_at > ? GROUP BY s.channel`,
-          [site.id, now - 90 * 24 * 60 * 60 * 1000],
-        )
-      : Promise.resolve([] as { channel: string; visitors: number; customers: number }[]),
   ]);
 
   // Pages seen by live sessions, used for the buyer-intent score.
@@ -792,13 +849,13 @@ export async function realtime(db: Database, site: Site, now = Date.now(), opts:
       }
     }
   }
-  const totals = convRates.reduce((acc, r) => ({ v: acc.v + n(r.visitors), c: acc.c + n(r.customers) }), { v: 0, c: 0 });
-  const baseRate = totals.v ? totals.c / totals.v : 0.01;
-  const channelRate = new Map(convRates.map((r) => [r.channel, n(r.visitors) >= 20 ? n(r.customers) / n(r.visitors) : baseRate]));
+  // Without revenue, or without the rates yet, everyone starts from the same rate.
+  const rates = withRevenue && sessions.length ? await buyRatesOf(db, site.id, now) : null;
+  const baseRate = rates?.base ?? 0.01;
 
   const visitors = sessions.map((s) => {
     const pages = pagesBySession.get(String(s.id)) ?? [];
-    let score = channelRate.get(String(s.channel)) ?? baseRate;
+    let score = rates?.byChannel.get(String(s.channel)) ?? baseRate;
     if (!score) score = 0.005;
     if (n(s.visits) > 1) score *= 1.6;
     if (n(s.pageviews) >= 3) score *= 1.3;

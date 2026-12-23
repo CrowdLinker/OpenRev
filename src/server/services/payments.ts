@@ -306,6 +306,15 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     });
   }
   await db.batch(statements);
+  // A link the provider sent before the payment (linkSubscription). Run once the payment is stored, not with it:
+  // whichever of the two writes is stored second then sees the other's.
+  if (!input.subscriptionId && input.type !== "refund" && !(existing?.subscription_id && existing.billing_interval)) {
+    await db.run(APPLY_LINK_SQL, [site.id, input.provider, txId]);
+  }
+  // A subscription's first renewal shows how often it bills: a first payment that waited for that is linked now.
+  if (!existing && input.subscriptionId && input.type === "renewal") {
+    await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
+  }
 
   // Re-read by the unique key: a concurrent delivery of the same transaction may have inserted the row first.
   const payment = (await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?", [
@@ -314,6 +323,68 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     txId,
   ])) as PaymentRow;
   return { payment, created: !existing && payment.id === id };
+}
+
+/** A provider's statement that a payment belongs to a subscription, sent apart from the payment itself. */
+export interface PaymentLink {
+  transactionId: string;
+  subscriptionId: string;
+  /** How often the subscription bills, when the statement tells. */
+  interval?: BillingInterval | null;
+}
+
+const LINK_OF_PAYMENT = "l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id";
+/**
+ * Gives stored payments what their link says and they lack: the subscription, and the billing interval (unit and
+ * count together). A payment of another subscription is left alone.
+ *
+ * A link that doesn't know the interval waits until the subscription has a renewal: MRR would take a lone first
+ * payment for a monthly one, and a yearly plan would show twelve times its MRR for a month and then count as churned.
+ * With a renewal, the gap between the payments tells the interval.
+ */
+const applyLinkSql = (where: string) => `UPDATE payments SET
+    subscription_id = COALESCE(subscription_id, (SELECT l.subscription_id FROM payment_links l WHERE ${LINK_OF_PAYMENT})),
+    billing_interval_count = CASE WHEN billing_interval IS NULL
+                                  THEN (SELECT l.billing_interval_count FROM payment_links l WHERE ${LINK_OF_PAYMENT})
+                                  ELSE billing_interval_count END,
+    billing_interval = COALESCE(billing_interval, (SELECT l.billing_interval FROM payment_links l WHERE ${LINK_OF_PAYMENT}))
+  WHERE ${where} AND type <> 'refund'
+    AND (subscription_id IS NULL OR billing_interval IS NULL)
+    AND EXISTS (SELECT 1 FROM payment_links l WHERE ${LINK_OF_PAYMENT}
+                   AND (payments.subscription_id IS NULL OR payments.subscription_id = l.subscription_id)
+                   AND (l.billing_interval IS NOT NULL
+                        OR EXISTS (SELECT 1 FROM payments r WHERE r.site_id = l.site_id AND r.provider = l.provider
+                                      AND r.subscription_id = l.subscription_id AND r.type = 'renewal')))`;
+/** Params: site, provider, transaction id. */
+const APPLY_LINK_SQL = applyLinkSql("site_id = ? AND provider = ? AND transaction_id = ?");
+/** For a subscription's renewal, which lets its waiting link apply. Params: site, provider, site, provider, subscription id. */
+const APPLY_SUBSCRIPTION_LINKS_SQL = applyLinkSql(
+  `site_id = ? AND provider = ? AND transaction_id IN (SELECT w.transaction_id FROM payment_links w
+                                                        WHERE w.site_id = ? AND w.provider = ? AND w.subscription_id = ?)`,
+);
+
+/**
+ * Sets the subscription of a payment that is stored without one, and remembers the link for a payment that hasn't
+ * arrived yet (recordPayment applies it). The first link for a payment is kept, so a replay changes nothing; a later
+ * one only adds the billing interval when the first didn't tell it. Without an interval the link is stored, and
+ * applies once the subscription has a renewal (applyLinkSql).
+ */
+export async function linkSubscription(db: Database, siteId: string, provider: string, link: PaymentLink): Promise<void> {
+  const txId = link.transactionId.slice(0, 200);
+  const subscriptionId = link.subscriptionId.slice(0, 200);
+  if (!txId || !subscriptionId) return;
+  const interval = link.interval && isBillingUnit(link.interval.unit) ? link.interval : null;
+  // Two writes, not one batch: the payment's own look-up (recordPayment) must be able to see the link once it's stored.
+  await db.run(
+    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
+       billing_interval = excluded.billing_interval, billing_interval_count = excluded.billing_interval_count
+       WHERE payment_links.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL
+         AND payment_links.subscription_id = excluded.subscription_id`,
+    [siteId, provider, txId, subscriptionId, interval?.unit ?? null, interval?.count ?? null, Date.now()],
+  );
+  await db.run(APPLY_LINK_SQL, [siteId, provider, txId]);
 }
 
 /** How far back an unauthenticated (tracker) claim can reach: the checkout success-page visit. */

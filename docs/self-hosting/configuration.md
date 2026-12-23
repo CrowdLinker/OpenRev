@@ -24,6 +24,8 @@
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
+| `GOOGLE_OAUTH_PROXY_URL` | — | Base URL of an OAuth proxy that holds the Google client, for **Connect with Google** on several instances. Needs https. See [Sharing one Google client](google-oauth.md#sharing-one-google-client-between-instances). |
+| `GOOGLE_OAUTH_PROXY_CLIENT_ID`, `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | — | This instance's ID and secret at that proxy. All three are needed, and `GOOGLE_CLIENT_ID` with its secret comes first. |
 | `PROVISIONING_SECRET` | — | For an external service, such as a hosting control plane or a monitoring script. It lets the service create the first account, and stops sign-up from creating it: see [First account from a script](#first-account-from-a-script). It also lets the service read instance usage with `Authorization: Bearer <PROVISIONING_SECRET>` from [`GET /api/usage`](../api/README.md#instance-usage) (pageviews per month, per website). Use a long random value (`openssl rand -hex 32`). Without it, sign-up works as usual and only instance admins can read usage. |
 | `TRUST_PROXY` | `true` | Read the client IP from `X-Forwarded-For` / `X-Real-IP`. Analytics use the first `X-Forwarded-For` address (the visitor, also when a website proxies the tracker). Login rate limits use the connection's address, or the last `X-Forwarded-For` entry (the one your reverse proxy appends) when the connection comes from a trusted proxy: with `true`, any private or loopback address. Set a comma-separated list of proxy addresses (IPs or IPv4 CIDRs, e.g. `127.0.0.1,10.0.0.0/24`) to trust only those; use it when untrusted clients can reach OpenRev from the same private network. Set `false` if OpenRev is exposed without a reverse proxy: analytics and rate limits then use the connection's address. |
 | `GEOIP_DB` | — | Path to a MaxMind GeoLite2 / DB-IP `.mmdb` file. |
@@ -50,6 +52,8 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `RETENTION_DAYS` | var |
 | `GOOGLE_CLIENT_ID` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
+| `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |
+| `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |

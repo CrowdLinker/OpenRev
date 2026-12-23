@@ -124,8 +124,9 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
     // With proxy sign-in, members of the proxy see every website (effectiveAccess).
     member = await proxySiteAccess(rt.db, id, key.userId);
   } else {
-    const user = await rt.db.first<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [key.userId]);
-    member = (await getMembership(rt.db, id, key.userId)) ?? (user?.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+    // As with the REST API: a token reaches the websites its creator is a member of. An instance admin's view of
+    // every website is for the signed-in dashboard, not for their tokens.
+    member = await getMembership(rt.db, id, key.userId);
   }
   if (!member) throw new Error("Website not found");
   return { site, ...member };
@@ -236,6 +237,11 @@ interface RpcRequest {
 }
 
 async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
+  // Anything that isn't a request object with a method (`{}`, `null`, a number in a batch) is an invalid request.
+  if (typeof req !== "object" || req === null || Array.isArray(req) || typeof req.method !== "string") {
+    const id = typeof req === "object" && req !== null && (typeof req.id === "string" || typeof req.id === "number") ? req.id : null;
+    return { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid Request" } };
+  }
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: req.id ?? null, result });
   const error = (code: number, message: string) => ({ jsonrpc: "2.0", id: req.id ?? null, error: { code, message } });
   switch (req.method) {

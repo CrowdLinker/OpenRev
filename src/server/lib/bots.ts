@@ -15,7 +15,9 @@ const BOT_PATTERN = new RegExp(
     "vkshare",
     "w3c_validator",
     "whatsapp/",
-    "flipboard",
+    // Flipboard's crawlers; "Flipboard/4.3" alone is a person reading in the Flipboard app.
+    "flipboardproxy",
+    "flipboardrss",
     "tumblr",
     "skypeuripreview",
     "nuzzel",
@@ -105,5 +107,6 @@ const BOT_PATTERN = new RegExp(
 
 export function isBot(userAgent: string | null | undefined): boolean {
   if (!userAgent || userAgent.length < 10) return true;
-  return BOT_PATTERN.test(userAgent);
+  // CUBOT is a phone brand: its model names end in "bot" as crawler names do.
+  return BOT_PATTERN.test(userAgent.replace(/\bCUBOT\b/gi, ""));
 }

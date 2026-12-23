@@ -42,6 +42,7 @@ export const FALLBACK_RATES: Record<string, number> = {
   ARS: 950, CLP: 950, COP: 4100, PEN: 3.75, CHF: 0.88, SEK: 10.5, NOK: 10.8, DKK: 6.9, PLN: 4.0, CZK: 23,
   HUF: 365, RON: 4.6, BGN: 1.8, ISK: 138, TRY: 34, ILS: 3.7, AED: 3.67, SAR: 3.75, QAR: 3.64, ZAR: 18,
   NGN: 1600, KES: 129, GHS: 15.5, EGP: 48, MAD: 9.9, PKR: 278, BDT: 118, LKR: 300, UAH: 41, RUB: 95,
+  KWD: 0.31,
 };
 
 export type Rates = Record<string, number>;
@@ -49,17 +50,19 @@ export type Rates = Record<string, number>;
 // `retryAt` marks fallback rates kept only briefly, so a short outage doesn't disable live rates for the whole day.
 const memory = new Map<string, { rates: Rates; at: number; retryAt?: number }>();
 const FALLBACK_RETRY_MS = 10 * 60 * 1000;
+// A payment waits for the rates the first time each day: a source that doesn't answer must not hold it up for long.
+export const FETCH_TIMEOUT_MS = 5_000;
 
 async function fetchRates(): Promise<Rates | null> {
   const sources = [
     async () => {
-      const res = await fetch("https://api.frankfurter.dev/v1/latest?base=USD");
+      const res = await fetch("https://api.frankfurter.dev/v1/latest?base=USD", { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!res.ok) throw new Error(String(res.status));
       const j = (await res.json()) as { rates: Rates };
       return { USD: 1, ...j.rates };
     },
     async () => {
-      const res = await fetch("https://open.er-api.com/v6/latest/USD");
+      const res = await fetch("https://open.er-api.com/v6/latest/USD", { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!res.ok) throw new Error(String(res.status));
       const j = (await res.json()) as { rates: Rates };
       return j.rates;

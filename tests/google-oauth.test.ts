@@ -3,7 +3,8 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { decryptString, encryptString, sha256Hex } from "../src/server/lib/crypto";
-import { accessToken, clearGoogleTokens, GoogleError, pkceChallenge, RECONNECT_MESSAGE } from "../src/server/lib/google";
+import { isSignInAddress } from "../src/dashboard/components/Google";
+import { accessToken, clearGoogleTokens, GoogleError, googleOAuthConfigFromEnv, oauthClient, pkceChallenge, RECONNECT_MESSAGE } from "../src/server/lib/google";
 import { createSession, createUser } from "../src/server/services/auth";
 import { getSecret } from "../src/server/services/instance";
 import { getSearchConsole, syncAllSearchConsole, syncSearchConsole } from "../src/server/services/search-console";
@@ -139,6 +140,56 @@ function fakeGoogle(opts: { domain: string }) {
   };
 }
 
+const PROXY = { googleOAuthProxyUrl: "https://auth.example.com/google/", googleOAuthProxyClientId: "instance-1", googleOAuthProxyClientSecret: "instance-secret" };
+const NO_PROXY = { googleOAuthProxyUrl: undefined, googleOAuthProxyClientId: undefined, googleOAuthProxyClientSecret: undefined };
+
+/** An OAuth proxy in front of the fake Google: it checks the instance's secret and uses the Google client itself. */
+function fakeProxy(google: ReturnType<typeof fakeGoogle>) {
+  const requests: Request_[] = [];
+  const state: { answer?: () => Response } = {};
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (!url.startsWith("https://auth.example.com/")) return google.fetchFn(input, init);
+    const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
+    requests.push({ url, form });
+    if (state.answer) return state.answer();
+    if (form.client_id !== PROXY.googleOAuthProxyClientId || form.client_secret !== PROXY.googleOAuthProxyClientSecret) return Response.json({ error: "invalid_client" }, { status: 401 });
+    const target = { "https://auth.example.com/google/token": TOKEN_URL, "https://auth.example.com/google/revoke": REVOKE_URL }[url];
+    if (!target) return new Response("Not found", { status: 404 });
+    const body = new URLSearchParams({ ...form, client_id: CLIENT.googleClientId, client_secret: CLIENT.googleClientSecret });
+    return google.fetchFn(target, { method: "POST", body: body.toString() });
+  };
+  return { fetchFn, requests, state };
+}
+
+describe("the instance's OAuth client", () => {
+  const proxy = (googleOAuthProxyUrl: string) => oauthClient({ ...PROXY, googleOAuthProxyUrl });
+
+  it("reads both kinds from the environment, and a Google client comes first", () => {
+    const env = { GOOGLE_OAUTH_PROXY_URL: PROXY.googleOAuthProxyUrl, GOOGLE_OAUTH_PROXY_CLIENT_ID: "instance-1", GOOGLE_OAUTH_PROXY_CLIENT_SECRET: "instance-secret" };
+    const viaProxy = { clientId: "instance-1", clientSecret: "instance-secret", proxyUrl: "https://auth.example.com/google" };
+    expect(oauthClient(googleOAuthConfigFromEnv(env))).toEqual(viaProxy);
+    const own = { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" };
+    expect(oauthClient(googleOAuthConfigFromEnv({ ...env, ...own }))).toEqual({ clientId: "id", clientSecret: "secret" });
+    expect(oauthClient(googleOAuthConfigFromEnv({ ...env, GOOGLE_CLIENT_ID: "id" }))).toEqual(viaProxy);
+    for (const missing of Object.keys(env)) expect(oauthClient(googleOAuthConfigFromEnv({ ...env, [missing]: "" })), missing).toBeNull();
+    expect(oauthClient(googleOAuthConfigFromEnv({}))).toBeNull();
+  });
+
+  it("takes only a proxy address that keeps the secret safe", () => {
+    expect(proxy("http://localhost:8788/google")).toMatchObject({ proxyUrl: "http://localhost:8788/google" });
+    expect(proxy("https://auth.example.com")).toMatchObject({ proxyUrl: "https://auth.example.com" });
+    for (const bad of ["http://auth.example.com", "javascript:alert(1)", "auth.example.com", "https://user:pw@auth.example.com", "https://auth.example.com/?a=1", "https://auth.example.com/#a"]) {
+      expect(proxy(bad), bad).toBeNull();
+    }
+  });
+
+  it("opens only web addresses from the dashboard", () => {
+    for (const ok of ["https://accounts.google.com/o/oauth2/v2/auth?a=1", "https://auth.example.com/google/authorize?a=1", "http://localhost:8788/authorize"]) expect(isSignInAddress(ok), ok).toBe(true);
+    for (const bad of ["http://auth.example.com/authorize", "javascript:alert(1)", "data:text/html,x", "/api/google", ""]) expect(isSignInAddress(bad), bad).toBe(false);
+  });
+});
+
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
@@ -213,7 +264,7 @@ describe.each([
   afterEach(() => {
     vi.unstubAllGlobals();
     clearGoogleTokens();
-    rt.config = { ...rt.config, ...CLIENT, publicUrl: undefined };
+    rt.config = { ...rt.config, ...CLIENT, ...NO_PROXY, publicUrl: undefined };
   });
 
   it("builds Google's consent URL with the purpose's one scope, offline access and PKCE", async () => {
@@ -396,6 +447,17 @@ describe.each([
       match: "222222",
     });
 
+    // Google's quota is used up: the message says what to do, and nothing is created.
+    const busy = async () => Response.json({ error: { code: 429, message: "Exhausted property tokens per day.", status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (/analyticsdata|webmasters|searchconsole/.test(String(url)) ? busy() : google.fetchFn(url, init)));
+    const full = await call(`/api/sites/${siteId}/imports`, { body: { source: "ga4", oauth: true, property_id: "222222", date_from: "2024-06-01", date_to: "2024-06-30" } });
+    expect(full).toMatchObject({ status: 429, json: { error: "Google Analytics is busy (Exhausted property tokens per day.). Try again later." } });
+    await connect(google, siteId, "search-console");
+    const search = await call(`/api/sites/${siteId}/search-console`, { body: { oauth: true } });
+    expect(search).toMatchObject({ status: 429, json: { error: "Search Console is busy (Exhausted property tokens per day.). Try again later." } });
+    vi.stubGlobal("fetch", google.fetchFn);
+    expect((await call(`/api/sites/${siteId}/imports`)).json.imports).toEqual([]);
+
     const created = await call(`/api/sites/${siteId}/imports`, { body: { source: "ga4", oauth: true, property_id: "222222", date_from: "2024-06-01", date_to: "2024-06-30" } });
     expect(created.status).toBe(200);
     const id = created.json.import.id;
@@ -524,6 +586,49 @@ describe.each([
     clearGoogleTokens();
     await expect(syncSearchConsole(rt, site, (await getSearchConsole(rt.db, siteId))!, { now: now + 14 * 3_600_000 })).rejects.toThrow(RECONNECT_MESSAGE);
     expect((await call(`/api/sites/${siteId}/search-console`)).json.connection.last_error).toBe(RECONNECT_MESSAGE);
+  });
+
+  it("signs in, refreshes and disconnects through an OAuth proxy, and never shows it the reports", async () => {
+    rt.config = { ...rt.config, googleClientId: undefined, googleClientSecret: undefined, ...PROXY };
+    const siteId = await newSite("proxy.example.com");
+    const google = fakeGoogle({ domain: "proxy.example.com" });
+    const proxy = fakeProxy(google);
+    vi.stubGlobal("fetch", proxy.fetchFn);
+    expect((await call("/api/instance")).json.googleOAuth).toBe(true);
+
+    const url = await authorize(siteId, "ga4");
+    expect(`${url.origin}${url.pathname}`).toBe("https://auth.example.com/google/authorize");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: "instance-1",
+      redirect_uri: "http://openrev.test/api/google/callback",
+      scope: GA4_SCOPE,
+      code_challenge_method: "S256",
+    });
+    expect(await callback({ state: url.searchParams.get("state")!, code: google.approve(url), scope: GA4_SCOPE })).toBe(`/sites/${siteId}/settings/data?google=ga4`);
+    expect(proxy.requests.map((r) => r.url)).toEqual(["https://auth.example.com/google/token"]);
+    expect(proxy.requests[0].form).toMatchObject({ grant_type: "authorization_code", client_id: "instance-1", client_secret: "instance-secret" });
+
+    clearGoogleTokens();
+    expect((await call(`/api/sites/${siteId}/google/ga4/properties`)).json.match).toBe("222222");
+    expect(proxy.requests[1]).toMatchObject({ url: "https://auth.example.com/google/token", form: { grant_type: "refresh_token", client_id: "instance-1" } });
+    expect(proxy.requests).toHaveLength(2);
+
+    // The proxy asks to slow down: not a reason to connect again.
+    const creds = { type: "oauth" as const, client: oauthClient(rt.config)!, refreshToken: (await storedConnection(siteId, "ga4"))!.plain.refresh_token };
+    clearGoogleTokens();
+    proxy.state.answer = () => Response.json({ error: "temporarily_unavailable", error_description: "Too many requests" }, { status: 429 });
+    await expect(accessToken(creds, GA4_SCOPE, proxy.fetchFn)).rejects.toMatchObject({ status: 429, code: undefined, message: "Google sign-in failed: Too many requests" });
+    proxy.state.answer = undefined;
+    await expect(accessToken({ ...creds, client: { ...creds.client, clientSecret: "wrong" } }, GA4_SCOPE, proxy.fetchFn)).rejects.toMatchObject({
+      code: "invalid_client",
+      message: /GOOGLE_OAUTH_PROXY_CLIENT_SECRET/,
+    });
+
+    expect((await call(`/api/sites/${siteId}/google/ga4`, { method: "DELETE" })).status).toBe(200);
+    expect(proxy.requests.at(-1)).toEqual({ url: "https://auth.example.com/google/revoke", form: { token: creds.refreshToken, client_id: "instance-1", client_secret: "instance-secret" } });
+    expect(google.refreshTokens.get(creds.refreshToken)!.revoked).toBe(true);
+    // Google itself never gets the instance's secret.
+    expect(JSON.stringify(google.requests)).not.toContain("instance-secret");
   });
 
   it("disconnects: revokes the token at Google, then deletes it, also when Google can't be reached", async () => {

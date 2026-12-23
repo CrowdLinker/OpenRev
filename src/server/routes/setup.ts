@@ -5,7 +5,7 @@ import { uuid } from "../lib/ids";
 import { isProxyVersion, PROXY_ROLES, proxyAuthEnabled, type ProxyRole } from "../lib/proxy-auth";
 import { isEmail } from "../lib/validate";
 import { NO_PASSWORD } from "../services/auth";
-import { applyProxyUser } from "../services/proxy-users";
+import { applyProxyUser, forgetProxyUser } from "../services/proxy-users";
 import { emailEnabled, sendEmail } from "../services/email";
 import { newPasswordLink, OWNER_LINK_TTL, passwordEmail, passwordLinkUrl } from "../services/password-reset";
 import { fail, readJson } from "./helpers";
@@ -104,6 +104,9 @@ export function setupRoutes() {
    * out). Calling it again with the same values changes nothing. Exists only with both PROVISIONING_SECRET and proxy
    * sign-in. Answers `{ ok, user, changed }`; `user` is null for a removal of someone OpenRev never knew.
    *
+   * With "removed", `forget: true` also erases the person: their name and address, their address in email alerts, and
+   * the Google connections they made. For someone who deleted their account with the proxy. See forgetProxyUser.
+   *
    * `version` (optional) puts calls for one person in order when they arrive late or out of order: a whole number from
    * 1 to 2^53 - 1 that the proxy raises every time it changes the person (a counter on the person, or a timestamp of
    * the change only if it strictly increases for each person). OpenRev keeps the highest version it applied for each
@@ -121,7 +124,7 @@ export function setupRoutes() {
     if (c.req.method !== "POST") return c.json({ error: "Use POST" }, 405, { Allow: "POST" });
     if (!safeEqual(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "Unauthorized" }, 401);
 
-    const body = await readJson<{ sub?: unknown; email?: unknown; name?: unknown; role?: unknown; revenue?: unknown; version?: unknown }>(c);
+    const body = await readJson<{ sub?: unknown; email?: unknown; name?: unknown; role?: unknown; revenue?: unknown; version?: unknown; forget?: unknown }>(c);
     const sub = typeof body.sub === "string" ? body.sub : "";
     if (!sub || sub.length > 255 || /[\u0000-\u001f\u007f]/.test(sub)) fail(400, "`sub` must be the person's id in the proxy");
     const role = body.role;
@@ -136,23 +139,30 @@ export function setupRoutes() {
     const version = body.version ?? undefined;
     if (version !== undefined && !isProxyVersion(version)) fail(400, "`version` must be a whole number from 1 to 9007199254740991");
 
+    if (body.forget !== undefined && typeof body.forget !== "boolean") fail(400, "`forget` must be true or false");
+    if (body.forget === true && role !== "removed") fail(400, "`forget` needs the role removed");
+
     const result = await applyProxyUser(
       rt.db,
       { sub, email: email || undefined, name, role: role as ProxyRole | "removed", revenue: body.revenue === true, ...(version !== undefined ? { version } : {}) },
       "sync",
     );
     if (!result.ok) fail(409, "This email belongs to another account in OpenRev");
-    const user = result.user && {
-      id: result.user.id,
-      email: result.user.email,
-      name: result.user.name,
-      is_admin: result.user.is_admin,
-      role: result.user.proxy_role,
-      revenue: result.user.proxy_revenue === 1,
+    // A stale call changes nothing: a newer one decides whether they're here. Also without an account in the answer: one
+    // can be made and removed while this call runs.
+    const forgotten = body.forget === true && !result.stale ? await forgetProxyUser(rt, sub) : null;
+    const account = forgotten?.user ?? result.user;
+    const user = account && {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      is_admin: account.is_admin,
+      role: account.proxy_role,
+      revenue: account.proxy_revenue === 1,
     };
     // A stale call answers the version OpenRev has; any other call, once applied, leaves its own version stored.
     const order = version === undefined ? {} : { stale: result.stale === true, version: result.stale ? result.stored : version };
-    return c.json({ ok: true, user, changed: result.changed, ...order });
+    return c.json({ ok: true, user, changed: result.changed || forgotten?.changed === true, ...order });
   });
 
   return app;

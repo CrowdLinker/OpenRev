@@ -58,6 +58,8 @@ export function normalizeParams(params: SqlValue[] = []): (string | number | big
   return params.map((p) => {
     if (p === undefined || p === null) return null;
     if (typeof p === "boolean") return p ? 1 : 0;
+    // PostgreSQL refuses a NUL character in text (the request then failed as a 500), so no database stores one.
+    if (typeof p === "string" && p.includes("\0")) return p.replaceAll("\0", "");
     return p;
   });
 }

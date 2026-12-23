@@ -64,6 +64,7 @@ export function importRoutes() {
       const imp = await createImport(rt.db, site, { source, dateFrom: String(body.date_from), dateTo: String(body.date_to), config, userId: user.id });
       return c.json({ import: publicImport(imp) });
     } catch (err) {
+      if (err instanceof GoogleError && (err.status === 429 || err.status >= 500)) fail(429, `Google Analytics is busy (${err.message}). Try again later.`);
       if (err instanceof ImportError || err instanceof GoogleError) fail(400, err.message);
       throw err;
     }

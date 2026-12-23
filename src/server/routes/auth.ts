@@ -21,7 +21,7 @@ import {
   signupEnabled,
   userCount,
 } from "../services/auth";
-import { allAlertScope, memberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
+import { allAlertScope, memberAlertScope, nonMemberAlertScope, moveAccountEmail, removeWithAlerts } from "../services/account-email";
 import { emailEnabled } from "../services/email";
 import { setInstanceValue } from "../services/instance";
 import {
@@ -35,7 +35,7 @@ import {
   usePasswordLink,
 } from "../services/password-reset";
 import { claimInvite, findInvite, INVALID_INVITE, inviteForAnotherEmail, inviteIsFor, joinStatement } from "../services/sites";
-import { fail, readJson, requireUser } from "./helpers";
+import { fail, optionalText, readJson, requireUser } from "./helpers";
 
 // Best-effort, per-isolate throttling of login and signup attempts, in 15-minute windows.
 const attempts = new RateLimiter(15 * 60 * 1000);
@@ -136,7 +136,7 @@ export function authRoutes() {
   app.post("/auth/login", async (c) => {
     const rt = c.get("rt");
     const body = await readJson<{ email?: string; password?: string }>(c);
-    if (!body.email || !body.password) fail(400, "Email and password are required");
+    if (!body.email || !body.password || typeof body.email !== "string" || typeof body.password !== "string") fail(400, "Email and password are required");
     // Failed attempts are limited per network peer and per account, so rotating addresses doesn't help guessing.
     const ipKey = "login-ip:" + (getPeerIp(c) ?? "unknown");
     const emailKey = "login-email:" + String(body.email).trim().toLowerCase();
@@ -205,6 +205,7 @@ export function authRoutes() {
   app.patch("/account", async (c) => {
     const user = requireUser(c);
     const body = await readJson<{ name?: string; email?: string; current?: string }>(c);
+    if (body.email !== undefined && typeof body.email !== "string") fail(400, "Invalid email");
     const db = c.get("rt").db;
     if (body.email !== undefined && body.email.toLowerCase() !== user.email) {
       if (!isEmail(body.email)) fail(400, "Invalid email");
@@ -215,11 +216,11 @@ export function authRoutes() {
     }
     const email = body.email?.toLowerCase();
     if (email === undefined || email === user.email) {
-      await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [body.name?.trim() ?? null, user.id]);
+      await db.run("UPDATE users SET name = COALESCE(?, name) WHERE id = ?", [optionalText(body.name) ?? null, user.id]);
       return c.json({ ok: true });
     }
     // The address moves in the email alerts on the member's websites too (see moveAccountEmail).
-    if (!(await moveAccountEmail(db, user, email, { name: body.name?.trim() ?? null, scope: memberAlertScope(user.id) }))) {
+    if (!(await moveAccountEmail(db, user, email, { name: optionalText(body.name) ?? null, scope: memberAlertScope(user.id) }))) {
       fail(409, "Your account changed while saving. Reload and try again.");
     }
     return c.json({ ok: true });
@@ -230,7 +231,7 @@ export function authRoutes() {
     const body = await readJson<{ current?: string; password?: string }>(c);
     const db = c.get("rt").db;
     if (!(await checkCurrentPassword(db, user.id, body.current))) fail(400, "Current password is incorrect");
-    if (!body.password || body.password.length < 8) fail(400, "New password must be at least 8 characters");
+    if (typeof body.password !== "string" || body.password.length < 8) fail(400, "New password must be at least 8 characters");
     // Signs out every other session: a password change is how users cut off someone who got in. Unused reset links stop
     // working too.
     await db.batch([
@@ -253,7 +254,7 @@ export function authRoutes() {
   app.post("/account/tokens", async (c) => {
     const user = requireUser(c);
     const body = await readJson<{ name?: string }>(c);
-    const created = await createApiKey(c.get("rt").db, { userId: user.id, siteId: null, name: body.name?.trim() || "Account token" });
+    const created = await createApiKey(c.get("rt").db, { userId: user.id, siteId: null, name: optionalText(body.name) || "Account token" });
     return c.json(created);
   });
 
@@ -317,7 +318,14 @@ export function authRoutes() {
         const target = await rt.db.first<{ external_id: string | null }>("SELECT external_id FROM users WHERE id = ?", [c.req.param("id")]);
         if (target?.external_id) fail(400, "This person's role comes from the sign-in proxy. Change it there.");
       }
-      await rt.db.run("UPDATE users SET is_admin = ? WHERE id = ?", [body.is_admin ? 1 : 0, c.req.param("id")]);
+      const id = c.req.param("id");
+      if (body.is_admin) await rt.db.run("UPDATE users SET is_admin = 1 WHERE id = ?", [id]);
+      else {
+        // Someone who stops being an instance admin no longer sees the websites they aren't a member of: their address
+        // leaves those websites' email alerts in the same transaction, as it does when a member is removed.
+        const changed = await removeWithAlerts(rt.db, id, nonMemberAlertScope(id), [{ sql: "UPDATE users SET is_admin = 0 WHERE id = ?", params: [id] }]);
+        if (!changed) fail(409, "The email alerts kept changing, so the role wasn't changed. Try again.");
+      }
     }
     return c.json({ ok: true });
   });

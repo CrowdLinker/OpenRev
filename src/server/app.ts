@@ -35,6 +35,20 @@ function originHost(origin: string): string | null {
   }
 }
 
+/**
+ * Whether `origin` is the instance's own address, as set in PUBLIC_URL. A reverse proxy may forward a `Host` without
+ * the port (nginx's `$host`), so on a port other than 80 or 443 the request's host never equals the browser's origin.
+ */
+function isPublicOrigin(origin: string, publicUrl: string | undefined): boolean {
+  if (!publicUrl) return false;
+  try {
+    const own = new URL(publicUrl);
+    return /^https?:$/.test(own.protocol) && new URL(origin).origin === own.origin;
+  } catch {
+    return false;
+  }
+}
+
 export interface CreateAppOptions {
   /** Serves the dashboard and tracking script (Node). On Cloudflare, Workers Static Assets do this. */
   staticHandler?: MiddlewareHandler<AppEnv>;
@@ -136,7 +150,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
       const origin = c.req.header("origin");
       if (origin) {
         const host = c.req.header("x-forwarded-host") ?? new URL(c.req.url).host;
-        if (originHost(origin) !== host) return c.json({ error: "Cross-origin request blocked" }, 403);
+        if (originHost(origin) !== host && !isPublicOrigin(origin, rt.config.publicUrl)) return c.json({ error: "Cross-origin request blocked" }, 403);
       }
     }
     await next();

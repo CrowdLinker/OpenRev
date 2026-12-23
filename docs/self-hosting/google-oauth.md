@@ -108,6 +108,42 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 
 then `npm run deploy`. Both values are needed: with only one, OpenRev behaves as if neither were set.
 
+## Sharing one Google client between instances
+
+A Google client lists every redirect URI it may use, and whoever holds its secret can use it. If you run several
+instances, or instances whose addresses change, you can put one service of your own, an OAuth proxy, between them and
+Google. The proxy holds the Google client. Each instance only has its own ID and secret at the proxy.
+
+```bash
+GOOGLE_OAUTH_PROXY_URL=https://auth.example.com/google
+GOOGLE_OAUTH_PROXY_CLIENT_ID=marketing
+GOOGLE_OAUTH_PROXY_CLIENT_SECRET=...
+```
+
+All three are needed. The URL must be https (http works for `localhost`). If `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` are also set, OpenRev uses those and talks to Google itself.
+
+OpenRev doesn't include a proxy. It has to answer these addresses under `GOOGLE_OAUTH_PROXY_URL`, with the parameters
+and JSON answers of Google's own [OAuth endpoints](https://developers.google.com/identity/protocols/oauth2/web-server):
+
+| Address | What OpenRev sends |
+| --- | --- |
+| `GET /authorize` | The browser, with `client_id`, `redirect_uri` (the instance's `/api/google/callback`), `response_type=code`, `scope`, `access_type`, `prompt`, `include_granted_scopes`, `state`, `code_challenge` and `code_challenge_method=S256`. The proxy sends it to Google, then back to `redirect_uri` with `state` and a `code` (or an `error`). |
+| `POST /token` | A form with `client_id`, `client_secret` and `grant_type`: `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) or `refresh_token` (with `refresh_token`). The answer to a code needs `access_token`, `expires_in`, `refresh_token` and `scope`. |
+| `POST /revoke` | A form with `token` (the refresh token), `client_id` and `client_secret`. |
+
+The proxy decides which instance gets which tokens, so it must:
+
+- know each instance's exact `redirect_uri`, and refuse any other;
+- give a code only to the instance it was made for, and check `code_verifier` against `code_challenge`;
+- answer `invalid_grant` only when a connection is really over: OpenRev then asks the user to connect again. For a
+  problem that passes, answer 429 or 503, and OpenRev tries again later.
+
+OpenRev sends the access tokens it gets straight to Google's APIs, so reports never pass through the proxy.
+Connections don't carry over: after you add or remove a proxy, connect Google again on each website.
+Before you change or remove the proxy, disconnect Google on each website, so that the proxy ends its tokens; then
+connect again.
+
 ## Using it
 
 Website admins and owners find **Connect with Google** in **Settings → General → Google Search Console** and in
@@ -132,7 +168,7 @@ Each website keeps its own connection per feature. One Google account can connec
 | --- | --- |
 | Google's page says **Error 400: redirect_uri_mismatch** | The redirect URI on the OAuth client must be exactly `PUBLIC_URL` + `/api/google/callback`. Check `https` and the domain, and set `PUBLIC_URL`. |
 | **Access blocked: … has not completed the Google verification process** | The app is External and in Testing: add the account as a test user, or publish the app. |
-| "Google rejected this instance's OAuth client" | `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is wrong, or the client was deleted. |
+| "Its OAuth client was rejected" | `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is wrong, or the client was deleted. With an OAuth proxy, check `GOOGLE_OAUTH_PROXY_CLIENT_ID` and its secret. |
 | "Google didn't give OpenRev read access" | The box for the scope was left unticked on Google's page. Connect again and tick it. |
 | "Google access was revoked or has expired" | Connect again. In Testing mode, this happens every 7 days. |
 | "The API isn't enabled in the Google Cloud project of this OpenRev instance's OAuth client" | Enable the API named in step 1 in the OAuth client's project. |

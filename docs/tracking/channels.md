@@ -47,7 +47,7 @@ Rules are checked in this order; the first match wins.
 
 - **Your own domains** (your domain, its subdomains and your [additional domains](cross-domain.md)) are never a referrer. A visit "from" your own site with no tags is Direct.
 - **Checkout pages:** a new session whose referrer is a payment page (Stripe Checkout, Lemon Squeezy, Polar, Paddle, PayPal, Gumroad, Dodo Payments, Creem, Shopify checkout, Paystack, Razorpay) is classified as **Direct**, with the checkout as its source. With the default *last non-direct* attribution model, the purchase stays credited to the source that brought the buyer, not to the checkout.
-- **`fbclid`** is recorded but doesn't make a visit paid: Facebook adds it to organic link clicks too. Tag Meta ads with `utm_medium=paid_social` (or `cpc` with `utm_source=facebook`).
+- **`fbclid`** doesn't make a visit paid (and isn't stored): Facebook adds it to organic link clicks too. Tag Meta ads with `utm_medium=paid_social` (or `cpc` with `utm_source=facebook`).
 - **Android apps:** referrers like `android-app://com.google.android.gm` are recognized (Gmail, Google, YouTube, X, LinkedIn, Reddit, Slack, Telegram, WhatsApp, Facebook, Instagram, Discord, Outlook).
 
 ## Tagging links: best practices
