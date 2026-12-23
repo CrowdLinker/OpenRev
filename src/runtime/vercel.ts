@@ -17,6 +17,7 @@ import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres
 import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import { pagePolicy } from "../server/lib/page-policy";
 import type { Database } from "../server/db/types";
+import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
@@ -85,8 +86,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           disableSignup: env.DISABLE_SIGNUP === "true",
           resendApiKey: env.RESEND_API_KEY || undefined,
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
-          googleClientId: env.GOOGLE_CLIENT_ID || undefined,
-          googleClientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+          ...googleOAuthConfigFromEnv(env),
           provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",

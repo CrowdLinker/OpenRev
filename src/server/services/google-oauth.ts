@@ -214,7 +214,7 @@ export async function googleOAuthCredentials(rt: Runtime, siteId: string, purpos
   const client = oauthClient(rt.config);
   if (!client) {
     throw new GoogleError(
-      "Connect with Google is no longer set up on this OpenRev instance (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET). Its operator can set it up again, or you can use a service account key.",
+      "Connect with Google is no longer set up on this OpenRev instance. Its operator can set it up again, or you can use a service account key.",
       0,
       "invalid_client",
     );
@@ -251,7 +251,7 @@ export async function disconnectGoogle(
   const row = await getConnection(rt.db, siteId, purpose);
   if (!row) return false;
   const stored = options.revoke === false ? null : await readConnection(rt, row);
-  if (stored && !(await revokeToken(stored.refresh_token, fetchFn))) console.warn(`[openrev] Google didn't confirm revoking the ${purpose} connection of website ${siteId}`);
+  if (stored && !(await revokeToken(stored.refresh_token, oauthClient(rt.config), fetchFn))) console.warn(`[openrev] Google didn't confirm revoking the ${purpose} connection of website ${siteId}`);
   // Only the connection that was revoked: one saved meanwhile (a new sign-in) stays.
   await rt.db.run("DELETE FROM google_connections WHERE site_id = ? AND purpose = ? AND config = ?", [siteId, purpose, row.config]);
   return true;
