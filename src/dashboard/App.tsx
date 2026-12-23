@@ -10,6 +10,7 @@ import { AccountPage } from "./pages/Account";
 import { ForgotPasswordPage, InvitePage, LoginPage, nextPath, ProxySignInPage, ResetPasswordPage, SignupPage } from "./pages/Auth";
 import { AuthorizePage } from "./pages/Authorize";
 import { NewSitePage } from "./pages/NewSite";
+import { ReportPage } from "./pages/Report";
 import { SharePage } from "./pages/Share";
 import { SiteLayout } from "./pages/SiteLayout";
 import { SitesPage } from "./pages/Sites";
@@ -18,6 +19,13 @@ import { SitesPage } from "./pages/Sites";
 const loginPath = (location: string) => (/^\/oauth\/authorize\/?$/i.test(location) ? `/login?next=${encodeURIComponent(location + window.location.search)}` : "/login");
 
 export function App() {
+  const [location] = useLocation();
+  // For people without an account: it asks for nothing but the report, not even who is signed in.
+  if (location.startsWith("/report/")) return <Route path="/report/:token?">{(params) => <ReportPage token={params.token ?? ""} />}</Route>;
+  return <Main />;
+}
+
+function Main() {
   const instance = useApi<Instance>("/api/instance");
   const me = useApi<{ user: User | null }>("/api/auth/me");
   const [location] = useLocation();
