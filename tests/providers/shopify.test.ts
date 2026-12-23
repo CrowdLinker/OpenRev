@@ -74,10 +74,13 @@ describe("shopify.parse", () => {
     expect(r.payments[0]).toMatchObject({ amount: 1500, currency: "JPY", type: "renewal" });
   });
 
-  it("ignores test orders", async () => {
+  it("marks test orders and their refunds", async () => {
     const r = await shopify.parse(await signed("orders/paid", order({ test: true })), {});
-    expect(r.payments).toHaveLength(0);
-    expect(r.ignored).toMatch(/test/);
+    expect(r).toMatchObject({ test: true, payments: [{ type: "new" }] });
+    expect((await shopify.parse(await signed("orders/paid", order({})), {})).test).toBe(false);
+    const refund = (test?: boolean) => ({ id: 1, order_id: 2, transactions: [{ kind: "refund", status: "success", amount: "5.00", currency: "USD", ...(test === undefined ? {} : { test }) }] });
+    expect(await shopify.parse(await signed("refunds/create", refund(true)), {})).toMatchObject({ test: true, payments: [{ type: "refund" }] });
+    expect((await shopify.parse(await signed("refunds/create", refund()), {})).test).toBe(false);
   });
 
   it("maps refunds/create to a refund summing successful refund transactions", async () => {

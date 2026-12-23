@@ -7,6 +7,7 @@ import { explainAgain } from "./match";
 import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
+import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
 export interface IntegrationRow {
@@ -19,6 +20,8 @@ export interface IntegrationRow {
   created_at: number;
   last_event_at: number | null;
   last_error: string | null;
+  /** 1 when the owner says it's a test or sandbox account. */
+  test_mode: number;
 }
 
 export async function encryptConfig(rt: Runtime, config: ProviderConfig): Promise<string> {
@@ -78,6 +81,7 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     name: row.name ?? provider?.name ?? row.provider,
     missing,
     enabled: !!row.enabled,
+    test_mode: !!row.test_mode,
     created_at: Number(row.created_at),
     last_event_at: row.last_event_at ? Number(row.last_event_at) : null,
     last_error: decrypted ? row.last_error : UNREADABLE_CONFIG_ERROR,
@@ -152,21 +156,31 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
 
   try {
     const result = await provider.parse(req, config);
+    const test = !!row.test_mode || !!result.test;
     const recorded: PaymentRow[] = [];
+    let tests = 0;
     for (const p of result.payments) {
+      if (test && !(await countsAsRevenue(db, site, provider.id, p))) {
+        await recordTestPayment(rt, site, row.id, { ...p, provider: provider.id });
+        tests++;
+        continue;
+      }
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id });
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
-    for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
-    for (const g of result.goals ?? []) {
+    // Trials and subscriptions of a test account aren't real either.
+    const counted = !test || !!site.settings.countTestPayments;
+    const goals = counted ? (result.goals ?? []) : [];
+    if (counted) for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
+    for (const g of goals) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
       if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
     }
     if (!result.unsigned) await setStatus(null);
     return {
       status: 200,
-      body: { received: true, payments: recorded.length, goals: result.goals?.length ?? 0, ...(result.ignored ? { ignored: result.ignored } : {}) },
+      body: { received: true, payments: recorded.length, goals: goals.length, ...(test ? { test: true, test_payments: tests } : {}), ...(result.ignored ? { ignored: result.ignored } : {}) },
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -185,13 +199,18 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
   const page = await provider.importHistory(config, cursor);
   let imported = 0;
+  let tests = 0;
   for (const p of page.payments) {
+    if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
+      tests++;
+      continue;
+    }
     // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
     await recordPayment(rt, site, { ...p, provider: provider.id }, { explain: false });
     imported++;
   }
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
-  return { imported, nextCursor: page.nextCursor };
+  return { imported, tests, nextCursor: page.nextCursor };
 }
 

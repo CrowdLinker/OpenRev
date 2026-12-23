@@ -72,8 +72,8 @@ describe("gumroad.parse", () => {
     expect(two.payments[0].interval).toEqual({ unit: "year", count: 2 });
   });
 
-  it("ignores the seller's test purchases and free products", async () => {
-    expect((await gumroad.parse(makeRequest(ping({ test: "true" }), form), {})).payments).toHaveLength(0);
+  it("marks the seller's test purchases and ignores free products", async () => {
+    expect(await gumroad.parse(makeRequest(ping({ test: "true" }), form), {})).toMatchObject({ test: true, payments: [{ type: "new" }] });
     expect((await gumroad.parse(makeRequest(ping({ price: "0" }), form), {})).payments).toHaveLength(0);
   });
 

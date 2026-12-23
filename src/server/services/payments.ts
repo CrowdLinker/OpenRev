@@ -38,6 +38,8 @@ export interface NormalizedPayment {
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
    */
   cumulative?: boolean;
+  /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
+  test?: boolean;
 }
 
 /** Reserved goals emitted by payment providers (free_trial, subscription_started, ...). */
@@ -129,7 +131,7 @@ interface Match {
   method: MatchMethod | null;
 }
 
-async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
+export async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
   // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
