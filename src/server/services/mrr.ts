@@ -16,7 +16,7 @@ import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } fr
 
 const DAY = 86_400_000;
 /** Late renewals (card retries, dunning) within this window don't count as churn. */
-const GRACE_MS = 7 * DAY;
+export const GRACE_MS = 7 * DAY;
 /** D1 accepts at most 100 bound parameters per query. */
 const CHUNK = 90;
 
@@ -118,11 +118,15 @@ export function movements(subs: Subscription[], a: number, b: number): Movements
   return m;
 }
 
-/** Loads the site's subscriptions (with filters applied to the session that brought each one in). */
-export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now()): Promise<Subscription[]> {
+/**
+ * Loads the site's subscriptions (with filters applied to the session that brought each one in). `leaveOut` skips
+ * charges by "provider currency".
+ */
+export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now(), leaveOut?: ReadonlySet<string>): Promise<Subscription[]> {
   const attr = attributionColumn(q.site, q.attribution);
   const rows = await db.all<{
     provider: string;
+    currency: string;
     subscription_id: string;
     ts: number;
     revenue: number;
@@ -130,7 +134,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     billing_interval_count: number | null;
     sid: string | null;
   }>(
-    `SELECT provider, subscription_id, ts, revenue, billing_interval, billing_interval_count, ${attr} AS sid
+    `SELECT provider, currency, subscription_id, ts, revenue, billing_interval, billing_interval_count, ${attr} AS sid
      FROM payments
      WHERE site_id = ? AND subscription_id IS NOT NULL AND type <> 'refund' AND revenue > 0 AND ts < ?
      ORDER BY ts`,
@@ -139,6 +143,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
   );
   const byKey = new Map<string, Charge[]>();
   for (const r of rows) {
+    if (leaveOut?.has(`${r.provider} ${r.currency}`)) continue;
     const key = `${r.provider}:${r.subscription_id}`;
     const unit = r.billing_interval;
     const interval = isBillingUnit(unit) ? { unit, count: Math.max(1, Number(r.billing_interval_count) || 1) } : null;
