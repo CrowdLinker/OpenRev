@@ -65,7 +65,7 @@ async function saleOf(db: Database, siteId: string, p: PaymentRow, related?: str
   return new Set(sales.map(creditedTo)).size === 1 ? sales[0] : null;
 }
 
-const creditedTo = (p: PaymentRow) => (p.last_session_id ? `visitor ${p.visitor_id}` : "");
+const creditedTo = (p: PaymentRow) => [p.first_session_id, p.last_session_id, p.touch_session_id].join(" ");
 
 /** Links a stored payment without a visit like another payment of its customer, a refund like its sale. Returns whether it did. */
 export async function linkLikeCustomer(db: Database, siteId: string, p: PaymentRow, related?: string | null): Promise<boolean> {
