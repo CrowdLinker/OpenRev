@@ -33,6 +33,9 @@ const DECIDES = `last_session_id IS NOT NULL AND (visitor_id IS NOT NULL OR matc
 /** Payments of one customer linked at once. The job does the rest (explainOldPayments). */
 const MOST = 50;
 
+/** What the owner said about that payment wasn't undone meanwhile. */
+const STILL_SET = "EXISTS (SELECT 1 FROM payments said WHERE said.id = ? AND said.match_set_by = said.id)";
+
 type Credit = Pick<PaymentRow, "visitor_id" | "first_session_id" | "last_session_id" | "touch_session_id" | "match_method" | "match_set_by">;
 
 async function credit(db: Database, p: PaymentRow, to: Credit): Promise<boolean> {
@@ -42,7 +45,8 @@ async function credit(db: Database, p: PaymentRow, to: Credit): Promise<boolean>
     // Not over a visitor of the website that the payment itself named, even if that one has no visit before it.
     `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = NULL, match_set_by = ?, match_before = ?
       WHERE id = ? AND last_session_id IS NULL AND match_set_by IS NULL
-        AND (COALESCE(visitor_id, '') IN ('', ?) OR ? = 1 OR NOT ${knownVisitorSql("payments")})`,
+        AND (COALESCE(visitor_id, '') IN ('', ?) OR ? = 1 OR NOT ${knownVisitorSql("payments")})
+        AND (? = 0 OR ${STILL_SET})`,
     [
       to.match_method === "by_hand" ? p.visitor_id : to.visitor_id,
       to.first_session_id,
@@ -54,6 +58,8 @@ async function credit(db: Database, p: PaymentRow, to: Credit): Promise<boolean>
       p.id,
       to.visitor_id ?? "",
       by ? 1 : 0,
+      by ? 1 : 0,
+      by ?? "",
     ],
   );
   return res.changes > 0;
@@ -68,19 +74,23 @@ async function creditLike(db: Database, siteId: string, p: PaymentRow, other: Pa
 }
 
 /**
- * The sale a refund gives back, so that it takes the money from the visit that got it. Without `related`, the
- * provider's id of that sale: the customer's last one before it, of the same amount if there is one.
+ * The sale a refund gives back, so that it takes the money from the visit that got it. The provider's id of that sale,
+ * `related`, isn't stored. Without it, the refund may be for any earlier sale of at least its amount, so it only gets an
+ * answer when that's the same for all of them.
  */
 async function saleOf(db: Database, siteId: string, p: PaymentRow, related?: string | null): Promise<PaymentRow | null> {
   if (related) {
     return db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND id <> ? LIMIT 1", [siteId, p.provider, related, related, p.id]);
   }
   if (!p.customer_id && !p.subscription_id) return null;
-  return db.first<PaymentRow>(
-    `SELECT * FROM payments WHERE ${SAME_CUSTOMER} AND type <> 'refund' AND ts <= ? ORDER BY CASE WHEN amount = ? THEN 0 ELSE 1 END, ts DESC, id LIMIT 1`,
-    [...sameCustomer(siteId, p), Number(p.ts), -Number(p.amount)],
+  const sales = await db.all<PaymentRow>(
+    `SELECT * FROM payments WHERE ${SAME_CUSTOMER} AND type <> 'refund' AND ts <= ? AND amount >= ? ORDER BY CASE WHEN amount = ? THEN 0 ELSE 1 END, ts DESC, id LIMIT ${MOST}`,
+    [...sameCustomer(siteId, p), Number(p.ts), -Number(p.amount), -Number(p.amount)],
   );
+  return new Set(sales.map(creditedTo)).size === 1 ? sales[0] : null;
 }
+
+const creditedTo = (p: PaymentRow) => (p.match_set_by ? `by hand ${p.match_set_by}` : p.last_session_id ? `visitor ${p.visitor_id}` : "");
 
 /**
  * The payment that the owner said wasn't sold on the website, when this renewal belongs to it: it's of the same
@@ -89,7 +99,8 @@ async function saleOf(db: Database, siteId: string, p: PaymentRow, related?: str
 export async function soldOutside(db: Database, siteId: string, p: Pick<PaymentRow, "type" | "provider" | "subscription_id" | "customer_id">): Promise<string | null> {
   if (p.type !== "renewal" || !(p.subscription_id || p.customer_id)) return null;
   const row = await db.first<{ match_set_by: string }>(
-    `SELECT match_set_by FROM payments WHERE site_id = ? AND ${p.subscription_id ? "subscription_id = ?" : "customer_id = ? AND subscription_id IS NULL"} AND provider = ? AND ${OUTSIDE} LIMIT 1`,
+    // COALESCE: otherwise SQLite goes through all the website's payments without a subscription.
+    `SELECT match_set_by FROM payments WHERE site_id = ? AND ${p.subscription_id ? "subscription_id = ?" : "customer_id = ? AND COALESCE(subscription_id, '') = ''"} AND provider = ? AND ${OUTSIDE} LIMIT 1`,
     [siteId, p.subscription_id ?? p.customer_id, p.provider],
   );
   return row?.match_set_by ?? null;
@@ -97,8 +108,8 @@ export async function soldOutside(db: Database, siteId: string, p: Pick<PaymentR
 
 async function markOutside(db: Database, p: PaymentRow, by: string): Promise<boolean> {
   const res = await db.run(
-    "UPDATE payments SET match_method = NULL, match_reason = 'outside_website', match_set_by = ?, match_before = ? WHERE id = ? AND match_set_by IS NULL AND last_session_id IS NULL",
-    [by, linkedBefore(p), p.id],
+    `UPDATE payments SET match_method = NULL, match_reason = 'outside_website', match_set_by = ?, match_before = ? WHERE id = ? AND match_set_by IS NULL AND last_session_id IS NULL AND ${STILL_SET}`,
+    [by, linkedBefore(p), p.id, by],
   );
   return res.changes > 0;
 }
