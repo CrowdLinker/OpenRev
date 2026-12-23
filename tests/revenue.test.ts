@@ -336,6 +336,16 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     expect((await owner(`/api/sites/${siteId}/payments/other/source`, { body: { source: "x" } })).status).toBe(400);
   });
 
+  it("shows the set-up checklist to admins only, also those who don't see revenue, and without amounts", async () => {
+    const viewer = await join(app, owner, siteId, "viewer-setup@example.com", { role: "viewer", can_see_revenue: true });
+    const admin = await join(app, owner, siteId, "admin-setup@example.com", { role: "admin" });
+    expect((await viewer.call(`/api/sites/${siteId}/setup`)).status).toBe(403);
+    expect((await client(app)(`/api/sites/${siteId}/setup`)).status).toBe(401);
+    const seen = await admin.call(`/api/sites/${siteId}/setup`);
+    expect(seen.json.steps).toHaveLength(5);
+    expectNoRevenue("setup", seen.json);
+  });
+
   it("keeps website keys to admins and owners, and a key follows its creator's permission", async () => {
     const viewer = await join(app, owner, siteId, "viewer-keys@example.com", { role: "viewer" });
     expect((await viewer.call(`/api/sites/${siteId}/keys`, { body: { name: "x" } })).status).toBe(403);

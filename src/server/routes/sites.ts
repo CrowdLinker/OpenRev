@@ -47,6 +47,7 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { deleteRefusal } from "../services/setup";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
@@ -229,6 +230,7 @@ export function siteRoutes() {
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
+      if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
@@ -1069,6 +1071,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
+    deleteRefusal(siteId),
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });
   // A reset keeps the Search Console connection but syncs its history again.
