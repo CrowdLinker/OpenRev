@@ -66,6 +66,12 @@ describe.each([
     expect(svg).toContain('fill="#18181b"');
   });
 
+  it("answers when another website shows it as a picture", async () => {
+    // Signed-in answers aren't given to pictures (app.ts). The badge is public.
+    const headers = { "Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site" };
+    expect((await call(`/api/badge/${token}/badge.svg`, { headers })).status).toBe(200);
+  });
+
   it("is 404 for unknown or malformed tokens", async () => {
     expect((await call("/api/badge/zzzzzzzzzzzzzzzzzzzz")).status).toBe(404);
     expect((await call("/api/badge/Not-A-Token")).status).toBe(404);
