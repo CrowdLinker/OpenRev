@@ -35,6 +35,8 @@ The configs below follow these rules. Don't use the OpenRev instance's own URL a
 
 ## Using a different path
 
+[Page speed](page-speed.md), when you turn it on, uses one more file: `script.speed.js`, next to `script.js`. If your proxy forwards only `/js/script.js`, add a rule for it, with the same cache time. The answer of `POST /api/events` must reach the browser too: it tells the script whether to load that file.
+
 If your app already uses `/api/events` or `/js/script.js`, pick other paths and tell the script where to send events with `data-api-url`:
 
 ```html

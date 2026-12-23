@@ -92,6 +92,9 @@ function run(injected: Record<string, string> | null, script: Record<string, str
     setTimeout,
     clearTimeout,
     addEventListener() {},
+    CustomEvent,
+    performance,
+    dispatchEvent: () => true,
     openrev: queue,
   };
   g.window = g;

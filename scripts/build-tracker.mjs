@@ -30,6 +30,12 @@ for (const v of variants) {
   await run(options, v.file);
 }
 
+// Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
+for (const name of ["speed"]) {
+  const file = `script.${name}.js`;
+  await run({ entryPoints: [`src/tracker/${name}.ts`], outfile: `${outdir}/${file}`, bundle: true, minify: true, format: "iife", target: ["es2017"], legalComments: "none" }, file);
+}
+
 // The embeddable live badge (<openrev-badge>), served next to the tracker.
 await run(
   { entryPoints: ["src/tracker/badge.ts"], outfile: `${outdir}/badge.js`, bundle: true, minify: true, format: "iife", target: ["es2017"], legalComments: "none" },
