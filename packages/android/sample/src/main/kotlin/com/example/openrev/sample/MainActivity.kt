@@ -32,7 +32,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.github.crowdlinker.openrev.OpenRev
 import io.github.crowdlinker.openrev.trackScreens
+import java.io.IOException
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val BOOKS = listOf("Moby-Dick", "Middlemarch", "Dracula")
 
@@ -141,8 +145,19 @@ class MainActivity : ComponentActivity() {
         nav.navigate("Paywall")
         delay(2000)
         OpenRev.track("subscribed", mapOf("plan" to "pro"))
-        delay(8000) // run-demo.sh cuts the network here
+        // Not a fixed pause: run-demo.sh cuts the network when it has seen "subscribed", however slow the machine is.
+        while (testServer("demo")?.contains("\"down\"") != true) delay(1000)
         OpenRev.track("read_offline")
+        while (testServer("demo?done=$user") == null) delay(1000)
+    }
+
+    /** Asks scripts/sdk-e2e.mjs, which answers this also while it cuts the connections to OpenRev. */
+    private suspend fun testServer(path: String): String? = withContext(Dispatchers.IO) {
+        try {
+            URL("${app.settings.getString("host", null)}/e2e/$path").readText()
+        } catch (_: IOException) {
+            null
+        }
     }
 }
 
