@@ -131,8 +131,10 @@ Besides removing them, OpenRev then:
 
 - erases their name and email address. Their account stays as `removed:<id>`, for the records that point at it,
 - takes their address out of every email alert, and turns off an alert with no one left,
-- disconnects the Google accounts they connected, and revokes the access at Google. Websites that used them ask to
-  connect again.
+- disconnects the Google accounts they connected, and asks Google to revoke the access. Websites that used them ask to
+  connect again. OpenRev asks Google once. When Google doesn't confirm, the log says so, and the person can remove the
+  access themselves in their Google Account. When a saved connection can't be read (`OPENREV_SECRET` changed), it's
+  deleted without asking Google.
 
 Their address is free again: another person can have it. You can send it for someone you removed before. It can't be
 undone. If you let them in again later, they get their account back with the name and address you send then.

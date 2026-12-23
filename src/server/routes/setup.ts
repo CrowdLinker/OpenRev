@@ -148,8 +148,9 @@ export function setupRoutes() {
       "sync",
     );
     if (!result.ok) fail(409, "This email belongs to another account in OpenRev");
-    // A stale call changes nothing: a newer one decides whether they're here.
-    const forgotten = body.forget === true && result.user && !result.stale ? await forgetProxyUser(rt, sub) : null;
+    // A stale call changes nothing: a newer one decides whether they're here. Also without an account in the answer: one
+    // can be made and removed while this call runs.
+    const forgotten = body.forget === true && !result.stale ? await forgetProxyUser(rt, sub) : null;
     const account = forgotten?.user ?? result.user;
     const user = account && {
       id: account.id,

@@ -19,6 +19,7 @@ import { REVENUE_GRANT } from "../src/server/lib/revenue";
 import { notifyPayment } from "../src/server/services/alerts";
 import { createApiKey, createSession, createUser, NO_PASSWORD } from "../src/server/services/auth";
 import { recordPayment } from "../src/server/services/payments";
+import { forgetProxyUser } from "../src/server/services/proxy-users";
 import { getSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -1062,6 +1063,58 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     expect(res.status).toBe(200);
     expect(await user(MEMBER.sub)).toMatchObject({ email: MEMBER.email, name: MEMBER.name, proxy_role: "member" });
     expect((await sync({ sub: MEMBER.sub, role: "removed", version: 8, forget: true })).json).toMatchObject({ changed: true, user: { name: null } });
+  });
+
+  it("erases the address they have now, and says so when they're let in again right after", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    await as(MEMBER)("/api/auth/me");
+    await sync({ sub: MEMBER.sub, role: "removed" });
+    // Let in with another address, invited there, and removed again, all after the account was read.
+    let restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue FROM users WHERE external_id", async () => {
+      await sync({ ...MEMBER, email: "mia@example.net" });
+      await sync({ sub: MEMBER.sub, role: "removed" });
+      await rt.db.run("INSERT INTO invites (id, site_id, email, role, created_at, expires_at) VALUES ('invite-1', ?, 'mia@example.net', 'viewer', ?, ?)", [site.id, Date.now(), Date.now() + 60_000]);
+    });
+    expect(await forgetProxyUser(rt, MEMBER.sub)).toMatchObject({ changed: true, user: { name: null } });
+    restore();
+    expect((await user(MEMBER.sub))!.email).toMatch(/^removed:/);
+    expect(await rt.db.all("SELECT id FROM invites")).toEqual([]);
+
+    await sync(MEMBER);
+    await sync({ sub: MEMBER.sub, role: "removed" });
+    restore = afterBatch(rt.db, "DELETE FROM invites WHERE LOWER(email)", () => sync(MEMBER));
+    expect(await forgetProxyUser(rt, MEMBER.sub)).toMatchObject({ changed: true, user: { email: MEMBER.email, proxy_role: "member" } });
+    restore();
+  });
+
+  it("forgets someone whose account was made and removed while the call ran", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    await as(OWNER)("/api/auth/me");
+    const restore = interleave(rt.db, "SELECT id, email, name, is_admin, external_id, proxy_role, proxy_revenue, CASE", async () => {
+      await as(MEMBER)("/api/auth/me");
+      await sync({ sub: MEMBER.sub, role: "removed" });
+    });
+    const res = await sync({ sub: MEMBER.sub, role: "removed", forget: true });
+    restore();
+    expect(res.json).toMatchObject({ ok: true, changed: true, user: { name: null, role: "removed" } });
+    expect(await user(MEMBER.sub)).toMatchObject({ name: null, email: expect.stringMatching(/^removed:/) });
+  });
+
+  it("leaves a Google connection that someone else has made again meanwhile", async () => {
+    const { rt, as, sync, user } = await instance(makeDb);
+    const site = (await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } })).json.site;
+    await as(MEMBER)("/api/auth/me");
+    const [mia, owner] = [(await user(MEMBER.sub))!.id, (await user(OWNER.sub))!.id];
+    for (const purpose of ["ga4", "search-console"]) {
+      await rt.db.run("INSERT INTO google_connections (site_id, purpose, config, created_by, created_at) VALUES (?, ?, 'hers', ?, CAST(? AS BIGINT))", [site.id, purpose, mia, Date.now()]);
+    }
+    // While the first of her two is being disconnected, the owner connects both again.
+    const restore = interleave(rt.db, "SELECT * FROM google_connections", () => rt.db.run("UPDATE google_connections SET config = 'his', created_by = ?", [owner]));
+    expect((await sync({ sub: MEMBER.sub, role: "removed", forget: true })).status).toBe(200);
+    restore();
+    const left = await rt.db.all<{ purpose: string; config: string }>("SELECT purpose, config FROM google_connections ORDER BY purpose");
+    expect(left).toEqual([{ purpose: "ga4", config: "his" }, { purpose: "search-console", config: "his" }]);
   });
 });
 

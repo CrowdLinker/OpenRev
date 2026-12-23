@@ -590,37 +590,38 @@ const forgottenEmail = (userId: string) => `removed:${userId}`;
  * revoked at Google. The account's row stays, linked to their `sub`, for the records that point at it. The address is
  * free again for another person.
  *
- * Only while they're removed, checked in the same transaction: a sync with a role that lands first keeps everything.
- * Erasing twice changes nothing. Returns the account as it is now, or null when there's none.
+ * Only while they're removed, and only for the address read here, both checked in the same transaction: a sync with a
+ * role that lands first keeps everything, and an address that changed meanwhile is read again. Erasing twice changes
+ * nothing. Returns the account as it is now, or null when there's none; `changed` also when they were let in again right
+ * after the erasing.
  */
 export async function forgetProxyUser(rt: Runtime, sub: string, fetchFn: typeof fetch = fetch): Promise<{ user: ProxyUserRow; changed: boolean } | null> {
   const read = async () => {
     const row = await rt.db.first<ProxyUserRow>(`SELECT ${COLUMNS} FROM users WHERE external_id = ?`, [sub]);
     return row && normalize(row);
   };
-  const before = await read();
-  if (!before || before.proxy_role !== "removed") return before && { user: before, changed: false };
-  const forgotten = forgottenEmail(before.id);
-  let changed = before.email !== forgotten || before.name !== null;
-  if (changed) {
-    const done = await removeWithAlerts(
+  let user = await read();
+  let changed = false;
+  for (let attempt = 0; user?.proxy_role === "removed" && (user.email !== forgottenEmail(user.id) || user.name !== null); attempt++) {
+    if (attempt === 3) throw new Error("The account kept changing while it was being erased");
+    const erased = await removeWithAlerts(
       rt.db,
-      before.id,
+      user.id,
       allAlertScope,
       [
-        { sql: "DELETE FROM invites WHERE LOWER(email) = ?", params: [before.email] },
+        { sql: "DELETE FROM invites WHERE LOWER(email) = ?", params: [user.email] },
         // Last: the rest of the transaction depends on the address the account has while it runs.
-        { sql: "UPDATE users SET email = ?, name = NULL WHERE id = ?", params: [forgotten, before.id] },
+        { sql: "UPDATE users SET email = ?, name = NULL WHERE id = ?", params: [forgottenEmail(user.id), user.id] },
       ],
-      { check: REMOVED, params: [] },
+      { check: `${REMOVED} AND email = ?`, params: [user.email] },
     );
-    if (!done && (await read())?.proxy_role === "removed") throw new Error("The account kept changing while it was being erased");
+    if (erased) changed = true;
+    user = await read();
   }
-  const user = await read();
-  if (!user || user.email !== forgotten) return user && { user, changed: false };
+  if (user?.proxy_role !== "removed") return user && { user, changed };
   const connections = await rt.db.all<{ site_id: string; purpose: string }>("SELECT site_id, purpose FROM google_connections WHERE created_by = ?", [user.id]);
   for (const { site_id, purpose } of connections) {
-    if (isGooglePurpose(purpose) && (await disconnectGoogle(rt, site_id, purpose, fetchFn))) changed = true;
+    if (isGooglePurpose(purpose) && (await disconnectGoogle(rt, site_id, purpose, fetchFn, { createdBy: user.id }))) changed = true;
   }
   return { user, changed };
 }
