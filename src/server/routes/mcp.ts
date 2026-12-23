@@ -5,12 +5,14 @@ import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { COST_TOOLS, onConflictOf } from "./costs";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
 
@@ -112,6 +114,7 @@ const TOOLS = [
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
+  ...COST_TOOLS(websiteProp, rangeProps),
   {
     name: "add_note",
     description: "Add an annotation to the website chart (e.g. 'Launched on Product Hunt').",
@@ -140,7 +143,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -222,6 +225,18 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const row = await rt.db.first<{ steps: string; name: string }>("SELECT name, steps FROM funnels WHERE id = ? AND site_id = ?", [String(args.funnel_id), site.id]);
       if (!row) throw new Error("Funnel not found");
       return { name: row.name, range: rangeInfo(q), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
+    }
+    case "list_costs":
+      return { range: rangeInfo(q), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
+    case "add_costs": {
+      if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
+      if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);
+      return { ...money, results: await saveCosts(rt, site, args.costs, { origin: "assistant", userId: key.userId, onConflict: onConflictOf(args.on_conflict), dryRun: args.dry_run === true }) };
+    }
+    case "delete_costs": {
+      if (!roleAtLeast(role, "admin")) throw new Error("Deleting costs requires the admin role");
+      if (!Array.isArray(args.ids) || !args.ids.length || args.ids.length > MAX_COSTS_PER_REQUEST) throw new Error("ids is required");
+      return { deleted: await deleteCosts(rt.db, site.id, args.ids.map(String)) };
     }
     case "add_note": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding notes requires the admin role");

@@ -626,6 +626,50 @@ CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
 `,
   },
   {
+    id: 24,
+    name: "costs",
+    // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
+    // website's timezone: `day_from` to `day_to` (inclusive), or with `monthly` one `amount` for every month that
+    // starts on `day_from`, until `day_to` if there is one. `cost` is the amount in the website's currency, at the rate
+    // of its first day. `channel_auto`: nobody chose the channel, it was taken from the visits. `cost_key` is what makes a
+    // cost the same one when it arrives again: the sender's own id, or what it was for and when (services/costs.ts).
+    // `cost_currency` is empty while the rate of its first day couldn't be fetched. cost_versions changes with every
+    // save, so that two at once can't both miss the other's costs.
+    sql: `
+CREATE TABLE IF NOT EXISTS costs (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  cost_key TEXT NOT NULL,
+  external_id TEXT,
+  day_from TEXT NOT NULL,
+  day_to TEXT,
+  monthly INTEGER NOT NULL DEFAULT 0,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  cost BIGINT NOT NULL,
+  cost_currency TEXT NOT NULL,
+  channel TEXT,
+  channel_auto INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  campaign TEXT,
+  name TEXT,
+  clicks BIGINT,
+  impressions BIGINT,
+  origin TEXT NOT NULL,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS costs_key ON costs (site_id, cost_key);
+CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
+
+CREATE TABLE IF NOT EXISTS cost_versions (
+  site_id TEXT PRIMARY KEY,
+  version TEXT NOT NULL
+);
+`,
+  },
+  {
     id: 27,
     name: "how payments came in",
     // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
