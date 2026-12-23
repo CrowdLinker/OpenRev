@@ -17,7 +17,7 @@ import {
 } from "../services/replay";
 import { getSite, invalidateSite, parseSettings } from "../services/sites";
 import { fail, readJson, siteForUser } from "./helpers";
-import { requestMeta } from "./public";
+import { optedOut, requestMeta } from "./public";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -26,11 +26,8 @@ const cors = {
   "Access-Control-Max-Age": "86400",
 };
 
-/** Do Not Track or Global Privacy Control. */
-const optedOut = (c: Context) => c.req.header("sec-gpc") === "1" || c.req.header("dnt") === "1";
-
-/** Page loads that ask to be recorded, per address and website. An office behind one address stays well under it. */
-const STARTS = 300;
+/** Page loads that ask to be recorded, per address. An office behind one address stays well under it. */
+const STARTS = 600;
 const starts = new RateLimiter(10 * 60_000);
 
 /** Where the recorder in a visitor's browser sends recordings. Public, like /api/events. */
@@ -50,7 +47,7 @@ export function replayUploadRoutes() {
     }
     if (!body || typeof body !== "object") return c.json({ ok: false, reason: "invalid" }, 400, cors);
     const meta = await requestMeta(c);
-    const key = `${meta.ip ?? ""} ${String(body.websiteId).slice(0, 64)}`;
+    const key = meta.ip ?? "";
     if (starts.limited(key, STARTS)) return c.json({ ok: false, reason: "busy" }, 429, cors);
     starts.record(key);
     const result = await startRecording(c.get("rt"), body, { ...meta, optedOut: optedOut(c) });

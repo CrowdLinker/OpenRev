@@ -5,7 +5,7 @@ import { isValidClientId, uuid } from "../lib/ids";
 import { s3ConfigFromEnv, s3Store, type ObjectStore } from "../lib/object-store";
 import { normalizeGeo } from "../lib/geo";
 import { matchPath } from "../lib/validate";
-import { isExcluded, normalizePath, SESSION_TIMEOUT, type RequestMeta } from "./ingest";
+import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
 
 /**
@@ -174,6 +174,8 @@ const CHECKOUT_LINKS = [
   "https://rzp.io/%",
 ];
 
+/** In replay's own path lists `*` stands for anything, also a "/": /account* leaves out /account/me too. */
+const wide = (pattern: string) => pattern.replace(/\*+/g, "**");
 /** A path pattern (`*`) for LIKE. */
 const like = (pattern: string) => pattern.replace(/[\\%_]/g, "\\$&").replace(/\*+/g, "%");
 
@@ -195,7 +197,6 @@ export type StartResult =
   | { ok: false; reason: string };
 
 export interface StartInput {
-  websiteId?: unknown;
   sessionId?: unknown;
   href?: unknown;
   hash?: unknown;
@@ -207,10 +208,22 @@ export interface StartInput {
  */
 export async function startRecording(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<StartResult> {
   const no = (reason: string): StartResult => ({ ok: false, reason });
+  /** A limit for ordinary visits is reached: nothing to ask for the next minutes. */
+  const full = (siteId: string, reason: string) => {
+    if (reached.size > 1000) reached.clear();
+    reached.set(siteId, now + 5 * 60_000);
+    return no(reason);
+  };
   if (!rt.replay?.store) return no("off");
-  if (typeof input.websiteId !== "string" || input.websiteId.length > 64 || !isValidClientId(input.sessionId)) return no("invalid");
-  const site = await getSiteCached(rt.db, input.websiteId);
-  if (!site) return no("off");
+  if (!isValidClientId(input.sessionId)) return no("invalid");
+  const db = rt.db;
+  const sessionId = input.sessionId;
+  const session = await db.first<{ site_id: string; visitor_id: string; goals: number }>("SELECT site_id, visitor_id, goals FROM sessions WHERE id = ? AND last_seen_at > ?", [
+    sessionId,
+    now - SESSION_TIMEOUT,
+  ]);
+  const site = session && (await getSiteCached(db, session.site_id));
+  if (!site) return no("no_visit");
   const settings = replaySettings(site.settings);
   if (!settings.enabled) return no("off");
   // Do Not Track or Global Privacy Control.
@@ -226,17 +239,9 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   const path = normalizePath(url, !!input.hash);
   // The website's own exclusions too: a visit can begin elsewhere and then open an excluded page.
   if (isExcluded(site, url.hostname.toLowerCase().replace(/^www\./, ""), path, meta, normalizeGeo(meta.geo).country)) return no("excluded");
-  const excludedPaths = [...new Set([...(site.settings.excludedPaths ?? []).map((p) => p.trim()).filter(Boolean), ...settings.excludedPaths])];
+  const excludedPaths = [...new Set([...(site.settings.excludedPaths ?? []).map((p) => p.trim()).filter(Boolean), ...settings.excludedPaths.map(wide)])];
   if (excludedPaths.some((p) => matchPath(p, path))) return no("excluded");
 
-  const db = rt.db;
-  const sessionId = input.sessionId;
-  const session = await db.first<{ visitor_id: string; goals: number }>("SELECT visitor_id, goals FROM sessions WHERE id = ? AND site_id = ? AND last_seen_at > ?", [
-    sessionId,
-    site.id,
-    now - SESSION_TIMEOUT,
-  ]);
-  if (!session) return no("no_visit");
   // Tracked without cookies: the setting, the cookieless script, or a visitor who hasn't consented yet.
   const withoutCookies = !!site.settings.cookieless || /^h[0-9a-f]{31}$/.test(session.visitor_id);
   if (withoutCookies && !settings.cookieless) return no("no_consent");
@@ -270,9 +275,12 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   const today = dayOf(now);
   const [column, max] = matters ? (["matters", dailyMaxMatters(settings.monthlyLimit)] as const) : (["ordinary", dailyMax(settings.monthlyLimit)] as const);
   const day = await db.first<{ n: number }>(`SELECT ${column} AS n FROM replay_days WHERE site_id = ? AND day = ?`, [site.id, today]);
-  if (Number(day?.n ?? 0) >= max) return no("daily_limit");
+  if (Number(day?.n ?? 0) >= max) return matters ? no("daily_limit") : full(site.id, "daily_limit");
   // A full month: a visit that matters takes the place of an ordinary one.
-  if ((await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit && !(matters && (await makeRoom(rt, site, settings, now)))) return no("limit");
+  if ((await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit) {
+    if (!matters) return full(site.id, "limit");
+    if (!(await makeRoom(rt, site, settings, now))) return no("limit");
+  }
   const counted = await db.run(
     `INSERT INTO replay_days (site_id, day, ${column}) VALUES (?, ?, 1)
      ON CONFLICT (site_id, day) DO UPDATE SET ${column} = replay_days.${column} + 1 WHERE replay_days.${column} < ?`,
@@ -293,6 +301,49 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   await db.run(`UPDATE replay_days SET ${column} = ${column} - 1 WHERE site_id = ? AND day = ?`, [site.id, today]);
   const other = await existing();
   return other ? resume(other) : no("no_visit");
+}
+
+/** The limits a website reached, for this server: until then, its ordinary visits don't load the recorder for nothing. */
+const reached = new Map<string, number>();
+
+/** Visits that aren't recorded, for a minute: most of a website's page views don't ask the database again. */
+const unwanted = new Map<string, number>();
+
+/**
+ * Whether the tracker should load the recorder, asked for each event it sends. startRecording decides for good: this
+ * only keeps visits that won't be recorded from loading it, so it asks the database as little as it can.
+ */
+export async function replayWanted(rt: Runtime, site: Site, body: IncomingEvent, now = Date.now()): Promise<boolean> {
+  const type = body.type ?? "pageview";
+  // Nothing reads the answer when a visitor leaves by a link.
+  if (!rt.replay?.store || !["pageview", "goal", "consent"].includes(type) || !isValidClientId(body.sessionId)) return false;
+  const settings = replaySettings(site.settings);
+  if (!settings.enabled) return false;
+  if (!settings.cookieless && (site.settings.cookieless || !body.visitorId)) return false;
+  let path = "";
+  try {
+    path = normalizePath(new URL(String(body.href)), !!body.hash);
+  } catch {
+    return false;
+  }
+  if (settings.excludedPaths.some((p) => matchPath(wide(p), path))) return false;
+  const key = `${site.id} ${body.sessionId}`;
+  if (type === "goal" || settings.checkoutPaths.some((p) => matchPath(wide(p), path))) {
+    unwanted.delete(key);
+    return true;
+  }
+  if (inSample(body.sessionId, settings.sample) && !(Number(reached.get(site.id)) > now)) return true;
+  if (Number(unwanted.get(key)) > now) return false;
+  // A visit that's being recorded goes on, and one with a goal starts.
+  const wanted = await rt.db.first(
+    "SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM replay_recordings WHERE site_id = ? AND session_id = ?) OR EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND goals > 0)",
+    [site.id, body.sessionId, body.sessionId, site.id],
+  );
+  if (!wanted) {
+    if (unwanted.size >= 5000) unwanted.clear();
+    unwanted.set(key, now + 60_000);
+  }
+  return !!wanted;
 }
 
 /** What the browser counted since the last part. */

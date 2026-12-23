@@ -13,6 +13,7 @@ import { api, useApi } from "../lib/api";
 import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
+import { ReplaySettings } from "../components/ReplaySettings";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
@@ -22,6 +23,7 @@ const TABS = [
   { value: "tracking", label: "Tracking code" },
   { value: "revenue", label: "Revenue" },
   { value: "exclusions", label: "Exclusions" },
+  { value: "replay", label: "Session replay" },
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
@@ -53,6 +55,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "tracking" && <TrackingSettings site={site} />}
         {tab === "revenue" && <RevenueSettings site={site} />}
         {tab === "exclusions" && <ExclusionSettings site={site} />}
+        {tab === "replay" && <ReplaySettings site={site} />}
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}

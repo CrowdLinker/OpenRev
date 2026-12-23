@@ -24,6 +24,7 @@ import {
   startRecording,
   type ReplaySettings,
 } from "../src/server/services/replay";
+import { optionalFiles } from "../src/server/services/optional-files";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -75,7 +76,7 @@ describe.each([
       [`pay-${++n}`, siteId, `tx-${n}`, type, NOW, `visitor-${session}`, session, NOW],
     );
   const start = (sessionId: string, more: { href?: string; optedOut?: boolean; userAgent?: string; ip?: string; now?: number } = {}) =>
-    startRecording(rt, { websiteId: siteId, sessionId, href: more.href ?? "https://example.com/pricing?email=a@b.co" }, { ip: more.ip ?? "203.0.113.9", geo: null, userAgent: more.userAgent ?? UA, optedOut: !!more.optedOut }, more.now ?? NOW);
+    startRecording(rt, { sessionId, href: more.href ?? "https://example.com/pricing?email=a@b.co" }, { ip: more.ip ?? "203.0.113.9", geo: null, userAgent: more.userAgent ?? UA, optedOut: !!more.optedOut }, more.now ?? NOW);
   const started = async (sessionId: string, now = NOW) => {
     await visit(sessionId, { at: now });
     const res = await start(sessionId, { now });
@@ -90,7 +91,7 @@ describe.each([
     const memory = memoryStore();
     files = memory.files;
     rt.replay = { store: memory.store, kind: "folder", prefix: "" };
-    siteId = `site${++n}`;
+    siteId = `${_name}-site${++n}`;
     await db.run("INSERT INTO sites (id, domain, name, created_at) VALUES (?, 'example.com', 'Example', ?)", [siteId, NOW - 90 * DAY]);
     await configure({});
   });
@@ -165,6 +166,43 @@ describe.each([
     await event("session-near", "pageview", null, "/100x-off");
     const results = Object.fromEntries(await Promise.all(["plain", "path", "link", "near", "goal"].map(async (s) => [s, (await start(`session-${s}`)).ok])));
     expect(results).toEqual({ plain: false, path: true, link: true, near: false, goal: true });
+  });
+
+  it("loads the recorder only for visits that may be recorded", async () => {
+    const wanted = async (body: Record<string, unknown> = {}, optedOut = false) =>
+      !!(await optionalFiles(rt, { websiteId: siteId, sessionId: "session-1", visitorId: "visitor-session-1", href: "https://example.com/pricing", ...body } as never, optedOut)).load?.includes("replay");
+    await visit("session-1");
+    expect(await wanted()).toBe(true);
+    expect(await wanted({}, true)).toBe(false);
+    // Without cookies, on an excluded page, from an app, and for what isn't a visit's event.
+    await configure({ excludedPaths: ["/account*"] });
+    for (const body of [{ visitorId: undefined }, { href: "https://example.com/account/me" }, { href: "app://example/pricing" }, { type: "identify" }, { sessionId: undefined }]) expect(await wanted(body), JSON.stringify(body)).toBe(false);
+    // Outside the sample: from a goal or a checkout page on, and on every page after it.
+    await configure({ sample: 0 });
+    expect(await wanted()).toBe(false);
+    expect(await wanted({ type: "goal", name: "signup" })).toBe(true);
+    expect(await wanted({ href: "https://example.com/checkout/pay" })).toBe(true);
+    await db.run("UPDATE sessions SET goals = 1 WHERE id = 'session-1'");
+    expect(await wanted()).toBe(true);
+    // Off, or without storage.
+    await configure({ enabled: false });
+    expect(await wanted()).toBe(false);
+    await configure({});
+    rt.replay = {};
+    expect(await wanted()).toBe(false);
+  });
+
+  it("doesn't load the recorder for ordinary visits for some minutes once a limit is reached", async () => {
+    await configure({ monthlyLimit: 10 });
+    const now = Date.now();
+    const wanted = async (sessionId: string) => !!(await optionalFiles(rt, { websiteId: siteId, sessionId, visitorId: `visitor-${sessionId}`, href: "https://example.com/" } as never, false)).load;
+    for (let i = 0; i < 5; i++) await started(`session-${i}`, now);
+    expect(await wanted("session-new")).toBe(true);
+    await visit("session-new", { at: now });
+    expect(await start("session-new", { now })).toMatchObject({ ok: false, reason: "daily_limit" });
+    expect(await wanted("session-other")).toBe(false);
+    // One that's being recorded goes on.
+    expect(await wanted("session-1")).toBe(true);
   });
 
   it("stops a recording that's too long, too big, over, deleted or turned off", async () => {
@@ -365,7 +403,7 @@ describe.each([
     // Right after the visit was read.
     const spy = vi.spyOn(db, "first").mockImplementation((async (sql: string, params?: never[]) => {
       const result = await first(sql, params);
-      if (sql.startsWith("SELECT visitor_id, goals FROM sessions")) await db.run("DELETE FROM sessions WHERE id = 'session-1'");
+      if (sql.startsWith("SELECT site_id, visitor_id, goals FROM sessions")) await db.run("DELETE FROM sessions WHERE id = 'session-1'");
       return result;
     }) as typeof db.first);
     expect(await start("session-1")).toEqual({ ok: false, reason: "no_visit" });
@@ -455,7 +493,7 @@ describe.each([
 
     it("takes recordings from any website, but not from browsers that opt out", async () => {
       await visit("session-1", { at: Date.now() });
-      const body = { websiteId: siteId, sessionId: "session-1", href: "https://example.com/" };
+      const body = { sessionId: "session-1", href: "https://example.com/" };
       expect(await (await call("POST", "/api/replay", undefined, body, { "Sec-GPC": "1" })).json()).toEqual({ ok: false, reason: "opted_out" });
       const res = await call("POST", "/api/replay", undefined, body, { Origin: "https://example.com" });
       expect(res.headers.get("access-control-allow-origin")).toBe("*");
@@ -470,7 +508,7 @@ describe.each([
     it("answers 503 when storage fails, and doesn't say why", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       await visit("session-1", { at: Date.now() });
-      const { id } = (await (await call("POST", "/api/replay", undefined, { websiteId: siteId, sessionId: "session-1", href: "https://example.com/" })).json()) as { id: string };
+      const { id } = (await (await call("POST", "/api/replay", undefined, { sessionId: "session-1", href: "https://example.com/" })).json()) as { id: string };
       rt.replay!.store!.put = async () => {
         throw new Error("secret detail");
       };

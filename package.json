@@ -48,6 +48,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261025.1",
     "@electric-sql/pglite": "^0.5.11",
+    "@rrweb/record": "2.4.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/d3-geo": "^3.1.1",
     "@types/node": "^26.6.5",
@@ -59,6 +60,7 @@
     "d3-geo": "^3.1.1",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.61.0",
+    "playwright-core": "1.63.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.3",
