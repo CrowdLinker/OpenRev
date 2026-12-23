@@ -275,10 +275,22 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     expect(text).toContain("Hello World");
     expect(text).toContain("Your order");
     expect(text).toContain("M1 2 3 4");
-    // The path of the page itself is stored as the visit's page anyway, but not here.
-    const inPlace = JSON.stringify(events().filter((e) => e.type !== 4));
-    expect(leaks(inPlace, /48151|jane|example\.com|٠/)).toEqual([]);
-    expect(leaks(text, /jane|email=/)).toEqual([]);
+    expect(leaks(text, /48151|jane|email=|example\.com|٠/)).toEqual([]);
+    expect(events().find((e) => e.type === 4)!.data.href).toBe(`${base}/orders/*****`);
+  });
+
+  it("hides keys, digits and typed words in the page's own address", async () => {
+    await open(`<input id="q">`, { path: "/reset/Zk8fQ2xLw9TtYb4RmN7c/caf%C3%A9" });
+    const text = await leave();
+    expect(leaks(text, /Zk8f|TtYb/)).toEqual([]);
+    const address = String(events().find((e) => e.type === 4)!.data.href);
+    expect(address.slice(0, base.length + 1)).toBe(`${base}/`);
+    expect(address).toContain("***");
+    // Typed words too, on the next page of an app.
+    await page.type("#q", "Marigold");
+    await page.evaluate(() => (window as unknown as { go: (p: string) => void }).go("/search/Marigold"));
+    await page.waitForTimeout(300);
+    expect(leaks(await leave(), /marigold/i)).toEqual([]);
   });
 
   it("follows the owner's rules, and the closest one counts", async () => {
