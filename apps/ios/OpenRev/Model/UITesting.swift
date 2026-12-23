@@ -16,8 +16,9 @@ enum UITesting {
         if environment["KEEP"] == nil { try? FileManager.default.removeItem(at: folder) }
         let defaults = UserDefaults(suiteName: "ui-testing")!
         if environment["KEEP"] == nil { defaults.removePersistentDomain(forName: "ui-testing") }
+        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["WEEKS"] != nil { Weeks() } else { NetworkTransport() }
         let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: Keychain(group: AccountStore.group),
-            transport: environment["BROKEN"] != nil ? Broken() : environment["WEEKS"] != nil ? Weeks() : NetworkTransport())
+            transport: transport)
         return connected(AppModel(store: store, defaults: defaults), environment)
     }
 
