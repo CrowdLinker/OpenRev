@@ -69,7 +69,9 @@ function safeDecode(v: string) {
 
 /** Reads the referrer Google Play keeps for an install: the text after `referrer=` on the link that led to the store. */
 export function playSource(referrer: string): { source: InstallSource; sealed: SealedMeta | null } {
-  const params = new URLSearchParams(referrer.slice(0, 20_000));
+  const text = referrer.slice(0, 20_000);
+  // Some installs get it encoded a second time, so there's no "=" in it.
+  const params = new URLSearchParams(text.includes("=") ? text : (new URLSearchParams(`all=${text}`).get("all") ?? ""));
   const sealed = sealedMeta(params.get("utm_content"));
   if (sealed) return { source: { ...NO_SOURCE, basis: "meta_sealed", source: "Meta Ads", ad_platform: "meta_ads", interaction: "click" }, sealed };
 

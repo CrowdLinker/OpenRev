@@ -325,7 +325,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         isPageview ? 1 : 0,
         isGoal ? 1 : 0,
         isNewVisitor ? 1 : 0,
-        isPageview || !meta.trusted ? path : null,
+        // An app can report its install before its first screen.
+        isPageview || (!meta.trusted && type !== "install") ? path : null,
         isPageview ? path : null,
         hostname,
         attr.referrer,

@@ -56,6 +56,8 @@ describe("the source Google Play gives", () => {
       campaign_id: "654321", campaign: "Adams Test Campaign Group", ad_group_id: "987654", ad_group: "Adams Test Campaign", ad_id: "12345", ad: "Adams Test Ad Group",
     });
     expect(await openMeta(sealed!, ["0".repeat(64)])).toBeNull();
+    // Encoded twice, as some installs get it.
+    expect(playSource(encodeURIComponent("utm_source=newsletter&utm_campaign=a%26b")).source).toMatchObject({ source: "Newsletter", campaign: "a&b" });
     // Not encoded, as some versions of Google Play hand it over.
     expect(playSource(`utm_content=${JSON.stringify({ source: META })}`).sealed).toEqual(META);
   });
@@ -288,6 +290,12 @@ describe.each([
     await settleInstalls(rt, Date.now() + 3_600_000, 2);
     expect(await rt.db.first("SELECT basis FROM installs WHERE site_id = ? AND id = ?", [siteId, row!.id])).toEqual({ basis: "apple_ads" });
     expect(await rt.db.first("SELECT COUNT(*) AS n FROM installs WHERE site_id = ? AND try_at IS NOT NULL", [siteId])).toEqual({ n: 1 });
+  });
+
+  it("leaves the first page to the first screen", async () => {
+    const { body } = await install({});
+    await call("/api/events", { body: { ...body, type: "pageview", id: "event-first-screen", href: "app://com.lumen.app/Welcome", install: undefined } });
+    expect(await rt.db.first("SELECT entry_page, pageviews FROM sessions WHERE id = ?", [body.sessionId])).toEqual({ entry_page: "/Welcome", pageviews: 1 });
   });
 
   it("counts an install sent twice at once", async () => {
