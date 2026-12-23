@@ -126,7 +126,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
           description:
-            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider. Filters don't apply.",
+            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider. Filters don't apply.",
           parameters: rangeParams,
           responses: ok("Revenue traced"),
         },
@@ -203,7 +203,7 @@ export function openApiSpec(base: string) {
       "/payments": {
         get: {
           summary: "Payments in the range with attribution",
-          description: `\`match_method\` says how a payment found its visitor (${MATCH_METHODS.join(", ")}), and \`match_reason\` why it isn't credited to a visit (${MATCH_REASONS.join(", ")}). Both are null for a payment that hasn't been looked at yet.`,
+          description: `\`match_method\` says how a payment found its visitor (${MATCH_METHODS.join(", ")}), and \`match_reason\` why it isn't credited to a visit (${MATCH_REASONS.join(", ")}). Both are null for a payment that hasn't been looked at yet. \`match_set_by\` is set when the owner said where it came from: the id of the payment they said it about.`,
           parameters: rangeParams,
           responses: ok("Payments"),
         },

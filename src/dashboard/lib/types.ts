@@ -39,6 +39,8 @@ export interface SiteSettings {
   speed?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
+  /** The set-up checklist was closed. */
+  hideSetup?: boolean;
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;

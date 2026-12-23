@@ -321,6 +321,32 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     for (const dimension of ALL_DIMENSIONS) expectNoRevenue(dimension, JSON.parse((await rpc("get_breakdown", { dimension })).content[0].text));
   });
 
+  it("lets only admins who see revenue say where a sale came from", async () => {
+    const id = (await rt.db.first<{ id: string }>("SELECT id FROM payments WHERE site_id = ? LIMIT 1", [siteId]))!.id;
+    const path = `/api/sites/${siteId}/payments/${id}`;
+    const seesRevenue = await join(app, owner, siteId, "viewer-hand@example.com", { role: "viewer", can_see_revenue: true });
+    const admin = await join(app, owner, siteId, "admin-hand@example.com", { role: "admin" });
+    for (const { call } of [seesRevenue, admin]) {
+      expect((await call(`${path}/suggestions`)).status).toBe(403);
+      expect((await call(`${path}/source`, { body: { source: "x" } })).status).toBe(403);
+      expect((await call(`${path}/source`, { method: "DELETE" })).status).toBe(403);
+    }
+    expect((await client(app)(`${path}/suggestions`)).status).toBe(401);
+    expect((await owner(`${path}/suggestions`)).json).toHaveProperty("suggestions");
+    expect((await owner(`${path}/source`, { body: {} })).status).toBe(400);
+    expect((await owner(`/api/sites/${siteId}/payments/other/source`, { body: { source: "x" } })).status).toBe(400);
+  });
+
+  it("shows the set-up checklist to admins only, also those who don't see revenue, and without amounts", async () => {
+    const viewer = await join(app, owner, siteId, "viewer-setup@example.com", { role: "viewer", can_see_revenue: true });
+    const admin = await join(app, owner, siteId, "admin-setup@example.com", { role: "admin" });
+    expect((await viewer.call(`/api/sites/${siteId}/setup`)).status).toBe(403);
+    expect((await client(app)(`/api/sites/${siteId}/setup`)).status).toBe(401);
+    const seen = await admin.call(`/api/sites/${siteId}/setup`);
+    expect(seen.json.steps).toHaveLength(5);
+    expectNoRevenue("setup", seen.json);
+  });
+
   it("keeps website keys to admins and owners, and a key follows its creator's permission", async () => {
     const viewer = await join(app, owner, siteId, "viewer-keys@example.com", { role: "viewer" });
     expect((await viewer.call(`/api/sites/${siteId}/keys`, { body: { name: "x" } })).status).toBe(403);

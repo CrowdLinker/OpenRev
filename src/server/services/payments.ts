@@ -3,7 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
-import { followCustomer, leaveToJob } from "./link";
+import { followCustomer, leaveToJob, soldOutside } from "./link";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -158,6 +158,14 @@ export async function isKnownVisitor(db: Database, siteId: string, visitorId: st
   return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
 }
 
+/** Without what only undoing needs. For what leaves the server. */
+export function withoutBefore<T extends { match_before?: unknown }>({ match_before: _, ...p }: T): Omit<T, "match_before"> {
+  return p;
+}
+
+/** What the owner said about a payment only goes on to the customer's others where it can be undone (services/link.ts). */
+const NOT_BY_HAND = "match_set_by IS NULL";
+
 /** The visitor a payment belongs to and what told; without a method, the id is only what the provider sent. */
 interface Match {
   visitorId: string | null;
@@ -179,7 +187,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
   }
   if (p.relatedTransactionId) {
     const original = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${knownVisitorSql("payments")} LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} LIMIT 1`,
       [site.id, p.provider, p.relatedTransactionId, p.relatedTransactionId],
     );
     if (original?.visitor_id) return { visitorId: original.visitor_id, method: "refund" };
@@ -191,7 +199,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
     );
     if (c?.visitor_id) return { visitorId: c.visitor_id, method: "customer" };
     const prev = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.customerId],
     );
     if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "customer" };
@@ -201,7 +209,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
     // when several visitors claim the email, attribute to none of them rather than guess.
     const email = p.email.toLowerCase();
     const prev = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, email],
     );
     if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "earlier_sale" };
@@ -260,16 +268,20 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     touch: existing?.touch_session_id ?? null,
   };
   if (visitorId && !sessions.last) {
+    // What the owner said about the sale it belongs to goes on to it once it's stored (followCustomer).
+    let saidByHand =
+      input.type === "renewal" && !!(await soldOutside(db, site.id, { type: input.type, provider: input.provider, subscription_id: input.subscriptionId?.slice(0, 200) ?? null, customer_id: input.customerId?.slice(0, 200) ?? null }));
     if (input.type === "refund" && input.relatedTransactionId) {
       const original = await db.first<PaymentRow>(
         "SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) LIMIT 1",
         [site.id, input.provider, input.relatedTransactionId, input.relatedTransactionId],
       );
-      if (original?.last_session_id) {
+      saidByHand = !!original?.match_set_by;
+      if (original?.last_session_id && !saidByHand) {
         sessions = { first: original.first_session_id, last: original.last_session_id, touch: original.touch_session_id };
       }
     }
-    if (!sessions.last) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
+    if (!sessions.last && !saidByHand) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
   }
 
   const rates = currency === site.currency ? {} : await getRates(db);
@@ -290,9 +302,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
-              first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
-              last_session_id = COALESCE(payments.last_session_id, excluded.last_session_id),
-              touch_session_id = COALESCE(payments.touch_session_id, excluded.touch_session_id),
+              first_session_id = COALESCE(payments.first_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.first_session_id END),
+              last_session_id = COALESCE(payments.last_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.last_session_id END),
+              touch_session_id = COALESCE(payments.touch_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.touch_session_id END),
               customer_id = COALESCE(payments.customer_id, excluded.customer_id),
               email = COALESCE(payments.email, excluded.email),
               name = COALESCE(payments.name, excluded.name),
@@ -301,8 +313,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               description = COALESCE(payments.description, excluded.description),
               billing_interval = COALESCE(payments.billing_interval, excluded.billing_interval),
               billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
-              match_method = COALESCE(payments.match_method, excluded.match_method),
-              match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
+              match_method = COALESCE(payments.match_method, CASE WHEN payments.match_set_by IS NULL THEN excluded.match_method END),
+              match_reason = CASE WHEN payments.match_set_by IS NOT NULL OR COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
               origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
               received_via = ${KEEP_STRONGEST}`,
       params: [
@@ -354,10 +366,10 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               visitor_id = CASE WHEN ${knownVisitorSql("customers")} THEN customers.visitor_id ELSE COALESCE(excluded.visitor_id, customers.visitor_id) END,
               email = COALESCE(customers.email, excluded.email),
               name = COALESCE(customers.name, excluded.name)`,
-      params: [site.id, input.provider, input.customerId.slice(0, 200), visitorId, email, input.name ?? null, now],
+      params: [site.id, input.provider, input.customerId.slice(0, 200), existing?.match_set_by ? null : visitorId, email, input.name ?? null, now],
     });
   }
-  if (visitorId && (email || input.name)) {
+  if (visitorId && !existing?.match_set_by && (email || input.name)) {
     statements.push({
       sql: "UPDATE visitors SET email = COALESCE(email, ?), name = COALESCE(name, ?) WHERE site_id = ? AND id = ?",
       params: [email, input.name ?? null, site.id, visitorId],
