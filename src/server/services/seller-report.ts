@@ -166,9 +166,9 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
     entry(modes, c.provider, () => new Set()).add(c.mode);
     if (c.done && c.started) checkedSince.set(c.provider, Math.min(c.started, checkedSince.get(c.provider) ?? Infinity));
   }
+  const foundAgain = (p: PaymentLine) => p.checked_at !== null && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
   const evidenceOf = (p: PaymentLine): Evidence => {
-    const checked = p.checked_at !== null && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
-    if (checked) return p.checked_as === "test" ? "test" : "checked";
+    if (foundAgain(p)) return p.checked_as === "test" || p.checked_as === "unknown" ? p.checked_as : "checked";
     if (p.received_via === "api" || getProvider(p.provider)?.ownerRun) return "owner";
     const mode = modes.get(p.provider);
     if (mode?.has("test")) return mode.size === 1 ? "test" : "unknown";
@@ -256,7 +256,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       // Money in the provider's own currency, and in the report's for when it's put together with others.
       join(pr.months[monthOf(ts)], { ...line, revenue: Number(p.amount) });
       join(entry(pr.months[monthOf(ts)].channels, IN_REPORT_CURRENCY, () => sum(IN_REPORT_CURRENCY)), line);
-      if (kind === "checked" || (kind === "test" && p.checked_as === "test")) pr.found++;
+      if (foundAgain(p)) pr.found++;
       if (refund) {
         join(refunds, { ...line, revenue: -revenue, payments: 1 });
         continue;

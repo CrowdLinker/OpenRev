@@ -612,7 +612,7 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
     // the exact text its fingerprint (SHA-256) was taken from; NULL until it's made. `checks` is how far each look-up
     // at a provider got. payments.checked_at: when the provider last listed the same payment, amount and date.
-    // checked_as: 'test' in the provider's test mode, 'link' when it held the same visitor id too, else 'plain'.
+    // checked_as: 'test' in the provider's test mode, 'unknown' when it doesn't tell, 'link' when it held the same visitor id too, else 'plain'.
     sql: `
 CREATE TABLE IF NOT EXISTS seller_reports (
   id TEXT PRIMARY KEY,

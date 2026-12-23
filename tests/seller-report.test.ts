@@ -368,6 +368,37 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(data.months.every((m) => !m.checked)).toBe(true);
   });
 
+  it("reads from each payment whether it's a test when the key doesn't tell", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "lemonsqueezy", { webhookSecret: "x", apiKey: "eyJ0" });
+    const order = (i: number, extra: object) => ({ type: "orders", id: String(i), attributes: { status: "paid", total: 1000, currency: "USD", customer_id: `c${i}`, created_at: "2026-02-10T12:00:00Z", ...extra } });
+    for (let i = 0; i < 12; i++) await s.pay({ id: `order_${i}`, day: "2026-02-10", who: `c${i}`, customer: `c${i}`, provider: "lemonsqueezy" });
+    const report = async (test: (i: number) => object) => {
+      // The 13th isn't stored: a test that isn't there isn't missing.
+      const data = Array.from({ length: 13 }, (_, i) => order(i, test(i)));
+      vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/orders") ? data : [] }));
+      const r = await s.start();
+      for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+      const made = (await s.freeze(r.id)).data;
+      return [made.checks[0].mode, made.checks[0].missing, made.evidence.map((e) => [e.kind, e.payments])];
+    };
+    expect(await report((i) => ({ test_mode: i >= 6 }))).toEqual(["live", 0, [["checked", 6], ["test", 6]]]);
+    expect(await report(() => ({ test_mode: true }))).toEqual(["test", 0, [["test", 12]]]);
+  });
+
+  it("doesn't call payments found again real when nothing tells", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "some-key" });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}` });
+    const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10"));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    const report = (await s.freeze(r.id)).data;
+    expect(report.checks[0].mode).toBe("unknown");
+    expect(report.evidence).toEqual([{ kind: "unknown", share: 100, payments: 6 }]);
+  });
+
   it("shows the provider's error, and checks nothing twice", async () => {
     const s = await setup(make);
     await s.connect("i1", "stripe", { apiKey: "rk_live_x" });

@@ -113,17 +113,24 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   const foreign = [...stored.values()].some((r) => r.currency !== site.currency);
   const rates = foreign ? await getRates(rt.db) : {};
 
-  const marks: Record<"test" | "link" | "plain", string[]> = { test: [], link: [], plain: [] };
+  const keyMode = providerMode(row.provider, config);
+  const isTest = (p: NormalizedPayment) => p.test || (keyMode === "unknown" ? p.test : keyMode === "test");
+  // A key that doesn't tell the mode: one real payment makes it a live account. Its tests are still marked as tests.
+  if (keyMode === "unknown") {
+    for (const p of page.payments) if (p.test !== undefined && next.mode !== "live") next.mode = p.test ? "test" : "live";
+  }
+
+  const marks: Record<"test" | "unknown" | "link" | "plain", string[]> = { test: [], unknown: [], link: [], plain: [] };
   const inPeriod = (ts: number) => ts >= from && ts < to;
   for (const [id, p] of listed) {
     const r = stored.get(id);
     if (!r) {
-      if (!inPeriod(p.timestamp ?? now)) continue;
+      if (isTest(p) || !inPeriod(p.timestamp ?? now)) continue;
       next.missing++;
       if (p.type === "refund") next.missingRefunds++;
     } else if (!same(p, r, site, rates)) {
       if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
-    } else marks[state.mode === "test" ? "test" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);
+    } else marks[isTest(p) ? "test" : isTest(p) === undefined ? "unknown" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);
   }
   const updates: Statement[] = [];
   for (const [as, rowIds] of Object.entries(marks)) {

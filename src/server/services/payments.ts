@@ -47,6 +47,8 @@ export interface NormalizedPayment {
    */
   cumulative?: boolean;
   receivedVia?: ReceivedVia;
+  /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
+  test?: boolean;
 }
 
 /** Reserved goals emitted by payment providers (free_trial, subscription_started, ...). */
