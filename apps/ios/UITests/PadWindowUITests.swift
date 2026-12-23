@@ -19,6 +19,7 @@ final class PadWindowUITests: AppTestCase {
         try open(as: key("OWNER_TOKEN"))
         go(to: "reports")
         wait(element("chart"), 70)
+        let screen = app.frame.width
         let corner = app.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.996))
         corner.press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.95)), withVelocity: .slow, thenHoldForDuration: 0.5)
         shot("narrow-reports")
@@ -30,7 +31,7 @@ final class PadWindowUITests: AppTestCase {
         shot("narrow-today")
 
         // iPadOS remembers the size, so the next tests need the whole screen back. It must bring the sidebar back too.
-        fillScreen()
+        fillScreen(screen)
         XCTAssertTrue(isFull, "The window didn't fill the screen again: \(app.frame)")
         wait(element("section-reports"), 20)
         wait(element("headline"), 20)
@@ -40,9 +41,10 @@ final class PadWindowUITests: AppTestCase {
     private var isFull: Bool { app.frame.width > 1200 }
 
     /// The ways iPadOS has for it, until one worked.
-    private func fillScreen() {
-        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+    private func fillScreen(_ screen: CGFloat) {
+        // The window is in the middle, but its coordinates begin at the screen's corner.
+        let left = (screen - app.frame.width) / 2
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: left + x, dy: y)) }
         let ways: [(String, () -> Void)] = [
             ("two taps on the top edge", { point(self.app.frame.width * 0.8, 10).doubleTap() }),
             ("the green button", {
@@ -52,9 +54,9 @@ final class PadWindowUITests: AppTestCase {
                 point(84, 53).tap()
             }),
             ("a flick to the top", {
-                let top = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-                point(self.app.frame.width * 0.8, 10).press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400)), withVelocity: .slow, thenHoldForDuration: 0.3)
-                point(self.app.frame.width * 0.8, 10).press(forDuration: 0.1, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0)
+                let bar = self.app.frame.width * 0.8
+                point(bar, 14).press(forDuration: 0.1, thenDragTo: point(bar, 400), withVelocity: .slow, thenHoldForDuration: 0.3)
+                point(bar, 400).press(forDuration: 0.1, thenDragTo: point(bar, 0), withVelocity: .fast, thenHoldForDuration: 0)
             }),
         ]
         for (name, way) in ways where !isFull {
