@@ -124,14 +124,14 @@ describe("rules that keep single customers out", () => {
   });
 
   it("joins months until they have enough customers, the end with the months before", () => {
-    const m = (label: string, ...who: number[]) => ({ from: label, to: label, who: new Set(who) });
-    const out = mergeMonths([m("1"), m("2", 1, 2), m("3", 3, 4, 5), m("4", 1, 2, 3, 4, 5), m("5"), m("6", 1)], (a, b) => ({ from: a.from, to: b.to, who: new Set([...a.who, ...b.who]) }));
+    const m = (label: string, ...who: number[]) => ({ from: label, to: label, revenue: who.length, who: new Set(who) });
+    const out = mergeMonths([m("1"), m("2", 1, 2), m("3", 3, 4, 5), m("4", 1, 2, 3, 4, 5), m("5"), m("6", 1)], (a, b) => ({ from: a.from, to: b.to, revenue: a.revenue + b.revenue, who: new Set([...a.who, ...b.who]) }));
     expect(out.map((x) => [x.from, x.to])).toEqual([["1", "1"], ["2", "3"], ["4", "6"]]);
     expect(out.filter((x) => x.who.size).every((x) => x.who.size >= MIN_CUSTOMERS)).toBe(true);
   });
 
   it("knows names that point at a person", () => {
-    for (const bad of ["jane@example.com", "jane%40example.com", "+1 (415) 555-0100", "a1b2c3d4e5f60718293a4b5c"]) expect(namesSomeone(bad), bad).toBe(true);
+    for (const bad of ["jane@example.com", "jane%40example.com", "+1 (415) 555-0100", "a1b2c3d4e5f60718293a4b5c", "0f8fad5b-d9cb-469f-a165-70867728950e"]) expect(namesSomeone(bad), bad).toBe(true);
     for (const fine of ["Google", "spring-sale-2026", "black_friday_20261127", "news.ycombinator.com"]) expect(namesSomeone(fine), fine).toBe(false);
   });
 });
@@ -143,7 +143,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     for (let i = 0; i < 5; i++) await s.pay({ id: `r${i}`, day: "2026-03-20", who: `c${i}`, session: `s${i}`, type: "refund", amount: -400 });
     await s.pay({ id: "late", day: "2026-04-02", who: "c1", amount: 99_999 });
     const { data } = await s.make();
-    expect(data.total).toEqual({ revenue: 34_000, payments: 36, customers: 12, new_customers: 12 });
+    expect(data.total).toEqual({ revenue: 34_000, payments: 36, customers: 12, new_customers: 12, unknown_payments: 0 });
     expect(data.months.map((m) => [m.from, m.revenue, m.customers])).toEqual([["2026-01", 12_000, 12], ["2026-02", 12_000, 12], ["2026-03", 10_000, 12]]);
     expect(data.channels!.map((c) => [c.name, c.revenue, c.customers])).toEqual([["Email", 18_000, 6], ["Organic Search", 16_000, 6]]);
     expect(data.sources!.map((c) => [c.channel, c.name, c.revenue])).toEqual([["Email", "Newsletter", 18_000], ["Organic Search", "Google", 16_000]]);
@@ -229,11 +229,11 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     for (const [i, [provider, via]] of vias.entries()) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `c${i}`, provider, via });
     const { data } = await s.make();
     expect(Object.fromEntries(data.evidence.map((e) => [e.kind, e.share]))).toEqual({ signed: 30, imported: 10, address: 10, owner: 30, unknown: 10, test: 10 });
-    expect(data.providers.every((p) => p.check === null)).toBe(true);
+    expect(data.checks.map((c) => [c.name, c.mode, c.state])).toEqual([["Stripe", "unknown", "no_key"], ["Polar", "test", "unfinished"]]);
   });
 
   const invoice = (id: string, who: string, day: string, extra: Record<string, unknown> = {}) => ({
-    id, subscription: `s_${id}`, billing_reason: "subscription_create", amount_paid: 1000, currency: "usd", customer: `cus_${who}`, created: at(day) / 1000, ...extra,
+    id, subscription: `s_${id}`, billing_reason: "subscription_create", amount_paid: 1000, currency: "usd", customer: `cus_${who}`, account_name: "Shop Inc", created: at(day) / 1000, ...extra,
   });
   async function stripeShop(s: Awaited<ReturnType<typeof setup>>, key: string) {
     await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: key });
@@ -265,7 +265,8 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(calls.length).toBe(3);
     expect(calls.every((c) => c.startsWith("GET https://api.stripe.com/"))).toBe(true);
     const { data } = await s.freeze(id);
-    expect(data.providers[0].check).toMatchObject({ mode: "live", found: 5, missing: 1, different: 2 });
+    expect(data.providers[0].found).toBe(5);
+    expect(data.checks).toEqual([{ name: "Stripe", account: "Shop Inc", mode: "live", state: "done", at: expect.any(String), missing: 1, missing_refunds: 0, different: 2 }]);
     expect(data.evidence).toEqual([{ kind: "checked", share: 63, payments: 5 }, { kind: "signed", share: 38, payments: 3 }]);
     expect(data.total.payments).toBe(8); // nothing added or corrected
     // Marks of this check don't count for a report made without one.
@@ -288,11 +289,81 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect((await s.freeze(r.id)).data.traced).toMatchObject({ linked: 100, at_provider: 40 });
   });
 
+  it("doesn't confirm customers and subscriptions the provider doesn't know", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `made-up-${i}`, via: "api" });
+    await s.pay({ id: "in_6", day: "2026-02-10", who: "real", via: "webhook", sub: "another" });
+    const data = [0, 1, 2, 3, 4, 5, 6].map((i) => invoice(`in_${i}`, "real", "2026-02-10"));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    const report = (await s.freeze(r.id)).data;
+    expect(report.checks[0].different).toBe(7);
+    expect(report.evidence.map((e) => e.kind)).toEqual(["signed", "owner"]);
+  });
+
+  it("counts customers, not their subscriptions, before it shows MRR, and rounds it", async () => {
+    const s = await setup(make);
+    for (let i = 0; i < 5; i++) await s.pay({ id: `a${i}`, day: "2026-01-10", who: "agency", sub: `sub${i}`, amount: 5000 });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `c${i}`, sub: `other${i}`, amount: 5333 });
+    const { data } = await s.make();
+    expect(data.mrr!.months[0]).toEqual({ month: "2026-01", mrr: null, subscribers: 5 });
+    expect(data.mrr!.rounded_to).toBe(500);
+    for (const m of data.mrr!.months) expect((m.mrr ?? 0) % 500).toBe(0);
+    for (const c of data.mrr!.changes) expect(Math.abs(c.amount) % 500).toBe(0);
+  });
+
+  it("counts a subscription as staying only when it went on", async () => {
+    const s = await setup(make);
+    // From December on, so that months of every length come by. Half of them stop after three payments.
+    for (let i = 0; i < 12; i++) {
+      const day = (m: number) => new Date(Date.UTC(2025, m, 10)).toISOString().slice(0, 10);
+      for (let m = 0; m < (i % 2 ? 3 : 4); m++) await s.pay({ id: `t${i}-${m}`, day: day((i >> 1) + m), who: `c${i}`, sub: `sub${i}`, type: m ? "renewal" : "new" });
+    }
+    const { data } = await s.make({ from: "2025-01" });
+    expect(data.retention![0]).toMatchObject({ name: "All subscriptions", after: { "3": { of: 12, share: 50 } } });
+  });
+
+  it("doesn't count payments that don't say who paid as customers", async () => {
+    const s = await setup(make);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `x${i}`, day: "2026-01-10", who: "nobody", customer: null, email: "" });
+    await s.rt.db.run("UPDATE payments SET email = NULL");
+    const { made } = await s.make();
+    expect(made.status).toBe(422);
+    expect(made.json.error).toContain("don't tell who paid");
+    await shop(s);
+    const { data } = await s.make();
+    expect(data.total).toMatchObject({ customers: 12, unknown_payments: 6, payments: 42, revenue: 42_000 });
+    expect(data.customers!.biggest).toBe(7);
+  });
+
+  it("says that one channel is big when it has too few customers to be named", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.visit("sx", "2026-02-01", "Referral", "partner.example");
+    await s.pay({ id: "big", day: "2026-02-15", who: "big", amount: 500_000, session: "sx" });
+    expect((await s.make()).data.customers!.biggest_channel).toEqual({ name: null, share: 93 });
+  });
+
+  it("puts providers' months together along the lines of the report's months", async () => {
+    const s = await setup(make);
+    // January 7 customers, February 3 more by Stripe and API, March many.
+    const plan: [string, string, number][] = [["2026-01-10", "stripe", 7], ["2026-02-10", "stripe", 3], ["2026-03-10", "stripe", 6], ["2026-01-11", "api", 2], ["2026-02-11", "api", 1], ["2026-03-11", "api", 5]];
+    for (const [n, [day, provider, count]] of plan.entries()) for (let i = 0; i < count; i++) await s.pay({ id: `p${n}-${i}`, day, who: `w${n}-${i}`, provider, via: provider === "api" ? "api" : "webhook", amount: 1000 + n });
+    const { data } = await s.make();
+    const starts = data.months.map((m) => m.from);
+    for (const p of data.providers) for (const m of p.months) {
+      expect(starts).toContain(m.from);
+      expect(data.months.map((x) => x.to)).toContain(m.to);
+    }
+  });
+
   it("never calls test payments real ones", async () => {
     const s = await setup(make);
     const { id } = await stripeShop(s, "rk_test_x");
     const { data } = await s.freeze(id);
-    expect(data.providers[0].check!.mode).toBe("test");
+    expect(data.checks[0].mode).toBe("test");
     expect(data.evidence).toEqual([{ kind: "test", share: 100, payments: 8 }]);
     expect(data.months.every((m) => !m.checked)).toBe(true);
   });
@@ -338,6 +409,11 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const buyer = client(s.app);
     expect((await buyer(path, {})).status).toBe(404);
     const change = (body: unknown) => s.owner(`${s.reports}/${id}`, body, "PATCH");
+    await change({ shared: true });
+    await Promise.all([change({ password: "open sesame" }), change({ shared: false })]);
+    const both = (await s.owner(`${s.reports}/${id}`)).json.report;
+    expect([both.shared, both.has_password]).toEqual([false, true]);
+    await change({ password: null });
     await change({ shared: true });
     const open = await buyer(path, {});
     expect(open.json).toEqual({ data: text, fingerprint: made.json.report.fingerprint });

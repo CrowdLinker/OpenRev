@@ -26,6 +26,7 @@ it("knows every provider whose webhooks have only a secret address", () => {
     if (/urlTokenMatches\(/.test(code)) expect(p.signsWebhooks, p.id).toBeDefined();
   }
   const custom = PROVIDERS.find((p) => p.id === "custom")!;
+  expect(PROVIDERS.filter((p) => p.ownerRun).map((p) => p.id)).toEqual(["woocommerce", "custom"]);
   expect([custom.signsWebhooks!({ signatureAlgorithm: "none" }), custom.signsWebhooks!({})]).toEqual([false, true]);
 });
 
@@ -86,10 +87,12 @@ describe.each(DATABASES)("how a payment came in (%s)", (_name, make) => {
   it("keeps the strongest evidence, and follows a refund whose amount grows", async () => {
     const { rt, site, via } = await setup();
     const base: NormalizedPayment = { provider: "stripe", transactionId: "in_1", type: "new", amount: 2900, currency: "USD", timestamp: 1_760_000_000_000 };
-    await recordPayment(rt, site, { ...base, receivedVia: "webhook" });
-    await recordPayment(rt, site, { ...base, receivedVia: "api" });
-    await recordPayment(rt, site, { ...base, receivedVia: "import" });
-    expect(await via("in_1")).toBe("webhook");
+    const order = ["api", "webhook_token", "webhook", "import"] as const;
+    for (const [i, receivedVia] of order.entries()) {
+      await recordPayment(rt, site, { ...base, receivedVia });
+      for (const weaker of order.slice(0, i)) await recordPayment(rt, site, { ...base, receivedVia: weaker });
+      expect(await via("in_1")).toBe(receivedVia);
+    }
     const refund: NormalizedPayment = { ...base, transactionId: "refund_1", type: "refund", amount: 100, cumulative: true };
     await recordPayment(rt, site, { ...refund, receivedVia: "webhook" });
     await recordPayment(rt, site, { ...refund, amount: 200, receivedVia: "import" });

@@ -13,14 +13,14 @@ export type ReportSection = (typeof REPORT_SECTIONS)[number];
 /**
  * What stands behind a payment, strongest first.
  * - checked: found again at the provider when the report was made, with the same amount and date
- * - signed: came with the provider's signature, not looked up again
- * - imported: read from the provider earlier, not looked up again
+ * - imported: read from the provider's own address earlier, not looked up again
+ * - signed: came with the provider's signature, not looked up again. The owner has the secret and could sign too
  * - address: came to a secret address, without a signature
  * - owner: sent by the owner's own systems (the API, a custom webhook, their own WooCommerce shop)
- * - unknown: stored before OpenRev kept this
+ * - unknown: stored before OpenRev kept this, or maybe from the provider's test mode
  * - test: the provider was in test mode, so no real money
  */
-export const EVIDENCE = ["checked", "signed", "imported", "address", "owner", "unknown", "test"] as const;
+export const EVIDENCE = ["checked", "imported", "signed", "address", "owner", "unknown", "test"] as const;
 export type Evidence = (typeof EVIDENCE)[number];
 
 export type ProviderMode = "live" | "test" | "unknown";
@@ -63,10 +63,12 @@ export interface SellerReport {
   sections: ReportSection[];
   left_out: ReportSection[];
   attribution: string;
-  total: { revenue: number; payments: number; customers: number; new_customers: number };
+  total: { revenue: number; payments: number; customers: number; new_customers: number; /** Payments that don't tell who paid. They count in no number of customers. */ unknown_payments: number };
   months: MonthRow[];
   evidence: { kind: Evidence; share: number; payments: number }[];
   providers: ProviderRow[];
+  /** What was asked at each connected provider when the report was made, and what wasn't. */
+  checks: ProviderCheck[];
   /** Providers and currencies with too few customers for a row of their own, put together in the report's currency. */
   small_providers: { names: string[]; months: ProviderMonth[] } | null;
   /** The ones that are too few even together. None of their money is anywhere in the report. */
@@ -93,7 +95,8 @@ export interface SellerReport {
     refunds: number | null;
     refund_share: Share;
     refund_payments: number;
-    biggest_channel: { name: string; share: Share } | null;
+    /** `name` is null when it has too few customers to be shown. */
+    biggest_channel: { name: string | null; share: Share } | null;
     biggest: Share;
     top5: Share;
     top10: Share;
@@ -112,7 +115,8 @@ export interface ProviderRow {
   /** The provider's own currency, not the report's. */
   currency: string;
   months: ProviderMonth[];
-  check: ProviderCheck | null;
+  /** Payments and refunds found again at the provider. */
+  found: number;
 }
 
 /** Payments minus refunds. All providers have the same months put together, or the total would give a small one away. */
@@ -124,22 +128,31 @@ export interface ProviderMonth {
 }
 
 export interface ProviderCheck {
-  at: string;
+  name: string;
+  /** The account at the provider that was read, when the provider tells its name. */
+  account: string | null;
   mode: ProviderMode;
-  found: number;
-  /** Payments in the period that the provider lists and OpenRev doesn't have. */
+  /** `unfinished`: it couldn't be read to the end. The others say why it wasn't asked. */
+  state: "done" | "unfinished" | "unsupported" | "no_key" | "unreadable";
+  at: string | null;
+  /** Payments and refunds in the period that the provider lists and OpenRev doesn't have. */
   missing: number;
-  /** Payments that both have, with another amount or date. */
+  missing_refunds: number;
+  /** Payments that both have, but not the same. */
   different: number;
 }
 
 export interface MrrSection {
+  /** All amounts here are rounded to this: exact ones would show what the one customer paid who came or left. */
+  rounded_to: number;
   months: { month: string; mrr: number | null; subscribers: number }[];
   /** How MRR changed over the period, month by month added up. Changes by few subscribers are put together. */
   changes: { kind: MrrChange | "small"; amount: number }[];
+  /** Some changes came from too few customers even together, and aren't there. */
+  changes_left_out: boolean;
   new_subscribers: number;
   lost_subscribers: number;
-  /** Average share of subscribers lost in a month, in percent with one decimal. */
+  /** Average share of subscriptions lost in a full month, in percent with one decimal. */
   monthly_churn: number | null;
   /** Of the subscribers at the start: whole percent still paying at the end. */
   still_paying: Share;
@@ -147,7 +160,16 @@ export interface MrrSection {
 }
 export type MrrChange = "new" | "upgrades" | "returned" | "downgrades" | "lost";
 
-export const share = (part: number, whole: number): Share => (whole > 0 ? Math.round((100 * part) / whole) : null);
+/** A whole percent. 100 only when it is all of it. */
+export const share = (part: number, whole: number): Share => (whole > 0 ? (part < whole ? Math.min(99, Math.round((100 * part) / whole)) : Math.round((100 * part) / whole)) : null);
+
+/** A round step of at most 2% of `max`: 1, 2 or 5 with zeros. */
+export function roundStep(max: number): number {
+  if (max < 50) return 1;
+  const goal = max / 50;
+  const zeros = 10 ** Math.floor(Math.log10(goal));
+  return zeros * (goal >= 5 * zeros ? 5 : goal >= 2 * zeros ? 2 : 1);
+}
 
 export interface Group {
   name: string;
@@ -178,8 +200,8 @@ export function mergeSmall<T extends Group>(groups: T[], join: (into: T | null, 
   return { shown, small };
 }
 
-/** Joins each run of months until it has `enough` customers. Months without any payment stay as they are. */
-export function mergeMonths<T extends { from: string; to: string; who: Set<number> }>(
+/** Joins each run of months until it has `enough` customers. Months without any money stay as they are. */
+export function mergeMonths<T extends { from: string; to: string; revenue: number; who: Set<number> }>(
   months: T[],
   join: (into: T, m: T) => T,
   enough: (m: T) => boolean = (m) => m.who.size >= MIN_CUSTOMERS,
@@ -187,7 +209,7 @@ export function mergeMonths<T extends { from: string; to: string; who: Set<numbe
   const out: T[] = [];
   let open: T | null = null;
   for (const m of months) {
-    if (!open && !m.who.size) {
+    if (!open && !m.who.size && !m.revenue) {
       out.push(m);
       continue;
     }
@@ -214,7 +236,7 @@ export function namesSomeone(name: string): boolean {
   } catch {
     /* not encoded */
   }
-  return /@|\d[\d\s().-]{7,}\d|[0-9a-f]{16,}/i.test(text) || text.length > 80;
+  return /@|\d[\d\s().-]{7,}\d|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i.test(text) || text.length > 80;
 }
 
 /** The page a buyer opens and the request behind it: kept out of caches, search engines and other sites' logs. */

@@ -65,6 +65,7 @@ function fromCheckoutSession(s: Obj): NormalizedPayment | null {
     name: s.customer_details?.name ?? null,
     ref: s.id,
     subscriptionId: str(s.subscription),
+    origin: "checkout",
   };
 }
 
@@ -121,6 +122,8 @@ export function parseStripeEvent(event: Obj): ProviderResult {
     case "invoice.payment_succeeded": {
       const p = fromInvoice(obj, event.created);
       if (!p) return { payments, ignored: "not a paid subscription invoice" };
+      // A subscription started in Checkout also sends checkout.session.completed, which then has the last word.
+      if (p.type === "new") p.origin = obj.billing_reason === "manual" ? "invoice" : "no_checkout";
       payments.push(p);
       break;
     }
@@ -280,6 +283,6 @@ export const stripe: PaymentProvider = {
     if (list.has_more && last) next = `${phase}:${last}`;
     else if (phase === "sessions") next = "invoices:";
     else if (phase === "invoices") next = "charges:";
-    return { payments, nextCursor: next };
+    return { payments, account: str(data.find((x) => x.account_name)?.account_name), nextCursor: next };
   },
 };
