@@ -134,10 +134,9 @@ jobs:
             if [ -z "${!name}" ]; then echo "::error::A secret of the app-store environment is missing: APP_STORE_CONNECT_$name"; exit 1; fi
           done
           umask 077
-          # altool looks for AuthKey_<id>.p8 in this folder.
-          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/signing"
-          printf '%s\n' "$KEY" > "$API_PRIVATE_KEYS_DIR/AuthKey_$KEY_ID.p8"
-          xcrun altool --upload-app -t ios -f "$(ls "$RUNNER_TEMP/export"/*.ipa)" --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+          file="$RUNNER_TEMP/signing/AuthKey_$KEY_ID.p8"
+          printf '%s\n' "$KEY" > "$file"
+          xcrun altool --upload-package "$(ls "$RUNNER_TEMP/export"/*.ipa)" --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$file"
           echo "Uploaded build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT. App Store Connect needs some minutes to process it." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove the keys

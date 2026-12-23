@@ -155,6 +155,4 @@ jobs:
           ls "$app/PrivacyInfo.xcprivacy" "$widgets/PrivacyInfo.xcprivacy" "$app/Assets.car"
           # What only tests use must not be in it.
           if strings "$app/OpenRev" "$widgets/OpenRevWidgets" | grep -E "ui-testing|DEMO_TIME_ZONE"; then exit 1; fi
-          # What the upload tool of this Xcode understands.
-          xcrun altool --help 2>&1 | grep -i -A2 -E "api|p8|upload-(app|package)" | head -80 || true
           du -sh "$app"
