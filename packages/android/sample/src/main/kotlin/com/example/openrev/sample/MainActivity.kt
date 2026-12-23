@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text("Address") })
         OutlinedTextField(websiteId, { websiteId = it }, Modifier.fillMaxWidth(), label = { Text("Website id") })
         Text("Add the app id com.example.openrev.sample in Settings → Tracking code first.")
-        Button(enabled = websiteId.isNotBlank(), onClick = {
+        Button(enabled = Regex("https?://.+").matches(host.trim()) && websiteId.isNotBlank(), onClick = {
             app.settings.edit().putString("host", host.trim()).putString("websiteId", websiteId.trim()).apply()
             app.startOpenRev()
             done()

@@ -78,7 +78,7 @@ private struct ConnectView: View {
                 UserDefaults.standard.set(host, forKey: "host")
                 LittleLibraryApp.startOpenRev()
             }
-            .disabled(websiteId.isEmpty)
+            .disabled(websiteId.isEmpty || !(host.hasPrefix("http://") || host.hasPrefix("https://")))
         }
         .textFieldStyle(.roundedBorder)
     }

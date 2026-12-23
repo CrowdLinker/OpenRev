@@ -23,12 +23,13 @@ async function run(c: Case): Promise<Payload[]> {
   let t = 1_750_000_000_000;
   let network = "ok";
   let poison = "";
+  let poisonStatus = 500;
   const answer = (status: number, body: string) => new Response(body, { status });
   const fetchFn = (async (_url: string, init?: RequestInit) => {
     const event = JSON.parse(String(init?.body)) as Payload;
     if (network === "offline") throw new Error("offline");
     if (network === "html") return answer(200, "<html>Sign in</html>");
-    if (poison && event.name === poison) return answer(500, "{}");
+    if (poison && event.name === poison) return answer(poisonStatus, "<html>Error</html>");
     if (/^\d+$/.test(network)) return answer(Number(network), '{"ok":false}');
     if (!received.has(event.id)) received.set(event.id, event);
     if (network === "lost") throw new Error("connection lost");
@@ -51,7 +52,7 @@ async function run(c: Case): Promise<Payload[]> {
   const app = () => (client ??= start(null));
   for (const [step, a, b, times] of c.steps as [string, any, any, any][]) {
     if (step === "network") network = a;
-    else if (step === "poison") poison = a;
+    else if (step === "poison") ((poison = a), (poisonStatus = b ?? 500));
     else if (step === "launchURL") client = start(a);
     else if (step === "restart") client = null;
     else if (step === "wait") (app(), (t += a));

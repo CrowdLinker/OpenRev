@@ -55,6 +55,42 @@ internal class ClientTest {
     }
 
     @Test
+    fun aLinkWithoutACampaignLeavesTheOneAHeldEventCarries() {
+        val play = FakePlay()
+        val client = app.launch(referrer = play)
+        client.handleUrl("https://example.com/open?utm_source=email")
+        client.screen("Home")
+        client.handleUrl("https://example.com/open?_or_vid=visitor-web-0001")
+        play.answer(null, false)
+        assertEquals(listOf("app://com.example.app/Home?utm_source=email"), app.server.events.map { it.getString("href") })
+        assertEquals(listOf("visitor-web-0001"), app.server.events.map { it.visitor() })
+    }
+
+    @Test
+    fun optingOutWhileTheStorageCantBeReadIsRemembered() {
+        app.launch().screen("Home")
+        app.kill()
+        val state = File(app.folder, "state.json")
+        val saved = state.readText()
+        state.delete()
+        state.mkdir() // exists, but can't be read
+        val client = app.launch()
+        client.setOptOut(true)
+        state.delete()
+        state.writeText(saved)
+        client.screen("Secret")
+        app.kill()
+        app.launch().screen("Secret")
+        assertEquals(listOf("app://com.example.app/Home"), app.server.names)
+    }
+
+    @Test
+    fun aNameAmongThePropertiesIsKept() {
+        app.launch().identify("usr_1", null, null, null, JSONObject().put("name", "Ada"))
+        assertEquals("Ada", app.server.events.single().getJSONObject("props").getString("name"))
+    }
+
+    @Test
     fun aSlowGooglePlayDoesntHoldEventsBackForLong() {
         val play = FakePlay()
         app.launch(referrer = play).screen("Home")

@@ -77,6 +77,7 @@ internal class FakeLoop(var time: Long = 1_750_000_000_000) : Loop {
 internal class FakeServer : Transport {
     var mode = "ok"
     var poison = ""
+    var poisonStatus = 500
     var retryAfter: Double? = null
     var requests = 0
 
@@ -92,7 +93,7 @@ internal class FakeServer : Transport {
         requests++
         if (mode == "offline") return Answer.Offline
         if (mode == "html") return Answer.Response(200, "<html>Sign in</html>")
-        if (poison.isNotEmpty() && event.optString("name") == poison) return Answer.Response(500, "{}")
+        if (poison.isNotEmpty() && event.optString("name") == poison) return Answer.Response(poisonStatus, "<html>Error</html>")
         mode.toIntOrNull()?.let { return Answer.Response(it, """{"ok":false}""", retryAfter) }
         if (ids.add(event.getString("id"))) events.add(event)
         return if (mode == "lost") Answer.Lost else Answer.Response(202, """{"ok":true}""")

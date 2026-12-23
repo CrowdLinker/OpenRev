@@ -43,7 +43,7 @@ dependencies are Kotlin's standard library and Google's Play Install Referrer li
    ```
 
 The library asks for the `INTERNET` permission and brings its own R8 rules: there is nothing else to set up. Update your
-server first: the SDK works with OpenRev 0.2.0, but only versions after 0.2.2 count an event once when it's sent again
+server first: the SDK works with OpenRev 0.2.0, but only versions after 0.2.3 count an event once when it's sent again
 after a lost answer.
 
 ## Start
@@ -74,6 +74,8 @@ Every function can be called on any thread, returns at once and never throws.
 With Jetpack Navigation, one line records them all:
 
 ```kotlin
+import io.github.crowdlinker.openrev.trackScreens
+
 // Compose
 val navController = rememberNavController()
 LaunchedEffect(navController) { navController.trackScreens() }
@@ -160,9 +162,9 @@ for your website.
   For a link that arrives another way, for example in a push message, there is `OpenRev.handleUrl(uri)`.
 - **Not installed yet:** Google Play passes the `referrer` of the link to the app after the install, and the SDK reads
   it. The first events of a new install wait up to five seconds for it, so they belong to the right visitor. Other
-  stores pass nothing: the visitor is linked the next time they open the app from a link, or use `identify` with the
+  stores pass nothing: the visitor is linked if they open the app from a link within a day, or use `identify` with the
   same `userId` on both.
-- A link only sets the visitor of an install less than 24 hours old, so a shared link can't move someone to another
+- A link only sets the visitor in the first 24 hours after the SDK first ran in the app, so a shared link can't move someone to another
   person's visitor.
 - Campaign parameters (`utm_source`, `ref`, `gclid`…), on a link or in the referrer, start a new visit with that source,
   which then gets the credit for payments. Leave them out of links on your own website, so the credit stays with what

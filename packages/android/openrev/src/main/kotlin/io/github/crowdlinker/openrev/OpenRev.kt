@@ -73,9 +73,10 @@ public object OpenRev {
                 }
                 this.debug = debug
                 val started = create(app, endpoint, websiteId, appId ?: app.packageName, appVersion)
-                client = started
                 app.registerActivityLifecycleCallbacks(ActivityWatcher(started, screens))
                 started.start(PlayInstallReferrer(app))
+                // From here on, other threads can use it.
+                client = started
                 // Started by an activity rather than the application: its intent came before the watcher.
                 (context as? Activity)?.intent?.let { read(it, started) }
             }

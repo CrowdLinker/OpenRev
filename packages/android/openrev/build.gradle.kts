@@ -64,6 +64,11 @@ val checkVersion by tasks.registering {
 }
 tasks.named("preBuild") { dependsOn(checkVersion) }
 
+// The shared cases are read by the tests, so a change in them must run the tests again.
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.file("../sdk-cases/cases.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 mavenPublishing {
     configure(AndroidSingleVariantLibrary(variant = "release", sourcesJar = true, publishJavadocJar = true))
     publishToMavenCentral(automaticRelease = false)

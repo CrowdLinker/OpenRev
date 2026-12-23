@@ -34,7 +34,7 @@ public enum OpenRev {
         let info = Device.info(websiteId: websiteId, appId: appId.lowercased(), version: appVersion)
         let log: @Sendable (String) -> Void = { message in complain(message) }
         let made = current.set {
-            Client(
+            let client = Client(
                 info: info,
                 store: Store(folder: Store.defaultFolder(app: Bundle.main.bundleIdentifier ?? appId)),
                 transport: HTTPTransport(endpoint: endpoint, userAgent: Device.userAgent(info)),
@@ -42,14 +42,16 @@ public enum OpenRev {
                 afterMainThread: { block in DispatchQueue.main.async(execute: block) },
                 log: debug ? log : nil
             )
+            // Before anyone can use it. iOS and macOS hand over the link that opened the app after its first screen
+            // appears.
+            client.start(hold: 2000)
+            return client
         }
         guard let client = made else {
             if debug { complain("start was called again: ignored.") }
             return
         }
         Lifecycle.observe(client)
-        // iOS and macOS hand over the link that opened the app after its first screen appears.
-        client.start(hold: 2000)
     }
 
     /// Records a screen, like a pageview: "Home", "Settings/Billing" or "/pricing". Use names, not ids or titles, so

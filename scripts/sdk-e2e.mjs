@@ -137,27 +137,30 @@ async function screenshots(dir) {
   mkdirSync(dir, { recursive: true });
   // Playwright's own browser, or the Chrome that's installed.
   const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
-  const [name, value] = cookie.split(/=(.*)/s);
-  await context.addCookies([{ name, value, url: server }]);
-  const page = await context.newPage();
-  const files = [];
-  const save = async (file) => {
-    await page.waitForTimeout(1000);
-    files.push(join(dir, `${file}.png`));
-    await page.screenshot({ path: files.at(-1), fullPage: true });
-  };
-  await page.goto(`${server}/sites/${site.id}?period=today`);
-  await page.waitForTimeout(1500);
-  await save("dashboard");
-  await page.goto(`${server}/sites/${site.id}/settings`);
-  await page.getByText("Tracking code", { exact: true }).first().click();
-  for (const platform of ["iOS & macOS", "Android"]) {
-    await page.getByText(platform, { exact: true }).click();
-    await save(`settings-${platform.split(" ")[0]}`);
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+    const [name, value] = cookie.split(/=(.*)/s);
+    await context.addCookies([{ name, value, url: server }]);
+    const page = await context.newPage();
+    const files = [];
+    const save = async (file) => {
+      await page.waitForTimeout(1000);
+      files.push(join(dir, `${file}.png`));
+      await page.screenshot({ path: files.at(-1), fullPage: true });
+    };
+    await page.goto(`${server}/sites/${site.id}?period=today`);
+    await page.waitForTimeout(1500);
+    await save("dashboard");
+    await page.goto(`${server}/sites/${site.id}/settings`);
+    await page.getByText("Tracking code", { exact: true }).first().click();
+    for (const platform of ["iOS & macOS", "Android"]) {
+      await page.getByText(platform, { exact: true }).click();
+      await save(`settings-${platform.split(" ")[0]}`);
+    }
+    return files;
+  } finally {
+    await browser.close();
   }
-  await browser.close();
-  return files;
 }
 
 let network = "ok";

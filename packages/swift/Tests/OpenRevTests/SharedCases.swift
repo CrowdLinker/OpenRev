@@ -55,7 +55,7 @@ final class SharedCases: XCTestCase {
             let call = step[0].text!
             let value = step.count > 1 ? step[1] : .null
             if call == "network" { app.server.mode = value.text!; continue }
-            if call == "poison" { app.server.poison = value.text!; continue }
+            if call == "poison" { app.server.poison = value.text!; app.server.poisonStatus = step.count > 2 ? Int(step[2].number!) : 500; continue }
             if call == "restart" { app.kill(); continue }
             if call == "launchURL" { app.launch(url: value.text!); continue }
             if app.client == nil { app.launch() }

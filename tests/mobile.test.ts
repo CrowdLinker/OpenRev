@@ -257,6 +257,17 @@ describe.each([
     expect(await later.visitorId()).toBe(own);
   });
 
+  it("records a screen's whole name, and the campaign, when it has the signs of an address", async () => {
+    const client = sdk();
+    await client.handleURL("https://lumen.app/open?utm_source=email");
+    await client.screen("What's new?");
+    await client.screen("C# at 50% off");
+    const visitor = await client.visitorId();
+    const rows = await rt.db.all<{ path: string }>("SELECT path FROM events WHERE visitor_id = ? ORDER BY ts, path DESC", [visitor]);
+    expect(rows.map((r) => r.path).sort()).toEqual(["/C# at 50% off", "/What's new?"]);
+    expect(await rt.db.first("SELECT utm_source FROM sessions WHERE visitor_id = ?", [visitor])).toEqual({ utm_source: "email" });
+  });
+
   it("reads the Play Store install referrer once", async () => {
     const client = sdk();
     await client.setInstallReferrer("utm_source%3Dgoogle-play%26utm_medium%3Dbanner%26_or_vid%3Dvisitor-web-0003");

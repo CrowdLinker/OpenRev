@@ -19,9 +19,11 @@ internal class PlayInstallReferrer(private val app: Application) : ReferrerSourc
                 override fun onInstallReferrerSetupFinished(code: Int) {
                     // Called on the main thread; reading the referrer asks another process.
                     thread(name = "OpenRev referrer", isDaemon = true) {
+                        var askAgain = code == InstallReferrerResponse.SERVICE_UNAVAILABLE || code == InstallReferrerResponse.SERVICE_DISCONNECTED
                         val referrer = try {
                             if (code == InstallReferrerResponse.OK) play.installReferrer.installReferrer else null
                         } catch (_: Exception) {
+                            askAgain = true
                             null
                         }
                         try {
@@ -29,7 +31,7 @@ internal class PlayInstallReferrer(private val app: Application) : ReferrerSourc
                         } catch (_: Exception) {
                             // Google Play went away meanwhile.
                         }
-                        done(referrer, code == InstallReferrerResponse.SERVICE_UNAVAILABLE)
+                        done(referrer, askAgain)
                     }
                 }
 

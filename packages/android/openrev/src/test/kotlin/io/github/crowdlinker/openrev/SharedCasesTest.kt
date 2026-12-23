@@ -43,7 +43,10 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
             val value = step.opt(1)
             when (step.getString(0)) {
                 "network" -> app.server.mode = value as String
-                "poison" -> app.server.poison = value as String
+                "poison" -> {
+                    app.server.poison = value as String
+                    app.server.poisonStatus = step.optInt(2, 500)
+                }
                 "restart" -> app.kill()
                 "launchURL" -> app.launch(url = value as String)
                 else -> call(app, app.client ?: app.launch(), step, value)

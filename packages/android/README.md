@@ -8,6 +8,7 @@ Java, Android 5.0 (API 21) and later.
 
 ```kotlin
 import io.github.crowdlinker.openrev.OpenRev
+import io.github.crowdlinker.openrev.trackScreens
 
 OpenRev.start(this, "https://analytics.example.com", "your-website-id")  // in Application.onCreate
 

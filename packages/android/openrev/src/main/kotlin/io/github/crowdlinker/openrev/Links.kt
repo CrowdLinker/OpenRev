@@ -8,25 +8,28 @@ internal typealias Parameters = Map<String, String>
 private val CAMPAIGN = Regex("utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid")
 
 /**
- * Reads the query of a URL, or of an install referrer ("utm_source=x&_or_vid=…"). Never fails: what can't be decoded
- * stays as it is, as in a browser's URLSearchParams.
+ * Reads "utm_source=x&_or_vid=…". Never fails: what can't be decoded stays as it is, as in a browser's URLSearchParams.
  */
-internal fun parametersOf(input: String): Parameters {
-    val query = when {
-        '?' in input -> input.substringAfter('?')
-        '=' in input -> input
-        else -> return emptyMap()
-    }
+private fun queryParameters(query: String): Parameters {
     val out = LinkedHashMap<String, String>()
-    for (part in query.substringBefore('#').split('&')) {
+    for (part in query.split('&')) {
         if (part.isNotEmpty()) out[decode(part.substringBefore('='))] = decode(part.substringAfter('=', ""))
     }
     return out
 }
 
+/** The parameters in the query of a URL. */
+internal fun parametersOf(url: String): Parameters {
+    val input = url.substringBefore('#')
+    return if ('?' in input || '=' in input) queryParameters(input.substringAfter('?')) else emptyMap()
+}
+
+/** A screen's name as part of an address: "What's new?" isn't the start of a query. */
+internal fun encodedPath(path: String): String = path.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
+
 /** An install referrer's parameters. Some installs get it encoded a second time, so there's no "=" in it. */
 internal fun installReferrerParameters(referrer: String): Parameters =
-    parametersOf(if ('=' in referrer) referrer else decode(referrer))
+    queryParameters(if ('=' in referrer) referrer else decode(referrer))
 
 /** The campaign parameters OpenRev reads: utm_*, ref, via, source and the ad networks' click ids. */
 internal fun campaignOf(parameters: Parameters): Parameters = parameters.filterKeys { CAMPAIGN.matches(it) }

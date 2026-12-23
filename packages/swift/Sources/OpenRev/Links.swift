@@ -18,19 +18,20 @@ struct Parameters: Sendable, Equatable {
         }
     }
 
-    /// Reads the query of a URL, or of an install referrer ("utm_source=x&_or_vid=…"). Never fails: what can't be
-    /// decoded stays as it is, as in a browser's URLSearchParams.
-    init(query input: String) {
-        let query: Substring
+    /// Reads the query of a URL.
+    init(query url: String) {
+        let input = url.prefix { $0 != "#" }
         if let mark = input.firstIndex(of: "?") {
-            query = input[input.index(after: mark)...]
-        } else if input.contains("=") {
-            query = input[...]
+            self.init(text: input[input.index(after: mark)...])
         } else {
-            return
+            self.init(text: input.contains("=") ? input : "")
         }
-        let end = query.firstIndex(of: "#") ?? query.endIndex
-        for part in query[..<end].split(separator: "&") {
+    }
+
+    /// Reads "utm_source=x&_or_vid=…". Never fails: what can't be decoded stays as it is, as in a browser's
+    /// URLSearchParams.
+    init(text: Substring) {
+        for part in text.split(separator: "&") {
             let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             set(Self.decode(pair[0]), pair.count > 1 ? Self.decode(pair[1]) : "")
         }
@@ -107,5 +108,5 @@ struct Parameters: Sendable, Equatable {
 
 /// An install referrer's parameters. Some installs get it encoded a second time, so there's no "=" in it.
 func installReferrerParameters(_ referrer: String) -> Parameters {
-    Parameters(query: referrer.contains("=") ? referrer : referrer.removingPercentEncoding ?? referrer)
+    Parameters(text: (referrer.contains("=") ? referrer : referrer.removingPercentEncoding ?? referrer)[...])
 }

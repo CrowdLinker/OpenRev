@@ -18,6 +18,9 @@ mkdir -p "$shots"
 e2e() { curl -sSf "$base/e2e/$1"; }
 site=$(e2e site | python3 -c 'import json,sys; print(json.load(sys.stdin)["websiteId"])')
 
+if [ "$platform" = ios ] && [ "$device" = booted ]; then
+  device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r))')
+fi
 if [ "$platform" = ios ]; then destination="platform=iOS Simulator,id=$device"; products=Debug-iphonesimulator; else destination="platform=macOS"; products=Debug; fi
 xcodebuild build -project "$here/LittleLibrary.xcodeproj" -scheme LittleLibrary -destination "$destination" \
   -derivedDataPath "$here/build" -quiet
@@ -54,6 +57,8 @@ goal_seen subscribed
 shot 2-paywall
 e2e "network?mode=down" >/dev/null
 sleep 12 # the app tracks "read_offline" meanwhile
+# The network was down before the app tracked it, or this proves nothing about being offline.
+if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
 kill_app
 e2e "network?mode=ok" >/dev/null
 launch

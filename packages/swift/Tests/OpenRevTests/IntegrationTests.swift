@@ -33,8 +33,11 @@ final class IntegrationTests: XCTestCase {
         let site = try await get("site", as: Site.self).websiteId
         _ = try await get("web-visit?visitor=web-\(user)")
 
+        // A new install, also when the tests ran on this computer before.
+        let test = "io.github.crowdlinker.openrev.test"
+        try? FileManager.default.removeItem(at: Store.defaultFolder(app: Bundle.main.bundleIdentifier ?? test))
         OpenRev.track("too_early")  // before start: ignored
-        OpenRev.start(host: base, websiteId: site, appId: "io.github.crowdlinker.openrev.test", appVersion: "3.2.1", debug: true)
+        OpenRev.start(host: base, websiteId: site, appId: test, appVersion: "3.2.1", debug: true)
         OpenRev.start(host: "https://other.example.com", websiteId: "other")  // twice: ignored
         OpenRev.identify(userId: user, email: "\(user)@example.com", name: "Ada", properties: ["plan": "free"])
         OpenRev.screen("Home")
@@ -92,8 +95,8 @@ final class IntegrationTests: XCTestCase {
         client.screen("Two")
         client.track("offline", nil)
         await idle(client)
-        client = try launch()  // the old one is gone: its queue is on disk
         _ = try await get("network?mode=lose")
+        client = try launch()  // the old one is gone: its queue is on disk
         client.screen("Three")
         await idle(client)
         client = try launch()
@@ -117,7 +120,9 @@ final class IntegrationTests: XCTestCase {
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         let last = try await get("visitor?user=\(user)", as: Visitor?.self)
-        return try XCTUnwrap(last, "OpenRev has no visitor \(user)")
+        let visitor = try XCTUnwrap(last, "OpenRev has no visitor \(user)")
+        XCTAssertTrue(ready(visitor), "the reports never showed what was expected: goals \(visitor.goals), pages \(visitor.pages)")
+        return visitor
     }
 
     private func get(_ path: String) async throws -> Data {

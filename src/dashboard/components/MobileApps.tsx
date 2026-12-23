@@ -57,6 +57,8 @@ class ExampleApp : Application() {
     }
 }`,
     screens: `// Jetpack Navigation in Compose: every screen is recorded
+import io.github.crowdlinker.openrev.trackScreens
+
 val navController = rememberNavController()
 LaunchedEffect(navController) { navController.trackScreens() }
 

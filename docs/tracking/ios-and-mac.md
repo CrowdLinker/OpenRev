@@ -30,7 +30,7 @@ React Native and Expo apps have [their own SDK](mobile-apps.md).
    ```
 
    The package is part of the OpenRev repository, so its version numbers are OpenRev's. Update your server first: the
-   SDK works with OpenRev 0.2.0, but only versions after 0.2.2 count an event once when it's sent again after a lost
+   SDK works with OpenRev 0.2.0, but only versions after 0.2.3 count an event once when it's sent again after a lost
    answer, and show Mac apps as macOS.
 
 A sandboxed Mac app also needs **Signing & Capabilities → App Sandbox → Outgoing Connections (Client)**.
@@ -137,15 +137,21 @@ func scene(_ scene: UIScene, continue activity: NSUserActivity) {
 func application(_ application: NSApplication, open urls: [URL]) {
     urls.forEach { OpenRev.handleURL($0) }
 }
+func application(_ application: NSApplication, continue activity: NSUserActivity,
+                 restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+    guard let url = activity.webpageURL else { return false }
+    OpenRev.handleURL(url)
+    return true
+}
 ```
 
-- A link only sets the visitor of an install less than 24 hours old, so a shared link can't move someone to another
+- A link only sets the visitor in the first 24 hours after the SDK first ran in the app, so a shared link can't move someone to another
   person's visitor. The SDK holds events until two seconds after the first screen, so the screen that opens before the link
   arrives belongs to the right visitor too.
 - Campaign parameters (`utm_source`, `ref`, `gclid`…) start a new visit with that source, which then gets the credit for
   payments. Leave them out of links on your own website, so the credit stays with what brought the visitor there.
-- **Not installed yet:** the App Store passes nothing to the app. The visitor is linked the next time they open the app
-  from a link, or use `identify` with the same `userId` on both.
+- **Not installed yet:** the App Store passes nothing to the app. The visitor is linked if they open the app from
+  a link within those 24 hours. After that, use `identify` with the same `userId` on both.
 
 Once a visitor is linked, one [funnel](mobile-apps.md#web-to-app-funnels) can start on a web page and end on an app
 screen.
@@ -186,7 +192,7 @@ your proceeds instead if you want revenue without Apple's commission.
 ## Privacy
 
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's Application Support folder.
-They're left out of backups and deleted with the app. It sends the screen, the app version, the system and its version,
+They're left out of backups. iOS deletes them with the app; macOS leaves them. It sends the screen, the app version, the system and its version,
 the kind of device with its model, and the language. It doesn't read the advertising id, contacts or location, and
 doesn't track people across other companies' apps, so it needs no App Tracking Transparency prompt.
 
@@ -205,9 +211,10 @@ Store Connect, under **App Privacy**, this is what an app with OpenRev collects,
 | --- | --- | --- | --- | --- |
 | Usage Data → Product Interaction | always | Analytics | yes, if you use `identify` | no |
 | Location → Coarse Location | always: the city OpenRev looks up from the IP address | Analytics | yes, if you use `identify` | no |
+| Identifiers → Device ID | always: the random visitor id of the install | Analytics | yes, if you use `identify` | no |
 | Identifiers → User ID | if you pass `userId` | Analytics | yes | no |
 | Contact Info → Email Address, Name | if you pass them | Analytics | yes | no |
 | Purchases → Purchase History | if you record purchases | Analytics | yes | no |
 
-The manifest declares the first two as linked, the stricter answer. If you pass user data to `identify`, add those
+The manifest declares the first three as linked, the stricter answer. If you pass user data to `identify`, add those
 types to your app's own manifest. You're responsible for the answers: check them against what your app does.

@@ -33,6 +33,8 @@ goal_seen subscribed
 shot 2-paywall
 e2e "network?mode=down" >/dev/null
 sleep 12 # the app tracks "read_offline" meanwhile
+# The network was down before the app tracked it, or this proves nothing about being offline.
+if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
 adb shell am force-stop "$app"
 e2e "network?mode=ok" >/dev/null
 adb shell am start -W -n "$app/.MainActivity"

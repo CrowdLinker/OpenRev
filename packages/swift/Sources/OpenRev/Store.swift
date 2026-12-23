@@ -22,7 +22,7 @@ struct SavedState: Codable, Sendable, Equatable {
 /// touches the others and a kill halfway can't damage them.
 ///
 /// The files are in Application Support and left out of backups: a visitor id belongs to one install, and restoring a
-/// backup on a second device must not make two people the same visitor. They go when the app is deleted.
+/// backup on a second device must not make two people the same visitor. iOS deletes them with the app; macOS leaves them.
 ///
 /// Used on the client's queue only.
 struct Store {

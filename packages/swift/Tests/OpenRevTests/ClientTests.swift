@@ -51,14 +51,60 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(app.server.names, ["app://com.example.app/Home"])
     }
 
-    func testTheVisitorIdWaitsForTheLink() async {
+    private final class Box: @unchecked Sendable { var id: String? }
+
+    func testTheVisitorIdWaitsForTheLink() {
         let app = FakeApp()
         app.launch(hold: 1000)
-        async let id = withCheckedContinuation { done in app.client.visitorId { done.resume(returning: $0) } }
+        let box = Box()
+        app.client.visitorId { box.id = $0 }
+        app.settle()
+        XCTAssertNil(box.id)
         app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001")
         app.wait(1000)
-        let known = await id
-        XCTAssertEqual(known, "visitor-web-0001")
+        XCTAssertEqual(box.id, "visitor-web-0001")
+    }
+
+    func testALinkWithoutACampaignLeavesTheOneAHeldEventCarries() {
+        let app = FakeApp()
+        app.launch(url: "https://example.com/open?utm_source=email", hold: 1000)
+        app.client.screen("Home")
+        app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001")
+        app.wait(1000)
+        XCTAssertEqual(app.server.events.map { $0["href"]?.text }, ["app://com.example.app/Home?utm_source=email"])
+        XCTAssertEqual(app.server.events.map { $0["visitorId"]?.text }, ["visitor-web-0001"])
+    }
+
+    func testOptingOutWhileTheStorageIsLockedIsRemembered() throws {
+        let app = FakeApp()
+        app.launch()
+        app.client.screen("Home")
+        app.settle()
+        app.kill()
+        let state = app.folder.appendingPathComponent("state.json")
+        let saved = try Data(contentsOf: state)
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)  // exists, but can't be read
+        app.launch()
+        app.client.setOptOut(true)
+        app.settle()
+        try FileManager.default.removeItem(at: state)
+        try saved.write(to: state)
+        app.client.screen("Secret")
+        app.settle()
+        app.kill()
+        app.launch()
+        app.client.screen("Secret")
+        app.settle()
+        XCTAssertEqual(app.server.names, ["app://com.example.app/Home"])
+    }
+
+    func testANameAmongThePropertiesIsKept() {
+        let app = FakeApp()
+        app.launch()
+        app.client.identify(userId: "usr_1", email: nil, name: nil, image: nil, props: .object(["name": .string("Ada")]))
+        app.settle()
+        XCTAssertEqual(app.server.events.first?["props"]?.fields?["name"]?.text, "Ada")
     }
 
     func testRespectsRetryAfter() {
@@ -188,7 +234,7 @@ final class ClientTests: XCTestCase {
     }
 
     func testThePrivacyManifestIsInThePackage() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/OpenRev/PrivacyInfo.xcprivacy")
+        let file = try XCTUnwrap(Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
         let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
         XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
     }

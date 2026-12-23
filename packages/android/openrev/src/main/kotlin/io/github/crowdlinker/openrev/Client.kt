@@ -82,12 +82,18 @@ internal class Client(
     private class Draft(val key: String, val type: String, val path: String, val time: Long)
 
     private var state: SavedState? = null
+
+    /** Opted out or in while the storage couldn't be read. */
+    private var wantedOptOut: Boolean? = null
     private var events = mutableListOf<Event>()
     private var lastNumber = 0L
     private var path = "/"
 
     private var holding = false
     private var drafts = mutableListOf<Draft>()
+
+    /** The campaign one of the drafts carries, for when they're addressed again. */
+    private var heldCampaign: Parameters = emptyMap()
     private var whenReady = mutableListOf<() -> Unit>()
 
     private var sending: String? = null
@@ -128,7 +134,7 @@ internal class Client(
         val time = loop.now()
         loop.post {
             val trimmed = name.trim()
-            path = (if (trimmed.startsWith("/")) trimmed else "/$trimmed").take(300)
+            path = encodedPath((if (trimmed.startsWith("/")) trimmed else "/$trimmed").take(300))
             // The SDK was started after the app came to the foreground.
             if (!seenForeground) enterForeground(time)
             record("pageview", JSONObject(), time)
@@ -137,15 +143,22 @@ internal class Client(
 
     fun track(name: String, props: JSONObject?) = send("goal", JSONObject().put("name", text(name)).put("props", props))
 
-    fun identify(userId: String?, email: String?, name: String?, image: String?, props: JSONObject?) = send(
-        "identify",
-        JSONObject()
+    fun identify(userId: String?, email: String?, name: String?, image: String?, props: JSONObject?) {
+        if (userId.isNullOrBlank() && email.isNullOrEmpty()) {
+            log?.invoke("identify needs a userId or an email: ignored")
+            return
+        }
+        val all = props ?: JSONObject()
+        if (name != null) all.put("name", text(name))
+        if (image != null) all.put("image", text(image))
+        val user = JSONObject()
             .put("userId", userId?.let(::text))
             .put("email", email?.let(::text))
             .put("name", name?.let(::text))
             .put("image", image?.let(::text))
-            .put("props", (props ?: JSONObject()).put("name", name?.let(::text)).put("image", image?.let(::text))),
-    )
+            .put("props", all)
+        send("identify", user)
+    }
 
     fun payment(email: String?, ref: String?, provider: String?) = send(
         "payment",
@@ -158,14 +171,26 @@ internal class Client(
 
     fun setInstallReferrer(referrer: String) = loop.post { applyInstallReferrer(referrer) }
 
-    fun setOptOut(value: Boolean) = loop.post {
-        if (!load()) return@post
-        state?.optedOut = value
-        save()
-        if (value) {
-            for (event in events) store.removeEvent(event.key)
-            events.clear()
-            drafts.clear()
+    fun setOptOut(value: Boolean) {
+        val time = loop.now()
+        loop.post {
+            if (!load()) {
+                wantedOptOut = value
+                return@post
+            }
+            if (state?.optedOut != value) {
+                // Time from before the choice doesn't count after it.
+                engaged = 0
+                if (foregroundAt != null) foregroundAt = time
+            }
+            state?.optedOut = value
+            save()
+            if (value) {
+                for (event in events) store.removeEvent(event.key)
+                events.clear()
+                drafts.clear()
+                heldCampaign = emptyMap()
+            }
         }
     }
 
@@ -230,9 +255,14 @@ internal class Client(
             state = SavedState(newId(), loop.now())
             save()
         }
+        wantedOptOut?.let {
+            wantedOptOut = null
+            state?.optedOut = it
+            save()
+        }
         val left = store.loadEvents()
         lastNumber = left.lastOrNull()?.let { Store.numberOf(it.first) } ?: 0
-        if (saved?.optedOut == true) {
+        if (state?.optedOut == true) {
             for ((key) in left) store.removeEvent(key)
         } else {
             left.mapTo(events) { (key, payload) -> Event(key, payload) }
@@ -264,7 +294,7 @@ internal class Client(
     }
 
     private fun apply(link: Parameters, source: String) {
-        val state = state ?: return
+        val state = state?.takeIf { !it.optedOut } ?: return
         var changed = false
         val id = link["_or_vid"] ?: link["_df_vid"]
         if (id != null && isId(id) && id != state.visitorId && loop.now() - state.createdAt < ADOPT_WINDOW) {
@@ -281,6 +311,7 @@ internal class Client(
         if (!changed) return
         // A campaign starts a new visit, as landing on a website from one does.
         state.sessionId = null
+        if (drafts.isNotEmpty() && campaign.isEmpty()) state.campaign = heldCampaign
         // What was recorded while the link was on its way belongs after it.
         for (draft in drafts) {
             val event = events.find { it.key == draft.key } ?: continue
@@ -294,6 +325,7 @@ internal class Client(
         if (!holding) return
         holding = false
         drafts.clear()
+        heldCampaign = emptyMap()
         val blocks = whenReady
         whenReady = mutableListOf()
         for (block in blocks) block()
@@ -345,6 +377,7 @@ internal class Client(
         var query = ""
         if (type != "engagement") {
             query = queryString(state.campaign)
+            if (holding && state.campaign.isNotEmpty()) heldCampaign = state.campaign
             state.campaign = emptyMap()
         }
         payload.put("href", "app://${info.appId}$path$query")
@@ -370,9 +403,9 @@ internal class Client(
         sending = null
         var delay = 0L
         when {
-            answer is Answer.Response && answer.status == 500 && skipped.size < 3 && events.any { it !== event && it.key !in skipped } -> {
+            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped } -> {
                 // One event the server fails on must not hold back the others. See `endRound`.
-                log?.invoke("the server failed on an event, trying the next one")
+                log?.invoke("the server answered ${answer.status} to an event, trying the next one")
                 keep(event)
                 skipped.add(event.key)
                 return pump()
@@ -462,6 +495,10 @@ internal class Client(
 
         /** The same as the server accepts. */
         fun isId(id: String): Boolean = ID.matches(id)
+
+        /** The server failed on this event, or something in front of it (a firewall) blocks it. */
+        private fun failsAlone(answer: Answer.Response): Boolean =
+            answer.status == 500 || (answer.status in 400..499 && answer.status != 408 && answer.status != 429 && jsonOf(answer.body) == null)
 
         private fun newId(): String = UUID.randomUUID().toString()
 

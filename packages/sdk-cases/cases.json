@@ -287,9 +287,50 @@
   },
   {
     "name": "engaged time isn't counted twice when the answer gets lost",
-    "skip": { "react-native": "sends it again" },
     "steps": [["screen", "Home"], ["wait", 20000], ["network", "lost"], ["background"], ["network", "ok"], ["foreground"], ["track", "a"]],
     "expect": ["v1 s1 pageview /Home", "v1 s1 engagement /Home", ["v1 s1 goal /Home", { "name": "a" }]]
+  },
+  {
+    "name": "an event a firewall blocks doesn't hold back the others",
+    "skip": { "react-native": "holds back only what it couldn't send" },
+    "steps": [["poison", "bad", 403], ["track", "bad"], ["track", "a"], ["track", "b"], ["track", "c"]],
+    "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }], ["v1 s1 goal /", { "name": "c" }]]
+  },
+  {
+    "name": "a screen's name can have the signs of an address, and keeps the campaign",
+    "steps": [["link", "https://example.com/open?utm_source=email"], ["screen", "What's new?"], ["screen", "C# at 50% off"]],
+    "expect": ["v1 s1 pageview /What's new%3F?utm_source=email", "v1 s1 pageview /C%23 at 50%25 off"]
+  },
+  {
+    "name": "a question mark after the # isn't a query",
+    "steps": [["link", "https://example.com/books#details?utm_source=no&_or_vid=visitor-web-0001"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home"]
+  },
+  {
+    "name": "an install referrer isn't an address: ? and # belong to its values",
+    "steps": [["installReferrer", "utm_source=google-play&utm_term=why?&utm_campaign=#1&_or_vid=visitor-web-0001"], ["screen", "Home"]],
+    "expect": ["visitor-web-0001 s1 pageview /Home?utm_source=google-play&utm_term=why%3F&utm_campaign=%231"]
+  },
+  {
+    "name": "identify without a user is ignored, and leaves the campaign for the next event",
+    "steps": [["link", "https://example.com/open?utm_source=email"], ["identify", { "user_id": " ", "name": "Ada" }], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home?utm_source=email"]
+  },
+  {
+    "name": "links are ignored while opted out",
+    "steps": [
+      ["screen", "Home"],
+      ["optOut", true],
+      ["link", "https://example.com/open?_or_vid=visitor-web-0001&utm_source=email"],
+      ["optOut", false],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Home"]
+  },
+  {
+    "name": "time spent opted out isn't engaged time",
+    "steps": [["screen", "Home"], ["optOut", true], ["wait", 600000], ["optOut", false], ["wait", 5000], ["background"]],
+    "expect": ["v1 s1 pageview /Home", ["v1 s1 engagement /Home", { "engagedMs": 5000 }]]
   },
   {
     "name": "an event the server always fails on doesn't hold back the others",

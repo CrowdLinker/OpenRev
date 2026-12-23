@@ -68,10 +68,11 @@ export type IngestResult = { ok: true; visitorId: string; sessionId: string } | 
 
 const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent"]);
 
-export function normalizePath(url: URL, includeHash: boolean): string {
+/** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
+export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
   let path = url.pathname || "/";
   try {
-    path = decodeURI(path);
+    path = isApp ? decodeURIComponent(path) : decodeURI(path);
   } catch {
     /* keep encoded */
   }
@@ -213,7 +214,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (url && !meta.trusted && !(isApp ? appAllowed(site, hostname) : hostAllowed(site, hostname))) {
     return { ok: false, reason: isApp ? "app_not_allowed" : "hostname_not_allowed" };
   }
-  const path = url ? normalizePath(url, !!body.hash) : "/";
+  const path = url ? normalizePath(url, !!body.hash, isApp) : "/";
 
   const geo = normalizeGeo(meta.geo);
   if (isExcluded(site, hostname, path, meta, geo.country)) return { ok: false, reason: "excluded" };

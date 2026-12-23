@@ -66,6 +66,8 @@ final class Client: @unchecked Sendable {
     }
 
     private var state: SavedState?
+    /// Opted out or in while the storage was locked.
+    private var wantedOptOut: Bool?
     private var events: [Event] = []
     private var lastNumber = 0
     private var path = "/"
@@ -74,6 +76,8 @@ final class Client: @unchecked Sendable {
     private var holdTime: Double = 0
     private var releaseTimer = 0
     private var drafts: [Draft] = []
+    /// The campaign one of the drafts carries, for when they're addressed again.
+    private var heldCampaign: [[String]] = []
     private var whenReady: [() -> Void] = []
 
     private var sending: String?
@@ -124,7 +128,7 @@ final class Client: @unchecked Sendable {
         let time = clock.now()
         queue.async { [self] in
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            path = String((trimmed.hasPrefix("/") ? trimmed : "/" + trimmed).prefix(300))
+            path = Self.encoded(String((trimmed.hasPrefix("/") ? trimmed : "/" + trimmed).prefix(300)))
             // The SDK was started after the app came to the foreground.
             if !seenForeground { enterForeground(time) } else if drafts.allSatisfy({ $0.type != "pageview" }) { releaseSoon() }
             record("pageview", [:], time)
@@ -136,10 +140,15 @@ final class Client: @unchecked Sendable {
     }
 
     func identify(userId: String?, email: String?, name: String?, image: String?, props: JSON?) {
+        let id = userId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !id.isEmpty || email?.isEmpty == false else {
+            log?("identify needs a userId or an email: ignored")
+            return
+        }
         var all: [String: JSON] = [:]
         if case .object(let values) = props { all = values }
-        all["name"] = name.map(JSON.text)
-        all["image"] = image.map(JSON.text)
+        if let name { all["name"] = .text(name) }
+        if let image { all["image"] = .text(image) }
         send("identify", [
             "userId": userId.map(JSON.text), "email": email.map(JSON.text), "name": name.map(JSON.text),
             "image": image.map(JSON.text), "props": .object(all),
@@ -167,14 +176,24 @@ final class Client: @unchecked Sendable {
     }
 
     func setOptOut(_ value: Bool) {
+        let time = clock.now()
         queue.async { [self] in
-            guard load() else { return }
+            guard load() else {
+                wantedOptOut = value
+                return
+            }
+            if state?.optedOut != value {
+                // Time from before the choice doesn't count after it.
+                engaged = 0
+                if foregroundAt != nil { foregroundAt = time }
+            }
             state?.optedOut = value
             save()
             if value {
                 for event in events { store.removeEvent(event.key) }
                 events = []
                 drafts = []
+                heldCampaign = []
             }
         }
     }
@@ -254,6 +273,11 @@ final class Client: @unchecked Sendable {
             log?("the storage is locked: not tracking yet")
             return false
         }
+        if let wanted = wantedOptOut {
+            wantedOptOut = nil
+            state?.optedOut = wanted
+            save()
+        }
         let saved = store.loadEvents()
         lastNumber = saved.last.map { Store.number(of: $0.key) } ?? 0
         if state?.optedOut == true {
@@ -280,7 +304,7 @@ final class Client: @unchecked Sendable {
     }
 
     private func apply(_ link: Parameters, from source: String) {
-        guard let visitor = state?.visitor else { return }
+        guard let visitor = state?.visitor, state?.optedOut == false else { return }
         var changed = false
         if let id = link["_or_vid"] ?? link["_df_vid"], Self.isId(id), id != visitor.id,
             clock.now() - visitor.createdAt < Self.adoptWindow
@@ -298,6 +322,7 @@ final class Client: @unchecked Sendable {
         guard changed else { return }
         // A campaign starts a new visit, as landing on a website from one does.
         state?.session = nil
+        if !drafts.isEmpty, campaign.isEmpty { state?.campaign = heldCampaign }
         // What was recorded while the link was on its way belongs after it.
         for draft in drafts {
             guard let i = events.firstIndex(where: { $0.key == draft.key }) else { continue }
@@ -311,6 +336,7 @@ final class Client: @unchecked Sendable {
         guard holding else { return }
         holding = false
         drafts = []
+        heldCampaign = []
         let blocks = whenReady
         whenReady = []
         for block in blocks { block() }
@@ -377,6 +403,7 @@ final class Client: @unchecked Sendable {
         if type != "engagement", let campaign = state?.campaign, !campaign.isEmpty {
             query = Parameters(pairs: campaign).queryString
             state?.campaign = []
+            if holding { heldCampaign = campaign }
         }
         payload["href"] = .string("app://\(info.appId)\(path)\(query)")
     }
@@ -411,9 +438,9 @@ final class Client: @unchecked Sendable {
         sending = nil
         var delay: Double = 0
         switch answer {
-        case .response(500, _, _) where skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) }):
+        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) }):
             // One event the server fails on must not hold back the others. See `endRound`.
-            log?("the server failed on an event, trying the next one")
+            log?("the server answered \(status) to an event, trying the next one")
             keep(key)
             skipped.insert(key)
             return pump()
@@ -497,6 +524,16 @@ final class Client: @unchecked Sendable {
     private static func isObject(_ body: Data) -> Bool {
         if case .object = try? JSONDecoder().decode(JSON.self, from: body) { return true }
         return false
+    }
+
+    /// The server failed on this event, or something in front of it (a firewall) blocks it.
+    private static func failsAlone(_ status: Int, _ body: Data) -> Bool {
+        status == 500 || (400..<500).contains(status) && status != 408 && status != 429 && !isObject(body)
+    }
+
+    /// A screen's name as part of an address: "What's new?" isn't the start of a query.
+    private static func encoded(_ path: String) -> String {
+        path.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: "#", with: "%23")
     }
 
     private static func refusal(_ body: Data) -> String? {
