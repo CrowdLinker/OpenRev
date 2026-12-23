@@ -30,6 +30,7 @@ import type { CheckState } from "./seller-report-check";
 import type { Site } from "./sites";
 import type { MatchReason } from "./match";
 import { leftOut } from "./traced";
+import { rangeNotes } from "./rollup-reports";
 import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
 
 /**
@@ -496,6 +497,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       months: (first < 0 ? [] : series.slice(first)).map((p) => ({ month: p.date.slice(0, 7), visitors: p.visitors, visits: p.sessions, pageviews: p.pageviews })),
       channels: byChannel.filter((r) => r.visitors > 0).map((r) => ({ name: r.value || "Direct", visitors: r.visitors })),
       imported: share(visits(series) - visits(own), visits(series)),
+      ...rangeNotes(q),
     };
   }
   return report;
