@@ -90,7 +90,7 @@ async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promis
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
-    return answer(c, err.code === "invalid_client" ? 401 : 400, { error: err.code, error_description: err.message });
+    return answer(c, err.code === "invalid_client" ? 401 : err.code === "temporarily_unavailable" ? 429 : 400, { error: err.code, error_description: err.message });
   }
 }
 
@@ -220,7 +220,7 @@ async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): 
   if (!clientId || !redirectUri) throw new OAuthError("invalid_request", "This page is for connecting an app. Start from the app you want to connect.");
   if (attempts.limited(`consent:${user.id}`, MAX_REQUESTS)) fail(429, TOO_MANY);
   attempts.record(`consent:${user.id}`);
-  const app = await findApp(c.get("rt"), clientId);
+  const app = await findApp(c.get("rt"), clientId, user.id);
   if (!redirectAllowed(redirectUri, app.redirectUris)) throw new OAuthError("invalid_request", "The app asked to return to an address it hasn't registered. Nothing was connected.");
 
   // Who answers (`iss`) goes with every answer, so an app that talks to several servers can't mix them up (RFC 9207).
