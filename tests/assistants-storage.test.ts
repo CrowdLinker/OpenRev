@@ -254,14 +254,16 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     await member(rt.db, "blog", user.id, "viewer", 0);
     const id = await registerApp(rt.db, { name: "Claude", redirectUris: [REDIRECT] });
     const app: App = { id, name: "Claude", redirectUris: [REDIRECT], site: null };
-    const allow = (sites = [{ id: "shop", revenue: true }], now?: number) => allowApp(rt.db, { userId: user.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites }, now);
+    const allowWith = (session: string, sites = [{ id: "shop", revenue: true }], now?: number) =>
+      allowApp(rt.db, { userId: user.id, by: { session }, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites }, now);
+    const allow = async (sites?: { id: string; revenue: boolean }[], now?: number) => (await allowWith(await createSession(rt.db, user.id), sites, now))!;
     const exchange = (code: string, extra: Partial<Parameters<typeof exchangeCode>[1]> = {}, now?: number) =>
       exchangeCode(rt.db, { code, clientId: id, verifier: VERIFIER, redirectUri: REDIRECT, resource: RESOURCE, ...extra }, now);
     const refresh = (refreshToken: string, extra: Partial<Parameters<typeof refreshTokens>[1]> = {}, now?: number) =>
       refreshTokens(rt.db, { refreshToken, clientId: id, resource: RESOURCE, ...extra }, now);
     const works = async (token: string, now?: number) => !!(await verifyAccessToken(rt.db, token, RESOURCE, now));
     const count = async (table: string) => Number((await rt.db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))!.n);
-    return { rt, db: rt.db, user, app, allow, exchange, refresh, works, count };
+    return { rt, db: rt.db, user, app, allow, allowWith, exchange, refresh, works, count };
   }
 
   const member = (db: Database, site: string, user: string, role: string, revenue: number) =>
@@ -298,8 +300,12 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   });
 
   it("stores as many websites as a person has", async () => {
-    const { db, allow, exchange } = await setup();
-    const many = Array.from({ length: 95 }, (_, i) => ({ id: `s${i}`, revenue: i % 2 === 0 }));
+    const { db, user, allow, exchange } = await setup();
+    const many = Array.from({ length: 95 }, (_, i) => ({ id: `s${i}`, revenue: i !== 0 }));
+    for (const [i, { id }] of many.entries()) {
+      await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, ?, ?, 'UTC', 'USD', '{}', ?)", [id, `${id}.example`, id, i]);
+      await member(db, id, user.id, "owner", 1);
+    }
     const { accessToken } = await exchange(await allow(many));
     expect((await verifyAccessToken(db, accessToken, RESOURCE))!.connection!.sites.size).toBe(95);
   });
@@ -339,7 +345,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
 
   it("doesn't allow an app to return to an address it hasn't registered", async () => {
     const { db, user, app } = await setup();
-    await expect(allowApp(db, { userId: user.id, app, redirectUri: "https://evil.example/", challenge, resource: RESOURCE, sites: [] })).rejects.toThrow(/hasn't registered/);
+    await expect(allowApp(db, { userId: user.id, by: { session: "x" }, app, redirectUri: "https://evil.example/", challenge, resource: RESOURCE, sites: [] })).rejects.toThrow(/hasn't registered/);
   });
 
   it("ends access tokens after an hour, and only accepts them for this server", async () => {
@@ -450,7 +456,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   it("disconnects on a new password, chosen in the account or with a link", async () => {
     const { rt, db, user, app, allow, exchange, works } = await setup();
     const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
-    const theirs = await exchange(await allowApp(db, { userId: other.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }));
+    const theirs = await exchange((await allowApp(db, { userId: other.id, by: { session: await createSession(db, other.id) }, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }))!);
     const one = await exchange(await allow());
     const change = async (current: string) =>
       createApp(() => rt).request("http://openrev.test/api/account/password", {
@@ -472,6 +478,70 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     expect(await usePasswordLink(db, token, user.id, "hash")).toBe(true);
     expect(await works(two.accessToken)).toBe(false);
     expect(await works(theirs.accessToken)).toBe(true);
+  });
+
+  it("allows nothing for someone who was signed out or lost the website while they pressed Allow", async () => {
+    const { db, user, app, allowWith, exchange, count } = await setup();
+    const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
+    for (const session of ["", "nonsense", await createSession(db, other.id)]) expect(await allowWith(session)).toBeNull();
+    const session = await createSession(db, user.id);
+    await db.run("DELETE FROM site_members WHERE site_id = 'blog'");
+    const { accessToken } = await exchange((await allowWith(session, [{ id: "shop", revenue: true }, { id: "blog", revenue: true }]))!);
+    expect([...(await verifyAccessToken(db, accessToken, RESOURCE))!.connection!.sites]).toEqual([["shop", true]]);
+    await db.run("DELETE FROM auth_sessions");
+    expect(await allowWith(session)).toBeNull();
+    expect([await count("assistants"), await count("assistant_codes"), await count("assistant_sites")]).toEqual([1, 1, 1]);
+
+    // With proxy sign-in, there's no session: the account must not be removed. Its members see every website.
+    const proxied = () => allowApp(db, { userId: user.id, by: "proxy", app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [{ id: "other", revenue: false }] });
+    await db.run("UPDATE users SET proxy_role = 'member' WHERE id = ?", [user.id]);
+    const viaProxy = await exchange((await proxied())!);
+    expect([...(await verifyAccessToken(db, viaProxy.accessToken, RESOURCE))!.connection!.sites]).toEqual([["other", false]]);
+    await db.run("UPDATE users SET proxy_role = 'removed' WHERE id = ?", [user.id]);
+    expect(await proxied()).toBeNull();
+  });
+
+  it("waits for a new password that's being saved, and then allows nothing", async () => {
+    if (engine !== "PostgreSQL (server)") return; // Only there do transactions run side by side.
+    const { db, user, allowWith, count } = await setup();
+    const session = await createSession(db, user.id);
+    let allowed: Promise<string | null> | undefined;
+    await db.transaction!(async (tx) => {
+      await tx.run("UPDATE users SET password_hash = 'new' WHERE id = ?", [user.id]);
+      await tx.run("DELETE FROM auth_sessions WHERE user_id = ?", [user.id]);
+      await tx.run("DELETE FROM assistants WHERE user_id = ?", [user.id]);
+      allowed = allowWith(session);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await allowed).toBeNull();
+    expect(await count("assistants")).toBe(0);
+  });
+
+  it("refreshes two lines at once without a deadlock, also when the token they came from is gone", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { db, allow, exchange, refresh } = await setup();
+    for (let i = 0; i < 10; i++) {
+      const first = await exchange(await allow());
+      const lines = await Promise.all([refresh(first.refreshToken), refresh(first.refreshToken)]);
+      await db.run("DELETE FROM assistant_tokens WHERE used_at IS NOT NULL");
+      const results = await Promise.allSettled(lines.map((line) => refresh(line.refreshToken)));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      for (const r of results) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "invalid_grant" });
+    }
+  });
+
+  it("keeps the warning when a connection ends while its app gives up the token", async () => {
+    const { rt, db, user, app, allow, exchange } = await setup();
+    const { refreshToken } = await exchange(await allow());
+    const { first } = db;
+    db.first = async (sql, params) => {
+      const row = await first.call(db, sql, params);
+      await db.run("UPDATE assistants SET ended_at = 1");
+      return row as never;
+    };
+    await revokeToken(db, refreshToken, app.id);
+    db.first = first;
+    expect(await listAssistants(rt, user.id)).toHaveLength(1);
   });
 
   it("doesn't give a website back to an assistant when its person is removed and added again", async () => {
@@ -623,8 +693,8 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   });
 
   it("limits how many unused apps are kept, without turning new ones away", async () => {
-    const { db, app, count } = await setup();
-    await allowApp(db, { userId: "x", app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] });
+    const { db, app, allow, count } = await setup();
+    await allow();
     for (let i = 0; i < MAX_UNUSED_APPS; i += 25) {
       const values = Array.from({ length: 25 }, (_, j) => [`old-${i + j}`, "x", "[]", i + j]);
       await db.run(`INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES ${values.map(() => "(?, ?, ?, ?)").join(", ")}`, values.flat());
@@ -645,6 +715,24 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     }
     await registerApp(db, { name: "New", redirectUris: [REDIRECT] });
     expect(await findApp(rt, app.id)).toMatchObject({ name: "Claude" });
+  });
+
+  it("keeps new apps whose person may still be signing in, up to ten times as many", async () => {
+    const { db, count } = await setup();
+    const now = Date.now();
+    const add = async (n: number) => {
+      const values = Array.from({ length: 25 }, (_, j) => j);
+      for (let i = 0; i < n; i += 25) {
+        await db.run(`INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES ${values.map(() => "(?, 'x', '[]', ?)").join(", ")}`, values.flatMap((j) => [`n-${n}-${i + j}`, now - 60_000]));
+      }
+    };
+    await add(MAX_UNUSED_APPS);
+    await registerApp(db, { name: "New", redirectUris: [REDIRECT] }, now);
+    expect(await count("assistant_clients")).toBe(MAX_UNUSED_APPS + 2);
+    if (engine !== "SQLite") return;
+    await add(9 * MAX_UNUSED_APPS);
+    await registerApp(db, { name: "New", redirectUris: [REDIRECT] }, now);
+    expect(await count("assistant_clients")).toBe(10 * MAX_UNUSED_APPS - 100 + 3);
   });
 
   it("reads an app's description again after a few minutes, never through a redirect or beyond its size", async () => {
