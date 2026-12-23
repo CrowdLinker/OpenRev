@@ -16,6 +16,7 @@ import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecre
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
+import { deleteAllPictures } from "../services/heat-pictures";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
 import { recomputeCosts } from "../services/costs";
 import { recomputeRevenue } from "../services/payments";
@@ -290,6 +291,8 @@ export function siteRoutes() {
     // The live badge follows the tabs the link shows. Every token is cleared: the link may have been created, with a new
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
+    // A page that's excluded from now on mustn't be seen on a heatmap either.
+    if (body.settings?.excludedPaths !== undefined) await deleteAllPictures(rt.db, site.id);
     const updated = (await getSite(rt.db, site.id))!;
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);

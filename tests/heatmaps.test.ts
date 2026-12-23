@@ -1,14 +1,14 @@
 // Heatmaps on the server: which page views are taken in, how they're added up, and who sees them.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { startOfLocalDay } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { forgetPictures, purgePictures } from "../src/server/services/heat-pictures";
-import { DAILY_VIEWS, deleteOldHeat, foldViews, forgetRates, isTarget, MAX_ROWS, nextRate } from "../src/server/services/heatmap";
+import { DAILY_VIEWS, deleteOldHeat, foldAll, foldViews, forgetRates, GIVE_UP_DAYS, heatmap, isTarget, MAX_PLACES, MAX_ROWS, nextRate } from "../src/server/services/heatmap";
 import { deleteVisitorRecordings } from "../src/server/services/replay";
-import { invalidateSite } from "../src/server/services/sites";
+import { getSite, invalidateSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -31,7 +31,10 @@ describe("places and rates", () => {
     // Full after six hours: four times too many.
     expect(nextRate({ day: 0, views: DAILY_VIEWS, rate: 100, full_at: DAY / 4 })).toBe(25);
     expect(nextRate({ day: 0, views: 500, rate: 10, full_at: null })).toBe(20);
-    expect(nextRate({ day: 0, views: DAILY_VIEWS, rate: 0.01, full_at: 1000 })).toBe(0.01);
+    expect(nextRate({ day: 0, views: DAILY_VIEWS, rate: 0.01, full_at: 1000 })).toBe(0.1);
+    // Nobody was measured for a day, then for two.
+    const full = { day: 0, views: DAILY_VIEWS, rate: 100, full_at: 300_000 };
+    expect([1, 2, 3, 9].map((day) => nextRate(full, day * DAY))).toEqual([0.35, 3.5, 35, 100]);
   });
 });
 
@@ -77,6 +80,7 @@ describe.each([
   const age = async (days: number) => {
     const day = startOfLocalDay("UTC", Date.now() - days * DAY);
     await db.run("UPDATE heat_views SET ts = ts - ?, day = ?", [days * DAY, day]);
+    await db.run("UPDATE payments SET ts = ts - ?", [days * DAY]);
   };
 
   beforeEach(async () => {
@@ -211,7 +215,178 @@ describe.each([
     }
     await foldViews(rt);
     const rows = await db.all<{ target: string; others: number }>("SELECT target, others FROM heat_totals WHERE path = '/' AND kind = 'click'");
-    expect(rows.map((r) => [r.target, Number(r.others)])).toEqual([["", 60]]);
+    expect(rows.map((r) => [r.target, Number(r.others)])).toEqual([["", 30]]);
+    // Places that are there already go on counting.
+    await send("a", { view: "another1", click: [["#a0@0.0/1.1", 1], ["#c@0.0/1.1", 1]] });
+    await age(8);
+    await db.run("UPDATE heat_views SET path = '/x', day = ?", [day]);
+    await db.run("UPDATE heat_totals SET target = '#a0@0.0/1.1' WHERE target = '#b0@0.0/1.1'");
+    await foldViews(rt);
+    const more = await db.all<{ target: string; others: number }>("SELECT target, others FROM heat_totals WHERE path = '/x' AND target IN ('', '#a0@0.0/1.1') AND kind = 'click' ORDER BY target");
+    expect(more.map((r) => [r.target, Number(r.others)])).toEqual([["", 1], ["#a0@0.0/1.1", 2]]);
+  });
+
+  it("isn't filled up, or made slow, by one visit", async () => {
+    await open("a");
+    await open("a", "/b");
+    const many = (n: number) => Array.from({ length: 180 }, (_, i) => [`#${"x".repeat(55)}${i}>div:nth-of-type(${n + 1})@0.0/1.1`, 1]);
+    // The same page view again and again, for another page each time.
+    for (let i = 0; i < 6; i++) await send("a", { href: `https://site.example.com/${i % 2 ? "b" : ""}`, click: many(0) });
+    expect(Number((await db.first<{ views: number }>("SELECT views FROM heat_days"))!.views)).toBe(1);
+    const sizes: boolean[] = [];
+    for (let i = 0; i < 40; i++) sizes.push((await send("a", { view: `view${100 + i}`, click: many(i), rage: many(i), dead: many(i) })).json.ok);
+    expect(sizes.filter(Boolean)).toHaveLength(29);
+    expect(Number((await db.first<{ n: number }>("SELECT MAX(LENGTH(data)) AS n FROM heat_views"))!.n)).toBeLessThan(5000);
+    const { places: all, views } = (await get("owner")).json;
+    const places = all.filter((p: { kind: string }) => p.kind === "click");
+    expect([places.length, places.at(-1).target, places.reduce((n: number, p: { all: number }) => n + p.all, 0) > MAX_PLACES, views.all]).toEqual([MAX_PLACES + 1, "", true, 30]);
+    await age(8);
+    await foldAll(rt);
+    expect(await count("heat_views")).toBe(0);
+    expect((await get("owner", "?path=/&period=30d")).json.views.all).toBe(30);
+  });
+
+  it("asks the database few questions, however many visitors there are", async () => {
+    await open("a");
+    await send("a");
+    const { data } = (await db.first<{ data: string }>("SELECT data FROM heat_views"))!;
+    const day = startOfLocalDay("UTC", Date.now());
+    const now = Date.now();
+    for (let i = 0; i < 1500; i += 10) {
+      const rows = Array.from({ length: 10 }, (_, j) => i + j);
+      await db.run(`INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, ts, day, path, device, data) VALUES ${rows.map((r) => `('many-${r}', 'v', 'site', 'visitor-${r}', ${now - 5000}, ${day}, '/', 'desktop', '${data.replace("5", String((r % 9) + 1))}')`).join(", ")}`);
+    }
+    let asked = 0;
+    const counting = Object.create(db) as Database;
+    counting.all = ((sql: string, params?: never[]) => (asked++, db.all(sql, params))) as typeof db.all;
+    counting.first = ((sql: string, params?: never[]) => (asked++, db.first(sql, params))) as typeof db.first;
+    counting.run = (sql, params) => (asked++, db.run(sql, params));
+    counting.batch = (list) => ((asked += list.length), db.batch(list));
+    expect((await heatmap(counting, (await getSite(db, "site"))!, "/", "desktop", { from: day, to: day + DAY })).views).toEqual({ buyers: 0, others: 1501 });
+    expect(asked).toBeLessThanOrEqual(5);
+    await age(8);
+    asked = 0;
+    await foldAll({ ...rt, db: counting, platform: "cloudflare" });
+    expect([asked <= 13, await count("heat_views")]).toEqual([true, 1501 - 90]);
+    await foldAll(rt);
+    expect(await count("heat_views")).toBe(0);
+    expect(Number((await db.first<{ n: number }>("SELECT SUM(others) AS n FROM heat_totals WHERE kind = 'view'"))!.n)).toBe(1501);
+  });
+
+  it("counts who bought within a week after, and deletes what waited too long", async () => {
+    for (const id of ["a", "b"]) await open(id);
+    for (const id of ["a", "b"]) await send(id);
+    await age(12);
+    await pay("a");
+    await db.run("UPDATE payments SET ts = ?", [Date.now() - 6 * DAY]);
+    await pay("b");
+    expect((await get("owner", "?path=/&period=30d")).json.views).toEqual({ all: 2, buyers: 1 });
+    await deleteOldHeat(rt, Date.now());
+    expect(await count("heat_views")).toBe(2);
+    await deleteOldHeat(rt, Date.now() + (GIVE_UP_DAYS - 11) * DAY);
+    expect(await count("heat_views")).toBe(0);
+  });
+
+  it("tells the heatmap file what to say nothing about", async () => {
+    await configure({ block: ["#pin"], mask: [".name"], excludedPaths: ["/account/*"] });
+    const ask = (headers = {}) => post("/api/heat", { sessionId: uuid("sa"), href: "https://site.example.com/" }, headers);
+    expect((await ask()).json).toEqual({ ok: false, reason: "no_visit" });
+    await open("a");
+    expect((await ask()).json).toEqual({ ok: true, hide: ["#pin", ".name"], excludedPaths: ["/account/**"] });
+    expect((await ask({ DNT: "1" })).json).toEqual({ ok: false, reason: "opted_out" });
+    await configure({ heatmaps: false, enabled: true });
+    expect((await ask()).json).toEqual({ ok: false, reason: "off" });
+  });
+
+  it("counts the visit also when this fails", async () => {
+    const { first } = db;
+    db.first = (async (sql: string, params?: never[]) => {
+      if (sql.includes("heat_days")) throw new Error("no such table");
+      return first.call(db, sql, params);
+    }) as typeof db.first;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await open("a")).toEqual({ ok: true });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    db.first = first;
+    expect(await count("sessions")).toBe(1);
+  });
+
+  it("deletes pictures by hand, with recordings, and when less may be seen", async () => {
+    const auth = { Cookie: cookies.owner, "Content-Type": "application/json", Origin: "http://openrev.test" };
+    const call = async (method: string, path: string, body?: unknown, cookie = cookies.owner) => (await app.request(`http://openrev.test/api/sites/site${path}`, { method, headers: { ...auth, Cookie: cookie }, body: body === undefined ? undefined : JSON.stringify(body) })).status;
+    let visits = 0;
+    const take = async () => {
+      const id = `t${visits++}`;
+      expect((await open(id)).load).toContain("replay");
+      const { picture } = (await post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" })).json;
+      return picture as string;
+    };
+    const shown = async () => (await get("owner")).json.picture?.id ?? null;
+    let id = await take();
+    await post(`/api/heat/${id}`, await zipped("a page"));
+    await configure({ viewers: true });
+    expect(await call("DELETE", `/heatmaps/pictures/${id}`, undefined, cookies.viewer)).toBe(403);
+    expect(await call("DELETE", `/heatmaps/pictures/${id}`)).toBe(200);
+    expect([await shown(), await call("DELETE", `/heatmaps/pictures/${id}`)]).toEqual([null, 404]);
+    for (const change of [{ maskText: "all" }, { mask: [".x"] }, { block: [".x"] }, { unmask: [".x"] }, { excludedPaths: ["/x"] }, { heatmaps: false }]) {
+      id = await take();
+      await post(`/api/heat/${id}`, await zipped("a page"));
+      // Another setting changes nothing.
+      expect(await call("PATCH", "/replay", { sample: 50 })).toBe(200);
+      expect(await shown()).toBe(id);
+      expect(await call("PATCH", "/replay", change)).toBe(200);
+      expect([change, await shown(), (await get("owner", `/pictures/${id}`)).status]).toEqual([change, null, 404]);
+    }
+    await configure({});
+    // One that was asked for under the old rules isn't taken any more.
+    id = await take();
+    expect(await call("PATCH", "/replay", { maskText: "all" })).toBe(200);
+    expect((await post(`/api/heat/${id}`, await zipped("late"))).json).toEqual({ ok: false });
+    id = await take();
+    await post(`/api/heat/${id}`, await zipped("a page"));
+    await send("t0");
+    expect(await call("DELETE", "/replay/recordings")).toBe(200);
+    expect([await shown(), await count("heat_views")]).toEqual([null, 0]);
+    id = await take();
+    await post(`/api/heat/${id}`, await zipped("a page"));
+    expect(await call("PATCH", "", { settings: { excludedPaths: ["/x"] } })).toBe(200);
+    expect(await shown()).toBe(null);
+  });
+
+  it("stops asking for pictures that don't come", async () => {
+    const start = async (id: string, path = "/") => (await post("/api/replay", { sessionId: uuid(`s${id}`), href: `https://site.example.com${path}` })).json.picture as string | undefined;
+    for (const id of ["a", "b", "c", "d"]) await open(id);
+    const back = (ms: number) => db.run("UPDATE heat_pictures SET asked_at = asked_at - ?", [ms]).then(() => forgetPictures());
+    const wait = async (id: string, minutes: number) => {
+      await back(minutes * 60_000);
+      return !!(await start(id));
+    };
+    // After ten minutes, an hour, and a day.
+    expect([await wait("a", 0), await wait("b", 9), await wait("b", 2), await wait("c", 50), await wait("c", 11), await wait("d", 23 * 60), await wait("d", 61)]).toEqual([true, false, true, false, true, false, true]);
+    // One visit can't use up the day.
+    for (let i = 0; i < 8; i++) await open("e", `/p${i}`);
+    const got = [];
+    for (let i = 0; i < 8; i++) got.push(!!(await start("e", `/p${i}`)));
+    expect(got.filter(Boolean)).toHaveLength(5);
+    // A full day: no visit loads the recorder for nothing.
+    const asked = Date.now();
+    for (let i = 0; i < 100; i++) await db.run("INSERT INTO heat_pictures (id, site_id, path, device, session_id, visitor_id, asked_at) VALUES (?, 'site', ?, 'desktop', 'x', 'x', ?)", [`full-${i}`, `/full${i}`, asked]);
+    await open("f", "/new");
+    expect(await start("f", "/new")).toBeUndefined();
+    expect((await open("g", "/other")).load).toEqual(["heatmap"]);
+  });
+
+  it("asks only one of several visits at the same moment", async () => {
+    const ids = ["a", "b", "c", "d", "e"];
+    for (const id of ids) await open(id);
+    const asked = await Promise.all(ids.map((id) => post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" })));
+    const pictures = asked.map((a) => a.json.picture).filter(Boolean);
+    // On PostgreSQL two can slip through. Still only the first upload counts.
+    for (const id of pictures) await post(`/api/heat/${id}`, await zipped(id));
+    expect(pictures.length).toBeGreaterThan(0);
+    expect(await count("heat_pictures", "taken_at > 0 AND deleted_at IS NULL")).toBe(1);
+    expect((await get("owner")).json.picture.id).toBe(pictures[0]);
   });
 
   it("asks one visit for a picture, takes it once, and shows it only as a file", async () => {

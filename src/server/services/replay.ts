@@ -5,7 +5,7 @@ import { isValidClientId, uuid } from "../lib/ids";
 import { s3ConfigFromEnv, s3Store, type ObjectStore } from "../lib/object-store";
 import { normalizeGeo } from "../lib/geo";
 import { matchPath } from "../lib/validate";
-import { askForPicture, deletePictures } from "./heat-pictures";
+import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
 
@@ -597,9 +597,22 @@ async function deleteWhere(rt: Runtime, where: string, params: (string | number)
   return rows.length;
 }
 
-export const deleteRecording = async (rt: Runtime, siteId: string, id: string) => (await deleteWhere(rt, "id = ? AND site_id = ?", [id, siteId])) > 0;
+/** With the pictures of pages, for heatmaps, that the same visit made. */
+export async function deleteRecording(rt: Runtime, siteId: string, id: string): Promise<boolean> {
+  await deletePictures(rt.db, "site_id = ? AND session_id IN (SELECT session_id FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL)", [siteId, id, siteId]);
+  return (await deleteWhere(rt, "id = ? AND site_id = ?", [id, siteId])) > 0;
+}
 
-export const deleteAllRecordings = (rt: Runtime, siteId: string) => deleteWhere(rt, "site_id = ?", [siteId]);
+/** With all pictures of pages and the page views that are still kept with their visitor. Heatmaps' totals stay. */
+export async function deleteAllRecordings(rt: Runtime, siteId: string): Promise<number> {
+  await deleteAllPictures(rt.db, siteId);
+  await rt.db.run("DELETE FROM heat_views WHERE site_id = ?", [siteId]);
+  return deleteWhere(rt, "site_id = ?", [siteId]);
+}
+
+/** Whether pictures made under the old settings may show something that must not be seen under the new ones. */
+export const showsLess = (before: ReplaySettings, after: ReplaySettings): boolean =>
+  (before.heatmaps && !after.heatmaps) || (["maskText", "mask", "block", "unmask", "excludedPaths"] as const).some((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
 
 /** Deletes every recording of a person. Call it before their sessions are deleted. */
 export async function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorId: string): Promise<number> {

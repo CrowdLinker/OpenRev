@@ -1,8 +1,10 @@
 /**
  * Heatmaps: script.heatmap.js. The tracker loads it once the page is done, only for the page views the server picked
  * (services/heatmap.ts). It counts where the visitor clicks and how far down they get, and sends one small summary when
- * the page is left. It sends places on the page ("the second button in #plans"), never a text or a value.
+ * the page is left. It sends places on the page ("the second button in #plans"), never a text or a value. Of parts the
+ * owner hides or leaves out it only says that they were clicked, not where: the keys of a keypad would spell the code.
  */
+import { matchPath } from "../server/lib/validate";
 import { optedOut, paths, watchClicks } from "./clicks";
 
 interface OptionalApi {
@@ -12,8 +14,10 @@ interface OptionalApi {
   heatmap?: boolean;
 }
 
-/** Different places per page view. */
-const MAX_PLACES = 60;
+/** Different places per page view (services/heatmap.ts). */
+const MAX_PLACES = { click: 30, rage: 10, dead: 10 };
+/** In a single-page app, a page view starts with the last page still on the screen, or an empty one. */
+const SETTLE_MS = 1000;
 /** The way from the body to an element is this long at most. */
 const MAX_STEPS = 25;
 
@@ -30,38 +34,85 @@ const MAX_STEPS = 25;
     view: string;
     session: string;
     path: string;
-    depth: number;
+    /** When it began. */
+    at: number;
+    /** The furthest pixel seen, and how tall the page was then. */
+    seen: number;
+    height: number;
     click: Places;
     rage: Places;
     dead: Places;
     changed: boolean;
+    /** It was on the screen, not only in a tab behind. */
+    shown: boolean;
   }
   let now: View | null = null;
   /** The page scrolls inside an element of its own. */
   let inner = false;
+  /** Elements to say nothing about, and pages to stop on. Null until the server has said so: until then nothing is measured. */
+  let hide: string[] | null = null;
+  let excluded: string[] = [];
+  /** Consent was withdrawn. */
+  let stopped = false;
+  let asking = false;
+  let moved = false;
 
-  function begin() {
-    now = {
+  async function start() {
+    if (asking) return void (moved = true);
+    asking = true;
+    moved = false;
+    try {
+      const { ok, hide: more, excludedPaths } = await (await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ sessionId: tracker!.pages[tracker!.pages.length - 1][2], href: location.origin + paths()[0], hash: paths().length > 1 }) })).json();
+      if (!ok || !Array.isArray(more) || !Array.isArray(excludedPaths)) return;
+      // One that isn't a selector: better nothing than what it should have hidden.
+      for (const selector of more) d.createElement("p").matches(selector);
+      if (stopped) return;
+      excluded = excludedPaths;
+      hide = ["[data-openrev-block]", "[data-openrev-mask]", ...more];
+      begin(!moved);
+    } catch {
+      /* offline, or a rule that can't be used */
+    } finally {
+      asking = false;
+    }
+  }
+
+  function begin(settled = false) {
+    now = null;
+    if (!hide || paths().some((path) => excluded.some((pattern) => matchPath(pattern, path)))) return;
+    const view: View = (now = {
       view: Math.random().toString(36).slice(2, 12).padEnd(6, "0"),
       session: tracker!.pages[tracker!.pages.length - 1][2],
       path: paths()[0],
-      depth: 0,
+      at: settled ? 0 : Date.now(),
+      seen: 0,
+      height: 0,
       click: {},
       rage: {},
       dead: {},
       changed: true,
-    };
+      shown: d.visibilityState !== "hidden",
+    });
     inner = false;
-    measure(d.scrollingElement || d.documentElement, w.innerHeight);
+    if (settled) measure();
+    else setTimeout(() => now === view && measure(), SETTLE_MS);
   }
 
-  function measure(el: Element, height: number) {
+  function measure(el: Element = d.scrollingElement || d.documentElement, height = w.innerHeight) {
     if (!now || d.visibilityState === "hidden") return;
-    const depth = Math.min(10, Math.max(1, Math.ceil(((el.scrollTop + height) / Math.max(el.scrollHeight, 1)) * 10 - 0.05)));
-    if (depth > now.depth) {
-      now.depth = depth;
-      now.changed = true;
-    }
+    now.shown = true;
+    if (Date.now() - now.at < SETTLE_MS) return;
+    now.height = el.scrollHeight;
+    if (el.scrollTop + height <= now.seen) return;
+    now.seen = el.scrollTop + height;
+    now.changed = true;
+  }
+
+  /** The outermost part around an element that the owner hides or leaves out. */
+  function hidden(el: Element): Element | null {
+    let found: Element | null = null;
+    for (let e: Element | null = el; e; e = e.parentElement) if (hide!.some((selector) => Element.prototype.matches.call(e, selector))) found = e;
+    return found;
   }
 
   /** The way to an element from the nearest one with an id, or from the body, and which part of it was clicked. */
@@ -74,7 +125,9 @@ const MAX_STEPS = 25;
     const cells = (size: number) => Math.min(8, Math.max(1, Math.round(size / 40)));
     const cell = (at: number, size: number, n: number) => (e.detail && size ? Math.min(n - 1, Math.max(0, Math.floor((at / size) * n))) : Math.floor(n / 2));
     const [cols, rows] = [cells(box.width), cells(box.height)];
-    const part = `@${cell(e.clientX - box.left, box.width, cols)}.${cell(e.clientY - box.top, box.height, rows)}/${cols}.${rows}`;
+    const secret = hidden(el);
+    const part = secret ? "@0.0/1.1" : `@${cell(e.clientX - box.left, box.width, cols)}.${cell(e.clientY - box.top, box.height, rows)}/${cols}.${rows}`;
+    if (secret) el = secret;
     let way = "";
     for (let steps = 0; el && steps <= MAX_STEPS; steps++) {
       if (el === d.body || el === d.documentElement) return `body${way}${part}`;
@@ -90,8 +143,8 @@ const MAX_STEPS = 25;
   }
 
   function count(kind: "click" | "rage" | "dead", e: MouseEvent, view = now) {
-    const place = placeOf(e);
-    if (!view || !place || (!view[kind][place] && Object.keys(view[kind]).length >= MAX_PLACES)) return;
+    const place = view && placeOf(e);
+    if (!view || !place || (!view[kind][place] && Object.keys(view[kind]).length >= MAX_PLACES[kind])) return;
     view[kind][place] = (view[kind][place] || 0) + 1;
     view.changed = true;
   }
@@ -99,11 +152,12 @@ const MAX_STEPS = 25;
   /** Sent when the page is hidden, and again if more happens after: the server keeps the last. */
   function send() {
     const v = now;
-    // Never looked at.
-    if (!v || !v.changed || !v.depth) return;
+    if (!v || !v.changed || !v.shown) return;
     v.changed = false;
+    // Left before it was all there: only its top counts.
+    const depth = !v.seen ? 1 : Math.min(10, Math.max(1, Math.ceil((v.seen / Math.max(v.height, 1)) * 10 - 0.05)));
     const list = (places: Places) => Object.keys(places).map((k) => [k, places[k]]);
-    const body = JSON.stringify({ sessionId: v.session, view: v.view, href: location.origin + v.path, hash: v.path.indexOf("#") > 0, depth: v.depth, click: list(v.click), rage: list(v.rage), dead: list(v.dead) });
+    const body = JSON.stringify({ sessionId: v.session, view: v.view, href: location.origin + v.path, hash: v.path.indexOf("#") > 0, depth, click: list(v.click), rage: list(v.rage), dead: list(v.dead) });
     if (!navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) v.changed = true;
   }
 
@@ -134,6 +188,7 @@ const MAX_STEPS = 25;
     effects: () => effects,
     click: (e) => {
       watch();
+      if (!inner) measure();
       count("click", e);
     },
     rage: (e) => count("rage", e),
@@ -145,24 +200,29 @@ const MAX_STEPS = 25;
     (e) => {
       effects++;
       const el = e.target;
-      if (el === d) return inner ? undefined : measure(d.scrollingElement || d.documentElement, w.innerHeight);
+      if (el === d) return inner ? undefined : measure();
       if (!(el instanceof Element) || !now || el.clientHeight < w.innerHeight * 0.6 || el.clientWidth < w.innerWidth * 0.5) return;
-      if (!inner) now.depth = 0;
+      if (!inner) now.seen = 0;
       inner = true;
       measure(el, el.clientHeight);
     },
     { capture: true, passive: true },
   );
   w.addEventListener("openrev", (e) => {
-    const { type } = (e as CustomEvent<{ type: string }>).detail || {};
-    // The visit gets another id, or mustn't be measured any more. The next page view starts again if it may.
-    if (type === "consent") now = null;
-    else if (type === "pageview") {
+    const { type, value } = (e as CustomEvent<{ type: string; value: unknown }>).detail || {};
+    // Withdrawn: nothing more until it's given again. Given: the visit has another id, so the next page view starts anew.
+    if (type === "consent") {
+      now = null;
+      stopped = value !== true;
+    } else if (type === "pageview") {
       send();
-      begin();
+      now = null;
+      if (stopped) return;
+      if (hide) begin();
+      else void start();
     }
   });
-  d.addEventListener("visibilitychange", () => (d.visibilityState === "hidden" ? send() : measure(d.scrollingElement || d.documentElement, w.innerHeight)));
+  d.addEventListener("visibilitychange", () => (d.visibilityState === "hidden" ? send() : inner || measure()));
   w.addEventListener("pagehide", send);
-  begin();
+  void start();
 })();

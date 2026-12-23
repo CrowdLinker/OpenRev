@@ -50,6 +50,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   let sent: Summary[] = [];
   let pictures: string[] = [];
   let answer: unknown = null;
+  const RULES = { ok: true, hide: [] as string[], excludedPaths: [] as string[] };
+  let rules: object = RULES;
   let page: Page;
   const files: Record<string, string> = {};
 
@@ -63,8 +65,10 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
       req.on("end", () => {
         const { pathname } = new URL(req.url!, "http://x");
         const body = Buffer.concat(chunks);
-        if (pathname === "/api/heat") sent.push(JSON.parse(body.toString()) as Summary);
-        else if (pathname.startsWith("/api/heat/")) pictures.push(`${pathname.slice(10)} ${gunzipSync(body).toString()}`);
+        const summary = pathname === "/api/heat" && (JSON.parse(body.toString()) as Summary);
+        if (summary && summary.view) sent.push(summary);
+        if (summary && !summary.view) return void (res.writeHead(200, { "Content-Type": "application/json" }), res.end(JSON.stringify(rules)));
+        if (pathname.startsWith("/api/heat/")) pictures.push(`${pathname.slice(10)} ${gunzipSync(body).toString()}`);
         const file = files[pathname];
         res.writeHead(200, { "Content-Type": file ? "text/javascript" : pathname.startsWith("/api/") ? "application/json" : "text/html" });
         res.end(file ?? (pathname === "/api/replay" ? JSON.stringify(answer) : pathname.startsWith("/api/") ? "{}" : html));
@@ -80,7 +84,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   });
   afterEach(async () => {
     await page?.context().close();
-    [sent, pictures, answer] = [[], [], null];
+    [sent, pictures, answer, rules] = [[], [], null, RULES];
   });
 
   const open = async (body: string, opts: { path?: string; init?: string; file?: string; head?: string } = {}) => {
@@ -91,7 +95,10 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
       window.go = (path) => { history.pushState(null, "", path); openrev.pages.push([location.href, 1, "session-1", "visible"]); tell("pageview", location.href); };
       ${opts.init ?? ""}`);
     await page.goto(base + (opts.path ?? "/"));
+    const ready = opts.file ? null : page.waitForResponse((res) => res.url().endsWith("/api/heat"), { timeout: 1500 }).catch(() => null);
     await page.addScriptTag({ url: opts.file ?? "/heatmap.js" });
+    await ready;
+    await page.waitForTimeout(50);
   };
   /** Leaves the page and gives what came of it. */
   const leave = async (views = 1) => {
@@ -197,6 +204,82 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     await leave();
     await new Promise((done) => setTimeout(done, 200));
     expect(sent.map((v) => v.click)).toEqual([[["#a@0.0/1.1", 1]]]);
+  });
+
+  it("says nothing about where in a hidden part was clicked", async () => {
+    rules = { ...RULES, hide: ["#pin2", ".name"] };
+    const keys = [1, 2, 3, 4].map((n) => `<button type="button">${n}</button>`).join("");
+    await open(`<div id="pin" data-openrev-block>${keys}</div><div id="pin2">${keys}</div><p class="name">Jane <b>Roe</b></p><div data-openrev-mask><i>x</i></div>`);
+    for (const at of ["#pin button:nth-child(4)", "#pin button:nth-child(2)", "#pin2 button:nth-child(3)", "#pin2 button:nth-child(1)", ".name b", "[data-openrev-mask] i"]) await page.click(at);
+    expect((await leave())[0].click).toEqual([["#pin@0.0/1.1", 2], ["#pin2@0.0/1.1", 2], ["body>p:nth-of-type(1)@0.0/1.1", 1], ["body>div:nth-of-type(3)@0.0/1.1", 1]]);
+    // A rule that can't be used, or no answer: nobody is measured.
+    for (const answer of [{ ...RULES, hide: ["a:::b"] }, { ok: false }, {}]) {
+      await page.context().close();
+      [sent, rules] = [[], answer];
+      await open(`<button id="a">a</button>`);
+      await page.click("#a");
+      await page.goto("about:blank");
+      await page.waitForTimeout(200);
+      expect([answer, sent]).toEqual([answer, []]);
+    }
+  });
+
+  it("measures an app's page when it's there, and never an excluded one", async () => {
+    rules = { ...RULES, excludedPaths: ["/account/*"] };
+    await open(`<div id="app" style="height:5000px"></div>`);
+    await page.evaluate(() => scrollTo(0, 4000));
+    await page.evaluate(() => {
+      const w = window as unknown as { go: (p: string) => void };
+      w.go("/two");
+      const app = document.getElementById("app")!;
+      app.style.height = "100px";
+      setTimeout(() => (app.style.height = "9000px"), 400);
+    });
+    await page.waitForTimeout(1300);
+    await page.evaluate(() => (window as unknown as { go: (p: string) => void }).go("/account/me"));
+    await page.click("#app");
+    await page.evaluate(() => (window as unknown as { go: (p: string) => void }).go("/three"));
+    const views = await leave(3);
+    expect(views.map((v) => [v.href.replace(base, ""), v.depth])).toEqual([["/", 9], ["/two", 1], ["/three", 1]]);
+  });
+
+  it("stops when consent is withdrawn, also on the next pages", async () => {
+    await open(`<button id="a">a</button>`);
+    const tell = (value: boolean) => page.evaluate((v) => (window as unknown as { tell: (t: string, v: boolean) => void }).tell("consent", v), value);
+    const go = (to: string) => page.evaluate((p) => (window as unknown as { go: (p: string) => void }).go(p), to);
+    await tell(false);
+    await go("/two");
+    await page.click("#a");
+    await tell(true);
+    await go("/three");
+    await page.click("#a");
+    expect((await leave()).map((v) => v.href.replace(base, ""))).toEqual(["/three"]);
+  });
+
+  it("finds places on any page, whatever its fields are called and however long its text is", async () => {
+    html = `<!doctype html><html><body><form id="book" name="body"><input name="children"><input name="firstElementChild"><input name="getAttribute"><input name="localName"><input name="nextElementSibling"><input name="getBoundingClientRect"><button>Book now</button></form>
+      <form name="getElementById"><input name="textContent"></form><form name="defaultView"></form><form name="documentElement"></form><p id="long"></p></body></html>`;
+    page = await (await browser.newContext()).newPage();
+    await page.goto(base);
+    const [found, ms] = await page.evaluate(async () => {
+      // Read from outside, as the dashboard does.
+      document.getElementById;
+      const frame = Document.prototype.createElement.call(document, "iframe") as HTMLIFrameElement;
+      frame.src = "/";
+      const top = await (await fetch("/heat.js")).text();
+      const load = new Promise((done) => (frame.onload = done));
+      Element.prototype.append.call(Document.prototype.querySelector.call(document, "body")!, frame);
+      await load;
+      const doc = frame.contentDocument!;
+      Document.prototype.getElementById.call(doc, "long")!.textContent = "word ".repeat(2_000_000);
+      const heat = new Function(`${top};return heat`)() as { spotsOf: (d: Document, p: object[], k: string, w: string) => { spots: { label: string }[]; elsewhere: number } };
+      const start = performance.now();
+      const places = ["#book>button:nth-of-type(1)@0.0/1.1", ...Array.from({ length: 500 }, (_, i) => `body@${i % 8}.${(i >> 3) % 8}/8.8`), "#book>input:nth-of-type(99)@0.0/1.1"].map((target) => ({ kind: "click", target, all: 1 }));
+      const { spots, elsewhere } = heat.spotsOf(doc, places, "click", "all");
+      return [[spots.length, spots[0].label, spots[1].label.length < 60, elsewhere], performance.now() - start] as const;
+    });
+    expect(found).toEqual([501, "Book now", true, 1]);
+    expect(ms).toBeLessThan(3000);
   });
 
   it("takes a picture with everything hidden, and records nothing else", async () => {

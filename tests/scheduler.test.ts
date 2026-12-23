@@ -49,9 +49,9 @@ describe("scheduler", () => {
     const [a, b] = [await testRuntime(db), await testRuntime(db)];
     const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
     const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
-    expect(ran.sort()).toEqual(["alert-secrets", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "replay", "search-console", "social", "speed-rates"]);
-    expect(await runScheduled(b, t + 60_000)).toEqual([]);
-    expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["explain-payments", "replay", "search-console", "social"]);
+    expect(ran.sort()).toEqual(["alert-secrets", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "heatmaps", "replay", "search-console", "social", "speed-rates"]);
+    expect(await runScheduled(b, t + 60_000)).toEqual(["heatmaps"]);
+    expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["explain-payments", "heatmaps", "replay", "search-console", "social"]);
     // Alert destinations left in plain text are encrypted 200 at a time, so the job comes back hourly, not daily.
     expect(await runScheduled(b, t + 3_000_000)).not.toContain("alert-secrets");
     expect(await runScheduled(b, t + 3_600_000)).toContain("alert-secrets");
@@ -72,7 +72,7 @@ describe("scheduler", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const ran = await runScheduled(await testRuntime(failing), 3_600_000 * 493_333 + 600_000);
-      expect(ran.sort()).toEqual(["alerts:493333", "cleanup", "explain-payments", "fx-rates", "replay", "search-console", "social", "speed-rates"]);
+      expect(ran.sort()).toEqual(["alerts:493333", "cleanup", "explain-payments", "fx-rates", "heatmaps", "replay", "search-console", "social", "speed-rates"]);
       expect(error).toHaveBeenCalledWith("[openrev] scheduled job alert-secrets failed:", expect.any(Error));
     } finally {
       error.mockRestore();

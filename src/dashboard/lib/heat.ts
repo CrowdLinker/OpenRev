@@ -19,24 +19,45 @@ export interface Spot {
   n: number;
 }
 
+/**
+ * Reads a property the way the browser made it. On a page, `form.children` can be a field with that name and `doc.body`
+ * a form: ordinary booking forms have such fields, and a made-up picture can have any.
+ */
+const read = <T>(proto: object, name: string, of: object): T => Object.getOwnPropertyDescriptor(proto, name)!.get!.call(of) as T;
+const attributeOf = (el: Element, name: string): string | null => Element.prototype.getAttribute.call(el, name);
+export const bodyOf = (doc: Document) => read<HTMLElement | null>(Document.prototype, "body", doc);
+export const rootOf = (doc: Document) => read<HTMLElement | null>(Document.prototype, "documentElement", doc);
+
 /** The reader of recordings turns some elements into empty boxes and notes what they were. */
-const nameOf = (el: Element) => (el.getAttribute("data-was") ?? el.localName).toLowerCase();
+const nameOf = (el: Element) => (attributeOf(el, "data-was") ?? read<string>(Element.prototype, "localName", el)).toLowerCase();
 
 /** The element a place names, without giving the text of the place to the browser as a selector. */
-export function elementAt(doc: Document, target: string): Element | null {
+export function elementAt(doc: Document, target: string, budget = { left: 100_000 }): Element | null {
   const [start, ...steps] = target.slice(0, target.lastIndexOf("@")).split(">");
-  let el: Element | null = start === "body" ? doc.body : doc.getElementById(start.slice(1));
+  let el: Element | null = start === "body" ? bodyOf(doc) : Document.prototype.getElementById.call(doc, start.slice(1));
   for (const step of steps) {
     const [, name, nth] = /^([a-z][a-z0-9-]*):nth-of-type\((\d+)\)$/.exec(step) ?? [];
     let left = Number(nth);
-    el = (name && el && [...el.children].find((child) => nameOf(child) === name && --left === 0)) || null;
+    let child: Element | null = name && el ? read(Element.prototype, "firstElementChild", el) : null;
+    while (child && !(nameOf(child) === name && --left === 0)) child = budget.left-- > 0 ? read(Element.prototype, "nextElementSibling", child) : null;
+    el = child;
   }
   return el;
 }
 
+/** The start of an element's text. A picture can have a text of many megabytes. */
+function textOf(el: Element): string {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let text = "";
+  for (let i = 0; i < 200 && text.length < 60 && walker.nextNode(); i++) text = `${text} ${(walker.currentNode as Text).data.slice(0, 500)}`.replace(/\s+/g, " ").trimStart();
+  return text;
+}
+
 /** What to call an element: its text, as hidden as in the picture. */
 export function labelOf(el: Element): string {
-  const text = [el.textContent, el.getAttribute("aria-label"), el.getAttribute("alt"), el.getAttribute("placeholder")].map((t) => (t ?? "").replace(/\s+/g, " ").trim()).find(Boolean);
+  const attribute = (name: string) => () => (attributeOf(el, name) ?? "").slice(0, 500);
+  let text = "";
+  for (const get of [() => textOf(el), attribute("aria-label"), attribute("alt"), attribute("placeholder")]) text ||= get().replace(/\s+/g, " ").trim();
   const name = `<${nameOf(el)}>`;
   return !text ? name : text.length > 48 ? `${text.slice(0, 48)}…` : text;
 }
@@ -45,18 +66,24 @@ export function labelOf(el: Element): string {
 export function spotsOf(doc: Document, places: Place[], kind: string, who: Who): { spots: Spot[]; elsewhere: number } {
   const spots: Spot[] = [];
   let elsewhere = 0;
-  const view = doc.defaultView;
+  const view = read<Window | null>(Document.prototype, "defaultView", doc);
+  const budget = { left: 1_000_000 };
+  const labels = new Map<Element, string>();
+  const label = (el: Element) => {
+    if (!labels.has(el)) labels.set(el, labelOf(el));
+    return labels.get(el)!;
+  };
   for (const place of places) {
     const n = place.kind === kind ? amount(place, who) : 0;
     if (!n) continue;
     const [, x, y, cols, rows] = (/@(\d)\.(\d)\/(\d)\.(\d)$/.exec(place.target) ?? []).map(Number);
-    const el = cols ? elementAt(doc, place.target) : null;
-    const box = el?.getBoundingClientRect();
+    const el = cols ? elementAt(doc, place.target, budget) : null;
+    const box = el && Element.prototype.getBoundingClientRect.call(el);
     if (!el || !box || !box.width || !box.height) {
       elsewhere += n;
       continue;
     }
-    spots.push({ target: place.target, x: box.left + (view?.scrollX ?? 0) + ((x + 0.5) / cols) * box.width, y: box.top + (view?.scrollY ?? 0) + ((y + 0.5) / rows) * box.height, label: labelOf(el), n });
+    spots.push({ target: place.target, x: box.left + (view?.scrollX ?? 0) + ((x + 0.5) / cols) * box.width, y: box.top + (view?.scrollY ?? 0) + ((y + 0.5) / rows) * box.height, label: label(el), n });
   }
   return { spots, elsewhere };
 }

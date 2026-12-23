@@ -8,7 +8,7 @@ import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { purgePictures } from "./heat-pictures";
-import { deleteOldHeat, foldViews } from "./heatmap";
+import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
@@ -97,7 +97,6 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
 
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
-  await run("heatmaps", 60_000, async () => void (await foldViews(rt, now)));
   await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));
   if (rt.replay?.store) await run("replay-delete", 60_000, () => purgeRecordings(rt, now));
   if (rt.replay?.store) await run("heat-delete", 10 * 60_000, () => purgePictures(rt, now));
@@ -105,5 +104,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
   await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
+  // Page views into the heatmaps' daily totals. After that one, for the same reason.
+  await run("heatmaps", 60_000, () => foldAll(rt, now));
   return ran;
 }

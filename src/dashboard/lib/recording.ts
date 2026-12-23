@@ -202,7 +202,7 @@ function safeNode(node: unknown, known: Known, budget: { left: number }, depth =
       const tagName = empty ? "div" : node.isSVG === true ? String(node.tagName) : given;
       const svg = node.isSVG === true;
       known.nodes.set(node.id as number, { tag: empty ? "script" : given, svg, depth });
-      const attributes = empty ? { ...size(node.attributes), ...(TAG.test(given) ? { "data-was": given } : {}) } : safeAttributes(given, node.attributes, svg);
+      const attributes = empty ? { ...size(node.attributes), ...(TAG.test(given) && !(given in {}) ? { "data-was": given } : {}) } : safeAttributes(given, node.attributes, svg);
       return {
         ...base,
         tagName,

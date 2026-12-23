@@ -112,7 +112,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
     }
   };
   const removeAll = async () => {
-    if (!confirm(`Delete all ${num(usage.recordings, false)} recordings of ${site.name}? This can't be undone.`)) return;
+    if (!confirm(`Delete all ${num(usage.recordings, false)} recordings of ${site.name}, with the pictures heatmaps use? This can't be undone.`)) return;
     setBusy("delete");
     setError(null);
     try {

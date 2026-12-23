@@ -13,6 +13,7 @@ import {
   REPLAY_MAX,
   replaySettings,
   replayUsage,
+  showsLess,
   startRecording,
   type StartInput,
 } from "../services/replay";
@@ -20,6 +21,7 @@ import { listRecordings, recordingDetails, SHOWS, type RecordingFilter } from ".
 import { getSite, invalidateSite, parseSettings } from "../services/sites";
 import type { FunnelStep } from "../services/stats";
 import { buildStatsQuery, fail, readJson, siteForUser } from "./helpers";
+import { deleteAllPictures } from "../services/heat-pictures";
 import { optedOut, requestMeta } from "./public";
 
 export const cors = {
@@ -117,7 +119,8 @@ export function replayRoutes() {
       const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
       if (!stored) fail(404, "Website not found");
       const current = parseSettings(stored.settings);
-      const next = changeReplaySettings(replaySettings(current), body);
+      const before = replaySettings(current);
+      const next = changeReplaySettings(before, body);
       if ("error" in next) fail(400, next.error);
       if ((body.enabled === true || body.heatmaps === true) && !replay?.store) {
         fail(409, replay?.problem ? `Session replay needs storage for recordings: ${replay.problem}` : "Session replay needs storage for recordings. The session replay guide says how to set it up.");
@@ -125,6 +128,7 @@ export function replayRoutes() {
       const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
       if (!saved.changes) continue;
       invalidateSite(site.id);
+      if (showsLess(before, next)) await deleteAllPictures(db, site.id);
       return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!) });
     }
     fail(409, "The settings changed while saving. Reload and try again.");

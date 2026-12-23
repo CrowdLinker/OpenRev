@@ -55,6 +55,7 @@ describe("Vercel runtime", () => {
       "cleanup",
       "explain-payments",
       "fx-rates",
+      "heatmaps",
       "replay",
       "search-console",
       "social",
@@ -84,14 +85,14 @@ describe("Vercel runtime", () => {
     expect((await fetch(new Request("https://openrev.vercel.app/api/cron"))).status).toBe(401);
     const ok = await fetch(new Request("https://openrev.vercel.app/api/cron", { headers: { authorization: "Bearer s3cret" } }));
     expect(ok.status).toBe(200);
-    expect((await ok.json()).ran.sort()).toEqual(["alert-secrets", "cleanup", "explain-payments", "fx-rates", "replay", "search-console", "social", "speed-rates"]);
+    expect((await ok.json()).ran.sort()).toEqual(["alert-secrets", "cleanup", "explain-payments", "fx-rates", "heatmaps", "replay", "search-console", "social", "speed-rates"]);
     await settle();
   });
 
   it("limits /api/cron like request-started runs when there is no CRON_SECRET", async () => {
     const { fetch, settle } = await setup();
     const first = await fetch(new Request("https://openrev.vercel.app/api/cron"));
-    expect((await first.json()).ran).toHaveLength(8);
+    expect((await first.json()).ran).toHaveLength(9);
     const again = await fetch(new Request("https://openrev.vercel.app/api/cron"));
     expect(await again.json()).toEqual({ ok: true, ran: [] });
     await settle();

@@ -35,6 +35,12 @@ export async function requestMeta(c: Context<AppEnv>): Promise<RequestMeta> {
   return { ip, userAgent: c.req.header("user-agent") ?? "", geo };
 }
 
+/** The visit is counted by then: what else could be measured must not make that look like a failure. */
+const noFiles = (err: unknown) => {
+  console.error("[openrev] choosing the tracker's optional files:", err);
+  return {};
+};
+
 export function publicRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -51,7 +57,7 @@ export function publicRoutes() {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
     const result = await ingestEvent(rt, body, await requestMeta(c));
-    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent"))) } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent")).catch(noFiles)) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });

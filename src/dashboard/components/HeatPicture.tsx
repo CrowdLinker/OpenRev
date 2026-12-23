@@ -1,9 +1,9 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { url } from "../lib/base";
 import { num, pct } from "../lib/format";
-import { drawSpots, heatColor, reached, spotsOf, type Place, type Spot, type Who } from "../lib/heat";
+import { bodyOf, drawSpots, heatColor, reached, rootOf, spotsOf, type Place, type Spot, type Who } from "../lib/heat";
 import { readPart, toPlayable, type Playable } from "../lib/recording";
 import { cx, Empty, Loading } from "./ui";
 
@@ -28,8 +28,25 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
     })().catch((err) => !stop.signal.aborted && setError((err as Error).message));
     return () => stop.abort();
   }, [src]);
-  if (error) return <Empty title="The picture of this page couldn't be shown">{error}</Empty>;
-  return page ? <Picture key={src} {...{ page, places, depth, map, who, selected, onSpots }} /> : <Loading />;
+  if (error) return <Broken>{error}</Broken>;
+  return page ? (
+    <Guard key={src}>
+      <Picture {...{ page, places, depth, map, who, selected, onSpots }} />
+    </Guard>
+  ) : (
+    <Loading />
+  );
+}
+
+const Broken = ({ children }: { children?: ReactNode }) => <Empty title="The picture of this page couldn't be shown">{children ?? "The list has the numbers. Delete the picture to get a new one."}</Empty>;
+
+/** A picture is made by a visitor's browser, so anything can be in it. It mustn't take the page around it down. */
+class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  render() {
+    return this.state.failed ? <Broken /> : this.props.children;
+  }
 }
 
 function Picture({ page, places, depth, map, who, selected, onSpots }: { page: Playable; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: { spots: Spot[]; elsewhere: number }) => void }) {
@@ -44,6 +61,7 @@ function Picture({ page, places, depth, map, who, selected, onSpots }: { page: P
   const [spots, setSpots] = useState<Spot[]>([]);
   const [top, setTop] = useState(0);
   const [hover, setHover] = useState<Spot | null>(null);
+  const [broken, setBroken] = useState(false);
 
   useEffect(() => {
     // Pictures come from the website. Its server needn't learn where this dashboard is.
@@ -90,11 +108,16 @@ function Picture({ page, places, depth, map, who, selected, onSpots }: { page: P
   // Styles, fonts and pictures come in after the page: places move until they're there.
   const find = useCallback(() => {
     const doc = frame.current?.contentDocument;
-    if (!doc?.body) return;
-    setTall(Math.min(50_000, Math.max(size.height, doc.documentElement.scrollHeight, doc.body.scrollHeight)));
-    const found = spotsOf(doc, places, map, who);
-    setSpots(found.spots);
-    onSpots(found);
+    const body = doc && bodyOf(doc);
+    if (!doc || !body) return;
+    try {
+      setTall(Math.min(50_000, Math.max(size.height, rootOf(doc)?.scrollHeight ?? 0, body.scrollHeight)));
+      const found = spotsOf(doc, places, map, who);
+      setSpots(found.spots);
+      onSpots(found);
+    } catch {
+      setBroken(true);
+    }
   }, [places, map, who, size, onSpots]);
   useEffect(() => {
     find();
@@ -135,6 +158,7 @@ function Picture({ page, places, depth, map, who, selected, onSpots }: { page: P
     setHover(close.sort((a, b) => a.d - b.d)[0]?.s ?? null);
   };
   const share = reached(depth, who);
+  if (broken) throw new Error("This picture can't be measured");
 
   return (
     <div ref={box} className="flex justify-center">

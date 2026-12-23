@@ -2,10 +2,10 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../context";
 import { RateLimiter } from "../lib/rate-limit";
-import { addPicture, readPicture, type Device } from "../services/heat-pictures";
-import { addView, heatmap, heatPages, type ViewInput } from "../services/heatmap";
+import { addPicture, deletePicture, readPicture, type Device } from "../services/heat-pictures";
+import { addView, heatmap, heatPages, heatRules, type ViewInput } from "../services/heatmap";
 import { MAX_PART_BYTES, replaySettings } from "../services/replay";
-import { buildStatsQuery, fail } from "./helpers";
+import { buildStatsQuery, fail, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 import { cors, watcher } from "./replay";
 
@@ -37,7 +37,9 @@ export function heatmapUploadRoutes() {
     if (!body || typeof body !== "object") return c.json({ ok: false, reason: "invalid" }, 400, cors);
     const meta = await requestMeta(c);
     if (busy(meta.ip)) return c.json({ ok: false, reason: "busy" }, 429, cors);
-    return c.json(await addView(c.get("rt"), body, { ...meta, optedOut: optedOut(c) }), 202, cors);
+    const who = { ...meta, optedOut: optedOut(c) };
+    // First the file asks what to leave out, then it sends what a page view did.
+    return c.json(body.view === undefined ? await heatRules(c.get("rt"), body, who) : await addView(c.get("rt"), body, who), 202, cors);
   });
 
   app.post("/api/heat/:id", limit(MAX_PART_BYTES), async (c) => {
@@ -71,6 +73,12 @@ export function heatmapRoutes() {
     // Who bought is revenue data.
     const sum = <T extends { buyers: number; others: number }>({ buyers, others, ...rest }: T) => ({ ...rest, all: buyers + others, ...(canSeeRevenue ? { buyers } : {}) });
     return c.json({ on, ...map, views: sum(map.views), depth: map.depth.map(sum), places: map.places.map(sum) });
+  });
+
+  app.delete("/pictures/:id", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId") ?? "", "admin");
+    if (!(await deletePicture(c.get("rt").db, site.id, c.req.param("id")))) fail(404, "This picture was deleted");
+    return c.json({ ok: true });
   });
 
   app.get("/pictures/:id", async (c) => {

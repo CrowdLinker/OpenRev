@@ -4,7 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { PeriodPicker } from "../components/Filters";
 import { useReplay, WatchLink } from "../components/RecordingsLink";
 import { Card, cx, DeviceIcon, Empty, ErrorBox, Loading, Spinner, Tabs } from "../components/ui";
-import { useApi } from "../lib/api";
+import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { dateTime, num, pct } from "../lib/format";
 import { amount, byElement, heatColor, reached, type Place, type Spot, type Who } from "../lib/heat";
@@ -39,6 +39,7 @@ export function HeatmapsPage() {
   const [map, setMap] = useState<(typeof MAPS)[number]["value"]>("click");
   const [who, setWho] = useState<Who>("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Error | null>(null);
   const [found, setFound] = useState<{ spots: Spot[]; elsewhere: number }>({ spots: [], elsewhere: 0 });
   const onSpots = useCallback((f: { spots: Spot[]; elsewhere: number }) => setFound(f), []);
   const base = site && watch ? `/api/sites/${site.id}/heatmaps` : null;
@@ -46,10 +47,16 @@ export function HeatmapsPage() {
   const path = asked.get("path") || pages.data?.pages[0]?.path || "";
   const wanted = asked.get("device") as Device | null;
   const device: Device = wanted && DEVICES.includes(wanted) ? wanted : "desktop";
-  const { data, loading, error } = useApi<Answer>(base && path ? `${base}?${toSearch({ ...q, filters: [] }, { path, device })}` : null);
+  const { data, loading, error, reload } = useApi<Answer>(base && path ? `${base}?${toSearch({ ...q, filters: [] }, { path, device })}` : null);
 
   if (!site) return <Loading />;
   if (!watch) return <Empty title="Only owners and admins can see heatmaps" icon={<Flame className="h-6 w-6" />}>An owner or admin can let viewers in under Settings → Session replay.</Empty>;
+  const removePicture = async (id: string) => {
+    if (!confirm("Delete this picture? The next visitor who opens this page makes a new one. The numbers stay.")) return;
+    setFailed(null);
+    await api(`${base}/pictures/${id}`, { method: "DELETE" }).catch(setFailed);
+    reload();
+  };
   const go = (change: Record<string, string>) => {
     setSelected(null);
     navigate(`/heatmaps?${toSearch(q, { path, device, ...change })}`, { replace: true });
@@ -128,7 +135,7 @@ export function HeatmapsPage() {
           {loading && <Spinner />}
           <WatchLink find={{ page: path }} label="Watch visits to this page" className="ml-auto" />
         </div>
-        <ErrorBox error={error} />
+        <ErrorBox error={error ?? failed} />
         {data && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
             <div className="min-w-0">
@@ -138,7 +145,14 @@ export function HeatmapsPage() {
                     <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} />
                   </Suspense>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-                    <span>The page as it was on {dateTime(data.picture.taken_at, meta?.site.timezone)}</span>
+                    <span>
+                      The page as it was on {dateTime(data.picture.taken_at, meta?.site.timezone)}
+                      {canEdit(role) && (
+                        <button className="ml-2 underline hover:text-zinc-900 dark:hover:text-zinc-100" onClick={() => removePicture(data.picture!.id)}>
+                          Delete picture
+                        </button>
+                      )}
+                    </span>
                     <span className="flex items-center gap-1.5">
                       Few <span className="h-2 w-24 rounded-full" style={{ background: `linear-gradient(to right, rgb(${heatColor(0).join(",")}), rgb(${heatColor(1).join(",")}))` }} /> Many
                     </span>
