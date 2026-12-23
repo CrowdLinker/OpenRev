@@ -31,6 +31,8 @@ final class WidgetUITests: AppTestCase {
         home.collectionViews.cells.matching(NSPredicate(format: "label CONTAINS 'OpenRev'")).firstMatch.tap()
         let add = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
         wait(add, 20)
+        // The preview is grey until the widget has started for the first time.
+        Thread.sleep(forTimeInterval: 6)
         shot("home-choose")
         add.tap()
         let done = home.buttons["Done"].firstMatch
