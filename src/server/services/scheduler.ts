@@ -90,7 +90,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   const days = rt.config.retentionDays;
   if (days && days > 0) {
     const cutoff = now - days * 86_400_000;
-    await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, Math.floor(now / 60_000), await passDays(rt, cutoff, now)));
+    await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
   }
 
   // The archive follows the database: it goes with a deleted website, and with RETENTION_DAYS.

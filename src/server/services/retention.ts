@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
+import { getInstanceValue, setInstanceValue } from "./instance";
 
 /** Rows deleted per statement. Cloudflare advises about 1,000: D1 stops a statement after 30 seconds, and other requests wait for it. */
 const BATCH_ROWS = 1000;
@@ -85,13 +86,22 @@ async function deleteBatch(db: Database, table: Table, siteId: string, cutoff: n
 
 /**
  * Where run number `turn` starts in a list of `count`, when a run gets through about `step` of them: about where the
- * last run ended. The step has no divisor in common with `count`, so over time every place gets to be first.
+ * last run ended. The step has no divisor in common with `count`, so over time every place gets to be first. After every
+ * round it moves on by one more: otherwise the even runs would always start at the same half of the places.
  */
 export function startOf(turn: number, count: number, step: number): number {
   const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
   while (step > 1 && divisor(step, count) > 1) step--;
-  return count ? (turn * Math.max(1, step)) % count : 0;
+  return count ? (turn * Math.max(1, step) + Math.floor(turn / count)) % count : 0;
 }
+
+/** The number of this run: one more than the last one's. Not from the clock, since runs every ten minutes would always be even. */
+async function nextTurn(db: Database): Promise<number> {
+  const turn = (Number(await getInstanceValue(db, TURN)) || 0) + 1;
+  await setInstanceValue(db, TURN, String(turn));
+  return turn;
+}
+const TURN = "retention-turn";
 
 /**
  * Raw rows stay at least this long after their day's totals were written. A backup that copies one table after the
@@ -122,16 +132,13 @@ export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): P
  * Deletes events and sessions older than `cutoff` (RETENTION_DAYS), oldest first, in small batches. A run that reaches
  * its budget returns false, and the next one goes on from there: each batch stands on its own, so it can stop anywhere.
  *
- * Nobody waits for ever: each table gets at least half of a run if it needs it, websites take turns batch by batch, and
- * each run (`turn`) starts at another website. `until`: a website's rows from this time on stay for now (passDays).
+ * Nobody waits for ever, also when deletes are slow and time runs out before the batches do: the table that goes first
+ * gets half of the batches and half of the time, and the other one goes first in the next run. Websites take turns batch
+ * by batch, and each run starts at another one. `keepFrom`: a website's rows from this time on stay for now (passDays).
  */
-export async function deleteOldRows(
-  db: Database,
-  cutoff: number,
-  budget: DeleteBudget = deleteBudget(),
-  turn = Math.floor(Date.now() / 60_000),
-  until: ((siteId: string) => number) | null = null,
-): Promise<boolean> {
+export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget(), keepFrom: ((siteId: string) => number) | null = null): Promise<boolean> {
+  const turn = await nextTurn(db);
+  const began = Date.now();
   const rows = budget.rows ?? BATCH_ROWS;
   const half = Math.max(1, Math.floor(budget.batches / 2));
   const waiting: Record<Table, string[]> = { events: [], sessions: [] };
@@ -141,14 +148,14 @@ export async function deleteOldRows(
     const start = startOf(turn, sites.length, half);
     waiting[table] = [...sites.slice(start), ...sites.slice(0, start)];
   }
-  const work = async (table: Table, batches: number) => {
-    for (const queue = waiting[table]; queue.length && batches > 0; batches--) {
+  const work = async (table: Table, batches: number, until = Infinity) => {
+    for (const queue = waiting[table]; queue.length && batches > 0 && Date.now() < until; batches--) {
       if (!(await takeBatch(budget))) return;
       const id = queue.shift()!;
-      if (await deleteBatch(db, table, id, Math.min(cutoff, until?.(id) ?? cutoff), rows)) queue.push(id);
+      if (await deleteBatch(db, table, id, Math.min(cutoff, keepFrom?.(id) ?? cutoff), rows)) queue.push(id);
     }
   };
-  await work(order[0], half);
+  await work(order[0], half, began + (budget.until - began) / 2);
   await work(order[1], Infinity);
   await work(order[0], Infinity);
   return !waiting.events.length && !waiting.sessions.length;

@@ -106,14 +106,59 @@ describe.each([
     const busy = "site_id = 'site-7'";
     for (let run = 1; run <= 8; run++) {
       await arrive(run);
-      await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 }, 1000 + run);
+      await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 });
       // Nothing of another website waits for more than three runs.
       const old = [cutoff - 1000 + run - 3];
       expect(await db.first(`SELECT id FROM sessions WHERE started_at <= ? AND NOT ${busy}`, old)).toBeNull();
       expect(await db.first(`SELECT id FROM events WHERE ts <= ? AND NOT ${busy}`, old)).toBeNull();
     }
-    for (let run = 9; run <= 14; run++) await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 }, 1000 + run);
+    for (let run = 9; run <= 14; run++) await deleteOldRows(db, cutoff, { batches: 75, until: Infinity, rows: 10 });
     expect([await count(db, "events"), await count(db, "sessions")]).toEqual([0, 0]);
+    await db.close?.();
+  });
+
+  it("gets to both tables of every website when a run only has time for one slow batch", async () => {
+    const db = await makeDb();
+    const statements = [];
+    for (let s = 0; s < 12; s++) {
+      for (let i = 0; i < 40; i++) {
+        const at = NOW - 40 * DAY + i;
+        statements.push(
+          { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path) VALUES (?, ?, 's', 'v', ?, 'pageview', '/')", params: [`${s}-${i}`, `site-${s}`, at] },
+          { sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, 'v', ?, ?, 'Direct')", params: [`${s}-${i}`, `site-${s}`, at, at] },
+        );
+      }
+    }
+    await db.batch(statements);
+    // Every ten minutes, as on Cloudflare, with 20 seconds a run and deletes that take longer.
+    let clock = NOW;
+    const time = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const slow = { ...db, run: async (sql: string, params?: never[]) => (sql.startsWith("DELETE") && (clock += 25_000), db.run(sql, params)), batch: async (list: never[]) => ((clock += 25_000), db.batch(list)) } as typeof db;
+    for (let run = 1; run <= 36; run++) {
+      clock = NOW + run * 600_000;
+      expect(await deleteOldRows(slow, NOW - 30 * DAY, { batches: 75, until: clock + 20_000, rows: 1 })).toBe(false);
+      // Both within two runs.
+      if (run === 2) expect([await count(db, "events"), await count(db, "sessions")]).toEqual([479, 479]);
+    }
+    time.mockRestore();
+    for (const table of ["events", "sessions"]) {
+      const left = await db.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} GROUP BY site_id`);
+      expect(left.filter((s) => Number(s.n) < 40), table).toHaveLength(12);
+    }
+    await db.close?.();
+  });
+
+  it("gives the second table half of the time", async () => {
+    const db = await makeDb();
+    await fill(db);
+    let clock = NOW;
+    const time = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const slow = { ...db, run: async (sql: string, params?: never[]) => (sql.startsWith("DELETE") && (clock += 4_000), db.run(sql, params)), batch: async (list: never[]) => ((clock += 4_000), db.batch(list)) } as typeof db;
+    const before = [await count(db, "events"), await count(db, "sessions")];
+    await deleteOldRows(slow, NOW - 30 * DAY, { batches: 75, until: clock + 20_000, rows: 1 });
+    time.mockRestore();
+    expect(await count(db, "events")).toBeLessThan(before[0]);
+    expect(await count(db, "sessions")).toBeLessThan(before[1]);
     await db.close?.();
   });
 
