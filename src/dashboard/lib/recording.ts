@@ -6,6 +6,8 @@
  * events, elements and attributes get through, and size and depth have limits.
  */
 
+import { cleanCss } from "../../tracker/mask-css";
+
 export interface Part {
   page: string;
   n: number;
@@ -107,12 +109,36 @@ const HERE = typeof location === "undefined" ? "" : location.origin.toLowerCase(
 /**
  * Only what a picture, a style sheet or a font needs, and nothing from this dashboard: rrweb records full addresses, so
  * one without a server would ask the dashboard. Browsers ignore spaces and control characters in a scheme.
+ * A style sheet on another server, or a redirect, can still name the dashboard: it doesn't answer those (app.ts).
  */
 export function safeUrl(url: string, here = HERE): boolean {
   // eslint-disable-next-line no-control-regex
   const u = url.replace(/[\u0000-\u0020\u007f-\u009f]+/g, "").toLowerCase();
   if (/^(https?:\/\/|blob:)/.test(u)) return !here || !(u === here || u.startsWith(`${here}/`) || u.startsWith(`${here}?`) || u.startsWith(`${here}#`));
   return !u || u.startsWith("#") || /^data:(image|font)\//.test(u);
+}
+
+/** rrweb cuts a style element's text here, into the pieces the page had. */
+const CUT = "/* rr_split */";
+const asIs = (x: string) => x;
+/** Styles without the addresses that safeUrl refuses. */
+export function safeCss(css: string, property = "", here = HERE): string {
+  const rules = { text: asIs, word: asIs, url: (url: string) => (safeUrl(url, here) ? url : ""), all: false };
+  // Pieces come right after each other on the page: "u" and "rl(/x)" mustn't become an address.
+  return css.split(CUT).map((piece) => cleanCss(piece, rules, property)).join(`/**/${CUT}`);
+}
+/** One of the texts in a style element. */
+const safeCssText = (x: unknown) => `${safeCss(String(x ?? ""))}/**/`;
+
+/** `srcset`: addresses with commas between them, each with a size after it. All of them, or none. */
+export function safeSrcset(value: string, here = HERE): boolean {
+  for (let rest = value; (rest = rest.replace(/^[\s,]+/, "")); ) {
+    const url = /^\S+/.exec(rest)![0];
+    if (!safeUrl(url.replace(/,+$/, ""), here)) return false;
+    rest = rest.slice(url.length);
+    if (!url.endsWith(",")) rest = rest.replace(/^(?:[^(),]|\([^)]*\)?|\))*/, "");
+  }
+  return true;
 }
 
 function safeAttributes(tag: string, attributes: unknown, svg = false): Obj {
@@ -128,12 +154,14 @@ function safeAttributes(tag: string, attributes: unknown, svg = false): Obj {
     // A changed style comes as an object of properties.
     if (key === "style" && isObj(value)) {
       const style = Object.entries(value).filter(([, v]) => typeof v === "string" || v === false || (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string")));
-      out[as] = Object.fromEntries(style);
+      out[as] = Object.fromEntries(style.map(([name, v]) => [name, typeof v === "string" ? safeCss(v, name) : Array.isArray(v) ? [safeCss(v[0], name), v[1]] : v]));
       continue;
     }
     if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
     if (LINKS.has(key) && !safeUrl(String(value))) continue;
-    out[as] = value;
+    if (/srcset$/.test(key) && !safeSrcset(String(value))) continue;
+    // Drawings have styles as attributes: fill="url(…)".
+    out[as] = typeof value === "string" && (key === "style" || key === "_csstext" || (svg && /[(\\]/.test(value))) ? safeCss(value) : value;
   }
   if (tag === "link" && !/^\s*stylesheet\s*$/i.test(String(out.rel ?? "")) && typeof out._cssText !== "string") return {};
   return out;
@@ -149,15 +177,18 @@ export interface Known {
 }
 export const nothingKnown = (): Known => ({ nodes: new Map(), left: MAX_ALL_NODES });
 
+/** Stands for the text in a style element. */
+const CSS_TEXT = "#css";
+
 /** rrweb's description of a node, rebuilt from the parts that are allowed. */
-function safeNode(node: unknown, known: Known, budget: { left: number }, depth = 0): Obj | null {
+function safeNode(node: unknown, known: Known, budget: { left: number }, depth = 0, parent = ""): Obj | null {
   if (!isObj(node) || !Number.isInteger(node.id)) return null;
   if (depth > MAX_DEPTH || --budget.left < 0 || --known.left < 0) throw new TooBig();
-  known.nodes.set(node.id as number, { tag: "", svg: false, depth });
+  known.nodes.set(node.id as number, { tag: parent === "style" ? CSS_TEXT : "", svg: false, depth });
   const base: Obj = { type: node.type, id: node.id };
   if (Number.isInteger(node.rootId)) base.rootId = node.rootId;
   if (node.isShadow === true) base.isShadow = true;
-  const children = (empty = false) => (empty ? [] : list(node.childNodes).map((n) => safeNode(n, known, budget, depth + 1)).filter(Boolean));
+  const children = (empty = false, tag = "") => (empty ? [] : list(node.childNodes).map((n) => safeNode(n, known, budget, depth + 1, tag)).filter(Boolean));
   switch (node.type) {
     case 0:
       return { ...base, childNodes: children(), ...(node.compatMode === "BackCompat" ? { compatMode: "BackCompat" } : {}) };
@@ -176,14 +207,14 @@ function safeNode(node: unknown, known: Known, budget: { left: number }, depth =
         ...base,
         tagName,
         attributes,
-        childNodes: children(empty),
+        childNodes: children(empty, given),
         ...(node.isSVG === true && !empty ? { isSVG: true } : {}),
         ...(node.isShadowHost === true && !empty && !svg && (given.includes("-") || HOSTS.has(given)) ? { isShadowHost: true } : {}),
         ...(node.needBlock === true ? { needBlock: true } : {}),
       };
     }
     case 3:
-      return { ...base, textContent: String(node.textContent ?? ""), ...(node.isStyle === true ? { isStyle: true } : {}) };
+      return { ...base, textContent: parent === "style" || node.isStyle === true ? safeCssText(node.textContent) : String(node.textContent ?? ""), ...(node.isStyle === true ? { isStyle: true } : {}) };
     // Comments and CDATA show nothing.
     case 4:
     case 5:
@@ -211,7 +242,7 @@ const side = (x: unknown) => clamp(x, 1, 8000);
 const ids = (x: unknown) => list(x).filter(Number.isInteger);
 /** Where a rule is in its style sheet: a number, or a list of them for one inside another. */
 const ruleAt = (x: unknown) => (Array.isArray(x) ? ids(x).slice(0, 20) : Number.isInteger(x) ? x : undefined);
-const rules = (x: unknown) => objects(x).filter((r) => typeof r.rule === "string").map((r) => ({ rule: r.rule, index: ruleAt(r.index) }));
+const rules = (x: unknown) => objects(x).filter((r) => typeof r.rule === "string").map((r) => ({ rule: safeCss(r.rule as string), index: ruleAt(r.index) }));
 
 function additions(data: Obj, known: Known): Obj[] {
   const budget = { left: MAX_NODES };
@@ -226,7 +257,7 @@ function additions(data: Obj, known: Known): Obj[] {
       // Nothing goes into what was emptied.
       else if (parent.tag !== "script") {
         try {
-          const node = safeNode(a.node, known, budget, parent.depth + 1);
+          const node = safeNode(a.node, known, budget, parent.depth + 1, parent.tag);
           if (node) out.push({ parentId: a.parentId, nextId: Number.isInteger(a.nextId) ? a.nextId : null, node });
         } catch (err) {
           if (!(err instanceof TooBig) || budget.left < 0 || known.left < 0) throw err;
@@ -257,7 +288,7 @@ function safeChange(data: Obj, known: Known): Obj | null {
           .map((r) => ({ parentId: r.parentId, id: r.id, ...(r.isShadow === true ? { isShadow: true } : {}) })),
         texts: objects(data.texts)
           .filter((t) => Number.isInteger(t.id))
-          .map((t) => ({ id: t.id, value: t.value === null ? null : String(t.value ?? "") })),
+          .map((t) => ({ id: t.id, value: t.value === null ? null : known.nodes.get(t.id as number)?.tag === CSS_TEXT ? safeCssText(t.value) : String(t.value ?? "") })),
         attributes: objects(data.attributes)
           .filter((a) => Number.isInteger(a.id))
           .map((a) => {
@@ -292,11 +323,11 @@ function safeChange(data: Obj, known: Known): Obj | null {
         ...sheet,
         ...(data.adds ? { adds: rules(data.adds) } : {}),
         ...(data.removes ? { removes: objects(data.removes).map((r) => ({ index: ruleAt(r.index) })).filter((r) => r.index !== undefined) } : {}),
-        ...(typeof data.replace === "string" ? { replace: data.replace } : {}),
-        ...(typeof data.replaceSync === "string" ? { replaceSync: data.replaceSync } : {}),
+        ...(typeof data.replace === "string" ? { replace: safeCss(data.replace) } : {}),
+        ...(typeof data.replaceSync === "string" ? { replaceSync: safeCss(data.replaceSync) } : {}),
       };
     case 13: {
-      const set = isObj(data.set) && typeof data.set.property === "string" ? { property: data.set.property, value: typeof data.set.value === "string" ? data.set.value : null, priority: data.set.priority === "important" ? "important" : "" } : null;
+      const set = isObj(data.set) && typeof data.set.property === "string" ? { property: data.set.property, value: typeof data.set.value === "string" ? safeCss(data.set.value, data.set.property) : null, priority: data.set.priority === "important" ? "important" : "" } : null;
       const remove = isObj(data.remove) && typeof data.remove.property === "string" ? { property: data.remove.property } : null;
       const index = ids(data.index).slice(0, 20);
       return index.length && (set || remove) ? { source, ...sheet, index, ...(set ? { set } : {}), ...(remove ? { remove } : {}) } : null;

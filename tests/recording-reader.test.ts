@@ -1,6 +1,6 @@
 // What the player lets through of a recording. Everything in one can be made up by whoever sends it.
 import { describe, expect, it } from "vitest";
-import { clockDifference, idleTimes, nothingKnown, placeOf, readPart, safeEvent, safeUrl, toPlayable, type PlayEvent } from "../src/dashboard/lib/recording";
+import { clockDifference, idleTimes, nothingKnown, placeOf, readPart, safeCss, safeEvent, safeSrcset, safeUrl, toPlayable, type PlayEvent } from "../src/dashboard/lib/recording";
 
 const bytes = (value: unknown) => new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
 const gzip = async (data: Uint8Array) => new Uint8Array(await new Response(new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream("gzip") as never)).arrayBuffer());
@@ -33,6 +33,46 @@ describe("what may be drawn", () => {
       expect([tag, out.includes('"tagName":"div"'), /evil|alert|inside/.test(out)]).toEqual([tag, true, false]);
     }
     for (const tag of ["base", "meta", "set", "animate"]) expect(shown(el(tag, { href: "https://evil.example/", "http-equiv": "refresh", content: "0;url=https://evil.example", attributeName: "href" }))).not.toMatch(/evil|refresh/);
+  });
+
+  it("asks the dashboard for nothing, also not from styles", () => {
+    const HERE = "https://stats.example";
+    const bad = ["/api/x", "api/x", "//stats.example/api/x", "https://stats.example/api/x", "HTTPS://STATS.example/api/x", "https://stats.example", "\\2f api/x", "../api/x", "?api"];
+    for (const url of bad) {
+      for (const css of [`a{background:url(${url})}`, `a{background:url("${url}")}`, `a{background:URL( '${url}' )}`, `a{background:u\\72l(${url})}`, `a{background:u\\000052 L(${url})}`, `@import "${url}";`, `@import url(${url});`, `@font-face{font-family:x;src:url('${url}') format("woff2")}`, `a{background:url(${url}`]) {
+        expect([css, /api|stats/i.test(safeCss(css, "", HERE))]).toEqual([css, false]);
+      }
+      expect([url, safeSrcset(`https://shop.example/a.png 1x, ${url} 2x`, HERE)]).toEqual([url, false]);
+    }
+    expect(safeCss('a{background:image-set("/api/x" 1x, url(/api/y) 2x)}', "", HERE)).not.toContain("api");
+    // rrweb cuts it at the marks and puts the pieces after each other.
+    for (const css of ["a{b:u/* rr_split */rl(/api/x)}", "a{b:url(/* rr_split */'/api/x')}", '@import /* rr_split */"/api/x";']) {
+      expect([css, /url\(\s*["']?\/|import\s*["']\//.test(safeCss(css, "", HERE).split("/* rr_split */").join(""))]).toEqual([css, false]);
+    }
+    // What pages have stays.
+    for (const css of ["a{color:red;margin:0 4px}", 'a{background:url("https://shop.example/a.png")}', '@import "https://fonts.example/css?a=1";', 'a::before{content:"/";font:12px "My Font"}', 'a{background:url("data:image/png;base64,AAAA")}', "a{mask:url(\"#m\")}"]) expect(safeCss(css, "", HERE)).toBe(css);
+    expect(safeCss("a{b:c}/* rr_split */d{e:f}", "", HERE)).toBe("a{b:c}/**//* rr_split */d{e:f}");
+    expect(safeSrcset("https://shop.example/a.png 1x, https://shop.example/b.png 2x,https://shop.example/c,d.png", HERE)).toBe(true);
+    expect(safeSrcset("https://shop.example/a.png 1x,/api/x 2x", HERE)).toBe(false);
+  });
+
+  it("cleans styles wherever a recording has them", () => {
+    const url = "url(/api/x)";
+    const style = el("style", { _cssText: `a{b:${url}}` }, [{ ...text(`a{b:${url}}`), id: 900 }]);
+    const parts = [el("p", { style: `background:${url}` }), el("img", { srcset: "/api/x 1x" }), el("rect", { fill: url, transform: "rotate(45)" }, [], { isSVG: true }), style];
+    const known = nothingKnown();
+    const first = JSON.stringify(safeEvent(page([...parts, el("p", {}, [text("read /api/y")])]), known));
+    expect(first).not.toContain("/api/x");
+    expect(first).toContain("rotate(45)");
+    expect(first).toContain("read /api/y");
+    const p = parts[0].id;
+    const changes = [
+      { source: 0, texts: [{ id: 900, value: `a{b:${url}}` }], attributes: [{ id: p, attributes: { style: { background: url, color: [url, "important"] } } }], adds: [{ parentId: style.id, nextId: null, node: text(`a{b:${url}}`) }], removes: [] },
+      { source: 8, id: style.id, adds: [{ rule: `a{b:${url}}`, index: 0 }], replace: url, replaceSync: url },
+      { source: 13, id: style.id, index: [0], set: { property: "background", value: url } },
+      { source: 15, id: p, styleIds: [1], styles: [{ styleId: 1, rules: [{ rule: `a{b:${url}}`, index: 0 }] }] },
+    ];
+    for (const data of changes) expect([data.source, JSON.stringify(safeEvent({ type: 3, timestamp: 2, data }, known))]).toEqual([data.source, expect.not.stringContaining("/api/x")]);
   });
 
   it("keeps no attribute that runs, submits, takes the keyboard or leads elsewhere", () => {
