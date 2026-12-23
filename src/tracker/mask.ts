@@ -104,6 +104,20 @@ export function cleanUrl(value: string, keepQuery = false): string {
   }
 }
 
+/** The path of an address, as people read it: typed words and emails aren't recognised in codes such as %40. */
+function pathOf(url: string): string {
+  try {
+    const { pathname } = new URL(url);
+    try {
+      return decodeURI(pathname);
+    } catch {
+      return pathname;
+    }
+  } catch {
+    return "/";
+  }
+}
+
 /** Attributes the page needs to look right, and that hold no text of the page's or visitor's. */
 const PLAIN =
   /^(class|style|width|height|type|rel|media|colspan|rowspan|cols|rows|size|span|dir|lang|hidden|disabled|readonly|required|multiple|open|checked|start|reversed|align|valign|bgcolor|color|face|border|cellpadding|cellspacing|role|tabindex|draggable|slot|part|loading|controls|loop|muted|popover|rr_(width|height|scrollleft|scrolltop|open_mode|media\w+))$/;
@@ -357,7 +371,8 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
       return event;
     }
     if (type === META) {
-      data.href = usual === "text" ? location.origin + "/" : cleanUrl(String(data.href));
+      // The path is text like any other: /reset/<key>, /orders/4815.
+      data.href = location.origin + "/" + (usual === "text" ? "" : maskText(pathOf(cleanUrl(String(data.href))).slice(1), usual));
       return event;
     }
     // The recorder's own.
