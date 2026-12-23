@@ -127,6 +127,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   const visitor = p.visitor_id ?? "";
   const facts = await db.first<{
     first_visit: number | null;
+    /** The first hour with visits, from the totals (rollups.ts), which stay when visits are deleted. */
+    first_hour: number | null;
     visitor_sessions: number | null;
     visitor_visit: string | null;
     same_email: number;
@@ -134,16 +136,18 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
     // Emails are stored in lowercase, so these look-ups use the indexes on visitors.
     `SELECT
       (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS first_visit,
+      (SELECT MIN(ts) FROM rollup_hours WHERE site_id = ? AND visits > 0) AS first_hour,
       (SELECT sessions FROM visitors WHERE site_id = ? AND id = ?) AS visitor_sessions,
       (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1) AS visitor_visit,
       (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND email = ?)
         + (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND user_id = ? AND COALESCE(email, '') <> ?) AS same_email`,
-    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email, email],
+    [site.id, site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email, email],
   );
   const known = facts?.visitor_sessions != null;
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
   // The hour allows for clock differences, as when visits get credit (attributionSessions).
-  const firstVisit = facts?.first_visit == null ? null : Number(facts.first_visit);
+  const seen = [facts?.first_visit, site.raw_from ? facts?.first_hour : null].filter((t) => t != null).map(Number);
+  const firstVisit = seen.length ? Math.min(...seen) : null;
   // Visits this old may have been there and be deleted by now, unless the website was added later than the sale.
   const days = rt.config.retentionDays;
   const maybeDeleted = (at: number) => !!days && at < Date.now() - days * DAY && at + HOUR >= site.created_at;
@@ -167,7 +171,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   }
 
   if (email && Number(facts?.same_email) > 1) return "shared_email";
-  if (p.visitor_id) return "unknown_visitor_id";
+  // The visitor may have been deleted with their old visits.
+  if (p.visitor_id) return site.raw_from && ts < site.raw_from ? "unknown" : "unknown_visitor_id";
   if (site.settings.cookieless) return "cookieless";
   if (p.origin === "no_checkout") return "no_checkout";
   const recent = await db.all<{ match_method: MatchMethod | null }>(
