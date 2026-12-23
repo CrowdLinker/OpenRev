@@ -25,7 +25,7 @@ OpenRev records Polar orders — one-time purchases, subscription first payments
 
 4. Copy the endpoint **secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration). Paste it exactly as shown; both Polar signing schemes (secrets created before and after 8 September 2026) are supported.
 
-Use a separate endpoint and OpenRev integration for the Polar sandbox.
+Use a separate endpoint and OpenRev integration for the Polar sandbox. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
 **Selling several products from one Polar organization?** Set **Products to count** on each website's integration, as
 described in [Several products in one organization](#several-products-in-one-organization).
@@ -66,8 +66,8 @@ const checkout = await polar.checkouts.create({
   products: ["PRODUCT_ID"],
   successUrl: "https://example.com/thanks?checkout_id={CHECKOUT_ID}",
   metadata: {
-    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "",
-    openrev_session_id: jar.get("openrev_session_id")?.value ?? "",
+    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "none",
+    openrev_session_id: jar.get("openrev_session_id")?.value ?? "none",
   },
 });
 // redirect to checkout.url

@@ -27,7 +27,7 @@ OpenRev records Creem one-time payments, subscription payments (first charge and
 
 4. Make sure the secret in OpenRev matches the endpoint's signing secret.
 
-Test mode (`test-api.creem.io`) and live mode are separate; use one OpenRev integration for each.
+Test mode (`test-api.creem.io`) and live mode are separate; use one OpenRev integration for each. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
 
 ## 3. Pass the visitor id at checkout
 

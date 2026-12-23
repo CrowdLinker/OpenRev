@@ -14,7 +14,56 @@ The tracking script gives each visitor an id, stored in the first-party cookie `
 
 An id from the checkout (steps 1 and 2) only counts when the tracker has seen that visitor on your website. Apps often put their own user id in Stripe's `client_reference_id` or a `visitor_id` metadata key; OpenRev then falls back to steps 3–5 instead of trusting an id it has never seen. A success page that reports the checkout also replaces such an id later, whenever it arrives.
 
-Payments that can't be linked still count toward totals and show as **Unattributed**.
+Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
+
+OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`. `unknown` means the payment was linked before OpenRev kept this.
+
+## Why a payment has no source
+
+For a payment that isn't credited to a visit, the API gives the reason as `match_reason`:
+
+| Reason | What it means | What helps |
+|---|---|---|
+| `before_script` | OpenRev hadn't seen any visit to your website when the sale was made, or when its subscription started. | Nothing for sales from before the installation. For a new sale, [check the script](../guides/troubleshooting.md#no-data-at-all). |
+| `no_visitor_id` | The checkout carried no visitor id, and no success page reported it. | Pass `openrev_visitor_id` at checkout, or add the checkout id to your success URL ([provider guides](#providers)). |
+| `script_blocked` | The same, but most of the provider's other recent sales did carry an id. The buyer's browser probably blocked the script. | A [proxy](../tracking/proxy.md). |
+| `unknown_visitor_id` | The checkout sent an id this website has never seen as a visitor, often the app's own user id. | Pass the value of the `openrev_visitor_id` cookie as well. |
+| `no_visit` | The visitor is known, but not from a visit before the sale. | Make sure the script runs on the pages people see before they pay. |
+| `visit_deleted` | The visit has been deleted since (`RETENTION_DAYS`). | Keep visits for longer. |
+| `shared_email` | Several visitors have the buyer's email, so OpenRev doesn't pick one. | Pass the visitor id at checkout. |
+| `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
+| `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
+| `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
+| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history, if your provider allows it. For trials, put `openrev_visitor_id` in the subscription's metadata. |
+| `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
+| `unknown` | What's stored doesn't tell. | |
+
+Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
+
+## Revenue traced
+
+**Revenue traced** is the share of your revenue that OpenRev credits to a visit. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
+
+It covers first payments and renewals. Refunds don't count, and filters don't change it. A sale that came from a direct visit counts as traced: OpenRev knows the visit.
+
+Some sales could never be traced, so the share leaves them out and shows them apart:
+
+- **From before OpenRev**: sales made before the script saw its first visit, and renewals of subscriptions that started before it.
+- **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand.
+- **Not checked yet**: after upgrading, older payments that OpenRev hasn't looked at yet.
+
+Members who can't see revenue don't see it, and neither do share links.
+
+## Test payments
+
+Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
+
+- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
+- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**.
+
+For a staging website, turn on **Count test payments as revenue** in **Settings → General**.
+
+Test payments recorded before OpenRev told them apart stay in your reports, and a later refund of one still counts.
 
 ## Attribution models
 

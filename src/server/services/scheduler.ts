@@ -1,10 +1,12 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { getRates } from "../lib/currency";
+import { deleteOldTestPayments } from "./test-payments";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
@@ -71,6 +73,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
+    await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
@@ -79,5 +82,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
   if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+
+  // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
+  // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
   return ran;
 }

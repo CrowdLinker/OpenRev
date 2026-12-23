@@ -233,7 +233,8 @@ export const polar: PaymentProvider = {
   async importHistory(config, cursor): Promise<ImportPage> {
     const token = config.accessToken;
     if (!token) throw new Error("A Polar organization access token is required to import past orders.");
-    const base = config.environment === "sandbox" ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
+    const test = config.environment === "sandbox";
+    const base = test ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
     const page = Math.max(1, Number(cursor) || 1);
     const statuses = ["paid", "refunded", "partially_refunded"].map((s) => `&status=${s}`).join("");
     // Polar filters by the order's product; the same check runs on each order below, as it does for webhooks.
@@ -249,6 +250,6 @@ export const polar: PaymentProvider = {
       if (r) payments.push(r);
     }
     const maxPage = Number(list.pagination?.max_page) || page;
-    return { payments, nextCursor: page < maxPage ? String(page + 1) : null };
+    return { payments: payments.map((p) => ({ ...p, test })), nextCursor: page < maxPage ? String(page + 1) : null };
   },
 };
