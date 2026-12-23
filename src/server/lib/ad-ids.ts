@@ -47,3 +47,6 @@ export function adIds(params: URLSearchParams | null | undefined): AdIds {
   // Without a platform the numbers could be anything, such as the website's own.
   return platform ? { ad_platform: platform, campaign_id: campaign, ad_group_id: group, ad_id: ad } : NONE;
 }
+
+/** META_ADS=1 offers Meta Ads, for every runtime. */
+export const adsConfigFromEnv = (env: Record<string, unknown>): { metaAds: boolean } => ({ metaAds: /^(1|true|yes|on)$/i.test(String(env.META_ADS ?? "")) });

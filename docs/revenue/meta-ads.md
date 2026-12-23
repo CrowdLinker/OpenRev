@@ -4,7 +4,11 @@ Connect an ad account for Facebook and Instagram, and OpenRev reads what each ca
 
 > **Beta.** Built from Meta's documentation and tested against a stand-in, not yet with a live account. If something doesn't match what you see, please [open an issue](https://github.com/CrowdLinker/OpenRev/issues).
 
-## 1. Make an access token
+## 1. Turn it on
+
+Meta Ads is off by default. The person who runs the instance sets `META_ADS=1` ([configuration](../self-hosting/configuration.md)) and restarts it. On Cloudflare Workers, add it to `vars` in `wrangler.jsonc` and deploy. Without the setting, accounts that are already connected go on being read.
+
+## 2. Make an access token
 
 You make a token for your own business and paste it into OpenRev. Reading your own ad accounts doesn't need Meta's app review.
 
@@ -15,9 +19,18 @@ You make a token for your own business and paste it into OpenRev. Reading your o
 
 Copy the token right away: Meta shows it once. Leave **Require App Secret** off in the app's settings.
 
-Meta has some businesses use tokens that expire after 60 days. OpenRev then says that the token is no longer accepted, and you paste a new one. Nothing that was read gets lost.
+### If your token ends after 60 days
 
-## 2. Connect the account
+Meta offers some businesses only tokens that expire after 60 days. OpenRev can't renew them, so put a reminder in your calendar a few days before.
+
+When a token has ended, **Settings → Data → Meta Ads** says "Last read failed: Meta no longer accepts the access token: it expired or was revoked. Paste a new one.", with a field for the new token. OpenRev doesn't send an email about it.
+
+1. In **Business settings → Users → System users**, select the system user and **Generate token** again, with the same app and **ads_read**.
+2. Paste it in OpenRev and select **Use this token**.
+
+Everything that was read stays, and OpenRev reads the days it missed.
+
+## 3. Connect the account
 
 In OpenRev, open **Settings → Data → Meta Ads**, paste the token and select **Connect**. If the token can open several ad accounts, choose one: a website reads one Meta ad account. Only admins who can see revenue can connect one. The token is stored encrypted and never shown again.
 
@@ -44,13 +57,14 @@ OpenRev leaves out Meta's click id (`fbclid`) on purpose. It points to one click
 - **Facebook and Instagram** are one ad account at Meta, so their costs stand together under the source Facebook. Revenue from Instagram ads counts there too, when the ad's links have the ids.
 - **Deleted and archived ads** count. What the account spent on ads Meta doesn't list shows as "Ads Meta doesn't list".
 - **Very big accounts** are read by ad set, or only by campaign, when their ads have more than about 12,500 rows in 30 days (400 ads that run every day). **Profit** then shows the ad set or campaign as one row.
+- **Old visits** that `RETENTION_DAYS` has deleted leave their ads with costs but without that revenue. How many visitors each campaign, ad set and ad brought on those days is lost too.
 - **Costs you added by hand** for the same thing are [replaced on the days the account covers](costs.md#the-same-cost-never-counts-twice), as with Google Ads.
 
 ## If something doesn't work
 
 | What you see | What to do |
 |---|---|
-| "The access token can't open any ad account" | Assign the ad account to the system user (step 1.3), then try again. |
+| "The access token can't open any ad account" | Assign the ad account to the system user (step 3 of making the token), then try again. |
 | "The access token can't read that ad account" | Generate the token with the permission **ads_read**, and check that the ad account is still assigned. |
 | "Meta no longer accepts the access token" | It expired or was revoked. Generate a new one and paste it. |
 | "Meta's limit on requests is used up for now" | OpenRev tries again within an hour or so. |

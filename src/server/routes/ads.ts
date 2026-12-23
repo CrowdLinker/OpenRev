@@ -55,6 +55,8 @@ export function adRoutes() {
     const choose = (accounts: AdAccount[]) => accounts.find((a) => a.id === body.account) ?? (body.account || accounts.length > 1 ? null : accounts[0]);
     const offer = (accounts: AdAccount[]) => c.json({ account: null, accounts: accounts.map(({ id, name, currency }) => ({ id, name, currency })) });
     if (platform === "meta_ads") {
+      // A connected account can get a new token without the switch.
+      if (!rt.config.metaAds && !(await adAccount(rt.db, site.id, platform))) fail(400, "Meta Ads isn't turned on for this instance. Ask its operator to set META_ADS=1.");
       const token = metaToken(body.token);
       if (!token) fail(400, "Paste the access token.");
       return told(async () => {

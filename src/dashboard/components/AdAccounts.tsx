@@ -143,12 +143,13 @@ function Connected({ account }: { account: Account }) {
 export function AdAccounts() {
   const { site, canSeeRevenue } = useSite();
   const allowed = !!site && canSeeRevenue;
+  const metaOn = !!useAuth().instance?.metaAds;
   const status = useApi<Status>(allowed ? `/api/sites/${site!.id}/ads` : null);
   if (!allowed) return null;
   return (
     <>
       <GoogleAds status={status} />
-      <MetaAds status={status} />
+      {(metaOn || status.data?.accounts.some((a) => a.ad_platform === "meta_ads")) && <MetaAds status={status} />}
     </>
   );
 }

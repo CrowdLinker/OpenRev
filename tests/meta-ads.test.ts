@@ -4,6 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { buildStatsQuery } from "../src/server/routes/helpers";
 import { adAccount, syncAds, syncAllAds } from "../src/server/services/ads";
+import { adsConfigFromEnv } from "../src/server/lib/ad-ids";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { saveCosts } from "../src/server/services/costs";
 import { getSite, type Site } from "../src/server/services/sites";
@@ -132,6 +133,7 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
   beforeAll(async () => {
     rt = await testRuntime(await makeDb());
     app = createApp(() => rt);
+    rt.config = { ...rt.config, metaAds: true };
     await call("/api/auth/signup", { email: "owner@example.com", password: "supersecret", name: "Owner" });
     site = (await getSite(rt.db, (await call("/api/sites", { domain: "example.com" })).json.site.id))!;
   });
@@ -289,6 +291,26 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     expect(JSON.stringify((await call(`/api/sites/${site.id}/ads`)).json)).not.toMatch(/EAAB|config/);
     expect((await call(`/api/sites/${site.id}/ads/meta_ads`, undefined, "DELETE")).status).toBe(200);
     expect(await adAccount(rt.db, site.id, "meta_ads")).toBeNull();
+  });
+
+  it("is off without META_ADS, but a connected account can still get a new token", async () => {
+    expect([adsConfigFromEnv({}), adsConfigFromEnv({ META_ADS: "0" }), adsConfigFromEnv({ META_ADS: "1" })]).toEqual([{ metaAds: false }, { metaAds: false }, { metaAds: true }]);
+    const on = rt.config;
+    try {
+      rt.config = { ...on, metaAds: false };
+      expect((await call("/api/instance")).json.metaAds).toBe(false);
+      expect((await connect()).json.error).toMatch(/META_ADS/);
+      expect(meta.state.requests).toHaveLength(0);
+      rt.config = on;
+      expect((await call("/api/instance")).json.metaAds).toBe(true);
+      expect((await connect()).status).toBe(200);
+      rt.config = { ...on, metaAds: false };
+      expect((await connect({ token: `${TOKEN}new`, account: "111" })).status).toBe(200);
+      await sync();
+      expect(meta.state.auth.at(-1)).toBe(`Bearer ${TOKEN}new`);
+    } finally {
+      rt.config = on;
+    }
   });
 
   it("stands beside Google Ads, and takes over hand-added costs for Facebook only", async () => {
