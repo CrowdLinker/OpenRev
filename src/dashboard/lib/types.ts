@@ -89,6 +89,10 @@ export interface RangeInfo {
   toDate: string;
   interval: "hour" | "day" | "week" | "month";
   timezone: string;
+  /** Visitors are an estimate, counted from daily totals. */
+  estimated?: boolean;
+  /** The report only covers visits from this date on: of the days before, only daily totals are kept. */
+  limitedFrom?: string;
 }
 
 export interface Metrics {

@@ -5,12 +5,13 @@ import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
 import { api, useApi, useLocalStorage } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { change, money, num, pct } from "../lib/format";
 import { addFilter, toSearch, useDashQuery } from "../lib/query";
-import type { BreakdownRow, FunnelResult, Metrics, Note, Overview, Timeseries } from "../lib/types";
+import type { BreakdownRow, FunnelResult, Metrics, Note, Overview, RangeInfo, Timeseries } from "../lib/types";
 
 function Kpi({
   label,
@@ -74,7 +75,7 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
   if (!c) return <div className="h-[88px]" />;
   return (
     <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7">
-      <Kpi label="Visitors" value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
+      <Kpi label={overview?.range?.estimated ? "Visitors (about)" : "Visitors"} value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
       {showRevenue ? (
         <>
           <Kpi
@@ -286,7 +287,7 @@ function FunnelPanel() {
   const funnels = meta?.funnels ?? [];
   const [funnelId, setFunnelId] = useLocalStorage<string | null>(`openrev_funnel_${meta?.site.id}`, null);
   const current = funnels.find((f) => f.id === funnelId) ?? funnels[0];
-  const { data, loading } = useApi<{ results: FunnelResult[] }>(current ? `${statsBase}/funnels/${current.id}?${toSearch(q)}` : null);
+  const { data, loading } = useApi<{ range?: RangeInfo; results: FunnelResult[] }>(current ? `${statsBase}/funnels/${current.id}?${toSearch(q)}` : null);
   return (
     <div className="card flex flex-col p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -314,6 +315,7 @@ function FunnelPanel() {
         <>
           <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} />
           <PaymentStepsHidden steps={current.steps} />
+          <RangeNote range={data.range} what="The funnel" />
         </>
       ) : null}
     </div>
@@ -437,6 +439,7 @@ export function DashboardPage() {
             </div>
           )}
           <ImportedNote range={overview.data?.range} filtered={q.filters.length > 0} />
+          <RangeNote range={overview.data?.range} what="With filters, this" />
         </div>
       </Card>
 

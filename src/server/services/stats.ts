@@ -1,6 +1,8 @@
 import type { Database, SqlValue } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
-import { planBuckets, type Interval, type ResolvedRange } from "../lib/time";
+import { formatLocalDate, planBuckets, type Interval, type ResolvedRange } from "../lib/time";
+import { bucketGoals, bucketTotals, goalPropertyTotals, periodTotals, rawWindow, splitRange, valueTotals } from "./rollup-reports";
+import { OTHER } from "./rollups";
 import type { AttributionModel, Site } from "./sites";
 
 /** Integer in [min, max]; anything missing or non-numeric (NaN from a bad query string) gets the default. */
@@ -217,8 +219,10 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
   const f = sessionFilterSql(q.filters);
   const hasFilters = q.filters.length > 0;
   const attr = attributionColumn(q.site, q.attribution);
+  // Days whose raw rows are gone, or too many to read, come from the daily totals.
+  const split = hasFilters ? null : splitRange(q.site, from, to);
   const [s, p, imp] = await Promise.all([
-    db.first<Record<string, number>>(
+    split ? periodTotals(db, q.site, split) : db.first<Record<string, number>>(
       `SELECT COUNT(DISTINCT s.visitor_id) AS visitors,
               COUNT(DISTINCT CASE WHEN s.is_new = 1 THEN s.visitor_id END) AS new_visitors,
               COUNT(*) AS sessions,
@@ -259,7 +263,7 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
   let kpi: OverviewMetrics["kpi"] = null;
   if (q.site.settings.kpiGoal) {
     const [k, ki] = await Promise.all([
-      db.first<{ conversions: number; visitors: number }>(
+      split ? valueTotals(db, q.site, split, "goal", q.site.settings.kpiGoal).then((rows) => ({ conversions: n(rows[0]?.completions), visitors: n(rows[0]?.visitors) })) : db.first<{ conversions: number; visitors: number }>(
         `SELECT COUNT(*) AS conversions, COUNT(DISTINCT e.visitor_id) AS visitors
          FROM events e ${hasFilters ? "JOIN sessions s ON s.id = e.session_id" : ""}
          WHERE e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ? AND e.ts < ?${f.sql}`,
@@ -303,6 +307,11 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
 }
 
 export async function overview(db: Database, q: StatsQuery, compare = true) {
+  // With filters, only the days with raw rows count. A period before those has nothing to compare with.
+  if (q.filters.length) {
+    if (q.range.previous.from < (q.site.raw_from ?? 0)) compare = false;
+    q = rawWindow(q);
+  }
   const [current, previous] = await Promise.all([
     overviewFor(db, q, q.range.from, q.range.to),
     compare ? overviewFor(db, q, q.range.previous.from, q.range.previous.to) : Promise.resolve(null),
@@ -329,14 +338,18 @@ export interface TimeseriesPoint {
 }
 
 export async function timeseries(db: Database, q: StatsQuery, interval?: Interval): Promise<TimeseriesPoint[]> {
-  const plan = planBuckets(q.site.timezone, q.range.from, q.range.to, interval ?? q.range.interval);
+  interval ??= q.range.interval;
+  // With filters the chart starts where the raw rows do: zeros before that would read as days without visits.
+  if (q.filters.length) q = rawWindow(q);
+  const plan = planBuckets(q.site.timezone, q.range.from, q.range.to, interval);
   const f = sessionFilterSql(q.filters);
   const attr = attributionColumn(q.site, q.attribution);
   const hasFilters = q.filters.length > 0;
 
+  const split = hasFilters ? null : splitRange(q.site, q.range.from, q.range.to);
   const withImported = includesImported(q);
   const [sessions, payments, goals, imported, importedGoals] = await Promise.all([
-    db.all<Record<string, number>>(
+    split ? bucketTotals(db, q.site, split, plan, interval) : db.all<Record<string, number>>(
       `SELECT ${plan.sql("s.started_at")} AS b,
               COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(*) AS sessions, SUM(s.pageviews) AS pageviews,
               SUM(${BOUNCE}) AS bounces, SUM(s.duration) AS duration
@@ -357,7 +370,7 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
         )
       : Promise.resolve([]),
     q.site.settings.kpiGoal
-      ? db.all<Record<string, number>>(
+      ? split ? bucketGoals(db, q.site, split, plan, interval, q.site.settings.kpiGoal) : db.all<Record<string, number>>(
           `SELECT ${plan.sql("e.ts")} AS b, COUNT(DISTINCT e.visitor_id) AS conversions
            FROM events e ${hasFilters ? "JOIN sessions s ON s.id = e.session_id" : ""}
            WHERE e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ? AND e.ts < ?${f.sql}
@@ -437,6 +450,8 @@ export async function breakdown(
   opts: { limit?: number; sort?: "visitors" | "revenue" | "conversion_rate" | "completions" } = {},
 ): Promise<BreakdownRow[]> {
   const limit = clampInt(opts.limit, 10, 1, 1000);
+  if (q.filters.length) q = rawWindow(q);
+  const split = q.filters.length ? null : splitRange(q.site, q.range.from, q.range.to);
   const f = sessionFilterSql(q.filters);
   const attr = attributionColumn(q.site, q.attribution);
   const base = [q.site.id, q.range.from, q.range.to];
@@ -470,7 +485,7 @@ export async function breakdown(
     const withCountry = dim === "region" || dim === "city";
     const metaSel = dim === "source" ? ", MAX(s.referrer_domain) AS meta" : withCountry ? ", COALESCE(s.country, '') AS meta" : "";
     const groupExtra = withCountry ? ", COALESCE(s.country, '')" : "";
-    const visitors = await db.all<Record<string, unknown>>(
+    const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT COALESCE(${col}, '') AS value${metaSel},
               COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(*) AS sessions, SUM(s.pageviews) AS pageviews,
               SUM(${BOUNCE}) AS bounces, SUM(s.duration) AS duration
@@ -536,7 +551,7 @@ export async function breakdown(
       ? pageFilter.map((x) => valueCondition("e.path", x)).reduce((acc, c) => ({ sql: acc.sql + " AND " + c.sql, params: [...acc.params, ...c.params] }), { sql: "", params: [] as SqlValue[] })
       : { sql: "", params: [] as SqlValue[] };
     const needsJoin = q.filters.length > 0;
-    const visitors = await db.all<Record<string, unknown>>(
+    const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT e.path AS value, COUNT(DISTINCT e.visitor_id) AS visitors, COUNT(*) AS pageviews
        FROM events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
        WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}${pf.sql}
@@ -580,7 +595,7 @@ export async function breakdown(
     // goal / outbound: events by name
     const type = dim === "goal" ? "goal" : "outbound";
     const needsJoin = q.filters.length > 0;
-    const visitors = await db.all<Record<string, unknown>>(
+    const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT e.name AS value, COUNT(DISTINCT e.visitor_id) AS visitors, COUNT(*) AS completions
        FROM events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
        WHERE e.site_id = ? AND e.type = '${type}' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}
@@ -630,7 +645,7 @@ export async function breakdown(
   // total visitors for goal conversion rates
   let totalVisitors = 0;
   if (dim === "goal") {
-    const t = await db.first<{ visitors: number }>(
+    const t = split ? await periodTotals(db, q.site, split) : await db.first<{ visitors: number }>(
       `SELECT COUNT(DISTINCT s.visitor_id) AS visitors FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ?${f.sql}`,
       [...base, ...f.params],
     );
@@ -675,10 +690,25 @@ export function notesInRange(db: Database, q: StatsQuery) {
 }
 
 // ---------------------------------------------------------------------------
-// Goal properties
+// Goals
 // ---------------------------------------------------------------------------
 
+/** The goals completed in the last year, in alphabetical order. */
+export async function goalNames(db: Database, site: Site, now = Date.now()): Promise<string[]> {
+  const since = now - 365 * 24 * 60 * 60 * 1000;
+  const recent = "SELECT DISTINCT name FROM events WHERE site_id = ? AND type = 'goal' AND ts > ?";
+  const rows = site.raw_from
+    ? await db.all<{ name: string }>(`${recent} UNION SELECT value AS name FROM rollup_stats WHERE site_id = ? AND dim = 'goal' AND ts > ? AND value <> '${OTHER}' ORDER BY name LIMIT 200`, [site.id, since, site.id, since])
+    : await db.all<{ name: string }>(`${recent} ORDER BY name LIMIT 200`, [site.id, since]);
+  return rows.map((r) => r.name);
+}
+
 export async function goalProperties(db: Database, q: StatsQuery, goal: string) {
+  if (q.filters.length) q = rawWindow(q);
+  else {
+    const split = splitRange(q.site, q.range.from, q.range.to);
+    if (split) return goalPropertyTotals(db, q.site, split, goal);
+  }
   const f = sessionFilterSql(q.filters);
   const rows = await db.all<{ props: string | null; visitor_id: string }>(
     `SELECT e.props, e.visitor_id FROM events e JOIN sessions s ON s.id = e.session_id
@@ -741,7 +771,8 @@ const BUY_RATES_RETRY = 60 * 1000;
  * so each process keeps them for an hour. While one request reads them, the others use the last ones, or null if there
  * are none yet, instead of starting the same read. A read that fails only leaves the score less exact.
  */
-async function buyRatesOf(db: Database, siteId: string, now: number): Promise<BuyRates | null> {
+async function buyRatesOf(db: Database, site: Site, now: number): Promise<BuyRates | null> {
+  const siteId = site.id;
   const hit = buyRates.get(siteId);
   if (hit && now < hit.until) return hit.rates;
   if (buyRates.size > 5000) buyRates.clear();
@@ -749,7 +780,7 @@ async function buyRatesOf(db: Database, siteId: string, now: number): Promise<Bu
   buyRates.set(siteId, { until: now + BUY_RATES_READING, rates: last });
   const started = Date.now();
   try {
-    const rates = await readBuyRates(db, siteId, now - 90 * 24 * 60 * 60 * 1000);
+    const rates = await readBuyRates(db, siteId, Math.max(now - 90 * 24 * 60 * 60 * 1000, site.raw_from ?? 0));
     buyRates.set(siteId, { until: now + BUY_RATES_TTL, rates });
     return rates;
   } catch (e) {
@@ -842,7 +873,7 @@ export async function realtime(db: Database, site: Site, now = Date.now(), opts:
     }
   }
   // Without revenue, or without the rates yet, everyone starts from the same rate.
-  const rates = withRevenue && sessions.length ? await buyRatesOf(db, site.id, now) : null;
+  const rates = withRevenue && sessions.length ? await buyRatesOf(db, site, now) : null;
   const baseRate = rates?.base ?? 0.01;
 
   const visitors = sessions.map((s) => {
@@ -876,6 +907,8 @@ export async function listVisitors(
 ) {
   const limit = clampInt(opts.limit, 50, 1, 200);
   const offset = clampInt(opts.offset, 0, 0, 1_000_000);
+  // Customers keep all their visits. Of other visitors, only some old visits are left.
+  if (!(opts.customersOnly && includesRevenue(q))) q = rawWindow(q);
   const f = sessionFilterSql(q.filters);
   const extraParams: SqlValue[] = [];
   let extra = "";
@@ -956,6 +989,8 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     ),
   ]);
   const revenue = payments.reduce((acc, p) => acc + n(p.revenue), 0);
+  // Customers keep all their visits; of other visitors, some old ones are gone (services/rollups.ts).
+  const incomplete = !!site.raw_from && n(visitor.first_seen) < site.raw_from && !(await db.first(`SELECT 1 AS paid FROM payments WHERE site_id = ? AND visitor_id IN (${ph}) LIMIT 1`, [site.id, ...ids]));
   // The visitor row's last_seen moves once per session; the sessions and linked rows know the last activity.
   const lastSeen = Math.max(n(visitor.last_seen), n(activity?.last));
   return {
@@ -964,6 +999,7 @@ export async function visitorProfile(db: Database, site: Site, visitorId: string
     events: events.map((e) => ({ ...e, props: e.props ? JSON.parse(String(e.props)) : null })),
     payments,
     revenue,
+    ...(incomplete ? { limitedFrom: formatLocalDate(site.timezone, site.raw_from as number) } : {}),
   };
 }
 
@@ -998,6 +1034,7 @@ export async function funnelResults(db: Database, q: StatsQuery, steps: FunnelSt
   const withRevenue = includesRevenue(q);
   if (!withRevenue && steps.some((s) => s.type === "payment")) steps = steps.slice(0, steps.findIndex((s) => s.type === "payment"));
   if (!steps.length) return [];
+  q = rawWindow(q);
   const f = sessionFilterSql(q.filters);
   const ctes: string[] = [];
   const params: SqlValue[] = [];
@@ -1108,11 +1145,12 @@ export async function customerLtv(db: Database, q: StatsQuery, groupBy: "source"
 
 export async function firstDataTimestamp(db: Database, siteId: string, opts: { payments?: boolean } = {}): Promise<number | null> {
   const payments = opts.payments === false ? "NULL" : "(SELECT MIN(ts) FROM payments WHERE site_id = ?)";
-  const row = await db.first<{ t: number | null; p: number | null; i: number | null }>(
+  const row = await db.first<{ t: number | null; p: number | null; i: number | null; r: number | null }>(
     `SELECT (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS t, ${payments} AS p,
-            (SELECT MIN(i.ts) FROM imported_stats i WHERE i.site_id = ? AND ${DONE_IMPORT}) AS i`,
-    opts.payments === false ? [siteId, siteId] : [siteId, siteId, siteId],
+            (SELECT MIN(i.ts) FROM imported_stats i WHERE i.site_id = ? AND ${DONE_IMPORT}) AS i,
+            (SELECT MIN(ts) FROM rollup_days WHERE site_id = ?) AS r`,
+    opts.payments === false ? [siteId, siteId, siteId] : [siteId, siteId, siteId, siteId],
   );
-  const vals = [row?.t, row?.p, row?.i].filter((x): x is number => x !== null && x !== undefined).map(Number);
+  const vals = [row?.t, row?.p, row?.i, row?.r].filter((x): x is number => x !== null && x !== undefined).map(Number);
   return vals.length ? Math.min(...vals) : null;
 }

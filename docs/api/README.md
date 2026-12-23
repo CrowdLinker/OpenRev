@@ -107,6 +107,8 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 
 `conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
 
+With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two more things. `"estimated": true`: visitors are an estimate, counted from daily totals (other numbers are exact). `"limitedFrom": "2026-08-01"`: the report only covers visits from that date on, because of the days before only daily totals are kept. That goes for filters, funnels, visitors and social posts. `previous` is then `null` when it would start before that date.
+
 ### `GET /analytics/timeseries`
 
 Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, payments, customers, conversions? }]` — one point per bucket, including empty ones.

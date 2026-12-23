@@ -21,6 +21,8 @@ Hover a row for bounce rate, session time, customers, conversion rate and revenu
 
 Presets from *Today* to *All time*, or a custom range. Hover a preset and click the 📌 pin to keep it as a quick button (stored per website in your browser). Change the chart granularity with Hourly / Daily / Weekly / Monthly. The date range and filters live in the URL, so any view can be bookmarked or shared with teammates.
 
+On an instance that keeps [daily totals](../self-hosting/configuration.md) (`RAW_MAX_GB`), long ranges say **Visitors (about)**: visitors over many days are then an estimate, usually within 1%. Visits, pageviews, goals and revenue stay exact.
+
 ## Notes
 
 Use **Note** to annotate the chart ("Launched on Product Hunt", "Started Google Ads"). Notes appear as markers on the chart for everyone on the team.

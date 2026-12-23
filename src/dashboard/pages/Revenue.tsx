@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -52,6 +53,8 @@ export function RevenuePage() {
         <Tile label="Avg. order value" value={money(aov, cur)} delta={d(aov, prevAov)} />
         <Tile label="Customers" value={num(c?.customers ?? 0, false)} delta={d(c?.customers, p?.customers)} />
       </div>
+
+      {overview.data?.range.limitedFrom && <RangeNote range={overview.data.range} what="With filters, revenue by source" />}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownPanel
