@@ -29,6 +29,7 @@ OpenRev tells you why it ignored an event. Open your site, then the browser devt
 | `invalid_goal_name` | The goal name is empty after normalization | Use letters, numbers, `_`, `-` or `:` ([naming rules](../tracking/goals.md#naming-rules)) |
 | `missing_user_id`, `missing_ref` | `identify` was called without `user_id` or `email`, or `payment` without `email` or `ref` | Pass the missing field ([identify](../tracking/identify.md)) |
 | `invalid_url`, `missing_website_id`, `invalid_type` | Malformed request | Usually a custom integration or a broken proxy sending the wrong body |
+| `speed_off`, `not_measured`, `unknown_page`, `invalid_speed`, `too_many` | A [page speed](../tracking/page-speed.md) measurement that isn't counted: it's off, this visit isn't one of those measured, the visit has no such pageview, or too many came from one visit | Nothing. Pageviews aren't affected |
 | `400 invalid_json` | The body isn't the JSON the script sent | Your proxy changed the body; forward it unchanged |
 | `413 payload_too_large` | Event over 32 KB | Send fewer or shorter properties |
 
