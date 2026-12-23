@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { cleanAssistants } from "./assistants";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
@@ -81,5 +82,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
   if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+
+  // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
+  // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
   return ran;
 }
