@@ -13,7 +13,7 @@ Open **Settings → Seller's report**. You need to be an owner or admin who [can
    **Settings → Revenue**. It only reads there, so a read-only key is enough. Keep the page open: a long history can
    take some minutes.
 4. If a provider can't be asked, or has payments that OpenRev doesn't, you see it before the report is made. You can fix
-   it first ([import past payments](../revenue/README.md)), or make the report as it is.
+   it first ([import past payments](../revenue/README.md)), or make the report as it is. A look-up is good for one day.
 5. Read the report. The buyer sees exactly this. Then turn on **Share with a link** and send the whole link.
 
 You can set a last day and a password, see how often the link was opened, turn it off and delete the report. Opening the
@@ -52,8 +52,8 @@ The report says this to the buyer too:
 - **That customers are independent of you**, and anything about profit.
 
 So a buyer should still look at the provider's own dashboard with you, and ask for bank statements, tax returns and a
-viewer's login to the analytics. The report has a table per provider, in the provider's own currency, that is easy to
-compare.
+viewer's login to the analytics. The report has a table per provider, in the provider's own currency, with an
+exact total for the whole period to compare.
 
 ### The fingerprint
 
@@ -78,12 +78,13 @@ A report has no names, emails, ids or single payments. No amount rests on fewer 
 - Payments that don't say who paid (no customer id, email or visit) count as no customer.
 - Revenue by channel, source and campaign is rounded, by at most 1% of all revenue, and customers there are counted in
   fives. Two exact numbers side by side, like a channel and a campaign, could give one payment away.
-- MRR is rounded, by at most 2% of its highest month.
+- Months and MRR are rounded, by at most 2% of the highest month. Only the totals of the whole period are exact.
 - The shares of your biggest customers are whole percents, without names.
 - Sources and campaigns whose name looks like an email address, a phone number or an id are never shown by name.
 
 A buyer who compares numbers can still guess roughly what one customer who came or left paid, or how much one very big
-customer or a payment without evidence comes to. They can't see who it is.
+customer or a payment without evidence comes to. They can't see who it is. Two reports for almost the
+same period have two exact totals, and the difference can be a single payment: don't give a buyer both.
 
 Other campaign names are shown as they are, so check them before you share. A period with fewer than 5 paying customers
 gets no report.

@@ -1,6 +1,6 @@
 import { Download, Printer } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MIN_CUSTOMERS, type Evidence, type MrrSection, type ProviderCheck, type ProviderMonth, type ReportSection, type RevenueRow, type SellerReport } from "../../server/lib/seller-report";
+import { MIN_CUSTOMERS, type Evidence, type MrrSection, type ProviderCheck, type ProviderMonths, type ReportSection, type RevenueRow, type SellerReport } from "../../server/lib/seller-report";
 import { money, num } from "../lib/format";
 import { Badge, Button, CopyButton, cx } from "./ui";
 
@@ -144,8 +144,17 @@ function Columns({ data, format, label }: { data: { label: string; value: number
   );
 }
 
-function ProviderTable({ months, currency }: { months: ProviderMonth[]; currency: string }) {
-  return <Table head={["Month", "Payments minus refunds", "Payments"]} rows={months.map((m) => [span(m.from, m.to), money(m.amount, currency, { cents: true }), num(m.payments, false)])} />;
+function ProviderTable({ of, currency }: { of: ProviderMonths; currency: string }) {
+  return (
+    <Table
+      head={["Month", "Payments minus refunds", "Payments"]}
+      rows={[
+        [<strong>Whole period, exact</strong>, <strong>{money(of.total, currency, { cents: true })}</strong>, <strong>{num(of.months.reduce((a, m) => a + m.payments, 0), false)}</strong>],
+        ...of.months.map((m) => [span(m.from, m.to), money(m.amount, currency), num(m.payments, false)]),
+      ]}
+      foot={`Months are rounded to ${money(of.rounded_to, currency)}.`}
+    />
+  );
 }
 
 /** A share as a bar behind the number. `few`: there is something there, so 0 is less than 1. */
@@ -366,7 +375,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         <Table
           head={["Month", "Revenue", "Customers", "Payments", ...(anyChecked ? ["Found again"] : [])]}
           rows={r.months.map((m) => [span(m.from, m.to), money(m.revenue, c), num(m.customers, false), num(m.payments, false), ...(anyChecked ? [tensOf(m.checked)] : [])])}
-          foot={merged ? `Months with fewer than ${MIN_CUSTOMERS} customers are put together with the ones next to them.` : undefined}
+          foot={`Rounded to ${money(r.months_rounded_to, c)}, so that two months don't give away what one customer paid. The total at the top is exact.${merged ? ` Months with fewer than ${MIN_CUSTOMERS} customers are put together with the ones next to them.` : ""}`}
         />
       </Block>
 
@@ -492,7 +501,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
 
       <Block
         title="Compare with the payment provider"
-        intro="Payments minus refunds, in the provider's own currency. Ask the seller to open the provider's dashboard in front of you, choose the same months, and compare. This is the check that counts most."
+        intro="Payments minus refunds, in the provider's own currency. Ask the seller to open the provider's dashboard in front of you, choose the same period, and compare the total. This is the check that counts most."
       >
         {r.providers.map((p) => (
           <div key={p.provider + p.currency}>
@@ -500,7 +509,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
               {p.name} · {p.currency}
             </h3>
             <p className="mt-1 mb-2 text-sm text-zinc-600 dark:text-zinc-400">{p.found ? `${num(p.found, false)} payments and refunds found again.` : "None of its payments were found again."}</p>
-            <ProviderTable months={p.months} currency={p.currency} />
+            <ProviderTable of={p} currency={p.currency} />
           </div>
         ))}
         {r.small_providers && (
@@ -509,7 +518,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
             <p className="mt-1 mb-2 text-sm text-zinc-600 dark:text-zinc-400">
               {r.small_providers.names.join(", ")}. Fewer than {MIN_CUSTOMERS} customers paid each of these ways.
             </p>
-            <ProviderTable months={r.small_providers.months} currency={c} />
+            <ProviderTable of={r.small_providers} currency={c} />
           </div>
         )}
         {r.left_out_providers.length > 0 && (
