@@ -16,9 +16,10 @@ import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecre
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
+import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { recomputeRevenue, withoutBefore } from "../services/payments";
 import { recomputeCosts } from "../services/costs";
-import { recomputeRevenue } from "../services/payments";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
@@ -46,6 +47,7 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { deleteRefusal } from "../services/setup";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
@@ -228,6 +230,7 @@ export function siteRoutes() {
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
+      if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
@@ -576,10 +579,16 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
+      // Their connected assistants lose the website for good: someone added back has to allow it again.
+      {
+        sql: `DELETE FROM assistant_sites WHERE site_id = ? AND assistant_id IN (SELECT id FROM assistants WHERE user_id = ?)${proxy ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role IS NOT NULL)" : ""}`,
+        params: [site.id, target, ...(proxy ? [site.id, target, target] : [])],
+      },
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
-      const [removed] = await db.batch(removal);
+      // Takes the account's row first, as allowing an assistant does (services/assistants.ts).
+      const [, removed] = await db.batch([{ sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [target] }, ...removal]);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
       fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
@@ -1045,7 +1054,7 @@ export function siteRoutes() {
     if (!sql) fail(404, "Unknown export");
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = rows.length ? Object.keys(rows[0]) : [];
+    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
       let s = String(v);
@@ -1067,11 +1076,13 @@ export function siteRoutes() {
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "cost_versions"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
+  const config = ["site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
+    deleteRefusal(siteId),
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });
   // A reset keeps the Search Console connection but syncs its history again.

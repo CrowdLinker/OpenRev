@@ -181,7 +181,7 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
 - `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`.
-- `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website` and `not_checked`.
+- `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
 
@@ -423,6 +423,10 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 
 OpenRev includes a [Model Context Protocol](https://modelcontextprotocol.io) server (Streamable HTTP) at `https://YOUR-OPENREV/mcp`, so AI assistants can answer questions like *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
+**ChatGPT, Claude and other assistants that can sign in** need only that address: you sign in to OpenRev and choose the websites. See [Connect ChatGPT, Claude and other assistants](../guides/assistants.md).
+
+Other clients send an API key.
+
 **Claude Code**
 
 ```bash
@@ -442,6 +446,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.
