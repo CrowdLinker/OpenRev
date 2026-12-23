@@ -47,6 +47,7 @@ function orderPayment(o: Obj): NormalizedPayment | null {
     email: o.email || o.contact_email || customer.email || null,
     name: fullName,
     ref: str(o.checkout_token) ?? str(o.cart_token),
+    origin: source === "pos" ? "pos" : source === "shopify_draft_order" ? "admin" : source === "web" ? "checkout" : null,
     description: o.name ? `Order ${o.name}${firstItem.title ? ` — ${firstItem.title}` : ""}` : (firstItem.title ?? null),
   };
 }
@@ -80,7 +81,6 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
   const payments: NormalizedPayment[] = [];
   switch (topic) {
     case "orders/paid": {
-      if (truthy(body.test)) return { payments, ignored: "test order" };
       // X-Shopify-Topic isn't covered by the HMAC, so the signed body itself must be a paid order:
       // other bodies signed with the same shop key (checkouts, draft orders) are ignored.
       if (!["paid", "partially_refunded", "refunded"].includes(String(body.financial_status))) {
@@ -103,7 +103,10 @@ export function parseShopifyEvent(topic: string, body: Obj): ProviderResult {
     default:
       return { payments, ignored: `unhandled topic ${topic || "(missing X-Shopify-Topic)"}` };
   }
-  return { payments };
+  // Orders say it themselves, refunds on each of their transactions.
+  const transactions: Obj[] = Array.isArray(body.transactions) ? body.transactions : [];
+  const test = topic === "orders/paid" ? truthy(body.test) : transactions.length > 0 && transactions.every((t) => truthy(t.test));
+  return { payments, test };
 }
 
 export const shopify: PaymentProvider = {
@@ -124,6 +127,8 @@ export const shopify: PaymentProvider = {
   ],
   events: ["orders/paid", "refunds/create"],
   metadataHint: "cart attributes: { openrev_visitor_id, openrev_session_id } (set automatically by the tracker)",
+
+  marksTests: true,
 
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
