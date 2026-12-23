@@ -1053,6 +1053,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });
   // A reset keeps the Search Console connection but syncs its history again.

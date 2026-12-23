@@ -19,7 +19,7 @@ import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
 // What docs/self-hosting/busy-websites.md says about backups and about deleting a person.
 
 const END = Date.UTC(2026, 5, 1);
-const NOW = END + 3 * DAY;
+const NOW = END + 28 * DAY;
 let dir: string;
 beforeAll(async () => void (dir = await mkdtemp(join(tmpdir(), "openrev-busy-"))));
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -28,15 +28,17 @@ async function full(name: string) {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const db = await nodeSqliteDatabase(join(dir, `${name}.db`));
   await migrate(db);
-  await fillSite(db, { end: END, days: 50, perDay: 10 });
+  await fillSite(db, { end: END, days: 20, perDay: 10 });
   const rt = await fullRuntime(db);
   rt.db.size = async () => 1e9;
   await rollUpAll(rt, NOW);
+  // Their totals aren't new any more.
+  await db.run("UPDATE rollup_days SET created_at = ?", [NOW - 3 * DAY]);
   return { db, rt, archive: join(dir, `${name}-archive`) };
 }
 
 async function overview(db: Database) {
-  const range = { from: END - 50 * DAY, to: NOW, interval: "day", timezone: "UTC", previous: { from: 0, to: 1 } };
+  const range = { from: END - 20 * DAY, to: NOW, interval: "day", timezone: "UTC", previous: { from: 0, to: 1 } };
   return (await stats.overview(db, { site: (await getSite(db, SITE))!, range, filters: [] } as unknown as stats.StatsQuery, false)).current;
 }
 

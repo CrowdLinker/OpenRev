@@ -606,6 +606,27 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     expect((await as(MEMBER)(`/api/sites/${site.id}`)).json.role).toBe("viewer");
   });
 
+  it("pairs a phone for a person without a password, and signs it out when they're removed", async () => {
+    const { as, call, sync, rt } = await instance(makeDb);
+    await as(OWNER)("/api/sites", { body: { domain: "shop.example.com" } });
+    const code = async () => (await as(MEMBER)("/api/account/pairing", { body: {} })).json.code as string;
+    const pair = (code: string) => call("/api/v1/pair", { body: { code, device: "Mia's iPhone" } });
+    const websites = (token: string) => call("/api/v1/websites", { headers: { Authorization: `Bearer ${token}` } });
+
+    const paired = await pair(await code());
+    expect(paired.status).toBe(201);
+    const token = paired.json.data.token as string;
+    expect((await websites(token)).json.data).toMatchObject([{ domain: "shop.example.com" }]);
+
+    const waiting = await code();
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    expect(await rt.db.all("SELECT id FROM api_keys WHERE user_id = ?", [memberId])).toHaveLength(2);
+    await sync({ sub: MEMBER.sub, role: "removed" });
+    expect((await websites(token)).status).toBe(401);
+    expect((await pair(waiting)).status).toBe(400);
+    expect(await rt.db.all("SELECT id FROM api_keys WHERE user_id = ?", [memberId])).toEqual([]);
+  });
+
   it("doesn't let a token applied while a removal lands bring the person back", async () => {
     const { rt, as, sync, user } = await instance(makeDb);
     await as(MEMBER)("/api/auth/me");

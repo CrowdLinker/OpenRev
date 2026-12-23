@@ -19,7 +19,8 @@ On Cloudflare it's a variable of the Worker. For D1, 8 leaves room for a busy da
    minute.
 2. **Room.** Once the database is bigger than `RAW_MAX_GB`, the visits of the oldest days are deleted, only as many
    days as needed. Before a day goes, its totals are checked once more, and it's [archived](#archive) if you want that.
-   A day whose totals don't match stays, and is added up again.
+   A day whose totals don't match stays, and is added up again. A day also stays until its totals are two days old, so a
+   [backup](#backups) that takes hours always has its visits, its totals or both.
 
 A smaller website never gets there and keeps everything.
 
@@ -31,14 +32,16 @@ These stay for ever, whatever the size of the database:
 
 - Every payment, and every visit and event of people who paid.
 - The profile of everyone you [identified](../tracking/identify.md), and of everyone else for as long as they come back.
-- Of people who come back, their first visit and the last one that wasn't direct. A later payment is still credited to
-  the right source.
+- Of the people you identified, whether they paid or not, their first visit, their last one, and the last one that wasn't
+  direct. Someone who signs up for free and pays a year later is still credited to the right source.
+- Of others who come back, their first visit and the last one that wasn't direct, for as long as they do.
 - The last 35 days, in full.
 
 ## What changes
 
 - **Visitors over long ranges are an estimate**, usually within 1%. The dashboard says **Visitors (about)**, and the API
-  sends `"estimated": true`. Days are exact.
+  sends `"estimated": true`. Single days are exact, as they were when the day was added up: if two visitors later turn
+  out to be one person, older days still count two.
 - **Funnels, visitor profiles and filters only cover the visits that are left.** The dashboard says from which date, and
   the API sends `"limitedFrom"`.
 - **CSV exports** contain the visits that are left.
@@ -58,10 +61,17 @@ and how many of them pay.
 | 1 million | about 10 months | about 8 months |
 | 3 million | about 3.5 months | about 1 month |
 
-Totals and the visits of people who paid grow a little every day, so the rest gets less room over the years. If the
-database can't be kept under `RAW_MAX_GB` because only the last 35 days are left, OpenRev says so in its log once a day:
-`RAW_MAX_GB: the database is 8.41 GB, and there are no more old visits to delete`. Then it's time for
-[PostgreSQL](docker.md), where you can set a much higher limit.
+Totals and what stays of people who paid or are identified grow a little every day, so the rest gets less room over the
+years.
+
+## When something is wrong
+
+The **Usage** card in **Account** says so, and `problems` and `full` in [`GET /api/usage`](../api/README.md#instance-usage):
+
+- **A day can't be added up, archived or deleted**, after three tries. Its website keeps its visits from that day on, and
+  the database grows. The other websites go on.
+- **The database is bigger than `RAW_MAX_GB`, and only the last 35 days are left.** It keeps growing. Then it's time for
+  [PostgreSQL](docker.md), where you can set a much higher limit.
 
 ## Archive
 
@@ -105,7 +115,8 @@ people who paid. With both, the days it deletes keep their daily totals.
 ## Backups
 
 The totals are ordinary tables, so [backups](upgrading.md#backups) work as before. After you restore an older
-backup, OpenRev goes on from there. Days that were archived in the meantime are archived again, over the old copy.
+backup, OpenRev goes on from there. Days that were archived in the meantime are archived again, over the old copy. A day
+that was being deleted when the backup was made keeps its totals and its archive, and the rest of its visits go.
 
 On SQLite, the file itself doesn't get smaller: the space is used again for new visits. To give it back to the
 disk, stop OpenRev and run `sqlite3 data/openrev.db "VACUUM"`, which needs as much free space as the database.

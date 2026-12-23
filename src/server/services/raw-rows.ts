@@ -2,8 +2,8 @@ import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
 import { archiveDay } from "./archive";
 import { getInstanceValue, setInstanceValue } from "./instance";
-import { takeBatch, type DeleteBudget } from "./retention";
-import { checkDay, rawTotals, rollUpDay } from "./rollups";
+import { BACKUP_GAP, takeBatch, type DeleteBudget } from "./retention";
+import { compareDay, noteProblem, rollUpDay, rollupProblems } from "./rollups";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -11,12 +11,17 @@ import { getSite, type Site } from "./sites";
  * (rollups.ts). A day goes in two runs:
  *
  * 1. Its totals are checked against its raw rows once more, and it's archived when there is object storage. Then
- *    `sites.raw_from` moves past it, so reports read its totals.
+ *    `sites.raw_from` moves past it, if nothing changed since. From then on reports read its totals, and it's never
+ *    checked or added up again.
  * 2. The next run deletes its rows, in small batches. It can stop anywhere, and goes on the next time.
  *
+ * A day whose raw rows are partly gone already (a backup from the middle of a delete) keeps its totals and goes straight
+ * to the second step.
+ *
  * Kept for ever: every visit and event of people who paid, so revenue is still credited to the sources, pages and goals
- * it came from. Of others who came back or are identified, the first visit and the last one that wasn't direct, so a
- * later payment is credited right too. Someone who isn't identified, never paid and stayed away since is forgotten.
+ * it came from. People often pay long after they came, so of everyone who's identified, the first visit, the last one
+ * and the last one that wasn't direct stay too; and of others for as long as they come back. Someone who isn't
+ * identified, never paid and stayed away since is forgotten.
  */
 
 const GB = 1_000_000_000;
@@ -24,7 +29,7 @@ const DAY = 86_400_000;
 /** Raw rows are never deleted before this, however big the database is. */
 export const MIN_WINDOW = 35 * DAY;
 /** Days checked and archived per run. */
-const MAX_DAYS = 3;
+const MAX_DAYS = 8;
 const ROWS = 1000;
 const VISITORS = 300;
 /** About what a row takes with its indexes, to tell how many days have to go. */
@@ -39,8 +44,10 @@ const paid = (id: string) =>
 const LATER = "SELECT 1 FROM sessions l WHERE l.site_id = o.site_id AND l.visitor_id = o.visitor_id AND l.started_at > o.started_at";
 const EARLIER = "SELECT 1 FROM sessions l WHERE l.site_id = o.site_id AND l.visitor_id = o.visitor_id AND l.started_at < o.started_at";
 const IDENTIFIED = "SELECT 1 FROM visitors v WHERE v.site_id = o.site_id AND v.id = o.visitor_id AND (v.user_id IS NOT NULL OR v.email IS NOT NULL)";
-/** A visit a later payment could be credited to: the first one, and the last one that wasn't direct. */
-const CREDITED = `((EXISTS (${LATER}) OR EXISTS (${IDENTIFIED})) AND (NOT EXISTS (${EARLIER}) OR (o.channel <> 'Direct' AND NOT EXISTS (${LATER} AND l.channel <> 'Direct'))))`;
+/** A visit a later payment could be credited to: the first one, the last one, and the last one that wasn't direct. */
+const CREDITED = `(
+  (EXISTS (${IDENTIFIED}) AND NOT EXISTS (${LATER}))
+  OR ((EXISTS (${LATER}) OR EXISTS (${IDENTIFIED})) AND (NOT EXISTS (${EARLIER}) OR (o.channel <> 'Direct' AND NOT EXISTS (${LATER} AND l.channel <> 'Direct')))))`;
 
 /**
  * Deletes a day's raw rows, except the ones that are kept for ever. Returns false when the budget ran out first. The
@@ -82,42 +89,49 @@ export async function clearDay(db: Database, siteId: string, start: number, end:
   return true;
 }
 
-/**
- * Whether a day's totals match its raw rows. If they don't, it's added up again. `rolled_until` goes back meanwhile, so
- * a run that's cut short here, or a day that can't be added up, leaves no hole: rollUp does the days from there again.
- */
-async function verifyDay(db: Database, site: Site, start: number, end: number, now: number): Promise<string[]> {
-  const [raw, stored] = await Promise.all([
-    rawTotals(db, site.id, start, end),
-    db.first<Record<string, number>>("SELECT * FROM rollup_days WHERE site_id = ? AND ts = ?", [site.id, start]),
-  ]);
-  const wrong = await checkDay(db, site.id, start, end, raw);
-  for (const [key, value] of Object.entries(raw)) if (Number(stored?.[key] ?? 0) !== value) wrong.push(`day ${key}: ${stored?.[key]} instead of ${value}`);
-  if (!wrong.length) return [];
-  console.error(`[openrev] The totals of ${site.id} for ${new Date(start).toISOString()} changed since they were added up, so they're added up again: ${wrong.slice(0, 5).join("; ")}`);
+/** Adds a day up again. `rolled_until` goes back meanwhile, so a run that's cut short leaves no hole: rollUp goes on there. */
+async function repairDay(db: Database, site: Site, start: number, end: number, now: number): Promise<string[]> {
   await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [start, site.id]);
-  const still = await rollUpDay(db, site, start, end, now);
-  if (!still.length) await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [site.rolled_until ?? end, site.id]);
-  return still;
+  const wrong = await rollUpDay(db, site, start, end, now);
+  if (!wrong.length) await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [site.rolled_until ?? end, site.id]);
+  return wrong;
 }
 
-/**
- * What the last deletes did to the database's size. If the size stops going down, something is wrong with it (a
- * database that reports it late, or never), and deleting more wouldn't help.
- */
-interface RoomState {
-  /** Bytes the deletes of these runs should have freed, and bytes the database got smaller. */
+export interface RoomState {
+  /**
+   * Bytes the deletes of the last runs should have freed, and bytes the database got smaller. If the size stops going
+   * down, something is wrong with it (a database that reports it late, or never), and deleting more wouldn't help.
+   */
   expected: number;
   dropped: number;
   /** The size before the days that are being deleted now, and what they should free. */
   before?: number;
   freeing?: number;
   at: number;
-  /** When it was last said that nothing more can go. */
-  full?: number;
+  /** Set while the database is too big and there's nothing left to delete. */
+  full?: { since: number; size: number; max: number; said: number };
 }
-const STATE = "make-room";
+/** Where it's kept, in `instance`. */
+export const ROOM_STATE = "make-room";
 const ENOUGH_TO_TELL = 20_000_000;
+
+interface Day {
+  site_id: string;
+  ts: number;
+  ts_end: number;
+  created_at: number;
+}
+
+/** The oldest day of each website that still has all its raw rows, if it's old enough to go. Oldest first. */
+async function oldestDays(db: Database, now: number): Promise<Day[]> {
+  return db.all<Day>(
+    `SELECT d.site_id, d.ts, d.ts_end, d.created_at FROM rollup_days d
+     JOIN (SELECT s.id AS id, MIN(x.ts) AS ts FROM sites s JOIN rollup_days x ON x.site_id = s.id AND x.ts >= COALESCE(s.raw_from, 0) AND x.ts_end <= s.rolled_until GROUP BY s.id) o
+       ON d.site_id = o.id AND d.ts = o.ts
+     WHERE d.ts_end <= ? ORDER BY d.ts, d.site_id`,
+    [now - MIN_WINDOW],
+  );
+}
 
 /** Deletes the raw rows of the oldest days while the database is bigger than RAW_MAX_GB. Returns the days it began and finished. */
 export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudget = roomBudget()): Promise<{ marked: number; cleared: number }> {
@@ -140,8 +154,8 @@ export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudg
   if (pending.length === 50) return done;
 
   const size = (await rt.db.size?.()) ?? 0;
-  const state: RoomState = { expected: 0, dropped: 0, at: 0, ...(JSON.parse((await getInstanceValue(db, STATE)) ?? "{}") as Partial<RoomState>) };
-  const save = () => setInstanceValue(db, STATE, JSON.stringify(state));
+  const state: RoomState = { expected: 0, dropped: 0, at: 0, ...(JSON.parse((await getInstanceValue(db, ROOM_STATE)) ?? "{}") as Partial<RoomState>) };
+  const save = () => setInstanceValue(db, ROOM_STATE, JSON.stringify(state));
   if (state.before !== undefined) {
     state.expected += state.freeing ?? 0;
     state.dropped += state.before - size;
@@ -150,60 +164,106 @@ export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudg
     if (state.expected >= ENOUGH_TO_TELL && state.dropped >= state.expected / 10) state.expected = state.dropped = 0;
     await save();
   }
-  if (size <= max) return done;
+  if (size <= max) {
+    if (state.full) {
+      delete state.full;
+      await save();
+    }
+    return done;
+  }
   if (state.expected >= ENOUGH_TO_TELL) {
     if (now - state.at < DAY) return done;
     console.error(`[openrev] RAW_MAX_GB: deleting old visits doesn't make the database smaller (${(size / GB).toFixed(2)} GB). Trying again once a day.`);
     state.expected = state.dropped = 0;
   }
 
+  const problems = await rollupProblems(db, "delete");
+  /** Websites whose oldest day can't go in this run. The others still can. */
+  const skip = new Set<string>();
   let freeing = 0;
-  while (freeing < size - max && done.marked < MAX_DAYS && Date.now() < budget.until) {
-    const day = await db.first<{ site_id: string; ts: number; ts_end: number }>(
-      `SELECT d.site_id, d.ts, d.ts_end FROM rollup_days d JOIN sites s ON s.id = d.site_id
-       WHERE d.cleared_at IS NULL AND d.ts >= COALESCE(s.raw_from, 0) AND d.ts_end <= s.rolled_until AND d.ts_end <= ? ORDER BY d.ts, d.site_id LIMIT 1`,
-      [now - MIN_WINDOW],
-    );
-    if (!day) {
-      if (!done.marked && now - (state.full ?? 0) >= DAY) {
-        console.error(`[openrev] RAW_MAX_GB: the database is ${(size / GB).toFixed(2)} GB, and there are no more old visits to delete. Raw rows of the last ${MIN_WINDOW / DAY} days always stay.`);
-        state.full = now;
-        await save();
+  try {
+    for (let looked = 0; freeing < size - max && looked < MAX_DAYS && Date.now() < budget.until; looked++) {
+      const days = await oldestDays(db, now);
+      if (!days.length) {
+        if (!done.marked && now - (state.full?.said ?? 0) >= DAY) {
+          console.error(`[openrev] RAW_MAX_GB: the database is ${(size / GB).toFixed(2)} GB, and there are no more old visits to delete. Raw rows of the last ${MIN_WINDOW / DAY} days always stay.`);
+          state.full = { since: state.full?.since ?? now, size, max, said: now };
+          await save();
+        }
+        break;
       }
-      break;
+      const day = days.find((d) => !skip.has(d.site_id) && Number(d.created_at) <= now - BACKUP_GAP);
+      if (!day) break;
+      const site = await getSite(db, day.site_id);
+      if (!site) break;
+      const freed = await markDay(rt, db, site, day, now, problems);
+      if (freed === null) {
+        skip.add(site.id);
+        continue;
+      }
+      freeing += freed;
+      done.marked++;
     }
-    const [start, end] = [Number(day.ts), Number(day.ts_end)];
-    const site = await getSite(db, day.site_id);
-    if (!site) break;
-    // Rows between the days with totals, such as a goal sent for a day without visits, need totals first.
-    const between = await db.first(
-      `SELECT 1 AS found WHERE EXISTS (SELECT 1 FROM events WHERE site_id = ? AND ts >= ? AND ts < ?) OR EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?)`,
-      [site.id, site.raw_from ?? 0, start, site.id, site.raw_from ?? 0, start],
-    );
-    if (between) {
-      await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [site.raw_from ?? 0, site.id]);
-      break;
+  } finally {
+    if (done.marked) {
+      delete state.full;
+      Object.assign(state, { before: size, freeing, at: now });
+      await save();
     }
-    // Written and read back before the last check, so the check also covers the time that took.
-    const archived = rt.archive ? await archiveDay(db, rt.archive, site, start, end) : null;
-    const wrong = await verifyDay(db, site, start, end, now);
-    const [events, sessions] = await Promise.all([
-      db.first<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND ts >= ? AND ts < ?", [site.id, start, end]),
-      db.first<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?", [site.id, start, end]),
-    ]);
-    const counts = { events: Number(events?.n ?? 0), sessions: Number(sessions?.n ?? 0) };
-    if (archived && (archived.events !== counts.events || archived.sessions !== counts.sessions)) wrong.push(`the archive has ${archived.events} events and ${archived.sessions} visits instead of ${counts.events} and ${counts.sessions}`);
-    if (wrong.length) {
-      console.error(`[openrev] The raw rows of ${site.id} for ${new Date(start).toISOString()} stay for now: ${wrong.slice(0, 5).join("; ")}`);
-      break;
-    }
-    await db.run("UPDATE sites SET raw_from = ? WHERE id = ? AND COALESCE(raw_from, 0) < ?", [end, site.id, end]);
-    freeing += counts.events * EVENT_BYTES + counts.sessions * SESSION_BYTES;
-    done.marked++;
-  }
-  if (done.marked) {
-    Object.assign(state, { before: size, freeing, at: now });
-    await save();
   }
   return done;
+}
+
+/** The first step for one day. Returns about how many bytes deleting it frees, or null when it can't go now. */
+async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: number, problems: Awaited<ReturnType<typeof rollupProblems>>): Promise<number | null> {
+  const [start, end] = [Number(day.ts), Number(day.ts_end)];
+  const from = site.raw_from ?? 0;
+  const label = `${site.id} for ${new Date(start).toISOString()}`;
+  // Rows between the days with totals, such as a goal sent for a day without visits, need totals first.
+  const between = await db.first(
+    "SELECT 1 AS found WHERE EXISTS (SELECT 1 FROM events WHERE site_id = ? AND ts >= ? AND ts < ?) OR EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?)",
+    [site.id, from, start, site.id, from, start],
+  );
+  if (between) {
+    await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [from, site.id]);
+    return null;
+  }
+  // Counted first: whatever comes in after this stops the last step.
+  const [events, sessions] = (
+    await Promise.all([
+      db.first<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND ts >= ? AND ts < ?", [site.id, start, end]),
+      db.first<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?", [site.id, start, end]),
+    ])
+  ).map((row) => Number(row?.n ?? 0));
+  const found = await compareDay(db, site.id, start, end);
+  if (!found) return null;
+  if (found.state === "differs") {
+    console.error(`[openrev] The totals of ${label} changed since they were added up, so they're added up again: ${found.wrong.slice(0, 5).join("; ")}`);
+    // Its new totals have to be there for a while too (BACKUP_GAP), so it goes in a later run.
+    await noteProblem(db, problems, site.id, start, await repairDay(db, site, start, end, now), now, "delete");
+    return null;
+  }
+  if (found.state === "missing") {
+    // Not archived: what's left would take the place of the whole day.
+    console.error(`[openrev] Some visits of ${label} are gone already, so its totals stay as they are and the rest goes too: ${found.wrong.slice(0, 5).join("; ")}`);
+  } else if (rt.archive) {
+    try {
+      const archived = await archiveDay(db, rt.archive, site, start, end);
+      if (archived.events !== events || archived.sessions !== sessions) return null;
+    } catch (err) {
+      await noteProblem(db, problems, site.id, start, [`archive: ${err instanceof Error ? err.message : String(err)}`], now, "delete");
+      throw err;
+    }
+  }
+  // Only if nothing came in since the check: a goal adds an event, and new totals have another created_at.
+  const { changes } = await db.run(
+    `UPDATE sites SET raw_from = ? WHERE id = ? AND COALESCE(raw_from, 0) < ?
+       AND (SELECT COUNT(*) FROM events WHERE site_id = ? AND ts >= ? AND ts < ?) = ?
+       AND (SELECT COUNT(*) FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?) = ?
+       AND EXISTS (SELECT 1 FROM rollup_days WHERE site_id = ? AND ts = ? AND created_at = ?)`,
+    [end, site.id, end, site.id, start, end, events, site.id, start, end, sessions, site.id, start, day.created_at],
+  );
+  if (!changes) return null;
+  await noteProblem(db, problems, site.id, start, [], now, "delete");
+  return events * EVENT_BYTES + sessions * SESSION_BYTES;
 }

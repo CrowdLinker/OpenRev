@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
+import { setInstanceValue } from "./instance";
 import { parseSite, type Site } from "./sites";
 
 /**
@@ -327,6 +328,28 @@ function clearDay(siteId: string, start: number, end: number): Statement[] {
   ];
 }
 
+/**
+ * How a day that was added up before compares with its raw rows now.
+ *
+ * - "right": they match. Visitors aren't compared: two visitors who turn out to be one person are fewer than before.
+ * - "missing": some of its raw rows are gone, because deleting them had begun before a backup was restored, or someone
+ *   deleted a person's visits. The totals are right, and must never be added up from what's left.
+ * - "differs": all rows are there, and the totals are off. It has to be added up again.
+ */
+export async function compareDay(db: Database, siteId: string, start: number, end: number): Promise<{ state: "right" | "missing" | "differs"; wrong: string[]; raw: DayTotals } | null> {
+  const [raw, stored] = await Promise.all([
+    rawTotals(db, siteId, start, end),
+    db.first<Record<string, number>>("SELECT * FROM rollup_days WHERE site_id = ? AND ts = ?", [siteId, start]),
+  ]);
+  if (!stored) return null;
+  const wrong: string[] = [];
+  for (const key of TOTALS.slice(2)) if (Number(stored[key]) !== raw[key]) wrong.push(`day ${key}: ${stored[key]} instead of ${raw[key]}`);
+  // What is only ever added to: late goals make these grow.
+  const missing = (["visits", "pageviews", "views", "goals", "outbounds"] as const).some((key) => raw[key] < Number(stored[key]));
+  if (!missing) wrong.push(...(await checkDay(db, siteId, start, end, { ...raw, new_visitors: Number(stored.new_visitors) })));
+  return { state: missing ? "missing" : wrong.length ? "differs" : "right", wrong, raw };
+}
+
 /** Adds up one day and checks it. Returns what's wrong with it; only a day that's right is kept. */
 export async function rollUpDay(database: Database, site: Site, start: number, end: number, now: number): Promise<string[]> {
   const db = unlimitedReads(database);
@@ -375,10 +398,54 @@ export function nextMidnight(tz: string, t: number): number {
   return zonedTime(tz, p.year, p.month, p.day + 1);
 }
 
+/** The websites that may have a day to add up, longest waiting first. One query for all of them: an instance can have hundreds. */
+async function waitingSites(db: Database, now: number): Promise<Site[]> {
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT s.*, (SELECT MIN(o.started_at) FROM sessions o WHERE o.site_id = s.id AND o.started_at >= COALESCE(s.rolled_until, 0)) AS next_visit,
+            (SELECT MIN(o.ts) FROM events o WHERE o.site_id = s.id AND o.ts >= COALESCE(s.rolled_until, 0)) AS next_event
+     FROM sites s WHERE COALESCE(s.rolled_until, 0) + ? < ? ORDER BY COALESCE(s.rolled_until, 0), s.id`,
+    [SETTLE, now],
+  );
+  const due = (t: unknown) => t !== null && t !== undefined && Number(t) + SETTLE < now;
+  return rows.filter((r) => due(r.next_visit) || due(r.next_event)).map(({ next_visit: _visit, next_event: _event, ...site }) => parseSite(site as never));
+}
+
+/** Days that can't be added up, and days that can't be deleted (raw-rows.ts). */
+type ProblemKind = "rollup" | "delete";
+const problemKey = (kind: ProblemKind, siteId = "") => `${kind}-problem:${siteId}`;
+
+/** A day that can't be added up, or that doesn't match its visits. Its website's later days wait for it. */
+export interface RollupProblem {
+  /** When the day starts. */
+  day: number;
+  since: number;
+  tries: number;
+  /** What was different the last time. */
+  differs: string[];
+}
+
+export async function rollupProblems(db: Database, kind: ProblemKind = "rollup"): Promise<Map<string, RollupProblem>> {
+  const rows = await db.all<{ key: string; value: string }>(`SELECT key, value FROM instance WHERE key LIKE '${problemKey(kind)}%'`);
+  return new Map(rows.map((r) => [r.key.slice(problemKey(kind).length), JSON.parse(r.value) as RollupProblem]));
+}
+
+/** Remembers what's wrong with a website's day, or that nothing is any more. `known` is what rollupProblems returned. */
+export async function noteProblem(db: Database, known: Map<string, RollupProblem>, siteId: string, day: number, wrong: string[], now: number, kind: ProblemKind = "rollup"): Promise<void> {
+  const before = known.get(siteId);
+  if (!wrong.length) {
+    if (before) await db.run("DELETE FROM instance WHERE key = ?", [problemKey(kind, siteId)]);
+    known.delete(siteId);
+    return;
+  }
+  const same = before?.day === day ? before : null;
+  const problem = { day, since: same?.since ?? now, tries: (same?.tries ?? 0) + 1, differs: wrong.slice(0, 5) };
+  known.set(siteId, problem);
+  await setInstanceValue(db, problemKey(kind, siteId), JSON.stringify(problem));
+}
+
 /** The oldest day with visits or events that has no totals yet, once it's long enough over. Days without any are skipped. */
 async function nextDay(db: Database, site: Site, now: number): Promise<{ start: number; end: number } | null> {
   const from = site.rolled_until ?? 0;
-  if (from + SETTLE >= now) return null;
   const row = await db.first<{ visit: number | null; event: number | null }>(
     `SELECT (SELECT MIN(started_at) FROM sessions WHERE site_id = ? AND started_at >= ?) AS visit,
             (SELECT MIN(ts) FROM events WHERE site_id = ? AND ts >= ?) AS event`,
@@ -392,8 +459,27 @@ async function nextDay(db: Database, site: Site, now: number): Promise<{ start: 
   return end + SETTLE <= now ? { start, end } : null;
 }
 
+/**
+ * Adds up a day, unless it has totals that hold: when `rolled_until` went back to repair an earlier day, the days after
+ * it are only looked at.
+ */
+async function addUpOnce(db: Database, site: Site, day: { start: number; end: number }, now: number): Promise<string[]> {
+  const before = await db.first<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days WHERE site_id = ? AND ts_end > ? AND ts < ? ORDER BY ts LIMIT 1", [site.id, day.start, day.end]);
+  if (before) {
+    // Its own start and end, in case the website's timezone changed since.
+    day.start = Number(before.ts);
+    day.end = Number(before.ts_end);
+    const found = await compareDay(db, site.id, day.start, day.end);
+    if (found && found.state !== "differs") {
+      await db.run("UPDATE sites SET rolled_until = ? WHERE id = ? AND COALESCE(rolled_until, 0) < ?", [day.end, site.id, day.end]);
+      return [];
+    }
+  }
+  return rollUpDay(db, site, day.start, day.end, now);
+}
+
 export interface RollUpBudget {
-  /** Days this run may still add up. Each takes about 16 D1 queries, of the 1,000 one Worker invocation may run. */
+  /** Days this run may still add up. Each takes about 17 D1 queries, of the 1,000 one Worker invocation may run. */
   days: number;
   /** When to stop, on the clock of `Date.now()`. */
   until: number;
@@ -404,17 +490,31 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
   const max = rt.config.rawMaxGb;
   if (!max) return 0;
   const db = unlimitedReads(rt.db);
-  const sites = (await db.all("SELECT * FROM sites ORDER BY COALESCE(rolled_until, 0), id")).map((row) => parseSite(row as never));
   // A small database never needs totals, so it doesn't pay for them. Once begun they go on, or days would be missing.
-  if (!sites.some((s) => s.rolled_until) && ((await db.size?.()) ?? 0) < (max * GB) / 2) return 0;
+  if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1")) && ((await db.size?.()) ?? 0) < (max * GB) / 2) return 0;
+  const problems = await rollupProblems(db);
   let done = 0;
-  for (let pending = sites; pending.length; ) {
+  let tried = 0;
+  let failure: unknown;
+  // Websites with a day that failed before come after the others, so they can't use up every run.
+  const waiting = await waitingSites(db, now);
+  let pending = [...waiting.filter((s) => !problems.has(s.id)), ...waiting.filter((s) => problems.has(s.id))];
+  while (pending.length) {
     const again: Site[] = [];
     for (const site of pending) {
-      if (done >= budget.days || Date.now() >= budget.until) return done;
+      if (tried >= budget.days || Date.now() >= budget.until) break;
       const day = await nextDay(db, site, now);
       if (!day) continue;
-      const wrong = await rollUpDay(db, site, day.start, day.end, now);
+      tried++;
+      let wrong: string[];
+      try {
+        wrong = await addUpOnce(db, site, day, now);
+      } catch (err) {
+        // The other websites go on.
+        failure ??= err;
+        wrong = [`failed: ${err instanceof Error ? err.message : String(err)}`];
+      }
+      await noteProblem(db, problems, site.id, day.start, wrong, now);
       if (wrong.length) {
         // Usually a goal sent for an old visit in the meantime: the next run does the day again.
         console.error(`[openrev] The totals of ${site.id} for ${new Date(day.start).toISOString()} don't match its visits, so they aren't used: ${wrong.slice(0, 5).join("; ")}`);
@@ -423,8 +523,9 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
       done++;
       again.push({ ...site, rolled_until: day.end });
     }
-    pending = again;
+    pending = tried >= budget.days || Date.now() >= budget.until ? [] : again;
   }
+  if (failure) throw failure;
   return done;
 }
 
