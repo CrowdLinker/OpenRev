@@ -508,7 +508,7 @@ export async function recordServerGoal(
   const ts = goal.timestamp ?? Date.now();
   const props = sanitizeProps(goal.props);
   await rt.db.batch([
-    ...(rt.config.rawMaxGb || site.rolled_until ? await lateGoalStatements(rt.db, site.id, { sessionId: last.id, visitorId: goal.visitorId, name, ts, props }) : []),
+    ...(rt.config.rawMaxGb || site.rolled_until ? await lateGoalStatements(rt.db, site, { sessionId: last.id, visitorId: goal.visitorId, name, ts, props }) : []),
     eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
   ]);

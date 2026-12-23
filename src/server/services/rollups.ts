@@ -1,7 +1,7 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
-import { localParts, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
+import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
 import { parseSite, type Site } from "./sites";
 
 /**
@@ -46,7 +46,8 @@ const MAX_PROP_VALUES = 100;
 
 const SESSION_DIMS = Object.keys(SESSION_DIMENSIONS) as SessionDimension[];
 const EVENT_DIMS = { page: ["pageview", "path"], goal: ["goal", "name"], outbound: ["outbound", "name"] } as const;
-const ALL_DIMS = [...SESSION_DIMS, ...Object.keys(EVENT_DIMS), "prop"];
+/** goal_hour: a goal (`value`) in one hour (`meta`), for charts by the hour. */
+const ALL_DIMS = [...SESSION_DIMS, ...Object.keys(EVENT_DIMS), "goal_hour", "prop"];
 const inDims = ALL_DIMS.map((d) => `'${d}'`).join(", ");
 const G = GAPS.map((_, i) => `g${i + 1}`);
 
@@ -175,6 +176,24 @@ function hourStats(site: Site, start: number, end: number): Statement[] {
   ];
 }
 
+/** The start of the hour of one time, as in hourSql. */
+function hourOf(t: number, tz: string, dayStart: number): number {
+  const offset = offsetAt(tz, t);
+  return Math.max(t - (t % HOUR), t + offset - ((t + offset) % HOUR) - offset, dayStart);
+}
+
+function goalHours(site: Site, start: number, end: number): Statement {
+  const hour = hourSql("o.ts", site.timezone, start, end);
+  return {
+    sql: `INSERT INTO rollup_stats (site_id, dim, ts, value, meta, visitors, events)
+      SELECT CAST(? AS TEXT), 'goal_hour', ${start}, COALESCE(o.name, ''), CAST(${hour} AS TEXT), COUNT(DISTINCT o.visitor_id), COUNT(*)
+      FROM events o WHERE o.site_id = ? AND o.type = 'goal' AND o.ts >= ${start} AND o.ts < ${end}
+      GROUP BY COALESCE(o.name, ''), CAST(${hour} AS TEXT)
+      ORDER BY COUNT(*) DESC LIMIT ${MAX_VALUES}`,
+    params: [site.id, site.id],
+  };
+}
+
 /** Goal properties are JSON, which the databases read in different ways, so they're added up here. */
 async function propStats(db: Database, site: Site, start: number, end: number): Promise<Statement[]> {
   const props = new Map<string, Map<string, { events: number; visitors: Set<string> }>>();
@@ -271,7 +290,7 @@ export async function rawTotals(db: Database, siteId: string, start: number, end
 export async function checkDay(db: Database, siteId: string, start: number, end: number, raw: DayTotals): Promise<string[]> {
   const [dims, hours] = await Promise.all([
     db.all<Record<string, number> & { dim: string }>(
-      `SELECT dim, SUM(visits) AS visits, SUM(pageviews) AS pageviews, SUM(bounces) AS bounces, SUM(duration) AS duration, SUM(events) AS events
+      `SELECT dim, SUM(visits) AS visits, SUM(pageviews) AS pageviews, SUM(bounces) AS bounces, SUM(duration) AS duration, SUM(events) AS events, COUNT(*) AS n
        FROM rollup_stats WHERE site_id = ? AND dim IN (${inDims}) AND ts = ? GROUP BY dim`,
       [siteId, start],
     ),
@@ -294,6 +313,7 @@ export async function checkDay(db: Database, siteId: string, start: number, end:
   compare("page", stored.get("page"), { pageviews: raw.views });
   compare("goal", stored.get("goal"), { events: raw.goals });
   compare("outbound", stored.get("outbound"), { events: raw.outbounds });
+  if (Number(stored.get("goal_hour")?.n ?? 0) < MAX_VALUES) compare("goal_hour", stored.get("goal_hour"), { events: raw.goals });
   // Someone's first visit is in one hour, so new visitors add up too.
   compare("hours", hours, { ...visit, new_visitors: raw.new_visitors, views: raw.views });
   return wrong;
@@ -316,6 +336,7 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
     ...SESSION_DIMS.map((dim) => sessionStats(site, dim, start, end)),
     ...(Object.keys(EVENT_DIMS) as (keyof typeof EVENT_DIMS)[]).map((dim) => eventStats(site, dim, start, end)),
     ...hourStats(site, start, end),
+    goalHours(site, start, end),
   ];
   // A few at a time: a batch is one query towards D1's limit per invocation, but holds up every other query while it runs.
   for (let i = 0; i < inserts.length; i += 5) {
@@ -415,7 +436,8 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
  * statements bring the stored totals along; run them with the goal itself. Tracked visits never need it: they end long
  * before their day is added up.
  */
-export async function lateGoalStatements(db: Database, siteId: string, goal: { sessionId: string; visitorId: string; name: string; ts: number; props: Record<string, string> | null }, now = Date.now()): Promise<Statement[]> {
+export async function lateGoalStatements(db: Database, site: Site, goal: { sessionId: string; visitorId: string; name: string; ts: number; props: Record<string, string> | null }, now = Date.now()): Promise<Statement[]> {
+  const siteId = site.id;
   const session = await db.first<Record<string, string | number | null>>("SELECT * FROM sessions WHERE id = ? AND site_id = ?", [goal.sessionId, siteId]);
   const started = Number(session?.started_at ?? now);
   if (Math.min(started, goal.ts) + SETTLE > now) return [];
@@ -448,14 +470,19 @@ export async function lateGoalStatements(db: Database, siteId: string, goal: { s
   const goalDay = await dayOf(goal.ts);
   if (goalDay !== null) {
     const end = Number((await db.first<{ ts_end: number }>("SELECT ts_end FROM rollup_days WHERE site_id = ? AND ts = ?", [siteId, goalDay]))?.ts_end);
-    const seen = await db.first("SELECT 1 AS seen FROM events WHERE site_id = ? AND visitor_id = ? AND type = 'goal' AND name = ? AND ts >= ? AND ts < ? LIMIT 1", [siteId, goal.visitorId, goal.name, goalDay, end]);
-    const visitor = seen ? 0 : 1;
-    const add = (dim: string, value: string, meta: string): Statement => ({
+    const hour = hourOf(goal.ts, site.timezone, goalDay);
+    // The next hour starts within an hour: on the hour in UTC, or in the website's timezone.
+    const local = hour + offsetAt(site.timezone, hour);
+    const nextHour = Math.min(hour + HOUR - (hour % HOUR), hour + HOUR - (local % HOUR), end);
+    const seen = async (from: number, to: number) =>
+      !!(await db.first("SELECT 1 AS seen FROM events WHERE site_id = ? AND visitor_id = ? AND type = 'goal' AND name = ? AND ts >= ? AND ts < ? LIMIT 1", [siteId, goal.visitorId, goal.name, from, to]));
+    const [today, thisHour] = await Promise.all([seen(goalDay, end), seen(hour, nextHour)]);
+    const add = (dim: string, value: string, meta: string, visitor = today ? 0 : 1): Statement => ({
       sql: `INSERT INTO rollup_stats (site_id, dim, ts, value, meta, visitors, events) VALUES (?, '${dim}', ?, ?, ?, ?, 1)
             ON CONFLICT (site_id, dim, ts, value, meta) DO UPDATE SET visitors = rollup_stats.visitors + excluded.visitors, events = rollup_stats.events + 1`,
       params: [siteId, goalDay, value, meta, visitor],
     });
-    out.push({ sql: "UPDATE rollup_days SET goals = goals + 1 WHERE site_id = ? AND ts = ?", params: [siteId, goalDay] }, add("goal", goal.name, ""));
+    out.push({ sql: "UPDATE rollup_days SET goals = goals + 1 WHERE site_id = ? AND ts = ?", params: [siteId, goalDay] }, add("goal", goal.name, ""), add("goal_hour", goal.name, String(hour), thisHour ? 0 : 1));
     for (const [key, value] of Object.entries(goal.props ?? {})) out.push(add("prop", value, goal.name + PROP_SEPARATOR + key));
   }
   return out;

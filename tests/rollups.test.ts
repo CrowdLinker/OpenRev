@@ -5,6 +5,7 @@ import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
 import { recordServerGoal } from "../src/server/services/ingest";
 import { checkDay, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
 import { runScheduled } from "../src/server/services/scheduler";
+import { offsetAt } from "../src/server/lib/time";
 import { getSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -72,6 +73,18 @@ describe.each([
           expect([num(r.visitors), num(r.visits), num(r.pageviews), num(r.duration)]).toEqual([e?.visitors.size, e?.visits, e?.pageviews, e?.duration]);
         }
       }
+      const goalHours = new Map<string, { visitors: Set<unknown>; events: number }>();
+      for (const e of events.filter((x) => x.type === "goal" && inDay(x.ts))) {
+        const local = num(e.ts) + offsetAt(timezone, num(e.ts));
+        const key = `${e.name}|${Math.max(num(e.ts) - (num(e.ts) % 3_600_000), num(e.ts) - (local % 3_600_000))}`;
+        const g = goalHours.get(key) ?? { visitors: new Set(), events: 0 };
+        goalHours.set(key, g);
+        g.visitors.add(e.visitor_id);
+        g.events++;
+      }
+      expect(new Map(stats.filter((r) => r.dim === "goal_hour" && num(r.ts) === from).map((r) => [`${r.value}|${r.meta}`, [num(r.visitors), num(r.events)]]))).toEqual(
+        new Map([...goalHours].map(([k, g]) => [k, [g.visitors.size, g.events]])),
+      );
       const props = new Map<string, number>();
       for (const e of events.filter((x) => x.type === "goal" && x.props && inDay(x.ts))) {
         for (const [k, v] of Object.entries(JSON.parse(String(e.props)))) props.set(`${e.name}${PROP_SEPARATOR}${k}=${v}`, (props.get(`${e.name}${PROP_SEPARATOR}${k}=${v}`) ?? 0) + 1);
@@ -236,6 +249,8 @@ describe.each([
     }
     expect(await db.all<Row>("SELECT dim, visitors, events FROM rollup_stats WHERE value IN ('renewed') OR (dim = 'prop' AND meta LIKE 'renewed%') ORDER BY dim").then((rows) => rows.map((r) => [r.dim, num(r.visitors), num(r.events)]))).toEqual([
       ["goal", 1, 2],
+      ["goal_hour", 1, 1],
+      ["goal_hour", 1, 1],
       ["prop", 1, 2],
     ]);
   });
