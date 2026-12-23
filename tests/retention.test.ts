@@ -1,0 +1,110 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "../src/server/db/types";
+import { deleteOldRows } from "../src/server/services/retention";
+import { runScheduled } from "../src/server/services/scheduler";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+vi.mock("../src/server/lib/currency", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/server/lib/currency")>()),
+  getRates: async () => ({}),
+}));
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 1, 12);
+
+const session = (db: Database, site: string, id: string, visitor: string, ts: number, last = ts) =>
+  db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, ?, ?, ?, 'Direct')", [id, site, visitor, ts, last]);
+const event = (db: Database, site: string, id: string, ts: number) =>
+  db.run("INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path) VALUES (?, ?, 's', 'v', ?, 'pageview', '/')", [id, site, ts]);
+const count = async (db: Database, table: string) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))?.n);
+
+describe.each([
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : []),
+] as [string, () => Promise<Database>][])("retention (%s)", (_name, makeDb) => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** 25 old and 5 recent rows on each of two websites; the second one has no row in `sites`, as after deleting it. */
+  async function fill(db: Database) {
+    for (const site of ["site-a", "site-b"]) {
+      for (let i = 0; i < 30; i++) {
+        const ts = NOW - (i < 25 ? 40 * DAY - i * 1000 : DAY);
+        await session(db, site, `${site}-${i}`, `${site}-v${i % 3}`, ts);
+        await event(db, site, `${site}-e${i}`, ts);
+      }
+      for (let v = 0; v < 3; v++) await db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES (?, ?, 0, 0, 10)", [site, `${site}-v${v}`]);
+    }
+  }
+
+  it("deletes old rows of every website in batches, and only those", async () => {
+    const db = await makeDb();
+    await fill(db);
+    const cutoff = NOW - 30 * DAY;
+    const deletes = vi.spyOn(db, "run");
+    expect(await deleteOldRows(db, cutoff, { batches: 100, until: Infinity, rows: 10 })).toBe(true);
+    expect(deletes.mock.calls.filter(([sql]) => sql.startsWith("DELETE FROM events"))).toHaveLength(6);
+    for (const [table, time] of [["events", "ts"], ["sessions", "started_at"]]) {
+      expect(await count(db, table)).toBe(10);
+      expect(await db.first(`SELECT 1 FROM ${table} WHERE ${time} < ?`, [cutoff])).toBeNull();
+    }
+    await db.close?.();
+  });
+
+  it("stops at its budget and goes on in the next run", async () => {
+    const db = await makeDb();
+    await fill(db);
+    const cutoff = NOW - 30 * DAY;
+    expect(await deleteOldRows(db, cutoff, { batches: 2, until: Infinity, rows: 10 })).toBe(false);
+    expect(await count(db, "events")).toBe(40);
+    expect(await count(db, "sessions")).toBe(60);
+    expect(await deleteOldRows(db, cutoff, { batches: 100, until: 0, rows: 10 })).toBe(false);
+    expect(await count(db, "events")).toBe(40);
+    let runs = 0;
+    while (!(await deleteOldRows(db, cutoff, { batches: 2, until: Infinity, rows: 10 }))) runs++;
+    expect(runs).toBeGreaterThan(2);
+    expect([await count(db, "events"), await count(db, "sessions")]).toEqual([10, 10]);
+    await db.close?.();
+  });
+
+  it("deletes more rows with one timestamp than fit a batch", async () => {
+    const db = await makeDb();
+    for (let i = 0; i < 25; i++) await event(db, "site-a", `e${i}`, NOW - 40 * DAY);
+    expect(await deleteOldRows(db, NOW - 30 * DAY, { batches: 100, until: Infinity, rows: 10 })).toBe(true);
+    expect(await count(db, "events")).toBe(0);
+    await db.close?.();
+  });
+
+  it("keeps the last activity of a visitor whose sessions go in different batches", async () => {
+    const db = await makeDb();
+    await db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES ('site-a', 'v', ?, ?, 25)", [NOW - 40 * DAY, NOW - 40 * DAY]);
+    // The first session is the one with the latest activity.
+    for (let i = 0; i < 25; i++) await session(db, "site-a", `s${i}`, "v", NOW - 40 * DAY + i, i ? NOW - 40 * DAY + i : NOW - 35 * DAY);
+    expect(await deleteOldRows(db, NOW - 30 * DAY, { batches: 100, until: Infinity, rows: 10 })).toBe(true);
+    expect(await count(db, "sessions")).toBe(0);
+    expect(Number((await db.first<{ last_seen: number }>("SELECT last_seen FROM visitors"))?.last_seen)).toBe(NOW - 35 * DAY);
+    await db.close?.();
+  });
+
+  it("runs from the scheduler only when RETENTION_DAYS is set", async () => {
+    const db = await makeDb();
+    await fill(db);
+    const rt = await testRuntime(db);
+    expect(await runScheduled(rt, NOW)).not.toContain("retention");
+    expect(await count(db, "events")).toBe(60);
+    rt.config.retentionDays = 30;
+    expect(await runScheduled(rt, NOW)).toContain("retention");
+    expect([await count(db, "events"), await count(db, "sessions")]).toEqual([10, 10]);
+    await db.close?.();
+  });
+});
+
+it("finds the end of a batch from the index alone", async () => {
+  const db = await testDb();
+  const plan = await db.all<{ detail: string }>(
+    `EXPLAIN QUERY PLAN SELECT ts AS t FROM events WHERE site_id = ? AND ts < ? ORDER BY ts LIMIT 1 OFFSET 999`,
+    ["a", 1],
+  );
+  expect(plan.map((r) => r.detail).join("\n")).toMatch(/USING COVERING INDEX events_site_ts/);
+});
