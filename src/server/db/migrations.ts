@@ -704,6 +704,38 @@ CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
     // NULL for payments recorded before this, until they come in again (services/payments.ts).
     sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
   },
+  {
+    id: 36,
+    name: "seller reports",
+    // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
+    // the exact text its fingerprint (SHA-256) was taken from; NULL until it's made. `checks` is how far each look-up
+    // at a provider got. payments.checked_at: when the provider last listed the same payment, amount and date.
+    // checked_as: 'different' when it wasn't the same, 'test' in the provider's test mode, 'unknown' when it doesn't tell, 'link' when it held the same visitor id too, else 'plain'.
+    sql: `
+CREATE TABLE IF NOT EXISTS seller_reports (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  month_from TEXT NOT NULL,
+  month_to TEXT NOT NULL,
+  sections TEXT NOT NULL,
+  checks TEXT NOT NULL,
+  data TEXT,
+  fingerprint TEXT,
+  made_at BIGINT,
+  shared INTEGER NOT NULL DEFAULT 0,
+  password_hash TEXT,
+  expires_at BIGINT,
+  opens INTEGER NOT NULL DEFAULT 0,
+  last_opened_at BIGINT,
+  created_by TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
+ALTER TABLE payments ADD COLUMN checked_at BIGINT;
+ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
