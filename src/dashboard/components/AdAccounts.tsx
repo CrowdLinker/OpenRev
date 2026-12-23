@@ -234,7 +234,8 @@ export function AdAccounts() {
           keyForm
         )}
         <div className="mt-3">
-          <ErrorBox error={error} />
+          {/* A failed read is already said above. */}
+          <ErrorBox error={error instanceof Error && error.message === account?.last_error ? null : error} />
         </div>
       </Section>
     </div>

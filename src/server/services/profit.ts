@@ -106,6 +106,9 @@ const n = (v: unknown) => Number(v ?? 0) || 0;
 /** Names are compared without case: links are tagged by hand. */
 const fold = (v: string | null | undefined) => (v ?? "").toLowerCase();
 
+/** Visits are kept at least this long, unless RETENTION_DAYS is shorter. */
+const RAW_DAYS = 35 * 86_400_000;
+
 interface Sums {
   value: string;
   channel: string | null;
@@ -399,9 +402,11 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     // An ad account's visits can show up elsewhere, as those of a YouTube ad do: their ids tell.
     const elsewhere = level === "campaign" && group !== "utm_campaign" && !!s.ad && seenAds.has(s.ad.ad_platform);
     const unseen = !elsewhere && (there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000);
+    // Old visits of people who never paid may be deleted. That the campaign had visits is still known.
+    const gone = !!s.ad && q.range.from < now - RAW_DAYS && stored.has(`${s.ad.ad_platform}|${s.ad.campaign_id}`);
     const untagged = level !== "campaign" && !!s.ad?.ad_group_id && !grouped.has(s.ad.ad_platform);
     const paid = hasPaid(s);
-    const note = unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
+    const note = unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !gone ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
     // The platform's own spelling, also when a link's tag came first
     const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
     return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? adFields(s.ad, level) : {}), ...numbers, note };
