@@ -233,6 +233,13 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     expect(cells.map((c) => [c.day, c.amount])).toEqual([["2026-11-01", 5], ["2026-11-02", 8]]);
   });
 
+  it("skips rows whose day or campaign isn't one, with and without an hour", () => {
+    const row = (day: string, hour: number | null, campaign_id = "1") => ({ day, hour, campaign_id, ad_group_id: "2'", ad_id: null, amount: 1, clicks: 0, impressions: 0 });
+    const bad = ["2026-12-01', '1', '', '', 1, 1, 1, 1), ('2026-12-01", "2026-12-01'", "2026-12-1", "2026-12-011", "2026-02-30", ""];
+    const cells = onSiteDays([...bad.flatMap((d) => [row(d, null), row(d, 5)]), row("2026-12-02", null, "1'"), row("2026-12-02", null)], "UTC", "UTC", "2026-01-01", "2026-12-31");
+    expect(cells.map((c) => [c.day, c.campaign_id, c.ad_group_id])).toEqual([["2026-12-02", "1", ""]]);
+  });
+
   it("converts another currency at each day's rate", async () => {
     google.state.accounts["111"].currency = "EUR";
     google.state.spend = [{ at: "2026-06-11T10:00:00Z", campaign: "9001", group: "501", micros: 8_000_000 }, { at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 8_000_000 }];

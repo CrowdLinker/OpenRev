@@ -1,7 +1,7 @@
 import type { Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { AD_PLATFORM_NAMES, isAdId, type AdPlatform } from "../lib/ad-ids";
-import { costBetween, dayNumber, dayOf } from "../lib/cost-days";
+import { costBetween, dayNumber, dayOf, isDay } from "../lib/cost-days";
 import { convertMinor, currencyDigits } from "../lib/currency";
 import { ratesOn } from "../lib/fx-history";
 import { GoogleError } from "../lib/google";
@@ -197,7 +197,8 @@ interface Cell {
 export function onSiteDays(rows: AdNumbers[], accountTz: string, siteTz: string, from: string, to: string): Cell[] {
   const cells = new Map<string, Cell>();
   for (const r of rows) {
-    if (!isAdId(r.campaign_id)) continue;
+    // The day ends up in a statement as text too (storeStatements).
+    if (!isAdId(r.campaign_id) || !isDay(r.day)) continue;
     let day = r.day;
     if (r.hour !== null) {
       const [y, m, d] = r.day.split("-").map(Number);
