@@ -129,6 +129,7 @@ export function RevenuePage() {
       </div>
 
       <Costs
+        key={site?.id}
         onChange={() => {
           setCostsVersion((v) => v + 1);
           reloadMeta();

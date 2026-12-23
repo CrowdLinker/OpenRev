@@ -16,6 +16,7 @@ import { ensureMigrated } from "../server/db/migrations";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import { pagePolicy } from "../server/lib/page-policy";
+import { isReportPath, REPORT_HEADERS } from "../server/lib/seller-report";
 import type { Database } from "../server/db/types";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
@@ -147,6 +148,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
     };
     // Public share pages may be embedded in other sites.
     if (!path.startsWith("/share/")) headers["X-Frame-Options"] = "DENY";
+    if (isReportPath(path)) Object.assign(headers, REPORT_HEADERS);
     return new Response(request.method === "HEAD" ? null : withBaseHref(indexHtml, basePath), { headers });
   }
 

@@ -338,7 +338,7 @@ function CostModal({ cost, channels, currency, onClose, onSaved }: { cost: Cost 
                 { value: "monthly", label: "Every month" },
               ]}
               value={f.kind}
-              onChange={(kind) => set({ kind, to: kind === "period" ? f.to || f.from : "" })}
+              onChange={(kind) => kind !== f.kind && set({ kind, to: kind === "period" ? f.to || f.from : "" })}
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -410,6 +410,8 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const [d, setD] = useState({ dateOrder: "mdy" as DateOrder, decimal: "." as Decimal, currency, source: "", channel: "", from: "", to: "" });
   const [onConflict, setOnConflict] = useState<OnConflict>("skip");
   const [preview, setPreview] = useState<Result[] | null>(null);
+  /** What replacing the costs in the way would save. */
+  const [replacing, setReplacing] = useState<Result[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
 
@@ -441,10 +443,22 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
     };
   }, [base, costs, missing]);
 
+  // A row can be in the way of a later one that wouldn't be saved otherwise, so replacing is counted by itself.
+  useEffect(() => {
+    setReplacing(null);
+    if (onConflict !== "replace" || !preview) return;
+    const ctrl = new AbortController();
+    api<{ results: Result[] }>(base, { body: { costs, dry_run: true, on_conflict: "replace" }, signal: ctrl.signal })
+      .then((r) => setReplacing(r.results))
+      .catch((e) => !ctrl.signal.aborted && setError(e));
+    return () => ctrl.abort();
+  }, [base, costs, onConflict, preview]);
+
   const open = async (f: File | undefined) => {
     if (!f) return;
     setError(null);
     setFile(null);
+    setOnConflict("skip");
     try {
       const data = readCostFile(decodeFile(await f.arrayBuffer()));
       setD({ dateOrder: data.dateOrder, decimal: data.decimal, currency: data.currency ?? currency, source: data.columns.source ? "" : (data.source ?? ""), channel: "", from: data.from ?? "", to: data.to ?? "" });
@@ -457,16 +471,21 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const count = (s: Result["status"]) => preview?.filter((r) => r.status === s).length ?? 0;
   const conflicts = count("conflict");
   const problems = (read?.rows.filter((r) => r.error).length ?? 0) + count("error");
-  const toSave = count("created") + count("updated") + (onConflict === "skip" ? 0 : conflicts);
+  /** Rows in the way of each other: replacing saved costs doesn't help those. */
+  const inFile = preview?.filter((r) => r.conflict_index !== undefined).length ?? 0;
+  const willSave = (results: Result[] | null) => results?.filter((r) => r.status === "created" || r.status === "updated").length ?? 0;
+  const toSave = onConflict === "replace" ? willSave(replacing) : willSave(preview) + (onConflict === "keep" ? conflicts : 0);
+  const counted = preview && (onConflict !== "replace" || replacing);
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
       const { results } = await api<{ results: Result[] }>(base, { body: { costs, on_conflict: onConflict } });
-      const n = results.filter((r) => r.status === "created" || r.status === "updated").length;
-      const left = results.filter((r) => r.status === "conflict").length;
-      onSaved(`${num(n, false)} ${n === 1 ? "cost" : "costs"} saved from ${file!.name}.${left ? ` ${num(left, false)} left out: there were already costs for the same thing on those days.` : ""}`);
+      const n = willSave(results);
+      const twice = results.filter((r) => r.conflict_index !== undefined).length;
+      const left = results.filter((r) => r.status === "conflict").length - twice;
+      onSaved(`${num(n, false)} ${n === 1 ? "cost" : "costs"} saved from ${file!.name}.${left ? ` ${num(left, false)} left out: there were already costs for the same thing on those days.` : ""}${twice ? ` ${num(twice, false)} left out: another row of the file is for the same thing on those days.` : ""}`);
     } catch (err) {
       setError(err);
       setSaving(false);
@@ -477,7 +496,8 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
   const shown = useMemo(() => {
     if (!read) return [];
     let k = 0;
-    const rows = read.rows.map((r) => ({ ...r, result: r.cost ? preview?.[k++] : undefined }));
+    const lines = read.rows.filter((r) => r.cost).map((r) => r.line);
+    const rows = read.rows.map((r) => ({ ...r, result: r.cost ? preview?.[k++] : undefined })).map((r) => ({ ...r, other: r.result?.conflict_index === undefined ? undefined : lines[r.result.conflict_index] }));
     const rank = (r: (typeof rows)[number]) => (r.error || r.result?.status === "error" ? 0 : r.result?.status === "conflict" ? 1 : 2);
     return rows.sort((a, b) => rank(a) - rank(b) || a.line - b.line).slice(0, 50);
   }, [read, preview]);
@@ -514,7 +534,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {file.data.ambiguousDates && (
                 <Field label="Dates in the file" help={`“${file.data.rows.find((r) => r.cells.date)?.cells.date}” can be read two ways.`}>
-                  <select className="input" value={d.dateOrder} onChange={(e) => setD({ ...d, dateOrder: e.target.value as DateOrder })}>
+                  <select aria-label="Dates in the file" className="input" value={d.dateOrder} onChange={(e) => setD({ ...d, dateOrder: e.target.value as DateOrder })}>
                     <option value="mdy">Month first</option>
                     <option value="dmy">Day first</option>
                   </select>
@@ -522,7 +542,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
               )}
               {file.data.ambiguousAmounts && (
                 <Field label="Amounts in the file" help={`“${file.data.rows.find((r) => /[.,]/.test(r.cells.amount ?? ""))?.cells.amount}” can be read two ways.`}>
-                  <select className="input" value={d.decimal} onChange={(e) => setD({ ...d, decimal: e.target.value as Decimal })}>
+                  <select aria-label="Amounts in the file" className="input" value={d.decimal} onChange={(e) => setD({ ...d, decimal: e.target.value as Decimal })}>
                     <option value=".">1,234.56: the dot marks cents</option>
                     <option value=",">1.234,56: the comma marks cents</option>
                   </select>
@@ -538,7 +558,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
               )}
               {!file.data.columns.currency && (
                 <Field label="Currency">
-                  <select className="input" value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })}>
+                  <select aria-label="Currency" className="input" value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })}>
                     {[...new Set([currency, d.currency, ...CURRENCIES])].map((c) => (
                       <option key={c}>{c}</option>
                     ))}
@@ -546,11 +566,11 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                 </Field>
               )}
               <Field label="Source" help={file.data.columns.source ? "For rows without one." : "Where these visits come from."}>
-                <input className="input" list="file-sources" value={d.source} onChange={(e) => setD({ ...d, source: e.target.value })} placeholder="Google" />
+                <input aria-label="Source" className="input" list="file-sources" value={d.source} onChange={(e) => setD({ ...d, source: e.target.value })} placeholder="Google" />
                 <Options id="file-sources" values={known.sources} />
               </Field>
               <Field label="Channel" help={file.data.columns.channel ? "For rows without one." : "Left open, your visits decide."}>
-                <select className="input" value={d.channel} onChange={(e) => setD({ ...d, channel: e.target.value })}>
+                <select aria-label="Channel" className="input" value={d.channel} onChange={(e) => setD({ ...d, channel: e.target.value })}>
                   <option value="">Choose for me</option>
                   {channels.map((c) => (
                     <option key={c}>{c}</option>
@@ -587,9 +607,16 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                 </div>
                 {!!conflicts && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
-                    <p className="font-medium">
-                      {num(conflicts, false)} {conflicts === 1 ? "row is" : "rows are"} for something that already has a cost on those days.
-                    </p>
+                    {conflicts > inFile && (
+                      <p className="font-medium">
+                        {num(conflicts - inFile, false)} {conflicts - inFile === 1 ? "row is" : "rows are"} for something that already has a cost on those days.
+                      </p>
+                    )}
+                    {!!inFile && (
+                      <p className="font-medium">
+                        {num(inFile, false)} {inFile === 1 ? "row is" : "rows are"} for the same thing and days as another row of the file.
+                      </p>
+                    )}
                     <div className="mt-2 space-y-1">
                       {(
                         [
@@ -597,7 +624,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                           ["replace", "Replace the old costs: they're deleted, with all their days"],
                           ["keep", "Keep both: it's other money"],
                         ] as const
-                      ).map(([value, label]) => (
+                      ).filter(([value]) => value !== "replace" || conflicts > inFile).map(([value, label]) => (
                         <label key={value} className="flex items-center gap-2">
                           <input type="radio" name="on-conflict" checked={onConflict === value} onChange={() => setOnConflict(value)} /> {label}
                         </label>
@@ -616,6 +643,7 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
                           <div className="text-xs text-zinc-500">
                             {c && `Row ${r.line}, ${when({ from: c.from!, to: c.to!, repeat: null })}`}
                             {problem && <span className="block text-red-600 dark:text-red-400">{problem}</span>}
+                            {r.other !== undefined && <span className="block">The same thing and days as row {r.other}</span>}
                             {r.result?.conflict && (
                               <span className="block">
                                 Already there: {money(r.result.conflict.amount, r.result.conflict.currency)} for {target(r.result.conflict)}, {when(r.result.conflict)}
@@ -643,8 +671,8 @@ function UploadModal({ channels, currency, onClose, onSaved }: { channels: strin
             Cancel
           </Button>
           {file && (
-            <Button variant="primary" onClick={save} loading={saving} disabled={!preview || !toSave}>
-              {preview ? `Save ${num(toSave, false)} ${toSave === 1 ? "cost" : "costs"}` : "Save"}
+            <Button variant="primary" onClick={save} loading={saving} disabled={!counted || !toSave}>
+              {counted ? `Save ${num(toSave, false)} ${toSave === 1 ? "cost" : "costs"}` : "Save"}
             </Button>
           )}
         </div>

@@ -8,6 +8,7 @@ import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
+import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
 const MAX_EVENT_BYTES = 32 * 1024;
@@ -82,6 +83,10 @@ export function publicRoutes() {
     return cachedShareStats(c, next, row);
   });
   app.route("/api/share/:token/stats", statsRoutes());
+
+  // ---- seller's report ------------------------------------------------------------------------------------
+
+  app.post("/api/report/:token", openReport);
 
   // ---- live badge, embedded on other sites (docs/features/live-badge.md) --------------------------------
 

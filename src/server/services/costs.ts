@@ -259,6 +259,36 @@ async function costsOver(db: Database, siteId: string, from: string, to: string 
   return rows.map(numbers);
 }
 
+/** Costs with their amount in the website's currency, also those that wait to be converted (recomputeCosts). */
+async function converted(db: Database, site: Site, rows: CostRow[]): Promise<CostRow[]> {
+  if (rows.every((r) => r.cost_currency === site.currency)) return rows;
+  const rates = await getRates(db);
+  return rows.map((r) => (r.cost_currency === site.currency ? r : { ...r, cost: convertMinor(r.amount, r.currency, site.currency, rates) }));
+}
+
+const versionOf = async (db: Database, siteId: string) => (await db.first<{ version: string }>("SELECT version FROM cost_versions WHERE site_id = ?", [siteId]))?.version ?? "";
+
+/**
+ * Runs `work`, which reads costs and then writes with `commit`. If someone else saved costs of the website in between,
+ * nothing is written and it runs again, so that it sees theirs. A version that isn't the one that was read becomes
+ * NULL, which the column refuses: that undoes the whole batch, on every database.
+ */
+async function alone<T>(db: Database, siteId: string, work: (commit: (statements: Statement[]) => Promise<{ changes: number }[]>) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const version = await versionOf(db, siteId);
+    const claim: Statement = {
+      sql: `INSERT INTO cost_versions (site_id, version) VALUES (?, ?)
+            ON CONFLICT (site_id) DO UPDATE SET version = CASE WHEN cost_versions.version = ? THEN excluded.version ELSE NULL END`,
+      params: [siteId, uuid(), version],
+    };
+    try {
+      return await work(async (statements) => (await db.batch([claim, ...statements])).slice(1));
+    } catch (err) {
+      if (attempt >= 5 || (await versionOf(db, siteId)) === version) throw err;
+    }
+  }
+}
+
 /** What a cost is for, and when. */
 const TARGET = ["day_from", "day_to", "monthly", "source", "campaign", "name"] as const;
 const sameTarget = (a: Draft, b: Draft) => chosen(a) === chosen(b) && TARGET.every((f) => a[f] === b[f]);
@@ -273,8 +303,20 @@ export async function saveCosts(
   rt: Runtime,
   site: Site,
   inputs: unknown[],
-  opts: { origin: CostOrigin; userId?: string | null; onConflict?: OnConflict; dryRun?: boolean; now?: number },
+  opts: SaveOptions,
 ): Promise<CostResult[]> {
+  return alone(rt.db, site.id, (commit) => trySave(rt, site, inputs, opts, commit));
+}
+
+interface SaveOptions {
+  origin: CostOrigin;
+  userId?: string | null;
+  onConflict?: OnConflict;
+  dryRun?: boolean;
+  now?: number;
+}
+
+async function trySave(rt: Runtime, site: Site, inputs: unknown[], opts: SaveOptions, commit: (statements: Statement[]) => Promise<unknown>): Promise<CostResult[]> {
   const now = opts.now ?? Date.now();
   const onConflict = opts.onConflict ?? "skip";
   const results: CostResult[] = [];
@@ -301,7 +343,7 @@ export async function saveCosts(
     const part = idKeys.slice(i, i + 90);
     moved.push(...(await db.all<CostRow>(`SELECT * FROM costs WHERE site_id = ? AND cost_key IN (${part.map(() => "?").join(", ")})`, [site.id, ...part])).map(numbers));
   }
-  const saved = new Map([...(await costsOver(db, site.id, from, to)), ...moved].map((r) => [r.id, r]));
+  const saved = new Map((await converted(db, site, [...(await costsOver(db, site.id, from, to)), ...moved])).map((r) => [r.id, r]));
   const byKey = new Map([...saved.values()].map((r) => [r.cost_key, r]));
   // Only costs with the same source, campaign or whole channel can be in the way: found by those, not one by one.
   const targets = new Map<string, Set<CostRow>>();
@@ -316,7 +358,7 @@ export async function saveCosts(
   const { n } = (await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM costs WHERE site_id = ?", [site.id])) ?? { n: 0 };
   let room = MAX_COSTS_PER_SITE - Number(n);
   const foreign = drafts.filter(({ draft }) => draft.currency !== site.currency);
-  const rates = foreign.length ? await ratesOn(db, foreign.map(({ draft }) => draft.day_from), fetch, now) : () => ({});
+  const rates = foreign.length ? await ratesOn(db, foreign.map(({ draft }) => draft.day_from), fetch, now) : null;
 
   const writes: CostRow[] = [];
   /** Costs this request already spoke of, with their position in it. */
@@ -384,8 +426,7 @@ export async function saveCosts(
       id: existing?.id ?? uuid(),
       site_id: site.id,
       cost_key: key,
-      cost: convertMinor(draft.amount, draft.currency, site.currency, rates(draft.day_from)),
-      cost_currency: site.currency,
+      ...inSiteCurrency(site, draft, rates),
       origin: opts.origin,
       created_by: existing?.created_by ?? opts.userId ?? null,
       created_at: existing?.created_at ?? now,
@@ -399,9 +440,15 @@ export async function saveCosts(
     writes.push(row);
     results[at] = { index: at, status: existing ? "updated" : "created", id: row.id };
   });
-  if (!opts.dryRun && (writes.length || removed.size)) await db.batch([...removeStatements(site.id, [...removed]), ...saveStatements(writes)]);
+  if (!opts.dryRun && (writes.length || removed.size)) await commit([...removeStatements(site.id, [...removed]), ...saveStatements(writes)]);
   // A dry run made ids up for costs it didn't save.
   return opts.dryRun ? results.map(({ id: _id, ...r }) => r) : results;
+}
+
+/** A new cost's amount in the website's currency. It counts as not converted yet if its day's rate couldn't be fetched. */
+function inSiteCurrency(site: Site, d: Draft, rates: Awaited<ReturnType<typeof ratesOn>> | null): Pick<CostRow, "cost" | "cost_currency"> {
+  const foreign = d.currency !== site.currency;
+  return { cost: convertMinor(d.amount, d.currency, site.currency, foreign && rates ? rates(d.day_from) : {}), cost_currency: foreign && rates && !rates.exact(d.day_from) ? "" : site.currency };
 }
 
 /** The saved costs in the way of a new one: the first of them, and how much money it's about. */
@@ -416,6 +463,17 @@ export async function updateCost(
   id: string,
   patch: Record<string, unknown>,
   opts: { onConflict?: OnConflict; now?: number } = {},
+): Promise<CostResult | null> {
+  return alone(rt.db, site.id, (commit) => tryUpdate(rt, site, id, patch, opts, commit));
+}
+
+async function tryUpdate(
+  rt: Runtime,
+  site: Site,
+  id: string,
+  patch: Record<string, unknown>,
+  opts: { onConflict?: OnConflict; now?: number },
+  commit: (statements: Statement[]) => Promise<{ changes: number }[]>,
 ): Promise<CostResult | null> {
   const now = opts.now ?? Date.now();
   const stored = await rt.db.first<CostRow>("SELECT * FROM costs WHERE site_id = ? AND id = ?", [site.id, id]);
@@ -447,23 +505,24 @@ export async function updateCost(
   const target = !sameTarget(old, draft);
   // Changing only the amount can't bring in a new conflict: one that was there was accepted.
   const inTheWay = target ? others.filter((r) => r === twin || mayBeSame(draft, r)) : [];
-  if (inTheWay.length && (opts.onConflict ?? "skip") === "skip") return { index: 0, status: "conflict", ...conflictOf(inTheWay) };
+  if (inTheWay.length && (opts.onConflict ?? "skip") === "skip") return { index: 0, status: "conflict", ...conflictOf(await converted(rt.db, site, inTheWay)) };
   if (!target) key = old.cost_key;
   // Both stay, so this one needs a key of its own.
   else if (twin && opts.onConflict === "keep") key = `${key}#${uuid()}`;
-  const rates = draft.currency === site.currency ? {} : (await ratesOn(rt.db, [draft.day_from], fetch, now))(draft.day_from);
+  const rates = draft.currency === site.currency ? null : await ratesOn(rt.db, [draft.day_from], fetch, now);
   const values: Partial<CostRow> = {
     ...draft,
     cost_key: key,
-    cost: convertMinor(draft.amount, draft.currency, site.currency, rates),
-    cost_currency: site.currency,
+    ...inSiteCurrency(site, draft, rates),
     updated_at: now,
   };
   const cols = Object.keys(values) as (keyof CostRow)[];
-  await rt.db.batch([
+  const done = await commit([
     ...(opts.onConflict === "replace" ? removeStatements(site.id, inTheWay.map((r) => r.id)) : []),
     { sql: `UPDATE costs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE site_id = ? AND id = ?`, params: [...cols.map((c) => values[c] as SqlValue), site.id, id] },
   ]);
+  // Deleted meanwhile
+  if (!done[done.length - 1].changes) return null;
   return { index: 0, status: "updated", id };
 }
 
@@ -516,10 +575,7 @@ export function costSpan(tz: string, range: Pick<ResolvedRange, "from" | "to" | 
 /** The costs that share a day with a range, latest first. */
 export async function costsInRange(db: Database, site: Site, range: ResolvedRange): Promise<CostRow[]> {
   const rows = await costsOver(db, site.id, range.period === "all" ? FIRST_DAY : range.fromDate, range.toDate);
-  if (rows.every((r) => r.cost_currency === site.currency)) return rows;
-  // The website's currency changed and these weren't converted yet (recomputeCosts).
-  const rates = await getRates(db);
-  return rows.map((r) => (r.cost_currency === site.currency ? r : { ...r, cost: convertMinor(r.amount, r.currency, site.currency, rates) }));
+  return converted(db, site, rows);
 }
 
 /** The costs in a range, latest first, each with its part of the range (`in_range`), and their total. */
@@ -544,20 +600,28 @@ export async function listCosts(db: Database, site: Site, range: ResolvedRange, 
 const MAX_CONVERSIONS = 400;
 
 /**
- * Converts every cost again after the website's currency changed, a day and currency at a time. Costs it doesn't get
- * to (a failed run, very long histories) are converted at today's rate whenever they're read.
+ * Converts costs that aren't in the website's currency yet, a day and currency at a time: all of them after that
+ * currency changed, and new ones whose rate couldn't be fetched. Until then they're read at today's rate.
  */
-export async function recomputeCosts(rt: Runtime, site: Site): Promise<void> {
+export async function recomputeCosts(rt: Runtime, site: Pick<Site, "id" | "currency">): Promise<void> {
   const groups = await unlimitedReads(rt.db).all<Pick<CostRow, "currency" | "day_from">>(
     `SELECT currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ? GROUP BY currency, day_from ORDER BY day_from DESC LIMIT ${MAX_CONVERSIONS}`,
     [site.id, site.currency],
   );
   if (!groups.length) return;
   const rates = await ratesOn(rt.db, groups.map((g) => g.day_from));
-  const statements: Statement[] = groups.map((g) => ({
+  const statements: Statement[] = groups.filter((g) => rates.exact(g.day_from) || g.currency === site.currency).map((g) => ({
     sql: "UPDATE costs SET cost = CAST(ROUND(amount * CAST(? AS DOUBLE PRECISION)) AS BIGINT), cost_currency = ? WHERE site_id = ? AND currency = ? AND day_from = ? AND cost_currency <> ?",
     // The rate between two currencies in minor units, from an amount large enough to carry its digits.
     params: [String(convertMinor(1e10, g.currency, site.currency, rates(g.day_from)) / 1e10), site.currency, site.id, g.currency, g.day_from, site.currency],
   }));
   for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
+}
+
+/** Goes on with the costs that still wait to be converted, for one website per run, a random one. */
+export async function convertWaitingCosts(rt: Runtime): Promise<void> {
+  const site = await rt.db.first<Pick<Site, "id" | "currency">>(
+    "SELECT s.id, s.currency FROM sites s WHERE EXISTS (SELECT 1 FROM costs c WHERE c.site_id = s.id AND c.cost_currency <> s.currency) ORDER BY RANDOM() LIMIT 1",
+  );
+  if (site) await recomputeCosts(rt, site);
 }
