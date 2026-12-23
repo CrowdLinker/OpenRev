@@ -116,3 +116,49 @@ export async function verifyApiKey(db: Database, key: string) {
   }
   return { id: row.id, userId: row.user_id, siteId: row.site_id };
 }
+
+// ---------------------------------------------------------------------------
+// Pairing: signs a phone in with a QR code or link from the dashboard, without typing a token
+// ---------------------------------------------------------------------------
+
+/** How long a pairing code works. */
+export const PAIRING_TTL = 10 * 60 * 1000;
+
+/**
+ * A pairing is an account token that doesn't exist yet: a row in api_keys whose key_hash is "pair:" and the hash of a
+ * one-time code. No key hashes to that, so it can't sign anything in until the code is exchanged for a real token.
+ */
+const PAIRING = "pair:";
+/** Leaves pairings that are still waiting out of a list of tokens. */
+export const NOT_A_PAIRING = `key_hash NOT LIKE '${PAIRING}%'`;
+
+/** Creates a one-time code that `claimPairing` exchanges for an account token. A new code replaces the last one. */
+export async function createPairing(db: Database, userId: string): Promise<{ code: string; expiresAt: number }> {
+  const code = randomToken(20);
+  const now = Date.now();
+  await db.batch([
+    { sql: `DELETE FROM api_keys WHERE user_id = ? AND key_hash LIKE '${PAIRING}%'`, params: [userId] },
+    {
+      sql: "INSERT INTO api_keys (id, key_hash, prefix, name, user_id, site_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",
+      params: [uuid(), PAIRING + (await sha256Hex(code)), "ort_", "Waiting for a phone", userId, now],
+    },
+  ]);
+  return { code, expiresAt: now + PAIRING_TTL };
+}
+
+/** Exchanges a pairing code for a new account token named after the device. Null when it's wrong, used or expired. */
+export async function claimPairing(db: Database, code: unknown, device: string | null): Promise<string | null> {
+  if (typeof code !== "string" || !/^[a-f0-9]{40}$/.test(code)) return null;
+  const key = "ort_" + randomToken(24);
+  const now = Date.now();
+  // The update is the claim: only one request can find the code's row, so a code works once.
+  const { changes } = await db.run("UPDATE api_keys SET key_hash = ?, prefix = ?, name = ?, created_at = ? WHERE key_hash = ? AND created_at > ?", [
+    await sha256Hex(key),
+    key.slice(0, 10),
+    (device?.trim() || "Phone").slice(0, 100),
+    now,
+    PAIRING + (await sha256Hex(code)),
+    now - PAIRING_TTL,
+  ]);
+  return changes ? key : null;
+}

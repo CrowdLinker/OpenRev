@@ -72,6 +72,18 @@ export function openApiSpec(base: string) {
     },
     paths: {
       "/websites": { get: { summary: "List websites accessible with this key", responses: ok("Websites") } },
+      "/pair": {
+        post: {
+          summary: "Exchange a one-time code from the dashboard (Account → Phone app) for an account token. Needs no key.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", required: ["code"], properties: { code: { type: "string" }, device: { type: "string", description: "Name of the new token" } } } } },
+          },
+          responses: { 201: { description: "The new account token, in `data.token`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
+        },
+        delete: { summary: "Delete the account token that makes this call (signs a phone out)", responses: ok("Deleted") },
+      },
       "/analytics/overview": {
         get: {
           summary: "Visitors, revenue, conversion rate, bounce rate... with previous-period comparison",

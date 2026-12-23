@@ -37,6 +37,22 @@ Responses use an envelope:
 
 JSON request bodies are limited to 1,000,000 characters (about 1 MB); larger ones get `413`.
 
+### Signing an app in with a code
+
+An app can sign in without anyone typing an address or a token. **Account → Phone app** in the dashboard (open
+`/account#phone-app`) shows a QR code and a link:
+
+```
+openrev://connect?url=https%3A%2F%2Fanalytics.example.com&code=…
+```
+
+`url` is this instance's address, with its path if it has one, and `code` is a one-time code. It works once, for 10
+minutes, and a new one replaces it. Any app or script can use it:
+
+- `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
+  `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
+- `DELETE /pair` deletes the account token that makes the call, to sign the app out.
+
 ## Keys without revenue
 
 Keys also follow their user's **Can see revenue** on each website

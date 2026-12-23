@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Smartphone } from "lucide-react";
+import { encode } from "uqr";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
+import { publicBase } from "../lib/base";
 import { useAuth } from "../lib/context";
 import { bucketLabel, dateTime, num } from "../lib/format";
 import type { Row } from "../lib/types";
@@ -17,6 +20,9 @@ export function AccountPage() {
   const [password, setPassword] = useState("");
   const [pwMsg, setPwMsg] = useState<unknown>(null);
   const [pwOk, setPwOk] = useState(false);
+
+  // Reloads the list of tokens once a phone has signed in.
+  const [paired, setPaired] = useState(0);
 
   const proxy = instance?.proxyAuth;
 
@@ -116,8 +122,9 @@ export function AccountPage() {
           </Section>
         </>
       )}
+      {phoneSectionShown() && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
-        <KeysList label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
+        <KeysList key={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>
       {user?.is_admin ? <AdminSection signupEnabled={!!instance?.signupEnabled} proxy={!!proxy} onChange={refresh} /> : null}
       {user?.is_admin ? <UsageSection /> : null}
@@ -125,6 +132,107 @@ export function AccountPage() {
         OpenRev {instance?.version} · running on {instance?.platform}
       </p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Phone app: a QR code that signs a phone in, without typing an address or a token
+// ---------------------------------------------------------------------------
+
+/** An app's page in the App Store. While it's empty, the section only shows at /account#phone-app. */
+const APP_STORE_URL = "";
+const phoneSectionShown = () => !!APP_STORE_URL || window.location.hash === "#phone-app";
+
+/** What the QR code says: where this instance is, and a one-time code to exchange at POST /api/v1/pair. */
+export const pairingLink = (base: string, code: string) => `openrev://connect?url=${encodeURIComponent(base)}&code=${code}`;
+
+/** Always dark on white: scanners read inverted codes badly. */
+function QrCode({ text }: { text: string }) {
+  const { data, size } = encode(text, { ecc: "M", border: 2 });
+  let path = "";
+  data.forEach((row, y) => row.forEach((on, x) => on && (path += `M${x} ${y}h1v1h-1z`)));
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code to connect the OpenRev app" shapeRendering="crispEdges" className="h-48 w-48 shrink-0 rounded-xl bg-white">
+      <path d={path} fill="#18181b" />
+    </svg>
+  );
+}
+
+function PhoneSection({ onPaired }: { onPaired: () => void }) {
+  const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "waiting" | "paired" | "expired">("idle");
+  const [error, setError] = useState<unknown>(null);
+  const known = useRef<Set<string>>(new Set());
+  const tokenIds = async () => (await api<{ tokens: Row[] }>("/api/account/tokens")).tokens.map((t) => String(t.id));
+
+  const start = async () => {
+    setError(null);
+    setStatus("loading");
+    try {
+      known.current = new Set(await tokenIds());
+      setPairing(await api("/api/account/pairing", { body: {} }));
+      setStatus("waiting");
+    } catch (err) {
+      setError(err);
+      setStatus("idle");
+    }
+  };
+
+  // While the code shows, look for the phone's new token every 3 seconds, until it's there or the code runs out.
+  useEffect(() => {
+    if (status !== "waiting" || !pairing) return;
+    const timer = setInterval(async () => {
+      if (Date.now() >= pairing.expiresAt) return setStatus("expired");
+      const ids = await tokenIds().catch(() => null);
+      if (ids?.some((id) => !known.current.has(id))) {
+        setStatus("paired");
+        onPaired();
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [status, pairing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const link = pairing ? pairingLink(publicBase(), pairing.code) : "";
+  return (
+    <Section title="Phone app" description="Your numbers on your iPhone and iPad, without typing an address or a token.">
+      {status === "waiting" ? (
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <QrCode text={link} />
+          <div className="space-y-3 text-sm">
+            <ol className="list-decimal space-y-1 pl-4 text-zinc-600 dark:text-zinc-400">
+              <li>
+                Open the{" "}
+                {APP_STORE_URL ? (
+                  <a className="text-brand-600 hover:underline" href={APP_STORE_URL} target="_blank" rel="noreferrer">
+                    OpenRev app
+                  </a>
+                ) : (
+                  "OpenRev app"
+                )}{" "}
+                and tap Scan code.
+              </li>
+              <li>Point it at this code.</li>
+            </ol>
+            <p className="text-zinc-500">The code works once, for 10 minutes. Whoever scans it is signed in as you, so don't share it.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <a className="font-medium text-brand-600 hover:underline" href={link}>
+                Open in the app on this device
+              </a>
+              <CopyButton text={link} label="Copy link" />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="secondary" loading={status === "loading"} onClick={start}>
+            <Smartphone className="h-4 w-4" /> {status === "paired" ? "Connect another device" : status === "expired" ? "Show a new code" : "Show QR code"}
+          </Button>
+          {status === "paired" && <span className="text-sm text-money-600">Connected ✓ To disconnect it, delete its token below.</span>}
+          {status === "expired" && <span className="text-sm text-zinc-500">The code expired.</span>}
+          <ErrorBox error={error} />
+        </div>
+      )}
+    </Section>
   );
 }
 
