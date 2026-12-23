@@ -307,7 +307,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
           Made on {madeText} with OpenRev {r.openrev}. Frozen: later changes don't change it.
         </p>
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
-          <Tile label="Revenue after refunds" value={money(r.total.revenue, c)} />
+          <Tile label="Revenue after refunds" value={money(r.total.revenue, c)} help={r.counts_tests ? "Includes test payments" : undefined} />
           <Tile label="Paying customers" value={num(r.total.customers, false)} help={gap ? "Which ones are new isn't known" : `${num(r.total.new_customers, false)} new, as far as OpenRev knows`} />
           <Tile label="Found again at the provider" value={anyChecked ? `${checkedShare}%` : "Not checked"} help={anyChecked ? "of the money paid" : undefined} />
           <Tile label="Linked to a visit" value={pc(r.traced.linked)} help="of the money paid" />

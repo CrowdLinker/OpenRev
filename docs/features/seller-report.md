@@ -32,7 +32,7 @@ deletes its reports.
 | **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
 | **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
 | **Not known** | OpenRev can't tell how it came in, or whether it's from the provider's test mode |
-| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top, and also when the website is set to count test payments as revenue |
+| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top. When the website is set to count test payments as revenue, it also says "Includes test payments" next to the total |
 
 The report also lists what was asked at each provider: when, which account (Stripe tells its name), and how many payments
 are there but not in OpenRev, aren't the same, or are in OpenRev but weren't in the list. It can only find payments that
