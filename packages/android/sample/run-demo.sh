@@ -28,10 +28,10 @@ e2e "web-visit?visitor=web-$user" >/dev/null
 site=$(e2e site | python3 -c 'import json,sys; print(json.load(sys.stdin)["websiteId"])')
 # adb hands the command to the device's shell, which needs its own quotes.
 adb shell "am start -W -a android.intent.action.VIEW -d '$link' -n $app/.MainActivity --es host $from_device --es websiteId $site --es demoUser $user"
-shot 1-welcome
 goal_seen subscribed
-shot 2-paywall
+# Right away, before any screenshot: on a slow machine one takes longer than the app waits.
 e2e "network?mode=down" >/dev/null
+shot 1-paywall
 sleep 12 # the app tracks "read_offline" meanwhile
 # The network was down before the app tracked it, or this proves nothing about being offline.
 if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
@@ -41,7 +41,7 @@ adb shell am start -W -n "$app/.MainActivity"
 goal_seen read_offline
 e2e "pay?user=$user" >/dev/null
 sleep 3
-shot 3-library
+shot 2-library
 adb logcat -d -s OpenRev AndroidRuntime >"$shots/logcat.txt"
 
 result=$(e2e "check-sample?user=$user&os=Android&device=mobile")

@@ -52,10 +52,10 @@ fi
 e2e "network?mode=ok" >/dev/null
 e2e "web-visit?visitor=web-$user" >/dev/null
 launch "$link"
-sleep 2 && shot 1-welcome
 goal_seen subscribed
-shot 2-paywall
+# Right away, before any screenshot: on a slow machine one takes longer than the app waits.
 e2e "network?mode=down" >/dev/null
+shot 1-paywall
 sleep 12 # the app tracks "read_offline" meanwhile
 # The network was down before the app tracked it, or this proves nothing about being offline.
 if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
@@ -65,7 +65,7 @@ launch
 goal_seen read_offline
 e2e "pay?user=$user" >/dev/null
 sleep 3
-shot 3-library
+shot 2-library
 
 if [ "$platform" = ios ]; then
   os=iOS kind=mobile
