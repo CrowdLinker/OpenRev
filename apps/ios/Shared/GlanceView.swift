@@ -18,13 +18,19 @@ nonisolated enum GlanceContent: Sendable {
 
     private static func line(_ total: Double, until end: Int) -> [Glance.Sample] {
         // A day that starts slowly, with a few jumps.
-        let steps = (0..<end).map { hour in max(0.15, sin(Double(hour - 5) / 19 * .pi)) * (hour % 4 == 1 ? 1.9 : 0.8) }
-        let sum = steps.reduce(0, +)
-        var value = 0.0
-        return [Glance.Sample(hour: 0, value: 0)] + steps.enumerated().map { hour, step in
-            value += step / sum * total
-            return Glance.Sample(hour: Double(hour + 1), value: value)
+        let steps: [Double] = (0..<end).map { (hour: Int) -> Double in
+            let angle = Double(hour - 5) / 19 * Double.pi
+            let jump: Double = hour % 4 == 1 ? 1.9 : 0.8
+            return max(0.15, sin(angle)) * jump
         }
+        let sum: Double = steps.reduce(0, +)
+        var value = 0.0
+        var samples = [Glance.Sample(hour: 0, value: 0)]
+        for (hour, step) in steps.enumerated() {
+            value += step / sum * total
+            samples.append(Glance.Sample(hour: Double(hour + 1), value: value))
+        }
+        return samples
     }
 }
 

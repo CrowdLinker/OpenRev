@@ -2,9 +2,12 @@
 
 ## Answers in App Store Connect
 
-**Do you or your third-party partners collect data from this app?** No. The label then says "Data Not Collected".
+**Do you or your third-party partners collect data from this app?** Likely "No"; the label then says "Data Not Collected".
 
-Why that's right: Apple means data sent off the device to the developer or its partners. This app only reads reports from the OpenRev address a person enters, with that person's key. It has no analytics, ads, crash reporting or other third-party code, and the developer receives nothing from it.
+**The owner of the Apple account decides this one.** By [Apple's definition](https://developer.apple.com/app-store/app-privacy-details/), "collect" means sending data off the device in a way that lets you or your partners access it for longer than it takes to answer the request.
+
+- For "No": the app has no analytics, ads, crash reporting or other third-party code, and no address built into it. It reads reports from the OpenRev address a person enters, with that person's key, and sends nothing to anyone else.
+- To consider: if you run the OpenRev that someone connects to, your server receives their requests. What it keeps of them, for example in logs, and for how long, decides whether that counts.
 
 Check this again if the app ever gets push notifications, crash reports, or any address built into it.
 
@@ -24,14 +27,12 @@ App Store Connect needs a public page. This text fits the app as it is:
 
 > **Privacy policy of the OpenRev app for iPhone and iPad**
 >
-> The app shows reports from an OpenRev that you connect. It talks only to that OpenRev, and we receive no data from the app.
+> The app shows reports from an OpenRev that you connect. It talks only to that OpenRev, and sends nothing to anyone else. It contains no advertising, analytics or tracking.
 >
-> **On your device.** The app keeps the key you connect with in the Keychain, and the last reports it loaded so you can read them offline. These can include names and email addresses of your website's visitors and customers, if your OpenRev has them. Both are deleted when you remove the OpenRev from the app.
+> **On your device.** The app keeps the key you connect with in the Keychain, and the last reports it loaded so you can read them offline. These can include names and email addresses of a website's visitors and customers. Both are deleted when you remove the OpenRev from the app.
+>
+> **Your OpenRev.** Whoever runs that OpenRev receives what any server receives: your requests, your IP address, and, if you sign in with a code, whether it's an iPhone or an iPad. Their privacy policy covers that.
 >
 > **Camera.** The app uses the camera only when you scan a code to sign in. It doesn't record or send pictures.
 >
-> **Tracking.** The app contains no advertising, analytics or tracking.
->
-> **Your OpenRev.** What it stores about the visitors of a website is decided by whoever runs it. Ask them about it.
->
-> **Contact.** Questions: *(add an address)*
+> **Contact.** hello@crowdlinker.com
