@@ -220,6 +220,22 @@ describe.each(DATABASES)("instance usage (%s)", (name, makeDb) => {
     }
   });
 
+  it("says what holds up the deletes, only while RAW_MAX_GB is set", async () => {
+    const put = (key: string, value: unknown) => rt.db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [key, JSON.stringify(value)]);
+    await put(`delete-problem:${alpha.id}`, { day: NOW - 90 * 86_400_000, since: NOW - 86_400_000, tries: 3, differs: ["archive: not found"] });
+    // Tried twice so far: that can still be a goal that came in late.
+    await put(`rollup-problem:${beta.id}`, { day: NOW - 90 * 86_400_000, since: NOW, tries: 2, differs: ["day goals: 1 instead of 2"] });
+    await put("make-room", { expected: 0, dropped: 0, at: NOW, full: { since: NOW, size: 2e9, max: 1e9, said: NOW } });
+    const off = await usage();
+    expect([off.problems, off.full]).toEqual([undefined, undefined]);
+    rt.config.rawMaxGb = 1;
+    const on = await usage();
+    rt.config.rawMaxGb = undefined;
+    await rt.db.run("DELETE FROM instance WHERE key = 'make-room' OR key LIKE '%-problem:%'");
+    expect(on.problems).toEqual([{ site: alpha.id, day: new Date(NOW - 90 * 86_400_000).toISOString(), since: new Date(NOW - 86_400_000).toISOString(), differs: ["archive: not found"] }]);
+    expect(on.full).toEqual({ since: new Date(NOW).toISOString(), size: 2e9, max: 1e9 });
+  });
+
   it("is for instance admins: by session or with their account token", async () => {
     const bearer = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
     expect((await nobody("/api/usage")).status).toBe(401);
