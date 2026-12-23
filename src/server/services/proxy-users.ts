@@ -434,10 +434,10 @@ async function updateUser(
 }
 
 /**
- * The writes that remove the account `who` picks (with `params`): it loses every way in. Its API keys, sessions,
- * memberships, password links, pending invitations and Google sign-in states are deleted, and it's no longer an admin.
- * The account's row is written only when it differs, so its changes count only then, and the rest only once it is
- * removed.
+ * The writes that remove the account `who` picks (with `params`): it loses every way in. Its API keys, connected
+ * assistants, sessions, memberships, password links, pending invitations and Google sign-in states are deleted, and it's
+ * no longer an admin. The account's row is written only when it differs, so its changes count only then, and the rest
+ * only once it is removed.
  */
 function removalWrites(who: string, params: SqlValue[]): Statement[] {
   const removed = `SELECT id FROM users WHERE ${who} AND ${REMOVED}`;
@@ -446,7 +446,7 @@ function removalWrites(who: string, params: SqlValue[]): Statement[] {
       sql: `UPDATE users SET proxy_role = 'removed', is_admin = 0, proxy_revenue = 0 WHERE ${who} AND (proxy_role IS NULL OR proxy_role <> 'removed' OR is_admin <> 0 OR proxy_revenue <> 0)`,
       params,
     },
-    ...["api_keys", "auth_sessions", "site_members", "password_resets"].map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id IN (${removed})`, params })),
+    ...["api_keys", "assistants", "auth_sessions", "site_members", "password_resets"].map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id IN (${removed})`, params })),
     { sql: `DELETE FROM invites WHERE created_by IN (${removed})`, params },
     { sql: `DELETE FROM google_oauth_states WHERE user_id IN (${removed})`, params },
   ];

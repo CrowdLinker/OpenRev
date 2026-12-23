@@ -387,6 +387,9 @@ describe.each([
     await pay(b.visitorId, "t3", 700, now);
     const record = async (input: object) => recordPayment(rt, (await getSiteCached(rt.db, siteId))!, { provider: "stripe", currency: "USD", ...input } as Parameters<typeof recordPayment>[2]);
     await record({ transactionId: "r3", type: "refund", amount: 700, relatedTransactionId: "t3", timestamp: now });
+    // It can arrive before the payment it's for.
+    await record({ transactionId: "r5", type: "refund", amount: 200, relatedTransactionId: "t5", visitorId: a.visitorId, timestamp: now });
+    await pay(a.visitorId, "t5", 200, now);
     // Of something bought before the install, or that OpenRev never saw: it isn't in the revenue, so it isn't taken off.
     await record({ transactionId: "rb", type: "refund", amount: 5000, relatedTransactionId: "before", timestamp: now });
     await record({ transactionId: "ru", type: "refund", amount: 300, relatedTransactionId: "missing", visitorId: a.visitorId, timestamp: now });

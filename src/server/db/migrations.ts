@@ -639,6 +639,78 @@ CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
 `,
   },
   {
+    id: 22,
+    name: "connected assistants",
+    // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
+    // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
+    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at`: someone signed in
+    // opened its consent page. `used_at`: someone allowed it.
+    // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
+    // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
+    // or refresh token was used twice; the row stays a while to tell the person.
+    // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
+    // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
+    // when a code or refresh token was exchanged: a second try with it means that someone copied it. `claim` is which
+    // request exchanged it last. `parent` is the refresh token a token came from, and `reuses` how often a used one
+    // gave new tokens again.
+    sql: `
+CREATE TABLE IF NOT EXISTS assistant_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  fetched_at BIGINT,
+  opened_at BIGINT,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistant_clients_unused ON assistant_clients (created_at) WHERE used_at IS NULL AND opened_at IS NULL;
+CREATE TABLE IF NOT EXISTS assistants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  connected_at BIGINT,
+  last_used_at BIGINT,
+  ended_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
+CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);
+CREATE TABLE IF NOT EXISTS assistant_sites (
+  assistant_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  revenue INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (assistant_id, site_id)
+);
+CREATE INDEX IF NOT EXISTS assistant_sites_site ON assistant_sites (site_id);
+CREATE TABLE IF NOT EXISTS assistant_codes (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT
+);
+CREATE INDEX IF NOT EXISTS assistant_codes_assistant ON assistant_codes (assistant_id);
+CREATE TABLE IF NOT EXISTS assistant_tokens (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT,
+  parent TEXT,
+  reuses INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS assistant_tokens_assistant ON assistant_tokens (assistant_id);
+CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
+`,
+  },
+  {
     id: 24,
     name: "costs",
     // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
@@ -699,7 +771,7 @@ CREATE TABLE IF NOT EXISTS cost_versions (
     // 'view' of the ad. clicked_at: when. apple_token: asked about until Apple answers, then deleted. sealed: Meta's
     // encrypted part, kept until a key opens it. try_at: when to try either again. app_visitor_id: the app's own visitor
     // id, from before a link said who the visitor is; what they paid until then stays under it.
-    // payments.refunded_ts: for a refund, when the sale it's for was made, if OpenRev has that sale.
+    // payments.refund_of: for a refund, the provider's id of the payment it's for, which can arrive after it.
     // install_settings: config holds Meta's decryption keys, encrypted; hints their last characters; app_store_ids the
     // apps whose postbacks count.
     sql: `
@@ -739,7 +811,7 @@ CREATE TABLE IF NOT EXISTS install_settings (
   app_store_ids TEXT NOT NULL DEFAULT '[]',
   updated_at BIGINT NOT NULL
 );
-ALTER TABLE payments ADD COLUMN refunded_ts BIGINT;
+ALTER TABLE payments ADD COLUMN refund_of TEXT;
 `,
   },
   {

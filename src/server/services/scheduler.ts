@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { forgetSealed, settleInstalls } from "./installs";
@@ -62,6 +63,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // The syncs share one statement budget, since D1 runs about 1,000 queries per Worker invocation. They take turns
   // going first, so neither can hold the other back.
   const budget = { left: SYNC_BUDGET, wrote: false };
+  // Apple Ads answers that weren't there yet when the app was first opened. Before the syncs, as they're gone after a day.
+  await run("installs", 10 * 60_000, async () => {
+    budget.left -= await settleInstalls(rt, now);
+  });
   const syncs = [
     // Each round syncs a few days per connected website; recent days refresh every 6 hours, then history fills in.
     () => run("search-console", 10 * 60_000, () => syncAllSearchConsole(rt, now, budget)),
@@ -71,9 +76,6 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   if (Math.floor(now / 600_000) % 2) syncs.reverse();
   for (const sync of syncs) await sync();
 
-  // Apple Ads answers that weren't there yet when the app was first opened.
-  await run("installs", 10 * 60_000, () => settleInstalls(rt, now));
-
   await run("cleanup", 24 * 3_600_000, async () => {
     await forgetSealed(rt.db, now);
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
@@ -81,6 +83,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
+    await cleanAssistants(rt.db, now);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);

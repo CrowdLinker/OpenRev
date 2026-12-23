@@ -576,10 +576,16 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
+      // Their connected assistants lose the website for good: someone added back has to allow it again.
+      {
+        sql: `DELETE FROM assistant_sites WHERE site_id = ? AND assistant_id IN (SELECT id FROM assistants WHERE user_id = ?)${proxy ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role IS NOT NULL)" : ""}`,
+        params: [site.id, target, ...(proxy ? [site.id, target, target] : [])],
+      },
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
-      const [removed] = await db.batch(removal);
+      // Takes the account's row first, as allowing an assistant does (services/assistants.ts).
+      const [, removed] = await db.batch([{ sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [target] }, ...removal]);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
       fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
@@ -1067,7 +1073,7 @@ export function siteRoutes() {
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "cost_versions", "installs", "ad_postbacks"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "install_settings"];
+  const config = ["site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "install_settings"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },

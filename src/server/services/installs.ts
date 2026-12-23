@@ -188,8 +188,8 @@ export async function askAboutInstall(rt: Runtime, site: Site, install: { id: st
   }
 }
 
-/** The scheduled job: tokens Apple had no answer for yet, and Meta's encrypted parts after a key was added. */
-export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100): Promise<void> {
+/** The scheduled job: tokens Apple had no answer for yet, and Meta's encrypted parts after a key was added. Returns how many it wrote. */
+export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100): Promise<number> {
   // Apart, because Apple's tokens end after a day: a new key can queue thousands of Meta's parts.
   const waiting = (what: string) =>
     rt.db.all<Waiting>(`SELECT site_id, id, ts, apple_token, sealed FROM installs WHERE try_at IS NOT NULL AND try_at <= ? AND apple_token ${what} ORDER BY try_at LIMIT ?`, [now, limit]);
@@ -208,6 +208,7 @@ export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100)
   };
   // A few at a time: each may wait for Apple.
   for (let i = 0; i < rows.length; i += 5) await Promise.all(rows.slice(i, i + 5).map(settle));
+  return rows.length;
 }
 
 /** Daily: what can't be used any more doesn't stay. */
@@ -350,9 +351,12 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
   type Keys = Record<`k${number}`, string | null>;
   const kinds = `SUM(CASE WHEN i.kind = 'install' THEN 1 ELSE 0 END) AS installs, SUM(CASE WHEN i.kind = 'reinstall' THEN 1 ELSE 0 END) AS reinstalls`;
   const earned = "COALESCE(SUM(p.revenue), 0) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN i.id END) AS customers";
+  // Whether the payment a refund is for was made after the install. Looked up here, as it can arrive after its refund.
+  const sale = (id: string) => `EXISTS (SELECT 1 FROM payments s WHERE s.site_id = p.site_id AND s.provider = p.provider AND s.${id} = p.refund_of
+              AND s.type <> 'refund' AND s.ts >= i.ts)`;
   // Someone with the app on two devices counts once, for the first. A refund counts if its sale does.
   const payments = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
-             AND p.ts >= i.ts AND (p.type <> 'refund' OR p.refunded_ts >= i.ts)
+             AND p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")})
             WHERE ${range} AND i.kind = 'install' AND NOT EXISTS (
               SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
                 AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))`;

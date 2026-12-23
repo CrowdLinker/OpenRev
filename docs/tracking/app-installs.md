@@ -29,7 +29,7 @@ prompt, the clipboard, or a device's fingerprint.
 - **Reinstalls** have their own column and aren't in the installs. On an iPhone, Apple says when a person first got the
   app, also on another device. On Android nothing says it for certain, so a reinstall there can count as an install.
 - **Revenue since** is what these people have paid after the install, up to today, not only in the period you chose.
-  Refunds of these payments are taken off, once OpenRev has the payment they're for.
+  Refunds of these payments are taken off, once OpenRev also has the payment they're for.
   It needs payments that are [linked to the app's visitor](mobile-apps.md#revenue). With **cookieless mode** on, the
   visitor's id changes every day, so later payments can't be linked.
 - **After a view** are installs of people who saw the ad and didn't tap it. Only Apple tells the two apart.
