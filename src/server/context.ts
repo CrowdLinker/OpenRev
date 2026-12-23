@@ -78,6 +78,17 @@ export interface AppConfig extends BasePathConfig {
   proxyAuth?: ProxyAuthConfig;
 }
 
+/** The answer to a GET request to a website's own page (Site Health). Header names are lowercase. */
+export interface PublicResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  /** The body was longer than was read. */
+  truncated: boolean;
+  /** When the website's certificate ends (Node and Vercel). */
+  certificateEnds: number | null;
+}
+
 export interface Runtime {
   platform: "cloudflare" | "node" | "vercel";
   db: Database;
@@ -95,6 +106,11 @@ export interface Runtime {
    * plain fetch: Workers can't reach private networks.
    */
   postPublic?: (url: URL, body: string, headers: Record<string, string>) => Promise<{ status: number; body: string }>;
+  /**
+   * GETs a page without following redirects, connecting only to public addresses (Node). Without it, Site Health uses
+   * plain fetch, as Workers can't reach private networks.
+   */
+  getPublic?: (url: URL, headers: Record<string, string>, opts: { timeoutMs: number; maxBytes: number }) => Promise<PublicResponse>;
   /**
    * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
    * settings are ignored.

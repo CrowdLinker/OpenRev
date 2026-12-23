@@ -28,6 +28,7 @@ import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
+import { getPublic } from "./public-get";
 import { postPublic } from "./public-post";
 
 const env = process.env;
@@ -176,6 +177,7 @@ async function main() {
       p.catch((err) => console.error("[openrev] background task failed:", err));
     },
     postPublic: (url, body, headers) => postPublic(url, body, headers),
+    getPublic,
     remoteAddress: (c) => {
       const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } })?.incoming;
       return incoming?.socket?.remoteAddress ?? null;
