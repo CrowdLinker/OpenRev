@@ -7,6 +7,7 @@ import { api, useApi, useLocalStorage } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { AiMessage } from "./AiMessage";
 import { InstallGuide } from "./InstallGuide";
+import { TestCheckout } from "./TestCheckout";
 import { CheckoutCode } from "./Traced";
 import { Button, Card, cx } from "./ui";
 
@@ -110,16 +111,23 @@ function help(s: Step, steps: Step[], site: { id: string; domain: string; settin
       return <Provider s={s} name={provider} />;
     case "checkout":
       if (s.state === "done") return <p>{provider} says which visitor bought.</p>;
-      if (s.state === "problem") return <Reason s={s} />;
+      if (s.state === "problem")
+        return (
+          <>
+            <Reason s={s} />
+            {s.provider && <TestCheckout provider={s.provider} />}
+          </>
+        );
       if (!s.provider) return <p>Connect your payment provider first.</p>;
       return (
         <>
-          <p>OpenRev needs to know which visitor pays. Then make a purchase in {provider}'s test mode, if it has one: it shows here whether it works, and stays out of your reports.</p>
+          <p>OpenRev needs to know which visitor pays. Once your checkout says so, test it below, or buy something in {provider}'s test mode.</p>
           <CheckoutCode provider={s.provider} />
+          <TestCheckout provider={s.provider} />
         </>
       );
     case "sale":
-      if (s.state === "done") return <p>{s.test ? "A test payment was linked to its visit. Real sales will be too." : "OpenRev knows which visit led to it."}</p>;
+      if (s.state === "done") return <p>{s.test ? "A test checkout was linked to its visit. Real sales will be too." : "OpenRev knows which visit led to it."}</p>;
       if (s.state === "problem") return <Reason s={s} />;
       return <p>{steps.find((x) => x.id === "checkout")?.state === "done" ? "Waiting for a sale." : "This follows once the steps above work."}</p>;
   }
@@ -179,7 +187,7 @@ function Reason({ s }: { s: Step }) {
     <>
       <p>
         <span className="font-medium text-zinc-900 dark:text-zinc-100">
-          Your last {s.test ? "test payment" : "sale"}: {r.label}.
+          Your last {s.test ? "test checkout" : "sale"}: {r.label}.
         </span>{" "}
         {r.why} {r.fix}
       </p>

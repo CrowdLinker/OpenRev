@@ -90,7 +90,9 @@ async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationR
 
 function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], sales: Evidence[]): SetupStep {
   const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error);
-  if (working || sales.length) return { id: "provider", state: "done", provider: working?.provider ?? sales[0].provider };
+  // A test checkout that OpenRev looked up itself doesn't show that events come in.
+  const sale = sales.find((s) => !s.test);
+  if (working || sale) return { id: "provider", state: "done", provider: working?.provider ?? sale?.provider };
   const i = integrations.at(-1);
   if (!i) return { id: "provider", state: "todo" };
   const step = { id: "provider" as const, provider: i.provider };
@@ -115,12 +117,14 @@ export async function setupSteps(rt: Runtime, site: Site): Promise<SetupStep[]> 
   const last = sales[0];
   const about = { provider: (linked ?? last)?.provider ?? provider.provider };
   const failing = last && !linked ? { state: "problem" as const, reason: last.reason ?? "unknown", ...(last.test ? { test: true } : {}) } : null;
+  // A sale also needs the provider to tell OpenRev about it.
+  const traced = !!linked && provider.state === "done";
   const checkoutWorks = !!linked || (!!failing && CHECKOUT_WORKS.has(failing.reason));
   return [
     { id: "script", state: visit || refusal ? "done" : "todo" },
     refusal ? { id: "visit", state: "problem", reason: refusal.reason, detail: refusal.hostname } : { id: "visit", state: visit ? "done" : "todo" },
     provider,
     { id: "checkout", ...about, ...(checkoutWorks ? { state: "done" } : (failing ?? { state: "todo" })) },
-    { id: "sale", ...about, ...(linked ? { state: "done", ...(linked.test ? { test: true } : {}) } : checkoutWorks && failing ? failing : { state: "todo" }) },
+    { id: "sale", ...about, ...(traced ? { state: "done", ...(linked.test ? { test: true } : {}) } : checkoutWorks && failing ? failing : { state: "todo" }) },
   ];
 }

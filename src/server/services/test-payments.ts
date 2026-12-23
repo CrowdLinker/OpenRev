@@ -69,7 +69,7 @@ export async function recordTestPayment(rt: Runtime, site: Site, integrationId: 
   const now = Date.now();
   const p = (await isFirstSale(rt.db, site.id, input)) ? { ...input, type: "new" as const } : input;
   const ts = p.timestamp && Number.isFinite(p.timestamp) ? Math.round(p.timestamp) : now;
-  const found = await match(rt, site, p, ts);
+  const found = await matchTest(rt, site, p, ts);
   await rt.db.run(
     `INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, ref, customer_id, visitor_id, session_id, match_method, match_reason)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -119,7 +119,7 @@ async function isFirstSale(db: Database, siteId: string, p: NormalizedPayment): 
 }
 
 /** Links a test payment the way recordPayment links a real one, without storing anything. */
-async function match(rt: Runtime, site: Site, p: NormalizedPayment, ts: number) {
+export async function matchTest(rt: Runtime, site: Site, p: NormalizedPayment, ts: number) {
   const { visitorId, method } = await resolveVisitor(rt.db, site, p);
   const session = visitorId ? (await attributionSessions(rt.db, site.id, visitorId, ts, p.sessionId)).touch : null;
   const reason = session
