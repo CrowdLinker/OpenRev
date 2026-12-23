@@ -132,6 +132,7 @@ export function parseCustomEvent(body: Obj, config: ProviderConfig): ProviderRes
 
 export const custom: PaymentProvider = {
   id: "custom",
+  ownerRun: true,
   name: "Custom webhook",
   website: "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/custom-provider.md",
   description:

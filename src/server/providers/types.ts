@@ -61,6 +61,11 @@ export interface PaymentProvider {
   metadataHint?: string;
   /** False when webhooks prove themselves with a secret address (`?token=`) instead of a signature. Signed when absent, so a provider that uses urlTokenMatches needs it. */
   signsWebhooks?(config: ProviderConfig): boolean;
+  /**
+   * The website's owner runs the system behind this provider, such as their own shop or server. What comes from it, by
+   * webhook or import, is then only what the owner says. Also for a provider whose API address the owner types in.
+   */
+  ownerRun?: boolean;
   /** Returns true when the request is authentic. */
   verify(req: WebhookRequest, config: ProviderConfig): Promise<boolean>;
   /** Converts a webhook payload into normalized payments / goals. */
