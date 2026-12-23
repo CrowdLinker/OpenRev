@@ -36,6 +36,7 @@ export function searchConsoleRoutes() {
       return c.json({ connection: publicSearchConsole(row) });
     } catch (err) {
       if (err instanceof SearchConsoleError) return c.json({ error: err.message, properties: err.properties }, 400);
+      if (err instanceof GoogleError && (err.status === 429 || err.status >= 500)) fail(429, `Search Console is busy (${err.message}). Try again later.`);
       if (err instanceof GoogleError) fail(400, err.message);
       throw err;
     }
