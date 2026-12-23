@@ -9,6 +9,7 @@ import type { Instance, User } from "./lib/types";
 import { AccountPage } from "./pages/Account";
 import { ForgotPasswordPage, InvitePage, LoginPage, ProxySignInPage, ResetPasswordPage, SignupPage } from "./pages/Auth";
 import { NewSitePage } from "./pages/NewSite";
+import { ReportPage } from "./pages/Report";
 import { SharePage } from "./pages/Share";
 import { SiteLayout } from "./pages/SiteLayout";
 import { SitesPage } from "./pages/Sites";
@@ -44,6 +45,8 @@ export function App() {
       </Switch>
     );
   }
+
+  if (location.startsWith("/report/")) return <Route path="/report/:token">{(params) => <ReportPage token={params.token} />}</Route>;
 
   if (!instance.data || (me.loading && !me.data)) return <Loading className="min-h-screen" />;
   const user = me.data?.user ?? null;

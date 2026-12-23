@@ -1,0 +1,87 @@
+# Seller's report
+
+A private link for someone who may buy your business. It shows your revenue by month and where it comes from, frozen on
+the day you make it, and says for every number what stands behind it. The buyer opens it without an account.
+
+## Make one
+
+Open **Settings → Seller's report**. You need to be an owner or admin who [can see revenue](team-and-sharing.md#who-sees-revenue).
+
+1. Choose the first and last month. The last 12 full months are chosen for you. A report covers up to 120 months.
+2. Choose what it shows. Revenue by month and the evidence are always there. The report names the parts you leave out.
+3. Click **Make the report**. OpenRev looks up your payments at each provider again, with the API key you saved in
+   **Settings → Revenue**. It only reads there, so a read-only key is enough. Keep the page open: a long history can
+   take some minutes.
+4. If a provider can't be asked, or has payments that OpenRev doesn't, you see it before the report is made. You can fix
+   it first ([import past payments](../revenue/README.md)), or make the report as it is.
+5. Read the report. The buyer sees exactly this. Then turn on **Share with a link** and send the whole link.
+
+You can set a last day and a password, see how often the link was opened, turn it off and delete the report. Opening the
+report in your own dashboard doesn't count.
+
+A report never changes, whatever happens to your data later. For newer numbers, make a new one. Deleting the website
+deletes its reports.
+
+## What stands behind the numbers
+
+| In the report | What it means |
+|---|---|
+| **Found again at the provider** | When the report was made, OpenRev asked the provider and got the same payment, with the same amount and date |
+| **Signed by the provider** | The provider's signed webhook brought it. Not looked up again |
+| **Read from the provider** | **Import past payments** brought it. Not looked up again |
+| **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
+| **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
+| **Not known** | Stored before OpenRev kept how payments came in, and not found again |
+| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top |
+
+To get the strongest evidence, connect your provider with an API key and import past payments before you make the report.
+
+## What it can't prove
+
+The report says this to the buyer too:
+
+- **That nobody changed the data first.** You run OpenRev, so you could change its database or its code. Nothing on the
+  page can rule that out.
+- **That the channels are right.** A provider knows who paid, not where they came from. Only the script on your website
+  saw that. The report shows how much of the money is linked to a visit, how much is from customers who paid before the
+  website was in OpenRev, and for how much of it the provider holds the same visitor id.
+- **That customers are independent of you**, and anything about profit.
+
+So a buyer should still look at the provider's own dashboard with you, and ask for bank statements, tax returns and a
+viewer's login to the analytics. The report has a table per provider, in the provider's own currency, that is easy to
+compare.
+
+### The fingerprint
+
+The link ends with `#` and a long code: the SHA-256 of the report's data. The page works it out again in the buyer's
+browser and warns when it isn't the same. The buyer can also download the data and check the file with any tool:
+
+```bash
+sha256sum openrev-report-example.com-2025-12-2026-11.json
+```
+
+It shows that the numbers are the same as when they got the link. It doesn't show that they are true, or when they were
+made. Browsers only work it out on `https` addresses.
+
+## No customers in it
+
+A report has no names, emails, ids or single payments. No amount rests on fewer than 5 customers:
+
+- Channels, sources, campaigns and months with fewer are put together.
+- Providers and currencies with fewer are put together too. If that is still too few, their money is left out of the
+  whole report, and the report names them.
+- The shares of your biggest customers are whole percents, without names.
+- Sources and campaigns whose name looks like an email address, a phone number or an id are never shown by name.
+
+Other campaign names are shown as they are, so check them before you share. A period with fewer than 5 paying customers
+gets no report.
+
+## Good to know
+
+- Revenue is what customers paid, minus refunds. Taxes and the provider's fees are still in it.
+- MRR counts as on the [MRR page](mrr.md).
+- The link isn't in search engines and isn't cached. Whoever has it can open it, so use a password when it matters, and
+  send it another way than the link.
+- To get a PDF, print the page. A PDF can be edited by anyone, so send the link with it.
+- Traffic from days whose raw visits were replaced by daily totals is in the report as well.
+- Behind a [sign-in proxy](../self-hosting/proxy-sign-in.md), let `/report/*` and `/api/report/*` through.

@@ -12,6 +12,7 @@ import { MrrPage } from "./Mrr";
 import { RealtimePage } from "./Realtime";
 import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
+import { SellerReportPage } from "./SellerReports";
 import { SettingsPage } from "./Settings";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
@@ -113,6 +114,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/funnels" component={FunnelsPage} />
         <Route path="/social" component={SocialPage} />
         <Route path="/crawlers" component={CrawlersPage} />
+        <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>
         <Route path="/settings/:tab?">{(p) => <SettingsPage tab={p.tab} />}</Route>
       </Switch>
     </SiteContext.Provider>
