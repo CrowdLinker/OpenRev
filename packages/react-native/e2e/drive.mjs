@@ -14,7 +14,6 @@ import { join } from "node:path";
 const [platform, shots, device] = process.argv.slice(2);
 const base = process.env.OPENREV_E2E_URL ?? "http://localhost:3999";
 const APP = "com.example.openrev.sample";
-const STARTED = Date.now();
 const VISITOR = `web-${platform}-${Date.now()}`;
 const USER = `usr-${platform}`;
 mkdirSync(shots, { recursive: true });
@@ -200,17 +199,19 @@ await step("to the background and back: the time in the app counts, the time awa
   const before = await duration();
   await sleep(6_000);
   phone.leave();
-  const open = Date.now() - STARTED;
-  await sleep(10_000);
+  await sleep(20_000); // a slow simulator needs up to ten of them to leave the app
   phone.launch();
   await until("the app is back", async () => (await app("appState")) === "active");
   const counted = (await until("the engaged time", async () => {
     const now = await duration();
     return now >= before + 6_000 && now;
   })) - before;
-  // At most everything from the app's start until leaving it: the ten seconds away would be on top.
-  console.log(`     counted ${counted} ms of ${open}`);
-  assert.ok(counted < open + 2_000, `${counted} ms counted, but the app was open for ${open}`);
+  const { started, left, back } = await app("times");
+  const open = left - started;
+  console.log(`     counted ${counted} ms of ${open}, then ${back - left} ms away`);
+  assert.ok(back - left > 5_000, `only ${back - left} ms away proves nothing`);
+  // At most everything from the app's start until it was in the background: the time away would be on top.
+  assert.ok(counted < open + 500, `${counted} ms counted, but the app was open for ${open}`);
   phone.shot("2-back");
   await app("track", "back");
   await goal("back");

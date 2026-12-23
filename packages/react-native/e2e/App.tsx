@@ -13,6 +13,13 @@ import { useEffect, useState } from "react";
 import { AppState, Text, View } from "react-native";
 import config from "./openrev.json";
 
+// When the app started, and when it last went to the background and came back, by its own clock.
+const times = { started: Date.now(), left: 0, back: 0 };
+AppState.addEventListener("change", (state) => {
+  if (state === "background") times.left = Date.now();
+  else if (state === "active") times.back = Date.now();
+});
+
 OpenRev.init({
   host: config.host,
   websiteId: config.websiteId,
@@ -50,6 +57,7 @@ const calls: Record<string, (...args: any[]) => unknown> = {
   setParams: (params) => navigationRef.dispatch(CommonActions.setParams(params)),
   render: () => render(),
   appState: () => AppState.currentState,
+  times: () => times,
 };
 
 /** Asks the driver what to do next. Calls aren't waited for longer than a second: offline ones take their time. */
