@@ -117,10 +117,10 @@ jobs:
         run: |
           xcodebuild archive -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" > "$RUNNER_TEMP/archive.log" 2>&1 ||
-            { grep "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40; exit 1; }
+            { grep "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40 || true; tail -20 "$RUNNER_TEMP/archive.log"; exit 1; }
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -exportPath "$RUNNER_TEMP/export" > "$RUNNER_TEMP/export.log" 2>&1 ||
-            { grep "error:" "$RUNNER_TEMP/export.log" | sort -u | head -40; exit 1; }
+            { grep "error:" "$RUNNER_TEMP/export.log" | sort -u | head -40 || true; tail -20 "$RUNNER_TEMP/export.log"; exit 1; }
           ls -l "$RUNNER_TEMP/export"/*.ipa
 
       # The key that can upload exists only from here on, after everything that runs code of this repository.

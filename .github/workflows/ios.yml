@@ -17,11 +17,6 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: ios-${{ github.ref }}
-  # A run takes half an hour, and its pictures are worth the wait: a new push queues behind it.
-  cancel-in-progress: false
-
 jobs:
   package:
     name: Package, against a real OpenRev
@@ -44,6 +39,10 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 60
+    concurrency:
+      group: ios-${{ matrix.name }}-${{ github.ref }}
+      # This takes half an hour, and its pictures are worth the wait: a new push queues behind it.
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -77,7 +76,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/build.log" 2>&1 ||
-            { grep -E "error:|warning: .*(actor|Sendable)" "$RUNNER_TEMP/build.log" | sort -u | head -80; tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
+            { grep -E "error:|warning: .*(actor|Sendable)" "$RUNNER_TEMP/build.log" | sort -u | head -80 || true; tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
           grep -E "warning:" "$RUNNER_TEMP/build.log" | sort -u | head -40 || true
       - name: Wait for the simulator and OpenRev
         timeout-minutes: 10
@@ -141,7 +140,7 @@ jobs:
           set -o pipefail
           xcodebuild archive -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" \
             CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/archive.log" 2>&1 ||
-            { grep -E "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40; tail -5 "$RUNNER_TEMP/archive.log"; exit 1; }
+            { grep -E "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40 || true; tail -40 "$RUNNER_TEMP/archive.log"; exit 1; }
       - name: Check what's in it
         run: |
           app="$RUNNER_TEMP/OpenRev.xcarchive/Products/Applications/OpenRev.app"
