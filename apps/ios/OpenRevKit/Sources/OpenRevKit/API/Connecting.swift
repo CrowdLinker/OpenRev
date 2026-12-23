@@ -139,6 +139,8 @@ public struct Connector: Sendable {
         if response.statusCode == 201, let paired = try? Client.decode(Report<Paired>.self, data), let token = Self.token(from: paired.data.token) {
             return token
         }
+        // Exchanging a code needs no key: a server that asks for one, or doesn't know the address, is older than codes.
+        if [401, 404].contains(response.statusCode) { throw ConnectionProblem.pairingUnknown }
         throw ConnectionProblem.pairingFailed(message: (try? Client.decode(PairingError.self, data))?.error?.message ?? "")
     }
 }

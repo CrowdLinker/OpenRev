@@ -126,6 +126,17 @@ private actor Script: Transport {
         }
     }
 
+    @Test func saysWhenAnOpenRevIsOlderThanCodes() async {
+        let old = #"{"status":"error","error":{"code":401,"message":"Missing or invalid API key (Authorization: Bearer <key>)"}}"#
+        let used = #"{"status":"error","error":{"code":400,"message":"This code has expired."}}"#
+        for (step, problem) in [
+            (Script.Step.answer(401, old), ConnectionProblem.pairingUnknown), (.answer(404, ""), .pairingUnknown),
+            (.answer(400, used), .pairingFailed(message: "This code has expired.")), (.answer(500, ""), .pairingFailed(message: "")),
+        ] {
+            await #expect(throws: problem) { try await Connector(transport: Script([step])).pair(at: address, code: "abc", device: "Phone") }
+        }
+    }
+
     @Test func followsAMove() async throws {
         let script = Script([.answer(301, "", ["Location": "https://www.example.com/w/api/health"]), .answer(200, healthy)])
         #expect(try await Connector(transport: script).find("https://example.com/w").address.url.absoluteString == "https://www.example.com/w")

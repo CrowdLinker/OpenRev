@@ -334,6 +334,7 @@ extension ConnectionProblem {
         case .notAToken: String(localized: "That isn't a token. Account tokens start with ort_ and website keys with or_.")
         case .noWebsites: String(localized: "This account has no websites yet. Add one in your OpenRev, then connect again.")
         case .tokenRefused: String(localized: "OpenRev doesn't know this token. It may have been deleted.")
+        case .pairingUnknown: String(localized: "This OpenRev is too old for codes. Update it, or connect with its address and a token.")
         case .pairingFailed(let message):
             message.isEmpty ? String(localized: "This code didn't work. Codes work once, for 10 minutes. Show a new one and scan it.") : message
         }
