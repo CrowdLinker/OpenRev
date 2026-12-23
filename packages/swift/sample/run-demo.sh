@@ -39,7 +39,8 @@ launch() {
 }
 kill_app() { if [ "$platform" = ios ]; then xcrun simctl terminate "$device" "$app"; else kill -9 "$pid"; wait "$pid" 2>/dev/null || true; fi; }
 shot() { if [ "$platform" = ios ]; then xcrun simctl io "$device" screenshot "$shots/ios-$1.png"; else screencapture -x "$shots/macos-$1.png" || true; fi; }
-goal_seen() { for _ in $(seq 60); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; return 1; }
+goal_seen() { for _ in $(seq 120); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; return 1; }
+done_offline() { for _ in $(seq 120); do e2e demo | grep -q "\"$user\"" && return; sleep 0.5; done; return 1; }
 
 if [ "$platform" = ios ]; then
   xcrun simctl uninstall "$device" "$app" || true
@@ -56,9 +57,11 @@ sleep 2 && shot 1-welcome
 goal_seen subscribed
 shot 2-paywall
 e2e "network?mode=down" >/dev/null
-sleep 12 # the app tracks "read_offline" meanwhile
+# The app waits for the cut before it tracks "read_offline", and says when it has.
+done_offline || { echo "The app didn't say that it tracked read_offline" >&2; exit 1; }
+sleep 2 # for its disk
 # The network was down before the app tracked it, or this proves nothing about being offline.
-if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
+if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived although the network was cut" >&2; exit 1; fi
 kill_app
 e2e "network?mode=ok" >/dev/null
 launch

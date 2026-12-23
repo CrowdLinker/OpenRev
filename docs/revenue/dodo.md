@@ -51,8 +51,8 @@ const session = await dodo.checkoutSessions.create({
   product_cart: [{ product_id: "pdt_123", quantity: 1 }],
   return_url: "https://example.com/thanks",
   metadata: {
-    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "",
-    openrev_session_id: jar.get("openrev_session_id")?.value ?? "",
+    openrev_visitor_id: jar.get("openrev_visitor_id")?.value ?? "none",
+    openrev_session_id: jar.get("openrev_session_id")?.value ?? "none",
   },
 });
 // redirect to session.checkout_url (or open it with the overlay checkout SDK)

@@ -7,6 +7,7 @@ import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { profitGroup, profitReport } from "../services/profit";
+import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -93,6 +94,12 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group"] }, limit: { type: "number" } } },
   },
   {
+    name: "get_revenue_traced",
+    description:
+      "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
+    inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } },
+  },
+  {
     name: "get_search_keywords",
     description:
       "Google Search Console keywords for a period (when connected): clicks, impressions, CTR, average position, the top landing page and estimated revenue (the revenue of Google organic visits to each landing page, shared between its keywords by clicks).",
@@ -144,7 +151,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -206,6 +213,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_profit":
       return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+    case "get_revenue_traced":
+      return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
       return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };

@@ -6,6 +6,7 @@ import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../com
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
 import { api, useApi, useLocalStorage } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -416,6 +417,7 @@ export function DashboardPage() {
           toggleRevenue={() => setRevenueBars(!revenueBars)}
           realtimeHref={!isPublic || meta?.sections?.includes("realtime") ? "/realtime" : undefined}
         />
+        <TracedLine />
         {showRevenue && <ProfitStrip />}
         <div className="mt-2 border-t border-zinc-100 px-1 pt-3 dark:border-zinc-800">
           <div className="mb-1 flex items-center justify-between px-2">
