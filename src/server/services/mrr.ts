@@ -18,8 +18,15 @@ import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } fr
 const DAY = 86_400_000;
 /** Late renewals (card retries, dunning) within this window don't count as churn. */
 export const GRACE_MS = 7 * DAY;
-/** D1 accepts at most 100 bound parameters per query. */
-const CHUNK = 90;
+
+/**
+ * The visits (`s`) that brought subscriptions in, and what to bind: one query, however many there are. With a list of ids
+ * instead, SQLite walks every visit of the website for each part of the list. `|| ''` keeps it from doing that here.
+ */
+const subscribersVisits = (q: StatsQuery) => ({
+  sql: `s.id IN (SELECT ${attributionColumn(q.site, q.attribution)} FROM payments WHERE site_id = ? AND subscription_id IS NOT NULL) AND s.site_id || '' IN (?, ?)`,
+  params: [q.site.id, q.site.id, handSiteId(q.site.id)],
+});
 
 interface Charge {
   ts: number;
@@ -156,16 +163,9 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
 
   if (q.filters.length) {
     const f = sessionFilterSql(q.filters);
-    const ids = [...new Set(subs.map((s) => s.session).filter((x): x is string => !!x))];
-    const keep = new Set<string>();
-    for (let i = 0; i < ids.length; i += CHUNK) {
-      const chunk = ids.slice(i, i + CHUNK);
-      const found = await db.all<{ id: string }>(
-        `SELECT s.id FROM sessions s WHERE s.site_id IN (?, ?) AND s.id IN (${chunk.map(() => "?").join(",")})${f.sql}`,
-        [q.site.id, handSiteId(q.site.id), ...chunk, ...f.params],
-      );
-      for (const r of found) keep.add(r.id);
-    }
+    const visits = subscribersVisits(q);
+    const found = await db.all<{ id: string }>(`SELECT s.id FROM sessions s WHERE ${visits.sql}${f.sql}`, [...visits.params, ...f.params]);
+    const keep = new Set(found.map((r) => r.id));
     subs = subs.filter((s) => s.session && keep.has(s.session));
   }
   return subs;
@@ -256,16 +256,12 @@ export async function mrrBreakdown(db: Database, q: StatsQuery, group: MrrGroup,
   const end = Math.min(q.range.to, now) - 1;
   const col = BREAKDOWN_COLUMNS[group] ?? "source";
 
-  const ids = [...new Set(subs.map((s) => s.session).filter((x): x is string => !!x))];
-  const info = new Map<string, { value: string; meta: string | null }>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const chunk = ids.slice(i, i + CHUNK);
-    const rows = await db.all<{ id: string; value: string | null; referrer_domain: string | null }>(
-      `SELECT id, ${col} AS value, referrer_domain FROM sessions WHERE site_id IN (?, ?) AND id IN (${chunk.map(() => "?").join(",")})`,
-      [q.site.id, handSiteId(q.site.id), ...chunk],
-    );
-    for (const r of rows) info.set(r.id, { value: r.value ?? "", meta: r.referrer_domain });
-  }
+  const visits = subscribersVisits(q);
+  const found = await db.all<{ id: string; value: string | null; referrer_domain: string | null }>(
+    `SELECT s.id, s.${col} AS value, s.referrer_domain FROM sessions s WHERE ${visits.sql}`,
+    visits.params,
+  );
+  const info = new Map(found.map((r) => [r.id, { value: r.value ?? "", meta: r.referrer_domain }]));
 
   const rows = new Map<string, { value: string; meta: string | null; mrr: number; subscribers: number; new_mrr: number; new_subscribers: number; churned_mrr: number }>();
   for (const s of subs) {

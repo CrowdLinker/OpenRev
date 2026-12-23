@@ -10,6 +10,7 @@ import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeP
 import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
+import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
@@ -42,6 +43,8 @@ export interface IncomingEvent {
   engagedMs?: number;
   /** destination URL (type=outbound) */
   url?: string;
+  /** What each page measured (type=speed): services/speed.ts */
+  pages?: unknown;
   // identify
   userId?: string;
   email?: string;
@@ -71,7 +74,7 @@ export interface RequestMeta {
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -222,12 +225,14 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   const path = url ? normalizePath(url, !!body.hash, isApp) : "/";
 
   const geo = normalizeGeo(meta.geo);
-  if (isExcluded(site, hostname, path, meta, geo.country)) return { ok: false, reason: "excluded" };
+  // Page speed names its pages itself, and counts only those with a pageview: the page it's sent from doesn't matter.
+  if (isExcluded(site, hostname, type === "speed" ? "" : path, meta, geo.country)) return { ok: false, reason: "excluded" };
 
   const now = Date.now();
   const db = rt.db;
 
   if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
+  if (type === "speed") return recordSpeed(rt, site, body, now);
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
   // ---- identity ----------------------------------------------------------
