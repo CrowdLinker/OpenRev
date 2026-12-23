@@ -59,10 +59,18 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
   const base: BillingInterval = fallback ?? { unit: "month", count: 1 };
 
   const segments: Segment[] = [];
+  // A charge that doesn't say its interval (a mid-cycle change) bills like the plan it follows.
+  let current = base;
+  let paidUntil = 0;
   charges.forEach((c, i) => {
-    const interval = c.interval ?? base;
+    const interval = c.interval ?? current;
+    current = interval;
+    const length = intervalMs(interval);
     const mrr = Math.round(c.revenue * monthlyFactor(interval));
-    const end = c.ts + intervalMs(interval);
+    // In the middle of a period that's already paid, it only pays for the rest of it. Near the end it's a renewal.
+    const midCycle = !c.interval && paidUntil - c.ts > length * 0.15;
+    const end = midCycle ? paidUntil : c.ts + length;
+    paidUntil = end;
     const next = charges[i + 1];
     let to: number;
     if (next) to = next.ts <= end + GRACE_MS ? next.ts : end;

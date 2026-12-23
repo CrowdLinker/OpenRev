@@ -145,6 +145,46 @@ describe("stripe.parse", () => {
     expect(withFee.payments[0].interval).toEqual({ unit: "year", count: 1 });
   });
 
+  describe("billing interval when an invoice has partial, free or one-off lines", () => {
+    const DAY = 86_400;
+    const at = 1_767_225_600;
+    const line = (amount: number, days: number, extra: object = {}) => ({ amount, period: { start: at, end: at + days * DAY }, ...extra });
+    /** Lines as API version 2025-03-31 and later send them: no recurring price. */
+    const plan = { parent: { type: "subscription_item_details", subscription_item_details: { proration: false } } };
+    const partial = { parent: { type: "subscription_item_details", subscription_item_details: { proration: true } } };
+    const pendingPartial = { parent: { type: "invoice_item_details", invoice_item_details: { proration: true } } };
+    const oneOff = { parent: { type: "invoice_item_details", invoice_item_details: { proration: false } } };
+    const old = (interval: string, proration: boolean) => ({ type: proration ? "invoiceitem" : "subscription", proration, price: { recurring: { interval, interval_count: 1 } } });
+    const interval = (reason: string, lines: object[]) =>
+      parseStripeEvent({
+        type: "invoice.paid",
+        data: { object: { id: "in_9", billing_reason: reason, subscription: "sub_9", amount_paid: 1000, currency: "usd", period_start: at - 15 * DAY, period_end: at, lines: { data: lines } } },
+      }).payments[0].interval;
+    const month = { unit: "month", count: 1 };
+    const year = { unit: "year", count: 1 };
+
+    it.each([
+      ["prorations before the plan", [line(-1000, 15, partial), line(2500, 15, partial), line(5000, 31, plan)], month],
+      ["prorations as invoice items", [line(-1000, 15, pendingPartial), line(2500, 15, pendingPartial), line(5000, 31, plan)], month],
+      ["a monthly plan changed to a yearly one", [line(-1000, 15, partial), line(24_000, 365, plan)], year],
+      ["several seats and an add-on", [line(1500, 7, partial), line(10_000, 31, { ...plan, quantity: 5 }), line(900, 31, plan)], month],
+      ["a one-off item with a period", [line(5000, 7, oneOff), line(12_000, 365, plan)], year],
+      ["only prorations", [line(-1000, 15, partial), line(2500, 15, partial)], null],
+      ["a paid setup fee and a free trial", [line(5000, 0, oneOff), line(0, 14, plan)], null],
+      ["prorations before the plan, older API", [line(-1000, 15, old("month", true)), line(24_000, 365, old("year", false))], year],
+      ["a usage line before the plan", [line(1200, 16, plan), line(5000, 31, plan)], month],
+      ["a paid setup fee and a free trial, older API", [line(5000, 0, old("month", true)), line(0, 14, old("year", false))], year],
+      ["only prorations, older API", [line(-1000, 200, old("year", true)), line(2500, 15, old("month", true))], month],
+    ])("%s", (_label, lines, expected) => expect(interval("subscription_cycle", lines)).toEqual(expected));
+
+    // With a fixed billing date, the first invoice's only line is marked as partial and paid by the days it covers.
+    it.each([
+      ["a whole month", [line(2000, 30, partial)], month],
+      ["half a year of a yearly plan", [line(12_000, 183, partial)], { unit: "month", count: 6 }],
+      ["a week of a monthly plan", [line(467, 7, partial)], { unit: "week", count: 1 }],
+    ])("first invoice up to a fixed billing date: %s", (_label, lines, expected) => expect(interval("subscription_create", lines)).toEqual(expected));
+  });
+
   it("records cumulative refunds linked to the original payment", () => {
     const r = parseStripeEvent({
       type: "charge.refunded",
