@@ -3,6 +3,7 @@ import type { Database } from "../../src/server/db/types";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { SESSION, VISITOR } from "./_helpers";
+import realEvents from "./fixtures/stripe-subscriptions.json";
 import { replay } from "./replay";
 
 // A Stripe subscription through the whole app: signed webhooks in, payments, channel and MRR out.
@@ -37,7 +38,13 @@ const checkout = {
     },
   },
 };
-const invoice = (id: string, reason: string, at: number) => ({
+const line = (amount: number, start: number, days: number, proration = false) => ({
+  amount,
+  period: { start, end: start + days * DAY },
+  pricing: { price_details: { price: "price_1" } },
+  parent: { type: "subscription_item_details", subscription_item_details: { proration } },
+});
+const invoice = (id: string, reason: string, at: number, lines = [line(2000, at, 30)]) => ({
   id: `evt_${id}`,
   type: "invoice.paid",
   created: at,
@@ -46,11 +53,11 @@ const invoice = (id: string, reason: string, at: number) => ({
       id,
       customer: "cus_1",
       billing_reason: reason,
-      amount_paid: 2000,
+      amount_paid: lines.reduce((n, l) => n + l.amount, 0),
       currency: "usd",
       status_transitions: { paid_at: at },
       parent: { subscription_details: { subscription: "sub_1", metadata: {} } },
-      lines: { data: [{ amount: 2000, period: { start: at, end: at + 30 * DAY }, pricing: { price_details: { price: "price_1" } } }] },
+      lines: { data: lines },
     },
   },
 });
@@ -82,5 +89,55 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     expect(await r.mrr((START + 40 * DAY) * 1000)).toMatchObject({ mrr: 2000, subscribers: 1, churned_subscribers: 0 });
     // No further payment: lost once the paid period and the 7 days' grace are over.
     expect(await r.mrr((START + 70 * DAY) * 1000)).toMatchObject({ mrr: 0, subscribers: 0, churned_subscribers: 1 });
+  });
+
+  /** A $20 monthly plan paid on day 0, then one more invoice; returns the MRR on a later day. */
+  const change = async (day: number, reason: string, lines: ReturnType<typeof line>[], mrrDay: number) => {
+    const r = await replay("stripe", makeDb, { start: (START - 3600) * 1000 });
+    await r.deliver(START * 1000, first);
+    await r.deliver((START + day * DAY) * 1000, invoice("in_2", reason, START + day * DAY, lines));
+    return r.mrr((START + mrrDay * DAY) * 1000);
+  };
+  const mid = START + 15 * DAY;
+  const next = START + 30 * DAY;
+
+  it("counts an upgrade to $50 as monthly when its partial lines come with the next invoice", async () => {
+    // $50 for the new month plus $15 for the rest of the old one: off by the $15 until the next renewal, as documented.
+    expect(await change(30, "subscription_cycle", [line(-1000, mid, 15, true), line(2500, mid, 15, true), line(5000, next, 30)], 31)).toMatchObject({ mrr: 6500, subscribers: 1 });
+  });
+
+  it("counts a partial charge invoiced at once by the plan's interval", async () => {
+    expect(await change(15, "subscription_update", [line(-1000, mid, 15, true), line(2500, mid, 15, true)], 29)).toMatchObject({ mrr: 1500, subscribers: 1 });
+  });
+
+  it("spreads a change from monthly to $240 a year over twelve months", async () => {
+    // $240 less $10 for the unused half month.
+    expect(await change(30, "subscription_cycle", [line(-1000, mid, 15, true), line(24_000, next, 365)], 90)).toMatchObject({ mrr: 1917, subscribers: 1 });
+  });
+
+  // Events a Stripe test account really sent (API version 2026-12-16.endive), with ids and links replaced. The
+  // renewals follow the first payments by minutes: those subscriptions were started a month back.
+  it("reads the interval of every real invoice", async () => {
+    const start = realEvents[0].created;
+    const r = await replay("stripe", makeDb, { start: (start - 3600) * 1000 });
+    const buyers = ["ann", "bob", "cat", "eve", "fay"];
+    for (const b of buyers) await r.visit((start - 600) * 1000, `visitor-${b}`, `session-${b}`, `src-${b}`);
+    // Without the buyer who pays in euros, whose MRR depends on the exchange rate.
+    let now = start;
+    for (const e of realEvents) if (!JSON.stringify(e).includes("cus_4")) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
+
+    const paid = (await r.payments()).filter((p) => p.type !== "refund");
+    expect(paid.map((p) => [p.visitor_id, p.source, Number(p.amount), p.billing_interval, p.billing_interval_count])).toEqual([
+      ["visitor-ann", "src-ann", 2000, "month", 1],
+      ["visitor-cat", "src-cat", 2000, "month", 1],
+      ["visitor-eve", "src-eve", 2000, "month", 1],
+      // An upgrade invoiced at once: only partial lines, so the interval is the plan's.
+      ["visitor-eve", "src-eve", 3000, null, null],
+      ["visitor-ann", "src-ann", 5000, "month", 1],
+      ["visitor-bob", "src-bob", 2000, "month", 1],
+      ["visitor-cat", "src-cat", 2000, "month", 1],
+      ["visitor-fay", "src-fay", 2000, "month", 1],
+    ]);
+    expect(await r.mrr((start + 10 * DAY) * 1000)).toMatchObject({ mrr: 14_000, subscribers: 5, new_subscribers: 5, assumed_interval: 0 });
   });
 });

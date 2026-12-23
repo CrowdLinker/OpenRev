@@ -58,8 +58,11 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
   const base: BillingInterval = fallback ?? { unit: "month", count: 1 };
 
   const segments: Segment[] = [];
+  // A charge that doesn't say its interval (a mid-cycle change) bills like the plan it follows.
+  let current = base;
   charges.forEach((c, i) => {
-    const interval = c.interval ?? base;
+    const interval = c.interval ?? current;
+    current = interval;
     const mrr = Math.round(c.revenue * monthlyFactor(interval));
     const end = c.ts + intervalMs(interval);
     const next = charges[i + 1];

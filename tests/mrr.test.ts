@@ -57,6 +57,16 @@ describe("billing intervals", () => {
   });
 });
 
+describe("a charge without an interval", () => {
+  it("bills like the plan the subscription was on, not the one it started with", () => {
+    // Monthly, then yearly from day 31, then a mid-year charge for an extra seat that doesn't say its interval.
+    const s = buildSubscription("stripe:sub_1", [charge(0, 2000), charge(31, 24_000, { unit: "year", count: 1 }), charge(200, 6000, null)], T0 + 300 * DAY);
+    expect(mrrAt(s, T0 + 100 * DAY)).toBe(2000);
+    expect(mrrAt(s, T0 + 299 * DAY)).toBe(500);
+    expect(s.assumedInterval).toBe(false);
+  });
+});
+
 describe("subscription coverage", () => {
   const now = T0 + 400 * DAY;
 

@@ -30,17 +30,37 @@ function invoiceMetadata(invoice: Obj): Obj[] {
   ].filter(Boolean);
 }
 
-/** The billing interval of a subscription invoice: the price's recurring interval, else its line's period. */
+const isProration = (l: Obj) => !!(l.proration ?? l.parent?.subscription_item_details?.proration ?? l.parent?.invoice_item_details?.proration);
+const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "invoice_item_details";
+
+/**
+ * The billing interval of a subscription invoice, from the plan's own line: its price's recurring interval, or (since
+ * API version 2025-03-31, which leaves the price out) the period the line covers.
+ *
+ * Every line has a period, but only a whole one tells the interval. A mid-cycle change adds lines for the rest of the
+ * old period, a trial a free line for its length, and a setup fee no period at all. When only such lines are there the
+ * interval is unknown (null), and MRR uses that of the subscription's other payments.
+ *
+ * A first invoice is the exception: with a fixed billing date its only line is marked as partial, but the amount is for
+ * the period it covers, however long. Under a month that says little about the plan, so it stays unknown.
+ */
 function invoiceInterval(invoice: Obj): BillingInterval | null {
-  // Every line has a period, so prefer the subscription's own line over a setup fee or one-off item listed first.
-  const lines: Obj[] = invoice.lines?.data ?? [];
-  const line: Obj = lines.find((l) => l?.price?.recurring || l?.plan) ?? lines.find((l) => l?.period) ?? {};
-  const recurring: Obj | undefined = line.price?.recurring ?? line.plan;
-  return (
-    parseInterval(recurring?.interval, recurring?.interval_count) ??
-    intervalFromPeriod(line.period?.start, line.period?.end) ??
-    intervalFromPeriod(invoice.period_start, invoice.period_end)
-  );
+  const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
+  if (!lines.length) return intervalFromPeriod(invoice.period_start, invoice.period_end);
+  const recurring = (l: Obj) => {
+    const r: Obj | undefined = l.price?.recurring ?? l.plan;
+    return parseInterval(r?.interval, r?.interval_count);
+  };
+  const whole = lines.filter((l) => !isProration(l) && !isOneOff(l) && l.amount !== 0);
+  const partial = lines.filter((l) => isProration(l) && !(l.amount < 0));
+  const first = (from: Obj[], read: (l: Obj) => BillingInterval | null) => from.map(read).find(Boolean) ?? null;
+  const period = (l: Obj) => intervalFromPeriod(l.period?.start, l.period?.end);
+  const known = first(whole, recurring) ?? first(whole, period) ?? first(partial, recurring);
+  if (known || invoice.billing_reason !== "subscription_create") return known;
+  return first(partial, (l) => {
+    const i = period(l);
+    return i && (i.unit === "month" || i.unit === "year") ? i : null;
+  });
 }
 
 function invoiceSubscription(invoice: Obj): string | null {

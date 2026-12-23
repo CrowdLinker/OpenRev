@@ -52,7 +52,7 @@ OpenRev stores it with each payment:
 
 | Provider | Interval from |
 | --- | --- |
-| Stripe | The invoice line's price (`recurring.interval`), or the line's billing period |
+| Stripe | The price (`recurring.interval`) or billing period of the invoice's subscription line. Proration, free and one-off lines are skipped |
 | Paddle | The price's `billing_cycle`, or the transaction's `billing_period` |
 | Polar | The subscription's or product's `recurring_interval` |
 | Gumroad | The membership's `recurrence` |
@@ -65,7 +65,9 @@ OpenRev stores it with each payment:
 
 For other payments, OpenRev infers the interval from the gaps between a subscription's payments. It snaps them to
 weekly, monthly, quarterly, half-yearly or yearly. A subscription with a single payment and no interval is assumed to be
-monthly until its next payment shows otherwise. The MRR tab says how many subscriptions that applies to.
+monthly until its next payment shows otherwise. The MRR tab says how many subscriptions that applies
+to. When only some payments of a subscription lack an interval, such as a mid-cycle proration charge, they use the
+interval of the payment before them.
 
 ## API and MCP
 

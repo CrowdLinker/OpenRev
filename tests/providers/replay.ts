@@ -23,13 +23,16 @@ const SIGN: Record<string, (raw: string) => Promise<Record<string, string>>> = {
   lemonsqueezy: async (raw) => ({ "x-signature": await signHex("SHA-256", SECRET, raw) }),
 };
 
+/** Replays started so far. Each signs up in its own 15-minute window, since the app limits signups per window. */
+let started = 0;
+
 /**
  * Replays a provider's webhook payloads through the whole app (signed HTTP request → payments → MRR), with the clock
  * set to when things happened. Call `vi.useRealTimers()` after each test.
  */
 export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<Database>, opts: { currency?: string; start: number }) {
   const at = (ms: number) => vi.setSystemTime(ms);
-  vi.useFakeTimers({ toFake: ["Date"], now: opts.start });
+  vi.useFakeTimers({ toFake: ["Date"], now: opts.start - ++started * 20 * 60_000 });
   const rt = await testRuntime(await makeDb());
   const app = createApp(() => rt);
   let cookie = "";
