@@ -84,13 +84,24 @@ public struct AccountStore: Sendable {
 
     public func forget(_ account: Account) async {
         secrets.remove(account.id)
-        await forgetAnswers(of: account)
+        await forgetAnswers(of: account, forGood: true)
     }
 
-    public func forgetAnswers(of account: Account) async {
-        await cache.removeAll(of: account.keyID)
-        await glances.removeAll(of: account.keyID)
+    /// `forGood` when the key isn't used any more, so that an answer still on its way isn't saved either.
+    public func forgetAnswers(of account: Account, forGood: Bool = false) async {
+        await cache.removeAll(of: account.keyID, forGood: forGood)
+        await glances.removeAll(of: account.keyID, forGood: forGood)
     }
+
+    /// For websites that are gone from the server, or that this person no longer sees: their answers hold names and emails.
+    public func forgetAnswers(of websites: [Website], in account: Account) async {
+        for website in websites {
+            await cache.removeAll(of: Self.owner(account, website))
+            await forgetGlance(at: website, of: account)
+        }
+    }
+
+    private static func owner(_ account: Account, _ website: Website?) -> String { website.map { "\(account.keyID)/\($0.id)" } ?? account.keyID }
 
     /// The figures last seen for a website: what a widget shows when the server doesn't answer.
     public func glance(at website: Website, of account: Account) async -> Glance? {
@@ -109,7 +120,8 @@ public struct AccountStore: Sendable {
     public func forgetGlance(at website: Website, of account: Account) async { await glances.remove(.init(owner: account.keyID, request: website.id)) }
 
     public func save(_ glance: Glance, of website: Website, in account: Account) async {
-        guard let data = try? JSONEncoder().encode(glance) else { return }
+        // A widget can finish reading after the app was told to forget the website.
+        guard load().contains(where: { $0.keyID == account.keyID && $0.websites.contains { $0.id == website.id } }), let data = try? JSONEncoder().encode(glance) else { return }
         await glances.write(data, for: .init(owner: account.keyID, request: website.id))
     }
 
@@ -119,6 +131,7 @@ public struct AccountStore: Sendable {
     private struct Goodbye: Codable {
         let id: String
         let address: ServerAddress
+        let since: Date
     }
 
     private func changeGoodbyes(_ change: (inout [Goodbye]) -> Void) {
@@ -135,21 +148,23 @@ public struct AccountStore: Sendable {
     }
 
     /// Remembers to delete a paired token on its server, which may not be reachable now.
-    public func signOutLater(_ token: String, at address: ServerAddress) {
-        let goodbye = Goodbye(id: "goodbye-" + UUID().uuidString, address: address)
+    public func signOutLater(_ token: String, at address: ServerAddress, now: Date = .now) {
+        let goodbye = Goodbye(id: "goodbye-" + UUID().uuidString, address: address, since: now)
         guard (try? secrets.write(token, for: goodbye.id)) != nil else { return }
         changeGoodbyes { $0.append(goodbye) }
     }
 
-    /// Deletes what `signOutLater` remembered. What can't be reached stays for the next time.
-    public func finishSigningOut() async {
+    /// Deletes what `signOutLater` remembered. What can't be reached stays for the next time, for 30 days: a server that's
+    /// gone for good never answers, and its token must not stay on the device forever.
+    public func finishSigningOut(now: Date = .now) async {
         for goodbye in goodbyes {
             if let token = secrets.read(goodbye.id) {
                 do {
                     try await Client(address: goodbye.address, token: token, transport: transport).signOut()
                 } catch {
                     // A server that no longer knows the token has nothing left to delete.
-                    guard let problem = error as? LoadProblem, !problem.isTemporary else { continue }
+                    let isGivenUp = now.timeIntervalSince(goodbye.since) > 30 * 86_400
+                    guard isGivenUp || (error as? LoadProblem)?.isTemporary == false else { continue }
                 }
             }
             secrets.remove(goodbye.id)
@@ -159,12 +174,14 @@ public struct AccountStore: Sendable {
 
     public func token(of account: Account) -> String? { secrets.read(account.id) }
 
-    public func client(for account: Account) -> Client {
+    /// Reads one of the account's websites, or what belongs to the account itself.
+    public func client(for account: Account, website: Website? = nil) -> Client {
+        let owner = Self.owner(account, website)
         if account.kind == .demo {
-            return Client(address: DemoTransport.address, token: DemoTransport.token, cacheID: account.keyID, transport: DemoTransport.shared)
+            return Client(address: DemoTransport.address, token: DemoTransport.token, cacheID: owner, transport: DemoTransport.shared)
         }
         // Without a key the server says it's signed out, which the app knows how to show.
-        return Client(address: account.address, token: token(of: account) ?? "", cacheID: account.keyID, transport: transport, cache: cache)
+        return Client(address: account.address, token: token(of: account) ?? "", cacheID: owner, transport: transport, cache: cache)
     }
 }
 
@@ -232,4 +249,5 @@ public final class MemorySecrets: SecretStore, @unchecked Sendable {
     public func write(_ secret: String, for id: String) { lock.withLock { values[id] = secret } }
     public func remove(_ id: String) { lock.withLock { values[id] = nil } }
     public func removeAll() { lock.withLock { values = [:] } }
+    var isEmpty: Bool { lock.withLock { values.isEmpty } }
 }

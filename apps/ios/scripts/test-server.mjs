@@ -9,7 +9,11 @@
 //   /             OpenRev
 //   /workspace    the same OpenRev under a path, as behind a reverse proxy
 //   /slow         the same, answering after 4 seconds
+// and with --run also
+//   /team         another OpenRev, whose people sign in through a proxy in front of it (docs/self-hosting/proxy-sign-in.md)
+//   /gone         nothing any more: "Not found" to everything
 import { spawn, spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -38,23 +42,45 @@ if (!existsSync(join(root, "dist/server/node.js"))) {
 rmSync(folder, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 
-let server;
-async function startServer() {
-  server = spawn(process.execPath, [join(root, "dist/server/node.js")], {
+let server, team;
+async function launch(port, data, more = {}) {
+  const child = spawn(process.execPath, [join(root, "dist/server/node.js")], {
     cwd: root,
-    env: { ...process.env, PORT: String(innerPort), DATA_DIR: folder, GEOIP_AUTO_DOWNLOAD: "false", OPENREV_SECRET: "test-only", DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(port), DATA_DIR: data, GEOIP_AUTO_DOWNLOAD: "false", OPENREV_SECRET: "test-only", DATABASE_URL: "", ...more },
     stdio: ["ignore", openSync(join(folder, "server.log"), "a"), "inherit"],
   });
   for (let i = 0; ; i++) {
-    if (await fetch(`http://127.0.0.1:${innerPort}/api/health`).then((r) => r.ok, () => false)) return;
+    if (await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false)) return child;
     if (i > 60) throw new Error("OpenRev didn't start");
     await new Promise((r) => setTimeout(r, 250));
   }
 }
+const startServer = async () => (server = await launch(innerPort, folder));
+
+// The proxy in front of /team: it knows its people by a cookie, and tells OpenRev who they are with a signed token.
+const teamPort = port + 2;
+const teamSecret = "only-the-proxy-and-openrev-know-this-one";
+const people = {
+  olive: { sub: "olive", email: "olive@example.com", name: "Olive", role: "owner" },
+  mia: { sub: "mia", email: "mia@example.com", name: "Mia", role: "member", revenue: false },
+};
+function identity(cookie = "") {
+  const person = people[cookie.match(/team=(\w+)/)?.[1]];
+  if (!person) return {};
+  const iat = Math.floor(Date.now() / 1000);
+  const text = [{ alg: "HS256", typ: "JWT" }, { ...person, iat, exp: iat + 60 }].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+  return { "x-proxy-identity": `${text}.${createHmac("sha256", teamSecret).update(text).digest("base64url")}` };
+}
 const proxy = http.createServer((req, res) => {
   const slow = req.url.startsWith("/slow/");
-  const prefix = ["/workspace", "/slow"].find((p) => req.url === p || req.url.startsWith(p + "/")) ?? "";
-  const headers = { ...req.headers, "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http", ...(prefix ? { "x-forwarded-prefix": prefix } : {}) };
+  const prefix = ["/workspace", "/slow", "/team", "/gone"].find((p) => req.url === p || req.url.startsWith(p + "/")) ?? "";
+  if (prefix === "/gone") return res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+  const isTeam = prefix === "/team";
+  const who = isTeam ? identity(req.headers.cookie) : {};
+  // Its pages are for people who signed in. The API has its own keys, and passes.
+  if (isTeam && !who["x-proxy-identity"] && !req.url.startsWith("/team/api/")) return res.writeHead(302, { location: "/signin" }).end();
+  if (isTeam) delete req.headers["x-proxy-identity"];
+  const headers = { ...req.headers, ...who, "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http", ...(prefix ? { "x-forwarded-prefix": prefix } : {}) };
   const began = Date.now();
   res.on("close", () => {
     const took = Date.now() - began - (slow ? 4000 : 0);
@@ -63,7 +89,7 @@ const proxy = http.createServer((req, res) => {
   const forward = () =>
     req.pipe(
       http
-        .request({ host: "127.0.0.1", port: innerPort, method: req.method, path: req.url.slice(prefix.length) || "/", headers, agent: false }, (answer) => {
+        .request({ host: "127.0.0.1", port: isTeam ? teamPort : innerPort, method: req.method, path: req.url.slice(prefix.length) || "/", headers, agent: false }, (answer) => {
           res.writeHead(answer.statusCode, answer.headers);
           answer.pipe(res);
         })
@@ -80,6 +106,7 @@ function stop(code) {
   clearInterval(timer);
   proxy.close();
   server.kill();
+  team?.kill();
   process.exit(code);
 }
 process.on("SIGINT", () => stop(0));
@@ -218,6 +245,13 @@ const info = {
   // The same visits come out only for the same day: `ServerTests` compares with the demo as it was then.
   writtenAt,
 };
+if (run) {
+  const data = join(folder, "team");
+  mkdirSync(data);
+  team = await launch(teamPort, data, { PROXY_AUTH_SECRET: teamSecret, PROXY_LOGIN_URL: `${base}/signin` });
+  const res = await fetch(`${base}/team/api/sites`, { method: "POST", headers: { "content-type": "application/json", cookie: "team=olive" }, body: JSON.stringify({ domain: "team.example" }) });
+  if (!res.ok) throw new Error(`/team: ${res.status} ${await res.text()}`);
+}
 writeFileSync(infoFile, JSON.stringify(info, null, 2));
 console.log(`OpenRev is ready at ${base} (owner@example.com / test-password). Keys are in ${infoFile}`);
 

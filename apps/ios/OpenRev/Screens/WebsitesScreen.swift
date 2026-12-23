@@ -84,14 +84,14 @@ struct WebsiteRow: View {
         if let now = overview.value {
             let visitors = Text(Phrase.visitors(now.visitors, formats)).foregroundStyle(.secondary)
             if isCompact {
-                let revenue = now.revenue.map { Text(formats.money($0, site.currency)).foregroundStyle(Color.money).fontWeight(.medium) }
+                let revenue = now.revenue.map { Text(formats.money($0, overview.currency ?? site.currency)).foregroundStyle(Color.money).fontWeight(.medium) }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) { revenue; visitors }
                     VStack(alignment: .leading) { revenue; visitors }
                 }
                 .monospacedDigit().lineLimit(1)
             } else {
-                if let revenue = now.revenue { Text(formats.money(revenue, site.currency)).foregroundStyle(Color.money).fontWeight(.semibold).monospacedDigit() }
+                if let revenue = now.revenue { Text(formats.money(revenue, overview.currency ?? site.currency)).foregroundStyle(Color.money).fontWeight(.semibold).monospacedDigit() }
                 visitors.font(.footnote).monospacedDigit()
             }
         } else if let problem = overview.problem {

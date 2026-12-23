@@ -69,7 +69,7 @@ import WidgetKit
             forgetRevenue(of: same)
             if same.isPaired, let oldToken { store.signOutLater(oldToken, at: same.address) }
             Task { [store] in
-                await store.forgetAnswers(of: same)
+                await store.forgetAnswers(of: same, forGood: true)
                 await store.finishSigningOut()
             }
         }
@@ -113,11 +113,17 @@ import WidgetKit
     /// Websites come and go on the server, and change their name, currency or time zone.
     func refreshWebsites() async {
         for account in accounts where account.kind != .demo {
-            guard let websites = try? await store.client(for: account).load(.websites()).value.items, !websites.isEmpty,
-                let index = accounts.firstIndex(where: { $0.id == account.id }), accounts[index].websites != websites
+            guard let answer = try? await store.client(for: account).load(.websites()).value,
+                let index = accounts.firstIndex(where: { $0.id == account.id }), accounts[index].keyID == account.keyID
             else { continue }
+            let known = accounts[index].websites
+            let missing = known.filter { website in !answer.items.contains { $0.id == website.id } }
+            // One this version of the app can't read is still there.
+            let websites = answer.isComplete ? answer.items : answer.items + missing
+            guard known != websites else { continue }
             accounts[index].websites = websites
             changed()
+            if answer.isComplete { await store.forgetAnswers(of: missing, in: account) }
         }
     }
 
@@ -128,7 +134,16 @@ import WidgetKit
     func learned(_ metrics: Metrics, about site: Site) {
         let hidden = metrics.revenue == nil
         guard hidden != withoutRevenue.contains(site.id) else { return }
-        if hidden { withoutRevenue.insert(site.id) } else { withoutRevenue.remove(site.id) }
+        if hidden {
+            withoutRevenue.insert(site.id)
+            // Amounts someone may no longer see must not stay on their device.
+            Task { [store] in
+                await store.forgetAnswers(of: site.account)
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        } else {
+            withoutRevenue.remove(site.id)
+        }
         defaults.set(Array(withoutRevenue), forKey: Self.withoutRevenueKey)
     }
 }

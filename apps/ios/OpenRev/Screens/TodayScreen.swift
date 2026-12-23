@@ -19,6 +19,9 @@ struct TodayScreen: View {
     @State private var payments = Reading<Rows<Payment>>()
 
     private var showsMoney: Bool { app.seesRevenue(site) }
+    private var currency: String { overview.currency ?? site.currency }
+    /// Large, and larger for people who read large text.
+    @ScaledMetric(relativeTo: .largeTitle) private var headlineSize = 52.0
 
     var body: some View {
         ScrollView {
@@ -49,7 +52,7 @@ struct TodayScreen: View {
         .onChange(of: overview.value) { _, metrics in 
             guard let metrics else { return }
             app.learned(metrics, about: site)
-            if let currency = overview.loaded?.report.currency, currency != site.currency { Task { await app.refreshWebsites() } }
+            if currency != site.currency { Task { await app.refreshWebsites() } }
         }
         .accessibilityIdentifier("today")
     }
@@ -84,8 +87,8 @@ struct TodayScreen: View {
                 Spacer()
                 Button { openSection(.visitors) } label: { online }.buttonStyle(.plain).accessibilityIdentifier("online")
             }
-            Text(overview.isFirstLoad ? "$0,000" : main.text(overview.value.flatMap(main.value), currency: site.currency, formats))
-                .font(.system(size: 52, weight: .bold, design: .rounded))
+            Text(overview.isFirstLoad ? "$0,000" : main.text(overview.value.flatMap(main.value), currency: currency, formats))
+                .font(.system(size: headlineSize, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.4)
                 .contentTransition(.numericText())
@@ -109,7 +112,7 @@ struct TodayScreen: View {
         ChangeLabel(trend: Trend(overview.value.flatMap(metric.value), overview.loaded?.report.comparable().flatMap(metric.value)), isBetterWhenLower: metric.isBetterWhenLower)
         if let before, let value = metric.value(before) {
             // Servers before `compare=elapsed` compare with all of yesterday, and the words must say so.
-            let text = metric.text(value, currency: site.currency, formats)
+            let text = metric.text(value, currency: currency, formats)
             Text(overview.loaded?.report.previousRange != nil ? "\(text) yesterday by now" : "\(text) yesterday")
                 .foregroundStyle(.secondary)
         }
@@ -133,7 +136,7 @@ struct TodayScreen: View {
             let before = yesterday.value?.items ?? []
             DayRaceChart(
                 today: Glance.samples(points, until: now, main.value), yesterday: Glance.samples(before, until: .distantFuture, main.value), color: main.color,
-                axis: { main.text($0, currency: site.currency, formats) }
+                axis: { main.text($0, currency: currency, formats) }
             )
             .accessibilityLabel(Text("Today compared with yesterday, hour by hour"))
         } else {
@@ -150,7 +153,7 @@ struct TodayScreen: View {
             ForEach(metrics) { metric in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(metric == .revenuePerVisitor ? "Per visitor" : metric.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(overview.isFirstLoad ? "0,000" : metric.text(overview.value.flatMap(metric.value), currency: site.currency, formats))
+                    Text(overview.isFirstLoad ? "0,000" : metric.text(overview.value.flatMap(metric.value), currency: currency, formats))
                         .font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .skeleton(overview.isFirstLoad)
                     ChangeLabel(

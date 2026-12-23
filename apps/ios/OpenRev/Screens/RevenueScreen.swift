@@ -33,7 +33,8 @@ struct RevenueScreen: View {
                         revenue
                         recurring
                         latest
-                        value
+                        // The server doesn't filter this one, and it would look as if it did.
+                        if settings.filters.isEmpty { value }
                     }
                 }
             }
@@ -45,14 +46,17 @@ struct RevenueScreen: View {
         .reading(series, .timeseries(scope, by: settings.granularity))
         .reading(mrr, .mrr(scope))
         .reading(payments, .payments(scope, limit: 6))
-        .reading(lifetime, .lifetimeValue(scope, by: group))
+        .reading(lifetime, settings.filters.isEmpty ? .lifetimeValue(scope, by: group) : nil)
         .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
         .onChange(of: series.value?.items) { selection = nil }
+        .onChange(of: series.loaded?.date, initial: true) { settings.shown = series.loaded?.report.range?.interval }
         .onChange(of: mrr.value?.timeseries) { mrrSelection = nil }
         .accessibilityIdentifier("revenue")
     }
 
-    private func money(_ value: Double?) -> String { value.map { formats.money($0, site.currency) } ?? "–" }
+    private func money<Value: Decodable & Sendable>(_ value: Double?, _ reading: Reading<Value>, _ style: Formats.MoneyStyle = .short) -> String {
+        value.map { formats.money($0, reading.currency ?? site.currency, style) } ?? "–"
+    }
 
     private func headline(_ title: String, _ value: String, trend: Trend) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -70,19 +74,19 @@ struct RevenueScreen: View {
             CardContent(reading: overview, height: 330) { now in
                 let points = series.value?.items ?? []
                 let selected = selection.flatMap { points.indices.contains($0) ? points[$0] : nil }
-                let interval = settings.granularity ?? series.loaded?.report.range?.interval ?? .day
+                let interval = series.loaded?.report.range?.interval ?? settings.granularity ?? .day
                 headline(
-                    selected.map { formats.bucket($0.label, interval, long: true) } ?? String(localized: "Revenue"), money(selected?.revenue ?? now.revenue),
+                    selected.map { formats.bucket($0.label, interval, long: true) } ?? String(localized: "Revenue"), money(selected?.revenue ?? now.revenue, overview),
                     trend: selected == nil ? Trend(now.revenue, overview.loaded?.report.comparable()?.revenue) : Trend(nil, nil))
                 TimelineChart(
                     values: points.enumerated().map { ChartValue(index: $0, label: $1.label, value: $1.revenue ?? 0) }, granularity: interval, isTotal: true,
-                    color: .money, axis: { money($0) }, selection: $selection
+                    color: .money, axis: { money($0, series) }, selection: $selection
                 )
                 .frame(height: 190).outdated(series.isOutdated)
                 .accessibilityLabel("Revenue over time")
                 Facts([
-                    ("New sales", money(now.newRevenue)), ("Renewals", money(now.renewalRevenue)), ("Refunds", money(now.refunds)),
-                    ("Payments", formats.count(now.payments ?? 0)), ("Average payment", now.averageOrder.map { formats.money($0, site.currency, .regular) } ?? "–"),
+                    ("New sales", money(now.newRevenue, overview)), ("Renewals", money(now.renewalRevenue, overview)), ("Refunds", money(now.refunds, overview)),
+                    ("Payments", formats.count(now.payments ?? 0)), ("Average payment", money(now.averageOrder, overview, .regular)),
                     ("Conversion", now.conversionRate.map { formats.percent($0) } ?? "–"),
                 ])
             }
@@ -102,17 +106,17 @@ struct RevenueScreen: View {
                     let interval = mrr.loaded?.report.range?.interval ?? .day
                     headline(
                         selected.map { formats.bucket($0.label, interval, long: true) } ?? String(localized: "Monthly recurring revenue"),
-                        money(selected?.mrr ?? summary.mrr), trend: selected == nil ? Trend(summary.mrr, summary.mrrStart) : Trend(nil, nil))
+                        money(selected?.mrr ?? summary.mrr, mrr), trend: selected == nil ? Trend(summary.mrr, summary.mrrStart) : Trend(nil, nil))
                     TimelineChart(
                         values: points.enumerated().map { ChartValue(index: $0, label: $1.label, value: $1.mrr) }, granularity: interval, isTotal: false,
-                        color: .money, axis: { money($0) }, selection: $mrrSelection
+                        color: .money, axis: { money($0, mrr) }, selection: $mrrSelection
                     )
                     .frame(height: 190)
                     .accessibilityLabel("Monthly recurring revenue over time")
                     MovementsView(movements: summary.movements)
                     Facts([
-                        ("Subscribers", formats.count(summary.subscribers)), ("Per subscriber", formats.money(summary.revenuePerSubscriber, site.currency, .regular)),
-                        ("Yearly", money(summary.arr)), ("Churn", summary.churnRate.map { formats.percent($0) } ?? "–"),
+                        ("Subscribers", formats.count(summary.subscribers)), ("Per subscriber", money(summary.revenuePerSubscriber, mrr, .regular)),
+                        ("Yearly", money(summary.arr, mrr)), ("Churn", summary.churnRate.map { formats.percent($0) } ?? "–"),
                         ("Retention", summary.netRevenueRetention.map { formats.percent($0) } ?? "–"),
                     ])
                 }
@@ -151,7 +155,7 @@ struct RevenueScreen: View {
                                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                                 }
                                 Spacer(minLength: 8)
-                                Text(formats.money(row.averageValue, site.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money)
+                                Text(money(row.averageValue, lifetime)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money)
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -194,6 +198,7 @@ struct MovementsView: View {
     let movements: Movements
     @Environment(\.formats) private var formats
     @Environment(\.site) private var site
+    @Environment(\.currency) private var currency
 
     var body: some View {
         let rows: [(LocalizedStringResource, Double)] = [
@@ -211,7 +216,7 @@ struct MovementsView: View {
                             .frame(maxHeight: .infinity)
                     }
                     .frame(height: 8)
-                    Text((amount > 0 ? "+" : "") + formats.money(amount, site.currency)).monospacedDigit().foregroundStyle(.secondary)
+                    Text((amount > 0 ? "+" : "") + formats.money(amount, currency ?? site.currency)).monospacedDigit().foregroundStyle(.secondary)
                         .frame(minWidth: 64, alignment: .trailing)
                 }
                 .font(.footnote)

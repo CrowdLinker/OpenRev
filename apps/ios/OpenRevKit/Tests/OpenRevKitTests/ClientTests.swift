@@ -54,7 +54,8 @@ private actor Script: Transport {
     @Test func problems() async {
         for (step, problem) in [
             (Script.Step.answer(401, refused), LoadProblem.signedOut), (.answer(401, "<html>"), .unreachable), (.answer(403, refused), .notAllowed(message: "No")),
-            (.answer(404, refused), .notFound(message: "No")), (.answer(500, refused), .server(message: "No")), (.answer(200, "<html>"), .unreadable),
+            (.answer(404, refused), .notFound(message: "No")), (.answer(403, "<html>"), .unreachable), (.answer(404, "Not found"), .unreachable),
+            (.answer(404, #"{"error":"Not found"}"#), .unreachable), (.answer(500, refused), .server(message: "No")), (.answer(200, "<html>"), .unreadable),
             (.answer(302, ""), .server(message: "HTTP 302")), (.failure(.notConnectedToInternet), .offline), (.failure(.timedOut), .timedOut),
         ] {
             await #expect(throws: problem) { try await client(Script([step])).load(.websites()) }
@@ -69,12 +70,13 @@ private actor Script: Transport {
         let totals = #"{"data":{"visitors":5,"revenue":100}}"#
         let today = Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .today)), week = Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .last7Days))
         let forbidden = #"{"status":"error","error":{"code":403,"message":"No"}}"#
-        let script = Script([.answer(200, totals), .answer(200, totals), .failure(.timedOut), .answer(403, forbidden), .answer(401, refused)])
+        let script = Script([.answer(200, totals), .answer(200, totals), .failure(.timedOut), .answer(404, "Not found"), .answer(403, forbidden), .answer(401, refused)])
         let client = client(script, cache: cache)
         _ = try await client.load(today)
         _ = try await client.load(week)
-        // A server that's away takes nothing away.
+        // A server that's away takes nothing away, and neither does a proxy's error page.
         await #expect(throws: LoadProblem.timedOut) { try await client.load(today) }
+        await #expect(throws: LoadProblem.unreachable) { try await client.load(today) }
         #expect(await client.saved(today) != nil)
         await #expect(throws: LoadProblem.self) { try await client.load(today) }
         #expect(await client.saved(today) == nil)
@@ -92,12 +94,15 @@ private actor Script: Transport {
         let other = Client(address: address, token: "x", cacheID: "two", transport: Script([]), cache: cache)
         #expect(await other.saved(.websites()) == nil)
         await cache.removeAll(of: "one")
+        // An answer that was asked for before that comes too late.
+        await cache.write(Data("{}".utf8), for: .init(owner: "one", request: "late"), date: .now.addingTimeInterval(-2))
+        #expect(await cache.read(.init(owner: "one", request: "late")) == nil)
         #expect(await client(Script([]), cache: cache).saved(.websites()) == nil)
 
-        for i in 0..<6 { await cache.write(Data(), for: .init(owner: "one", request: "\(i)"), date: Date(timeIntervalSince1970: Double(i + 1) * 1000)) }
-        await cache.prune("one")
-        #expect(await cache.read(.init(owner: "one", request: "2")) == nil)
-        #expect(await cache.read(.init(owner: "one", request: "3")) != nil)
+        for i in 0..<6 { await cache.write(Data(), for: .init(owner: "three", request: "\(i)"), date: Date(timeIntervalSince1970: Double(i + 1) * 1000)) }
+        await cache.prune("three")
+        #expect(await cache.read(.init(owner: "three", request: "2")) == nil)
+        #expect(await cache.read(.init(owner: "three", request: "3")) != nil)
     }
 
     // MARK: Finding a server

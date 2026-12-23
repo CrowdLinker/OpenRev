@@ -50,7 +50,7 @@ struct BreakdownScreen: View {
                 orderMenu
             }
         }
-        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters + filters), sort: sort, limit: 500))
+        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), sort: sort, limit: 500))
     }
 
     private var list: some View {
@@ -113,7 +113,7 @@ struct FunnelScreen: View {
         .background(Color.page)
         .navigationTitle(funnel.name)
         .refreshable { await window.pulled() }
-        .reading(reading, .funnel(funnel.id, site.scope(settings.period, settings.filters + filters)))
+        .reading(reading, .funnel(funnel.id, site.scope(settings.period, settings.filters(with: filters))))
         .accessibilityIdentifier("funnel")
     }
 
@@ -171,22 +171,25 @@ struct FunnelScreen: View {
 
 struct PaymentsScreen: View {
     let filters: [Filter]
+    /// Opened from Today, which has no period or filters to choose. A day has few sales on most websites, and people who
+    /// tap "See all" there want to see some: it lists the last 30 days.
+    var isFromToday = false
     @Environment(\.site) private var site
     @Environment(WindowModel.self) private var window
     @Environment(ReportSettings.self) private var settings
     @Environment(\.formats) private var formats
+    @Environment(\.scenePhase) private var scenePhase
     @State private var list = PagedList<Payment>()
 
-    private struct Trigger: Hashable { let scope: Scope; let key: String; let refreshes: Int }
+    private struct Trigger: Hashable { let scope: Scope; let key: String; let refreshes: Int; let isActive: Bool }
     private struct Day: Identifiable {
         let id: CalendarDay
         let title: String
         var payments: [Payment]
     }
 
-    /// Today has few sales on most websites, and people who tap "See all" want to see some.
-    private var period: Period { settings.period == .today ? .last30Days : settings.period }
-    private var scope: Scope { site.scope(period, settings.filters + filters) }
+    private var period: Period { isFromToday ? .last30Days : settings.period }
+    private var scope: Scope { site.scope(period, isFromToday ? filters : settings.filters(with: filters)) }
 
     private func page(_ offset: Int) -> Endpoint<Rows<Payment>> { .payments(scope, limit: PagedList<Payment>.pageSize, offset: offset) }
 
@@ -203,6 +206,10 @@ struct PaymentsScreen: View {
 
     var body: some View {
         List {
+            if !list.items.isEmpty {
+                Text(period.title).font(.headline).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("payments-period")
+            }
             ForEach(days) { day in
                 Section(day.title) {
                     ForEach(day.payments) { payment in
@@ -220,11 +227,13 @@ struct PaymentsScreen: View {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear).onAppear { Task { await list.more(site.client, page) } }
             }
         }
-        .overlay { ListState(list: list, empty: "No payments in this period.", symbol: "banknote") }
+        .environment(\.currency, list.currency)
+        .overlay { ListState(list: list, empty: isFromToday ? "No payments in the last 30 days." : "No payments in this period.", symbol: "banknote") }
         .navigationTitle("Payments")
         .refreshable { await window.pulled() }
-        .task(id: Trigger(scope: scope, key: site.client.cacheID, refreshes: window.refreshes)) {
-            await list.start(site.client, page)
+        .task(id: Trigger(scope: scope, key: site.client.cacheID, refreshes: window.refreshes, isActive: scenePhase != .background)) {
+            guard scenePhase != .background else { return }
+            await list.start(site.client, in: site.timeZone, refresh: window.refreshes, page)
         }
         .accessibilityIdentifier("payments")
     }

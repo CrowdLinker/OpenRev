@@ -30,10 +30,10 @@ struct TestServer: Decodable, Sendable {
     }
 
     /// Calls the dashboard's own API as the owner.
-    func dashboard(_ method: String, _ path: String, _ body: [String: String]? = nil) async throws -> [String: Any] {
+    func dashboard(_ method: String, _ path: String, _ body: [String: String]? = nil, cookie: String? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: try #require(URL(string: url + path)))
         request.httpMethod = method
-        request.setValue(ownerCookie, forHTTPHeaderField: "Cookie")
+        request.setValue(cookie ?? ownerCookie, forHTTPHeaderField: "Cookie")
         request.setValue(url, forHTTPHeaderField: "Origin")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

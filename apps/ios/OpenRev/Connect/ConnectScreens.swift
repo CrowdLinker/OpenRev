@@ -14,6 +14,14 @@ struct WelcomeScreen: View {
                     Text("OpenRev").font(.system(.largeTitle, design: .rounded, weight: .bold))
                     Text("See how today is going, and where that sale came from.").font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
+                // Connected, but its last website was deleted, or this person was taken out of it.
+                if let account = app.accounts.first(where: { $0.kind != .demo }) {
+                    VStack(spacing: 6) {
+                        Text("\(account.title) is connected, but has no websites that you can see.").multilineTextAlignment(.center)
+                        Button("Settings") { window.sheet = .settings }
+                    }
+                    .font(.subheadline)
+                }
                 VStack(spacing: 12) {
                     Button { window.sheet = .connect } label: { Text("Connect your OpenRev").frame(maxWidth: .infinity).padding(.vertical, 6) }
                         .buttonStyle(.borderedProminent)

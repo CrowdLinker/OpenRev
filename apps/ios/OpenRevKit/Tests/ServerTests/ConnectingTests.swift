@@ -40,6 +40,57 @@ struct ConnectingTests {
         await #expect(throws: LoadProblem.signedOut) { try await client.load(.websites()) }
     }
 
+    /// An OpenRev under a path, whose people sign in through a proxy: they have no password there, and never see its login.
+    @Test(arguments: ["olive", "mia"]) func worksBehindAProxysSignIn(person: String) async throws {
+        for path in ["/team", "/team/", "/team/account"] { #expect(try await connector.find(server.url + path).address.url.absoluteString == server.url + "/team") }
+        let code = try #require(try await server.dashboard("POST", "/team/api/account/pairing", cookie: "team=\(person)")["code"] as? String)
+        let url = try #require(URL(string: "openrev://connect?url=\(server.url)/team&code=\(code)"))
+        let link = try #require(PairingLink(url))
+        let info = try await connector.find(link.address)
+        let token = try await connector.pair(at: info.address, code: link.code, device: "Test phone")
+        let website = try #require(try await connector.websites(at: info.address, token: token).first)
+        #expect(website.domain == "team.example")
+
+        let client = Client(address: info.address, token: token)
+        let metrics = try await client.load(.overview(Scope(websiteID: website.id, period: .today))).value
+        #expect((metrics.revenue == nil) == (person == "mia"), "Members don't see revenue unless the proxy says so")
+        #expect(try await client.load(.visitors(Scope(websiteID: website.id, period: .last7Days))).value.items.isEmpty)
+        func tokens() async throws -> Int { (try await server.dashboard("GET", "/team/api/account/tokens", cookie: "team=\(person)")["tokens"] as? [Any])?.count ?? -1 }
+        #expect(try await tokens() == 1)
+        try await client.signOut()
+        #expect(try await tokens() == 0)
+        await #expect(throws: LoadProblem.signedOut) { try await client.load(.websites()) }
+    }
+
+    /// An OpenRev that was deleted: it isn't OpenRev that says no, so the key and saved answers stay for now.
+    @Test func aDeletedServerIsNotARefusal() async throws {
+        let client = try server.client(path: "/gone")
+        await #expect(throws: LoadProblem.unreachable) { try await client.load(.websites()) }
+        await #expect(throws: LoadProblem.unreachable) { try await client.signOut() }
+    }
+
+    /// The server adds the currency to the figures here, and next to them elsewhere.
+    @Test func everyAnswerSaysItsCurrency() async throws {
+        let client = try server.client(), scope = Scope(websiteID: "test-huge", period: .last7Days)
+        #expect(try await client.load(.overview(scope)).report.currency == "JPY")
+        #expect(try await client.load(.timeseries(scope)).report.currency == "JPY")
+        #expect(try await client.load(.payments(scope)).report.currency == "JPY")
+        #expect(try await client.load(.breakdown(.source, scope)).report.currency == "JPY")
+    }
+
+    /// What the app limits itself to is what the server takes.
+    @Test func filterLimits() async throws {
+        let client = try server.client()
+        func scope(_ filters: Int) -> Scope { Scope(websiteID: "demo-lumen", period: .last7Days, filters: (0..<filters).map { Filter(.page, .isNot, ["/\($0)"]) }) }
+        _ = try await client.load(.overview(scope(Scope.maximumFilters)))
+        await #expect(throws: LoadProblem.self) { try await client.load(.overview(scope(Scope.maximumFilters + 1))) }
+        let pages = try await client.load(.breakdown(.page, Scope(websiteID: "demo-lumen", period: .last90Days))).value.items.map(\.value)
+        try #require(pages.count >= 2)
+        let first = Filter(.page, (0..<Scope.maximumValues - 1).map { "/no-\($0)" } + [pages[0]]), beyond = Filter(.page, (0..<Scope.maximumValues).map { "/no-\($0)" } + [pages[0]])
+        #expect(try await client.load(.overview(Scope(websiteID: "demo-lumen", period: .last90Days, filters: [first]))).value.visitors > 0)
+        #expect(try await client.load(.overview(Scope(websiteID: "demo-lumen", period: .last90Days, filters: [beyond]))).value.visitors == 0)
+    }
+
     @Test func websiteKeyCannotSignOut() async throws {
         let client = try server.client(server.websiteKey)
         await #expect(throws: LoadProblem.self) { try await client.signOut() }

@@ -4,6 +4,10 @@ import SwiftUI
 /// The period and filters: at the bottom of a phone, where a thumb is, and in the toolbar where there's room.
 struct PeriodControls: ViewModifier {
     var isShown = true
+    /// Where there's a chart, its steps can be chosen.
+    var hasChart = false
+    /// What led to the screen: the server counts these filters too.
+    var route: [Filter] = []
     @Environment(\.horizontalSizeClass) private var width
     @Environment(ReportSettings.self) private var settings
     @Environment(\.site) private var site
@@ -20,7 +24,7 @@ struct PeriodControls: ViewModifier {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if width == .compact {
                         HStack(spacing: 10) {
-                            PeriodMenu { sheet = .period }
+                            PeriodMenu(hasChart: hasChart) { sheet = .period }
                             FilterButton { sheet = .filters }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -30,7 +34,7 @@ struct PeriodControls: ViewModifier {
                     if width != .compact {
                         ToolbarItemGroup(placement: .primaryAction) {
                             FilterButton { sheet = .filters }
-                            PeriodMenu { sheet = .period }
+                            PeriodMenu(hasChart: hasChart) { sheet = .period }
                         }
                     }
                 }
@@ -38,7 +42,7 @@ struct PeriodControls: ViewModifier {
                     Group {
                         switch sheet {
                         case .period: PeriodSheet(period: settings.period, today: CalendarDay(.now, in: site.timeZone))
-                        case .filters: FiltersSheet()
+                        case .filters: FiltersSheet(route: route)
                         }
                     }
                     .environment(settings)
@@ -66,6 +70,7 @@ private struct ControlShape: ViewModifier {
 }
 
 private struct PeriodMenu: View {
+    let hasChart: Bool
     let custom: () -> Void
     @Environment(ReportSettings.self) private var settings
     @Environment(\.site) private var site
@@ -73,15 +78,17 @@ private struct PeriodMenu: View {
     private var isCustom: Bool { if case .custom = settings.period { true } else { false } }
 
     var body: some View {
-        let granularities = settings.period.granularities(timeZone: site.timeZone)
+        let offered = settings.period.granularities(timeZone: site.timeZone)
+        let shown = settings.shown ?? settings.granularity ?? offered[0]
+        let granularities = offered.contains(shown) ? offered : offered + [shown]
         Menu {
             Picker("Period", selection: Binding { settings.period } set: { settings.choose($0) }) {
                 ForEach(Period.presets, id: \.self) { Text($0.title).tag($0) }
                 if isCustom { Text(settings.period.title).tag(settings.period) }
             }
             Button("Choose days…", systemImage: "calendar", action: custom)
-            if granularities.count > 1 {
-                Picker("Detail", selection: Binding { settings.granularity ?? granularities[0] } set: { settings.granularity = $0 }) {
+            if hasChart, granularities.count > 1 {
+                Picker("Detail", selection: Binding { shown } set: { settings.granularity = $0 }) {
                     ForEach(granularities) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.menu)
@@ -174,6 +181,7 @@ struct PeriodSheet: View {
 
 /// Filters for all reports.
 struct FiltersSheet: View {
+    let route: [Filter]
     @Environment(ReportSettings.self) private var settings
     @Environment(\.formats) private var formats
     @Environment(\.dismiss) private var dismiss
@@ -199,7 +207,7 @@ struct FiltersSheet: View {
                         }
                     }
                 }
-                if settings.filters.count < Scope.maximumFilters {
+                if settings.filters(with: route).count < Scope.maximumFilters {
                     Section("Show only…") {
                         ForEach(Self.offered) { dimension in
                             NavigationLink {
@@ -244,6 +252,7 @@ private struct FilterValues: View {
             .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             Section {
                 ForEach(rows) { row in
+                    let isFull = chosen.count >= Scope.maximumValues && !chosen.contains(row.value)
                     Button {
                         if chosen.remove(row.value) == nil { chosen.insert(row.value) }
                     } label: {
@@ -258,8 +267,12 @@ private struct FilterValues: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isFull)
+                    .opacity(isFull ? 0.4 : 1)
                     .accessibilityAddTraits(chosen.contains(row.value) ? .isSelected : [])
                 }
+            } footer: {
+                if chosen.count >= Scope.maximumValues { Text("A filter can have \(Scope.maximumValues) values.") }
             }
         }
         .overlay {

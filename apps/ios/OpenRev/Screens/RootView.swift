@@ -172,7 +172,7 @@ struct SectionStack: View {
                 .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
                 .toolbar { if width == .compact { siteMenu } }
-                .modifier(PeriodControls(isShown: section != .today))
+                .modifier(PeriodControls(isShown: section != .today, hasChart: section == .reports || section == .revenue))
                 .navigationDestination(for: Route.self) { route in
                     // A split view shows these outside the stack, without what the stack was given.
                     destination(route)
@@ -200,11 +200,11 @@ struct SectionStack: View {
     @ViewBuilder private func destination(_ route: Route) -> some View {
         switch route {
         case .segment(let filters):
-            ReportsScreen(filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+            ReportsScreen(filters: filters).modifier(PeriodControls(hasChart: true, route: filters)).navigationBarTitleDisplayMode(.inline)
                 .navigationTitle(filters.last.map { $0.dimension.display($0.values.first ?? "", Formats()) } ?? "")
-        case .breakdown(let dimension, let filters): BreakdownScreen(first: dimension, filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
-        case .funnel(let funnel, let filters): FunnelScreen(funnel: funnel, filters: filters).modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
-        case .payments(let filters): PaymentsScreen(filters: filters).modifier(PeriodControls(isShown: section != .today)).navigationBarTitleDisplayMode(.inline)
+        case .breakdown(let dimension, let filters): BreakdownScreen(first: dimension, filters: filters).modifier(PeriodControls(route: filters)).navigationBarTitleDisplayMode(.inline)
+        case .funnel(let funnel, let filters): FunnelScreen(funnel: funnel, filters: filters).modifier(PeriodControls(route: filters)).navigationBarTitleDisplayMode(.inline)
+        case .payments(let filters): PaymentsScreen(filters: filters, isFromToday: section == .today).modifier(PeriodControls(isShown: section != .today, route: filters)).navigationBarTitleDisplayMode(.inline)
         case .visitor(let id, let name): VisitorScreen(id: id, name: name)
         }
     }

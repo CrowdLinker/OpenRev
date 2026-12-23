@@ -22,6 +22,8 @@ public actor ResponseCache {
     private let folder: URL
     private let limit: Int
     private var writes = 0
+    /// When an owner's answers were deleted. What was asked before must not come back with a late answer.
+    private var forgotten: [String: Date] = [:]
 
     /// Keeps about `limit` answers per owner, the latest ones.
     public init(folder: URL, limit: Int = 300) {
@@ -29,7 +31,15 @@ public actor ResponseCache {
         self.limit = limit
     }
 
-    private func folder(of owner: String) -> URL { folder.appending(path: Self.fileName(owner), directoryHint: .isDirectory) }
+    /// `key/website` is a folder in the key's folder, so both can be deleted by themselves.
+    private func folder(of owner: String) -> URL {
+        owner.components(separatedBy: "/").reduce(folder) { $0.appending(path: Self.fileName($1), directoryHint: .isDirectory) }
+    }
+
+    private func isForgotten(_ owner: String, _ date: Date) -> Bool {
+        let parts = owner.components(separatedBy: "/")
+        return parts.indices.contains { index in forgotten[parts[...index].joined(separator: "/")].map { date <= $0 } ?? false }
+    }
     private func file(_ key: Key) -> URL { folder(of: key.owner).appending(path: Self.fileName(key.request) + ".json") }
 
     /// A stable name: FNV-1a over two seeds. Swift's own hashes change with every launch.
@@ -48,7 +58,9 @@ public actor ResponseCache {
         return Entry(data: data, date: date)
     }
 
+    /// `date` is when it was asked for.
     public func write(_ data: Data, for key: Key, date: Date = .now) {
+        guard !isForgotten(key.owner, date) else { return }
         let file = file(key)
         do {
             try FileManager.default.createDirectory(at: folder(of: key.owner), withIntermediateDirectories: true)
@@ -67,12 +79,15 @@ public actor ResponseCache {
 
     public func remove(_ key: Key) { try? FileManager.default.removeItem(at: file(key)) }
 
-    public func removeAll(of owner: String) {
+    /// Deletes everything of an owner, and of the websites below it. `forGood` also refuses whatever still comes.
+    public func removeAll(of owner: String, forGood: Bool = false) {
+        forgotten[owner] = forGood || forgotten[owner] == .distantFuture ? .distantFuture : .now
         try? FileManager.default.removeItem(at: folder(of: owner))
     }
 
     func prune(_ owner: String) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder(of: owner), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder(of: owner), includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "json" }
         guard files.count > limit else { return }
         let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
         for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(limit) { try? FileManager.default.removeItem(at: file) }

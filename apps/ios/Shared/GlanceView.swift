@@ -239,7 +239,7 @@ private struct LargeGlance: View {
             Race(day: day)
             HStack(alignment: .top) {
                 if day.isMoney { detail("Visitors", day.visitors) } else if let revenue = day.revenue { detail("Revenue", revenue).privacySensitive() }
-                if let rate = day.glance.conversionRate { detail("Conversion", day.formats.percent(rate)) }
+                if let rate = day.glance.conversionRate { detail("Conversion", day.formats.percent(rate)).privacySensitive() }
                 if let value = day.glance.revenuePerVisitor { detail("Per visitor", day.formats.money(value, day.currency, .regular)).privacySensitive() }
             }
             if !day.glance.sources.isEmpty {

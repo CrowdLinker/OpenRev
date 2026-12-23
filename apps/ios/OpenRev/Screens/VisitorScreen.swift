@@ -68,7 +68,7 @@ struct VisitorScreen: View {
 
     private func facts(_ profile: VisitorProfile) -> [(LocalizedStringResource, String)] {
         var facts: [(LocalizedStringResource, String)] = []
-        if let revenue = profile.revenue { facts.append(("Paid", formats.money(revenue, site.currency, .regular))) }
+        if let revenue = profile.revenue { facts.append(("Paid", formats.money(revenue, reading.currency ?? site.currency, .regular))) }
         facts.append(("Visits", formats.count(profile.sessions.count)))
         facts.append(("Pages", formats.count(profile.sessions.reduce(0) { $0 + $1.pageviews })))
         return facts
@@ -150,7 +150,7 @@ struct VisitorScreen: View {
     }
 
     private func moment(_ payment: Payment) -> Moment {
-        let amount = formats.money(payment.revenue, payment.revenueCurrency ?? site.currency, .regular)
+        let amount = formats.money(abs(payment.revenue), payment.revenueCurrency ?? reading.currency ?? site.currency, .regular)
         let title =
             switch payment.kind {
             case .new: String(localized: "Paid \(amount)")

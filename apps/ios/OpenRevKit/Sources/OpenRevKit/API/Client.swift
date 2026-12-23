@@ -13,7 +13,7 @@ public struct Loaded<Value: Decodable & Sendable>: Sendable {
 /// Reads one OpenRev with one key. Answers are saved, so they show at once next time, and offline.
 public struct Client: Sendable {
     public let address: ServerAddress
-    /// Which saved answers are this client's.
+    /// Which saved answers are this client's: a key's, or `key/website`.
     public let cacheID: String
     let token: String
     let transport: any Transport
@@ -39,22 +39,25 @@ public struct Client: Sendable {
     }
 
     public func load<Value>(_ endpoint: Endpoint<Value>) async throws -> Loaded<Value> {
+        // What this answer says can't be newer than the question: that decides which day it belongs to, and whether it was
+        // asked before something was forgotten.
+        let asked = Date.now
         let data: Data
         do {
             data = try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query)
         } catch let problem as LoadProblem {
             // What someone may no longer see must not come back from the cache, now or offline.
             switch problem {
-            case .signedOut: await cache?.removeAll(of: cacheID)
+            // The key is dead for every website it opened.
+            case .signedOut: await cache?.removeAll(of: String(cacheID.prefix { $0 != "/" }))
             case .notAllowed, .notFound: await cache?.remove(key(endpoint))
             default: break
             }
             throw problem
         }
         guard let report = try? Self.decode(Report<Value>.self, data) else { throw LoadProblem.unreadable }
-        let now = Date.now
-        await cache?.write(data, for: key(endpoint), date: now)
-        return Loaded(report: report, date: now)
+        await cache?.write(data, for: key(endpoint), date: asked)
+        return Loaded(report: report, date: asked)
     }
 
     /// Deletes this client's token on the server. Only for tokens the app got by pairing, which nothing else uses.
@@ -90,9 +93,11 @@ public struct Client: Sendable {
             let message = (try? Self.decode(ErrorBody.self, data))?.error?.message
             switch response.statusCode {
             case 200..<300: return data
-            case 401: throw message == nil ? LoadProblem.unreachable : LoadProblem.signedOut
-            case 403: throw LoadProblem.notAllowed(message: message ?? "")
-            case 404: throw LoadProblem.notFound(message: message ?? "")
+            // Without OpenRev's own words, something in front of it answered: a proxy, a firewall, a container that restarts.
+            // That says nothing about the key or what it may see.
+            case 401, 403, 404:
+                guard let message else { throw LoadProblem.unreachable }
+                throw response.statusCode == 401 ? .signedOut : response.statusCode == 403 ? LoadProblem.notAllowed(message: message) : .notFound(message: message)
             case 429, 503:
                 // The server says when to come back. It's usually seconds: a busy database, not an outage.
                 let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2

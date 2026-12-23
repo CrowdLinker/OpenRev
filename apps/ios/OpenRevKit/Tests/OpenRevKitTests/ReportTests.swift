@@ -96,4 +96,21 @@ import Testing
         }
         #expect(Endpoint<Metrics>.overview(Scope(websiteID: "a", period: .last30Days)).isCurrent(lastNight, at: morning, in: zone))
     }
+
+    /// "This month" from the 31st is last month, and so on.
+    @Test(arguments: [
+        (Period.weekToDate, "2026-12-20", "2026-12-21", false), (.weekToDate, "2026-12-21", "2026-12-27", true), (.weekToDate, "2026-12-31", "2027-01-03", true),
+        (.monthToDate, "2026-11-30", "2026-12-01", false), (.monthToDate, "2026-12-01", "2026-12-31", true), (.monthToDate, "2025-12-05", "2026-12-05", false),
+        (.yearToDate, "2026-12-31", "2027-01-01", false), (.yearToDate, "2026-01-01", "2026-12-31", true),
+    ])
+    func periodsBeginAnew(period: Period, then: String, now: String, isCurrent: Bool) throws {
+        let (then, now) = (try #require(CalendarDay(then)).date(in: .gmt), try #require(CalendarDay(now)).date(in: .gmt))
+        #expect(Endpoint<Metrics>.overview(Scope(websiteID: "a", period: period)).isCurrent(then, at: now, in: .gmt) == isCurrent)
+    }
+
+    /// The overview has its currency among the figures.
+    @Test func findsTheCurrency() throws {
+        #expect(try Client.decode(Report<Metrics>.self, Data(#"{"data":{"visitors":1,"currency":"EUR"}}"#.utf8)).currency == "EUR")
+        #expect(try Client.decode(Report<Rows<Point>>.self, Data(#"{"data":[],"currency":"JPY"}"#.utf8)).currency == "JPY")
+    }
 }

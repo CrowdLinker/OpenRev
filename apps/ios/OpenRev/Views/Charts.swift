@@ -45,22 +45,27 @@ struct TimelineChart: View {
                     )
                         .foregroundStyle(color.opacity(selection == nil || selection == item.index ? (item.index == unfinished ? 0.45 : 1) : 0.3))
                         .cornerRadius(values.count > 31 ? 1.5 : 3)
+                        .accessibilityLabel(formats.bucket(item.label, granularity, long: true))
+                        .accessibilityValue(axis(item.value))
                 } else {
                     if isTotal {
                         AreaMark(x: .value("When", Double(item.index)), y: .value("Value", item.value))
                             .foregroundStyle(.linearGradient(colors: [color.opacity(0.28), color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.monotone)
+                            .accessibilityHidden(true)
                     }
                     LineMark(x: .value("When", Double(item.index)), y: .value("Value", item.value))
                         .foregroundStyle(color)
                         .interpolationMethod(.monotone)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .accessibilityLabel(formats.bucket(item.label, granularity, long: true))
+                        .accessibilityValue(axis(item.value))
                 }
             }
             if let selection, values.indices.contains(selection) {
-                RuleMark(x: .value("When", Double(selection))).foregroundStyle(Color.secondary.opacity(0.4)).lineStyle(StrokeStyle(lineWidth: 1))
+                RuleMark(x: .value("When", Double(selection))).foregroundStyle(Color.secondary.opacity(0.4)).lineStyle(StrokeStyle(lineWidth: 1)).accessibilityHidden(true)
                 if !isTotal || values.count > 62 {
-                    PointMark(x: .value("When", Double(selection)), y: .value("Value", values[selection].value)).foregroundStyle(color)
+                    PointMark(x: .value("When", Double(selection)), y: .value("Value", values[selection].value)).foregroundStyle(color).accessibilityHidden(true)
                 }
             }
         }
@@ -123,16 +128,21 @@ struct DayRaceChart: View {
                 LineMark(x: .value("Hour", sample.hour), y: .value("Yesterday", sample.value), series: .value("Day", "Yesterday"))
                     .foregroundStyle(Color.secondary.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+                    .accessibilityLabel(Text("Yesterday until \(hour(sample.hour))"))
+                    .accessibilityValue(axis(sample.value))
             }
             ForEach(today) { sample in
                 AreaMark(x: .value("Hour", sample.hour), y: .value("Today", sample.value))
                     .foregroundStyle(.linearGradient(colors: [color.opacity(0.3), color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .accessibilityHidden(true)
                 LineMark(x: .value("Hour", sample.hour), y: .value("Today", sample.value), series: .value("Day", "Today"))
                     .foregroundStyle(color)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .accessibilityLabel(Text("Today until \(hour(sample.hour))"))
+                    .accessibilityValue(axis(sample.value))
             }
             if let last = today.last, today.count > 1 {
-                PointMark(x: .value("Hour", last.hour), y: .value("Today", last.value)).foregroundStyle(color).symbolSize(60)
+                PointMark(x: .value("Hour", last.hour), y: .value("Today", last.value)).foregroundStyle(color).symbolSize(60).accessibilityHidden(true)
             }
         }
         .chartXScale(domain: 0...Glance.hours(today, yesterday))

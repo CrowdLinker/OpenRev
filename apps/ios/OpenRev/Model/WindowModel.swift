@@ -41,7 +41,9 @@ enum Route: Hashable {
     var period: Period
     var filters: [Filter] = []
     /// Nil for what suits the period.
-    var granularity: Granularity?
+    var granularity: Granularity? { didSet { shown = nil } }
+    /// What the server chose, or fell back to, for the charts on screen.
+    var shown: Granularity?
 
     init(period: Period) { self.period = period }
 
@@ -49,6 +51,9 @@ enum Route: Hashable {
         self.period = period
         granularity = nil
     }
+
+    /// The filters that apply everywhere, and those that led to a screen. None twice: the server counts them.
+    func filters(with route: [Filter]) -> [Filter] { filters + route.filter { !filters.contains($0) } }
 }
 
 /// What one window shows. On iPad there can be several.
@@ -98,6 +103,8 @@ enum Route: Hashable {
 
 extension EnvironmentValues {
     @Entry var site: Site = .placeholder
+    /// The currency of the answer that's shown. The website's own can have changed since the app last asked.
+    @Entry var currency: String?
     @Entry var formats = Formats()
 }
 

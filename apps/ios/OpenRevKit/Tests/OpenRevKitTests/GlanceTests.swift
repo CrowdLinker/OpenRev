@@ -44,6 +44,7 @@ import FoundationNetworking
         let website = try #require(DemoTransport.websites.first)
         let account = Account(address: DemoTransport.address, kind: .person, websites: [website])
         let glance = Glance(date: now, visitors: 7, revenue: 1200, revenueToday: [.init(hour: 1, value: 1200)], sources: [.init(name: "", visitors: 7)])
+        store.save([account])
         await store.save(glance, of: website, in: account)
         #expect(await store.glance(at: website, of: account) == glance)
         // Another key may belong to someone who sees less.

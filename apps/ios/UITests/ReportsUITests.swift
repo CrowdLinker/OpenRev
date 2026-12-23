@@ -81,6 +81,12 @@ final class ReportsUITests: AppTestCase {
         shot("filter-values")
         app.buttons["Use"].tap()
         wait(app.buttons["Filters: 1"], 15)
+
+        // The server can't filter what customers are worth, so with a filter on it isn't there.
+        go(to: "revenue")
+        scroll(to: element("all-payments"))
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertFalse(app.staticTexts["Customer value"].exists)
     }
 
     func testFollowsAPersonAndAFunnel() throws {
@@ -105,6 +111,44 @@ final class ReportsUITests: AppTestCase {
         scroll(to: funnel).tap()
         wait(text(containing: "first step"), 70)
         shot("funnel")
+    }
+
+    /// The list says which days it's about: those chosen in Revenue, and 30 days from Today, where there's nothing to choose.
+    func testPaymentsSayTheirPeriod() throws {
+        try open(as: key("OWNER_TOKEN"))
+        let seeAll = app.buttons.matching(NSPredicate(format: "label == 'See all'")).firstMatch
+        wait(text(containing: "Latest sales"), 70)
+        settled(scroll(to: seeAll)).tap()
+        XCTAssertEqual(wait(element("payments-period"), 70).label, "Last 30 days")
+        XCTAssertFalse(element("period").exists)
+        shot("payments-from-today")
+
+        go(to: "revenue")
+        wait(element("period"), 70).tap()
+        wait(app.buttons["Yesterday"]).tap()
+        settled(scroll(to: element("all-payments"))).tap()
+        XCTAssertEqual(wait(element("payments-period"), 70).label, "Yesterday")
+        XCTAssertTrue(wait(element("period")).label.contains("Yesterday"))
+        shot("payments-yesterday")
+    }
+
+    /// VoiceOver reads a chart's days with their amounts, and the row's own figure when rows are ordered by it.
+    func testSpeaksFigures() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("metric-revenue"), 70).tap()
+        wait(element("chart"), 70)
+        let day = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS ', 20' AND value BEGINSWITH '$'")).firstMatch
+        if !day.waitForExistence(timeout: 20) {
+            add(XCTAttachment(string: element("chart").debugDescription))
+            XCTFail("No day of the chart can be read: \(element("chart").debugDescription.prefix(3000))")
+        }
+        scroll(to: element("all-channel")).tap()
+        wait(element("order"), 70).tap()
+        if !app.buttons["Best conversion"].waitForExistence(timeout: 3) { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Order'")).firstMatch.tap() }
+        wait(app.buttons["Best conversion"]).tap()
+        wait(app.buttons.matching(NSPredicate(format: "value CONTAINS '% conversion'")).firstMatch, 70)
+        shot("breakdown-conversion")
     }
 
     func testSwitchesWebsites() throws {

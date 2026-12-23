@@ -8,6 +8,7 @@ struct VisitorsScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(ReportSettings.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var live = Reading<Realtime>()
     @State private var list = PagedList<Visitor>()
@@ -21,6 +22,7 @@ struct VisitorsScreen: View {
         let search: String
         let customersOnly: Bool
         let refreshes: Int
+        let isActive: Bool
     }
 
     private var scope: Scope { site.scope(settings.period, settings.filters) }
@@ -38,11 +40,13 @@ struct VisitorsScreen: View {
         .searchable(text: $search, isPresented: $window.isSearching, prompt: Text("Name, email or user id"))
         .refreshable { await window.pulled() }
         .reading(live, .realtime(websiteID: site.websiteID), every: .seconds(10))
-        .task(id: Trigger(scope: scope, key: site.client.cacheID, search: search, customersOnly: customersOnly, refreshes: window.refreshes)) {
+        .task(id: Trigger(scope: scope, key: site.client.cacheID, search: search, customersOnly: customersOnly, refreshes: window.refreshes, isActive: scenePhase != .background)) {
+            guard scenePhase != .background else { return }
             // Wait for a pause in typing.
             if !search.isEmpty { do { try await Task.sleep(for: .milliseconds(350)) } catch { return } }
-            await list.start(site.client, page)
+            await list.start(site.client, in: site.timeZone, refresh: window.refreshes, page)
         }
+        .environment(\.currency, list.currency)
         .accessibilityIdentifier("visitors")
     }
 
@@ -188,6 +192,7 @@ struct VisitorRow: View {
     let visitor: Visitor
     @Environment(\.formats) private var formats
     @Environment(\.site) private var site
+    @Environment(\.currency) private var currency
 
     private var details: String {
         [visitor.origin.source ?? String(localized: "Direct / None"), formats.place(city: visitor.origin.city, country: visitor.origin.country)]
@@ -204,7 +209,7 @@ struct VisitorRow: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 if let revenue = visitor.revenue, revenue != 0 {
-                    Text(formats.money(revenue, site.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money)
+                    Text(formats.money(revenue, currency ?? site.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money)
                 }
                 if let date = visitor.lastSeen { Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated)).font(.footnote).foregroundStyle(.secondary) }
             }

@@ -12,10 +12,17 @@ public struct Endpoint<Value: Decodable & Sendable>: Sendable, Hashable {
 }
 
 extension Endpoint {
-    /// Whether an answer from `date` is still about the days it was asked for. "Today" from last night is yesterday.
+    /// Whether an answer from `date` is still about the days it was asked for. "Today" from last night is yesterday, and
+    /// "this month" from the 31st is last month.
     public func isCurrent(_ date: Date, at now: Date = .now, in timeZone: TimeZone) -> Bool {
-        guard let period = query.first(where: { $0.name == "period" })?.value, ["today", "yesterday"].contains(period) else { return true }
-        return CalendarDay(date, in: timeZone) == CalendarDay(now, in: timeZone)
+        let (then, today) = (CalendarDay(date, in: timeZone), CalendarDay(now, in: timeZone))
+        switch query.first(where: { $0.name == "period" })?.value {
+        case "today", "yesterday": return then == today
+        case "wtd": return then.monday == today.monday
+        case "mtd": return (then.year, then.month) == (today.year, today.month)
+        case "ytd": return then.year == today.year
+        default: return true
+        }
     }
 }
 

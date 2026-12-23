@@ -20,8 +20,8 @@ struct ReportsScreen: View {
     @State private var selection: Int?
 
     private var showsMoney: Bool { app.seesRevenue(site) }
-    private var all: [Filter] { settings.filters + filters.filter { !settings.filters.contains($0) } }
-    private var scope: Scope { site.scope(settings.period, all) }
+    private var scope: Scope { site.scope(settings.period, settings.filters(with: filters)) }
+    private func currency<Value: Decodable & Sendable>(_ reading: Reading<Value>) -> String { reading.currency ?? site.currency }
     private var metrics: [Metric] { Metric.allCases.filter { showsMoney || !$0.isMoney } }
 
     var body: some View {
@@ -53,6 +53,7 @@ struct ReportsScreen: View {
         .reading(series, .timeseries(scope, by: settings.granularity))
         .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
         .onChange(of: series.value?.items) { selection = nil }
+        .onChange(of: series.loaded?.date, initial: true) { settings.shown = series.loaded?.report.range?.interval }
         .onChange(of: showsMoney) { _, shows in if !shows, metric.isMoney { metric = .visitors } }
         .accessibilityIdentifier("reports")
     }
@@ -77,7 +78,7 @@ struct ReportsScreen: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(item.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(overview.isFirstLoad ? "00,000" : item.text(overview.value.flatMap(item.value), currency: site.currency, formats))
+                Text(overview.isFirstLoad ? "00,000" : item.text(overview.value.flatMap(item.value), currency: currency(overview), formats))
                     .font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     .skeleton(overview.isFirstLoad)
                 Spacer(minLength: 0)
@@ -98,7 +99,8 @@ struct ReportsScreen: View {
     // MARK: Over time
 
     private var granularity: Granularity {
-        settings.granularity ?? series.loaded?.report.range?.interval ?? settings.period.granularities(timeZone: site.timeZone).first ?? .day
+        // The answer's own comes first: the server chooses larger steps than asked for when a period is long.
+        series.loaded?.report.range?.interval ?? settings.granularity ?? settings.period.granularities(timeZone: site.timeZone).first ?? .day
     }
 
     private var chart: some View {
@@ -111,13 +113,13 @@ struct ReportsScreen: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(selected.map { formats.bucket($0.label, granularity, long: true) } ?? String(localized: metric.title)).font(.headline)
                         Spacer()
-                        Text(selected.map { metric.text(metric.value($0), currency: site.currency, formats) } ?? " ")
+                        Text(selected.map { metric.text(metric.value($0), currency: currency(series), formats) } ?? " ")
                             .font(.headline).monospacedDigit().foregroundStyle(metric.color)
                     }
                     .lineLimit(1).minimumScaleFactor(0.7)
                     TimelineChart(
                         values: points.enumerated().map { ChartValue(index: $0, label: $1.label, value: metric.value($1) ?? 0) }, granularity: granularity,
-                        isTotal: metric.isTotal, color: metric.color, unfinished: unfinished(points), axis: { metric.text($0, currency: site.currency, formats) },
+                        isTotal: metric.isTotal, color: metric.color, unfinished: unfinished(points), axis: { metric.text($0, currency: currency(series), formats) },
                         selection: $selection
                     )
                     .frame(height: width == .regular ? 300 : 210)
@@ -192,7 +194,7 @@ struct BreakdownCard: View {
             NavigationLink("See all", value: Route.breakdown(dimension, filters)).font(.subheadline)
                 .accessibilityIdentifier("all-\(dimensions[0].rawValue)")
         }
-        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters + filters), limit: 8))
+        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), limit: 8))
     }
 }
 

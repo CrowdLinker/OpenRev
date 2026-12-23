@@ -41,10 +41,7 @@ nonisolated extension AccountStore {
     }
 
     func sites(of accounts: [Account]) -> [Site] {
-        accounts.flatMap { account in
-            let client = client(for: account)
-            return account.websites.map { Site(account: account, website: $0, client: client) }
-        }
+        accounts.flatMap { account in account.websites.map { Site(account: account, website: $0, client: client(for: account, website: $0)) } }
     }
 
     func sites() -> [Site] { sites(of: load()) }

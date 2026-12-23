@@ -32,6 +32,12 @@ public struct CalendarDay: Hashable, Codable, Sendable, Comparable, CustomString
         CalendarDay(Calendar.gregorian(.gmt).date(byAdding: .day, value: days, to: date(in: .gmt)) ?? date(in: .gmt), in: .gmt)
     }
 
+    /// The first day of its week, which begins on Monday as on the server.
+    var monday: CalendarDay {
+        let weekday = Calendar.gregorian(.gmt).component(.weekday, from: date(in: .gmt))
+        return adding(days: -((weekday + 5) % 7))
+    }
+
     public var description: String {
         func pad(_ value: Int, _ width: Int) -> String {
             let text = String(value)
@@ -168,6 +174,8 @@ public struct Scope: Hashable, Sendable {
 
     /// The server refuses more.
     public static let maximumFilters = 10
+    /// The server ignores a filter's further values.
+    public static let maximumValues = 20
 
     public init(websiteID: String?, period: Period, filters: [Filter] = []) {
         self.websiteID = websiteID

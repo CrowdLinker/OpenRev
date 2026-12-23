@@ -105,6 +105,7 @@ struct BreakdownRowView: View {
     let showsMoney: Bool
     @Environment(\.formats) private var formats
     @Environment(\.site) private var site
+    @Environment(\.currency) private var currency
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var amount: Double {
@@ -128,7 +129,7 @@ struct BreakdownRowView: View {
         HStack(spacing: 14) {
             if sort == .conversionRate, let rate = row.conversionRate { Text(formats.percent(rate)).foregroundStyle(.secondary) }
             if showsMoney, let revenue = row.revenue, revenue != 0 || sort == .revenue {
-                Text(formats.money(revenue, site.currency)).foregroundStyle(Color.money).fontWeight(.medium)
+                Text(formats.money(revenue, currency ?? site.currency)).foregroundStyle(Color.money).fontWeight(.medium)
             }
             Text(formats.count(row.visitors)).fontWeight(.medium).frame(minWidth: 44, alignment: .trailing)
         }
@@ -166,7 +167,8 @@ struct BreakdownRowView: View {
 
     private var spoken: String {
         var parts = [String(localized: "\(row.visitors) visitors")]
-        if showsMoney, let revenue = row.revenue { parts.append(formats.money(revenue, site.currency)) }
+        if sort == .conversionRate, let rate = row.conversionRate { parts.insert(String(localized: "\(formats.percent(rate)) conversion"), at: 0) }
+        if showsMoney, let revenue = row.revenue { parts.append(formats.money(revenue, currency ?? site.currency)) }
         return parts.formatted(.list(type: .and, width: .narrow))
     }
 }
@@ -185,14 +187,15 @@ struct BreakdownRows: View {
         VStack(spacing: 2) {
             ForEach(rows) { row in
                 let view = BreakdownRowView(dimension: dimension, row: row, largest: largest, sort: sort, showsMoney: showsMoney)
-                if row.isUnattributed {
+                let filter = Filter(dimension, [row.value])
+                // The server takes ten filters: a row that would be the eleventh leads nowhere.
+                if row.isUnattributed || settings.filters(with: filters + [filter]).count > Scope.maximumFilters {
                     view
                 } else {
-                    let filter = Filter(dimension, [row.value])
                     NavigationLink(value: Route.segment(filters + [filter])) { view }
                         .buttonStyle(.plain)
                         .hoverEffect()
-                        .contextMenu { FilterActions(filter: filter) }
+                        .contextMenu { FilterActions(filter: filter, route: filters) }
                 }
             }
         }
@@ -203,11 +206,13 @@ struct BreakdownRows: View {
 /// What else can be done with a row.
 struct FilterActions: View {
     let filter: Filter
+    /// What led to this screen counts too.
+    let route: [Filter]
     @Environment(ReportSettings.self) private var settings
 
     private func add(_ match: Filter.Match) {
         let filter = Filter(filter.dimension, match, filter.values)
-        if !settings.filters.contains(filter), settings.filters.count < Scope.maximumFilters { settings.filters.append(filter) }
+        if !settings.filters.contains(filter), settings.filters(with: route + [filter]).count <= Scope.maximumFilters { settings.filters.append(filter) }
     }
 
     var body: some View {
@@ -225,6 +230,7 @@ struct PaymentRow: View {
     var showsDate = false
     @Environment(\.formats) private var formats
     @Environment(\.site) private var site
+    @Environment(\.currency) private var currency
 
     private var title: String { payment.customer ?? String(localized: "Someone") }
 
@@ -248,7 +254,7 @@ struct PaymentRow: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(formats.money(payment.revenue, payment.revenueCurrency ?? site.currency, .regular))
+                Text(formats.money(payment.revenue, payment.revenueCurrency ?? currency ?? site.currency, .regular))
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(payment.kind == .refund ? Color.red : payment.kind == .new ? .money : .primary)
                 Group {

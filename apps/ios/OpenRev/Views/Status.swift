@@ -75,6 +75,10 @@ struct ListProblem: View {
     }
 }
 
+extension Reading {
+    var currency: String? { loaded?.report.currency }
+}
+
 /// A quiet line inside a card with nothing in it.
 struct EmptyNote: View {
     let text: LocalizedStringResource
@@ -92,7 +96,7 @@ struct CardContent<Value: Decodable & Sendable, Content: View>: View {
 
     var body: some View {
         if let value = reading.value {
-            content(value).outdated(reading.isOutdated)
+            content(value).outdated(reading.isOutdated).environment(\.currency, reading.currency)
         } else if let problem = reading.problem {
             VStack(spacing: 4) {
                 Label(problem.title, systemImage: problem.symbol).font(.subheadline.weight(.medium))

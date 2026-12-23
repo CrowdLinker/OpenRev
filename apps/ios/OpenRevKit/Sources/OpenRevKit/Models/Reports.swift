@@ -23,7 +23,8 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         data = try c.decode(Value.self, forKey: .data)
-        currency = c.text(.currency)
+        // The overview has it among its figures, the other reports next to them.
+        currency = c.text(.currency) ?? (try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .data))?.text(.currency)
         range = try? c.decodeIfPresent(RangeInfo.self, forKey: .range)
         previous = try? c.decodeIfPresent(Metrics.self, forKey: .previous)
         if let bounds = try? c.decodeIfPresent(Bounds.self, forKey: .previousRange), bounds.to >= bounds.from {
@@ -48,8 +49,12 @@ extension Report {
 /// A list whose unreadable items are skipped.
 public struct Rows<Element: Decodable & Sendable>: Decodable, Sendable {
     public let items: [Element]
+    /// Nothing was skipped: what isn't in the list isn't on the server.
+    public let isComplete: Bool
     public init(from decoder: Decoder) throws {
-        items = try decoder.singleValueContainer().decode([Lossy<Element>].self).compactMap(\.value)
+        let all = try decoder.singleValueContainer().decode([Lossy<Element>].self)
+        items = all.compactMap(\.value)
+        isComplete = items.count == all.count
     }
 }
 
