@@ -249,6 +249,7 @@ final class ReportsUITests: AppTestCase {
         XCTAssertFalse(element("filter").exists)
         shot("keywords")
         back()
+        XCTAssertTrue(app.navigationBars["Google searches"].waitForNonExistence(timeout: 10))
 
         settled(scroll(to: element("all-social"))).tap()
         wait(text(containing: "which of my blog posts"), 70)
@@ -256,6 +257,9 @@ final class ReportsUITests: AppTestCase {
         app.buttons["Hacker News"].firstMatch.tap()
         XCTAssertTrue(text(containing: "which of my blog posts").waitForNonExistence(timeout: 10))
         back()
+        // Not to the searches, which were left before.
+        wait(element("reports"))
+        XCTAssertFalse(app.navigationBars["Google searches"].exists)
 
         settled(scroll(to: element("all-crawlers"))).tap()
         wait(element("crawler-chart"), 70)

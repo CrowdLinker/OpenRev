@@ -171,7 +171,11 @@ struct SectionStack: View {
     @State private var path: [Route] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: Binding { path } set: { new in
+            // Both at once: when the stack appeared again between the two, a screen that was left came back.
+            path = new
+            window.paths[section] = new
+        }) {
             root
                 .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
@@ -185,7 +189,6 @@ struct SectionStack: View {
                 }
         }
         .onAppear { path = window.paths[section] ?? [] }
-        .onChange(of: path) { _, path in if path != window.paths[section] ?? [] { window.paths[section] = path } }
         .onChange(of: window.paths[section] ?? []) { _, new in if new != path { path = new } }
         .environment(window.settings(for: section))
         // The number of people online leads to who they are.
