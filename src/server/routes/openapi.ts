@@ -1,5 +1,6 @@
 import { VERSION } from "../context";
 import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
+import { costPaths } from "./costs";
 
 const rangeParams = [
   { name: "period", in: "query", schema: { type: "string", enum: ["today", "yesterday", "24h", "7d", "30d", "90d", "wtd", "mtd", "ytd", "12m", "all"] }, description: "Preset date range (default 7d)." },
@@ -25,7 +26,7 @@ export function openApiSpec(base: string) {
       title: "OpenRev API",
       version: VERSION,
       description:
-        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, LTV and MRR endpoints answer 403.",
+        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, costs, LTV and MRR endpoints answer 403.",
     },
     servers: [{ url: `${base}/api/v1` }],
     security: [{ bearer: [] }],
@@ -232,6 +233,7 @@ export function openApiSpec(base: string) {
         },
       },
       "/payments/{id}": { delete: { summary: "Delete a payment by id or transaction id", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: ok("Deleted") } },
+      ...costPaths(rangeParams, ok),
       "/goals": {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },

@@ -26,7 +26,7 @@ curl https://analytics.example.com/api/v1/analytics/overview \
 | Website key | `or_` | Website → Settings → API & MCP | One website (inferred). |
 | Account token | `ort_` | Account → Account tokens | Every website you can access — add `websiteId=<id>` to each request. |
 
-Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments and the MCP `add_note` tool require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments, changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
 
 Responses use an envelope:
 
@@ -63,14 +63,14 @@ gets the same answers as everyone else, without the revenue data:
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue` and `ai_revenue`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
-- `GET /payments`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/traced` and
+- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/traced` and
   `GET /visitors?customers=1` answer `403`.
 - Nothing is sorted by revenue: `sort=revenue` sorts by visitors (by clicks for keywords), and breakdowns have no rows
   that only payments brought in, such as `__unattributed__`. With `period=all`, payments don't move the start.
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
-- Over MCP, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced` and `list_visitors` with
+- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
 Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
@@ -262,6 +262,46 @@ Each payment also says how it was traced (`match_method`) and, when it has no so
 
 Delete by OpenRev id or `transaction_id` (admin keys).
 
+## Costs
+
+[Marketing costs](../revenue/costs.md). Like payments, they need a key that can see revenue, and changing them needs the admin role.
+
+### `POST /costs`
+
+One cost, or up to 500 as `costs`.
+
+```bash
+curl -X POST "$OPENREV/api/v1/costs" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{ "costs": [
+    { "id": "google-ads:123:456:2026-06-01", "amount": 41.20, "currency": "EUR", "date": "2026-06-01", "source": "Google", "campaign": "brand", "clicks": 87, "impressions": 2210 },
+    { "amount": 300, "from": "2026-06-01", "repeat": "monthly", "source": "Newsletter", "name": "Sponsorship" }
+  ] }'
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `amount` | ✓ | Major units (`29.99`), from 0 up to 1,000,000,000. |
+| `date`, or `from` and `to` | ✓ | Days as `YYYY-MM-DD`, in the website's timezone. The amount of a period is spread evenly over its days. |
+| `repeat` | | `monthly`: the amount comes back every month from `from`, until `to` if there is one. |
+| `source`, `campaign`, `channel` | one of them | `campaign` is the `utm_campaign` of the links. A missing channel is filled in from your visits. |
+| `currency` | | ISO 4217, default the website's currency. |
+| `name` | | What it was. Costs with different names are never taken for the same one. |
+| `id` | | Your own id. Sending it again replaces the cost, also when its days changed. |
+| `clicks`, `impressions` | | |
+
+Next to `costs` or in the single cost, `on_conflict` says what happens when there's already a cost for the same thing on those days: `skip` (default) doesn't save the new one, `replace` deletes all of them, whole, and saves the new one, `keep` keeps everything. A cost for exactly the same thing and days is a correction in each case: give a second charge its own `id` or `name`. `"dry_run": true` saves nothing and answers what would happen.
+
+Each cost in `costs` gets a result with its `index` and a `status`: `created`, `updated`, `unchanged`, `conflict` (with the first cost in the way, and the number and total of all of them in `conflict_count` and `conflict_total`) or `error`. A single cost answers `201` when it's new, `200` when it was there, `409` for a conflict and `422` when it can't be read.
+
+### `GET /costs`
+
+The costs in the range, latest first, in minor units: `amount` in its own `currency`, `cost` in the website's, and `in_range` for the part that falls in the range. `total` adds those up. Params: date range, `limit` (1–500, default 50), `offset`. Filters don't change the list.
+
+### `PATCH /costs/{id}`, `DELETE /costs/{id}`
+
+Change a cost (fields you leave out stay) or delete it, by its OpenRev `id`.
+
 ## Crawlers
 
 ### `POST /crawls`
@@ -402,6 +442,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note` needs a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

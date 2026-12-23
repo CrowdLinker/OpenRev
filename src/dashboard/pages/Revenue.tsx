@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { ErasePerson } from "../components/ErasePerson";
+import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { NoSource, TracedCard } from "../components/Traced";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
@@ -124,6 +125,8 @@ export function RevenuePage() {
           )}
         </Card>
       </div>
+
+      <Costs key={site?.id} />
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">
