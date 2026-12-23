@@ -429,6 +429,12 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     expect(all[0]).toMatchObject({ value: "Sale", cost: 800, revenue: 900, clicks: 2, visitors: 2, note: null });
     for (const key of ["ad_platform", "campaign_id", "campaign"]) expect(all[0]).not.toHaveProperty(key);
     expect((await report("ad_group")).rows.map((r) => [r.campaign_id, r.cost])).toEqual([["1", 500], ["2", 300]]);
+    // Also when one of them only had sales in the range
+    await rt.db.run("DELETE FROM ad_costs WHERE campaign_id = '2'");
+    const [half] = (await report("utm_campaign")).rows;
+    expect(half).toMatchObject({ value: "Sale", cost: 500, revenue: 900, visitors: 2 });
+    expect(half).not.toHaveProperty("campaign_id");
+    await syncAds(rt, site, await row(), { now: NOW, recent: true });
     // Who came by both is one visitor, and visits of either are visits of the row
     await rt.db.run("UPDATE sessions SET visitor_id = 'same', utm_campaign = NULL");
     expect((await report("utm_campaign")).rows[0]).toMatchObject({ value: "Sale", visitors: 1 });

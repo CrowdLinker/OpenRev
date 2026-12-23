@@ -115,7 +115,7 @@ interface Sums {
   channel: string | null;
   meta: string | null;
   ad: AdCost | null;
-  /** The campaigns whose costs it adds up, by `platform|id`. With more than one, no single campaign's ids describe the row. */
+  /** The campaigns whose costs and revenue it adds up, by `platform|id`. With more than one, no single campaign's ids describe the row. */
   campaigns: Set<string>;
   first: number;
   renewal: number;
@@ -348,7 +348,9 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
       if (!s) sums.set(k, (s = { ...emptySums((level === "ad" && a.ad_id ? a.ad : a.ad_group_id ? a.ad_group : "") || ""), ad: a }));
       return [s];
     }
-    return [row(r)];
+    const s = row(r);
+    if (r.campaign_id && campaigns.has(`${r.ad_platform}|${r.campaign_id}`)) s.campaigns.add(`${r.ad_platform}|${r.campaign_id}`);
+    return [s];
   };
   const row = (r: Placed): Sums => {
     const lost = r.found !== undefined && Number(r.found) !== 1;
