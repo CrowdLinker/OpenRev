@@ -115,7 +115,7 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
   ];
 }
 /** Reports that are revenue as a whole: refused when revenue is hidden. */
-const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today"];
+const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today", "/traced?period=today"];
 
 describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
   let rt: Runtime;
@@ -290,7 +290,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/payments", "/api/v1/costs", "/api/v1/analytics/profit", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
+    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
       const r = await call(`${path}${path.includes("?") ? "&" : "?"}${q}`, { headers: auth });
       expect(r.status, path).toBe(403);
       expect(r.json.error.message).toContain("Can see revenue");
@@ -308,7 +308,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       if (name === "add_note") continue;
       const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : {};
       const result = await rpc(name, args);
-      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "list_costs", "add_costs", "delete_costs"].includes(name)) {
+      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
         expect(result.content[0].text).toContain("Can see revenue");
       } else {
