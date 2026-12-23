@@ -131,8 +131,8 @@ function appName(value: unknown): string | null {
 }
 
 function redirectList(value: unknown): string[] | null {
-  if (!Array.isArray(value) || !value.length || value.length > MAX_REDIRECTS) return null;
-  if (value.reduce((n, uri) => n + String(uri).length, 0) > MAX_REDIRECTS_LENGTH) return null;
+  if (!Array.isArray(value) || !value.length || value.length > MAX_REDIRECTS || value.some((uri) => typeof uri !== "string")) return null;
+  if (value.join("").length > MAX_REDIRECTS_LENGTH) return null;
   return value.every((uri) => redirectUrl(uri)) ? (value as string[]) : null;
 }
 

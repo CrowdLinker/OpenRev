@@ -112,11 +112,11 @@ async function readDocument(rt: Runtime, url: URL): Promise<string> {
 }
 
 /**
- * Notes that someone opened the app's consent page, so new registrations don't push the app out. Of the apps a person
- * opened and never allowed, only the last few stay.
+ * Notes who last opened the app's consent page, so new registrations don't push the app out. Of the apps a person opened
+ * and never allowed, only the last few stay.
  */
 async function opened(db: Database, clientId: string, userId: string, now: number) {
-  await db.run("UPDATE assistant_clients SET opened_at = ?, opened_by = ? WHERE id = ? AND opened_at IS NULL", [now, userId, clientId]);
+  await db.run("UPDATE assistant_clients SET opened_at = ?, opened_by = ? WHERE id = ? AND used_at IS NULL", [now, userId, clientId]);
   await db.run(
     `DELETE FROM assistant_clients WHERE used_at IS NULL AND opened_by = ? AND id <> ?
        AND id NOT IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_by = ? ORDER BY opened_at DESC, id LIMIT ?)`,
@@ -126,10 +126,10 @@ async function opened(db: Database, clientId: string, userId: string, now: numbe
 
 /** The app behind a client ID. Only for signed-in people: it can make OpenRev read an address the app chose. */
 export async function findApp(rt: Runtime, clientId: string, userId: string, now = Date.now()): Promise<App> {
-  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null; opened_at: number | null }>("SELECT name, redirect_uris, fetched_at, opened_at FROM assistant_clients WHERE id = ?", [clientId]);
+  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null; used_at: number | null }>("SELECT name, redirect_uris, fetched_at, used_at FROM assistant_clients WHERE id = ?", [clientId]);
   const url = documentUrl(clientId);
   const known = row && (!url || now - Number(row.fetched_at) < DOCUMENT_TTL);
-  if (known && !row.opened_at) await opened(rt.db, clientId, userId, now);
+  if (known && !row.used_at) await opened(rt.db, clientId, userId, now);
   if (known) return { id: clientId, name: row.name, redirectUris: JSON.parse(row.redirect_uris), site: url && url.host };
   if (!url) throw new OAuthError("invalid_client", "OpenRev doesn't know this app any more. Remove the connection in the app and add it again.");
   const app = appFromDocument(clientId, await readDocument(rt, url));
@@ -138,7 +138,7 @@ export async function findApp(rt: Runtime, clientId: string, userId: string, now
      ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, fetched_at = excluded.fetched_at`,
     [clientId, app.name, JSON.stringify(app.redirectUris), now, now],
   );
-  if (!row?.opened_at) await opened(rt.db, clientId, userId, now);
+  if (!row?.used_at) await opened(rt.db, clientId, userId, now);
   return { id: clientId, ...app, site: url.host };
 }
 
@@ -367,9 +367,9 @@ export async function refreshTokens(db: Database, input: { refreshToken: string;
   );
   checkHolder(row, input);
   if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
-  // Before the token counts as used, so the app can try again later. Not for one that was used long ago: that has to end
-  // the connection, however busy it is.
-  if (row.used_at === null || Number(row.used_at) >= now - REFRESH_SLACK) {
+  // Before the token counts as used, so the app can try again later. Not for a used one: trying that again later would end the
+  // connection, and it has its own limit (MAX_REUSES).
+  if (row.used_at === null) {
     const recent = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_tokens WHERE assistant_id = ? AND kind = 'refresh' AND expires_at > ?", [
       row.assistant_id,
       now + REFRESH_TTL - 15 * MINUTE,

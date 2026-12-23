@@ -216,7 +216,7 @@ describe("apps that describe themselves at an address", () => {
   });
 
   it("refuses registrations it can't serve", () => {
-    for (const redirect_uris of [undefined, [], "https://a.example/cb", ["http://a.example/cb"], ["https://a.example/cb", "javascript:1"], Array(11).fill("https://a.example/cb"), [null], Array(5).fill(`https://a.example/${"x".repeat(900)}`)]) {
+    for (const redirect_uris of [undefined, [], "https://a.example/cb", ["http://a.example/cb"], ["https://a.example/cb", "javascript:1"], Array(11).fill("https://a.example/cb"), [null], [{ toString: 1 }], Array(5).fill(`https://a.example/${"x".repeat(900)}`)]) {
       expect(() => appFromRegistration({ redirect_uris })).toThrow(/redirect_uris/);
     }
     expect(() => appFromRegistration({ redirect_uris: ["https://a.example/cb"], grant_types: ["client_credentials"] })).toThrow(/grant_types/);
@@ -421,12 +421,18 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const now = Date.now();
     const first = await exchange(await allow(undefined, now), {}, now);
     let { refreshToken } = first;
-    for (let i = 1; i < MAX_REFRESHES; i++) ({ refreshToken } = await refresh(refreshToken, {}, now));
+    let before = "";
+    for (let i = 1; i < MAX_REFRESHES; i++) {
+      before = refreshToken;
+      ({ refreshToken } = await refresh(refreshToken, {}, now));
+    }
+    // The last answer got lost: the app can ask for it again, since waiting would end the connection.
+    ({ refreshToken } = await refresh(before, {}, now + 1000));
     await expect(refresh(refreshToken, {}, now + 60_000)).rejects.toMatchObject({ code: "temporarily_unavailable" });
     expect((await listAssistants(rt, user.id))[0].ended_at).toBeNull();
-    ({ refreshToken } = await refresh(refreshToken, {}, now + 15 * 60_000));
-    for (let i = 1; i < MAX_REFRESHES; i++) ({ refreshToken } = await refresh(refreshToken, {}, now + 15 * 60_000));
-    await expect(refresh(first.refreshToken, {}, now + 15 * 60_000)).rejects.toMatchObject({ code: "invalid_grant" });
+    ({ refreshToken } = await refresh(refreshToken, {}, now + 16 * 60_000));
+    for (let i = 1; i < MAX_REFRESHES; i++) ({ refreshToken } = await refresh(refreshToken, {}, now + 16 * 60_000));
+    await expect(refresh(first.refreshToken, {}, now + 16 * 60_000)).rejects.toMatchObject({ code: "invalid_grant" });
     expect((await listAssistants(rt, user.id))[0].ended_by).toBe("openrev");
   });
 
@@ -760,7 +766,13 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     await findApp(rt, await registerApp(rt.db, { name: "theirs", redirectUris: [REDIRECT] }), "someone else", 1);
     expect(await count("assistant_clients")).toBe(MAX_OPENED_APPS + 2);
     await expect(findApp(rt, ids[2], "u")).rejects.toMatchObject({ code: "invalid_client" });
-    await expect(findApp(rt, ids[3], "u")).resolves.toBeTruthy();
+    // Opened again, by them or by someone else, it counts as new.
+    await expect(findApp(rt, ids[3], "u", 5000)).resolves.toBeTruthy();
+    await findApp(rt, ids[4], "someone else", 5000);
+    for (let i = 0; i < MAX_OPENED_APPS - 1; i++) await findApp(rt, await registerApp(rt.db, { name: "x", redirectUris: [REDIRECT] }), "u", 6000 + i);
+    await expect(findApp(rt, ids[3], "u", 7000)).resolves.toBeTruthy();
+    await expect(findApp(rt, ids[4], "someone else", 7000)).resolves.toBeTruthy();
+    await expect(findApp(rt, ids[5], "u", 7000)).rejects.toMatchObject({ code: "invalid_client" });
   });
 
   it("keeps new apps whose person may still be signing in, up to ten times as many", async () => {

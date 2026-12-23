@@ -87,7 +87,7 @@ assistant's access at once. An assistant that nobody uses for 90 days is disconn
 | The assistant says it can't reach the server | It connects from the internet. Check your firewall, and any sign-in page in front of OpenRev: see [below](#behind-a-proxy-or-a-firewall). |
 | "The app asked for another address" | Paste the address exactly as OpenRev shows it. |
 | "OpenRev couldn't read the app's description" | OpenRev reads it from the app's website. Allow outgoing https, or choose automatic registration (DCR) in the assistant. |
-| The assistant can't register, or gets a 429 | At most 300 apps can register from one address in 15 minutes, and assistants share their addresses. Try again later. |
+| The assistant can't register, or gets a 429 while connecting | At most 300 apps can register from one address in 15 minutes, and assistants share their addresses. Try again later. |
 | "OpenRev doesn't know this app any more" | Remove the connection in the assistant and add it again. |
 
 ## Behind a proxy or a firewall
