@@ -54,7 +54,7 @@ The customer's renewals and refunds follow, and with a visit or a source also th
 
 ## Revenue traced
 
-**Revenue traced** is the share of your revenue that OpenRev credits to a visit. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
+**Revenue traced** is the share of your revenue that OpenRev credits to a visit by itself. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
 
 It covers first payments and renewals. Refunds don't count, and filters don't change it. A sale that came from a direct visit counts as traced: OpenRev knows the visit.
 
@@ -62,7 +62,7 @@ Some sales don't say how well your set-up works, so the share leaves them out an
 
 - **From before OpenRev**: sales made before the script saw its first visit, and renewals of subscriptions that started before it.
 - **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand, and what you said wasn't sold there.
-- **Source set by hand**: you named the source, and OpenRev knows no visit. A visit you picked does count as traced.
+- **Source set by hand**: you named the source or picked the visit, also for the renewals that follow. The share only says what OpenRev links by itself.
 - **Not checked yet**: after upgrading, older payments that OpenRev hasn't looked at yet.
 
 Members who can't see revenue don't see it, and neither do share links.
