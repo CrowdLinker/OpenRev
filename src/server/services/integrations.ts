@@ -211,7 +211,11 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
     await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? "api" : "import" }, { explain: false });
     imported++;
   }
-  for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
+  for (const l of page.links ?? []) {
+    // A test payment that isn't counted leaves nothing behind for real ones.
+    if ((l.test || row.test_mode) && !site.settings.countTestPayments) continue;
+    await linkSubscription(rt.db, site.id, provider.id, l);
+  }
   if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
   return { imported, tests, nextCursor: page.nextCursor };

@@ -358,9 +358,9 @@ export const stripe: PaymentProvider = {
       for (const inv of list.data ?? []) {
         const p = fromInvoice(inv);
         const test = inv.livemode === false;
-        const link = p && !test && partialLink(inv);
+        const link = p && partialLink(inv);
         if (p) payments.push({ ...p, test });
-        if (link) links.push(link);
+        if (link) links.push({ ...link, test });
       }
     } else {
       list = await stripeGet(key, `charges?${qs}`);
