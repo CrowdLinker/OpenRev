@@ -241,10 +241,7 @@ export function statsRoutes() {
   app.get("/notes", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
-    const notes = await c
-      .get("rt")
-      .db.all("SELECT id, ts, text, url FROM notes WHERE site_id = ? AND ts >= ? AND ts < ? ORDER BY ts ASC", [q.site.id, q.range.from, q.range.to]);
-    return c.json({ notes });
+    return c.json({ notes: await stats.notesInRange(c.get("rt").db, q) });
   });
 
   app.get("/meta", async (c) => {
