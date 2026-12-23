@@ -89,6 +89,7 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
 | `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
+| `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID`, `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | var, var, secret | Instead of a Google client: an [OAuth proxy](google-oauth.md#sharing-one-google-client-between-instances) that holds it. |
 | `SHARE_CACHE_SECONDS` | var | How long public dashboard links keep their numbers in the Cloudflare cache. Default `60`; realtime is kept at most 10 seconds; `0` turns it off. See [Busy database](#busy-database). |
 
 See [configuration.md](configuration.md) for details.
