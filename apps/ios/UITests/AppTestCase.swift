@@ -59,7 +59,7 @@ class AppTestCase: XCTestCase {
     func text(containing text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch }
 
     func go(to section: String) {
-        if isPad {
+        if isPad, !app.tabBars.firstMatch.exists {
             let row = element("section-\(section)")
             // In portrait and narrow windows the sidebar hides.
             if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
