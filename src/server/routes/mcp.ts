@@ -128,7 +128,7 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel"],
+  ...["get_mrr", "get_mrr_breakdown", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel"],
 ]);
 
 /** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
