@@ -5,7 +5,7 @@ import type { Database } from "../src/server/db/types";
 import { costBetween, dayNumber, isDay, monthStart, positionOf } from "../src/server/lib/cost-days";
 import { ratesOn } from "../src/server/lib/fx-history";
 import { resolveRange } from "../src/server/lib/time";
-import { convertWaitingCosts, listCosts, mayBeSame, parseCost, recomputeCosts, saveCosts, updateCost } from "../src/server/services/costs";
+import { convertWaitingCosts, deleteCosts, listCosts, mayBeSame, parseCost, recomputeCosts, saveCosts, updateCost } from "../src/server/services/costs";
 import { ingestEvent, type RequestMeta } from "../src/server/services/ingest";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -351,6 +351,8 @@ describe.each(DATABASES)("costs (%s)", (_name, makeDb) => {
     expect(r.status).toBe("conflict");
     expect(r.conflict_total).toBeLessThan(10000);
     expect(r.conflict!.cost).toBe(r.conflict_total);
+    const [bing] = await save([{ amount: 1, date: "2026-05-02", source: "Bing" }]);
+    expect(await updateCost(rt, gbp, bing.id!, { source: "Google" }, { now: NOW })).toMatchObject({ status: "conflict", conflict_total: r.conflict_total });
   });
 
   it("sees the costs someone else saves at the same moment", async () => {
@@ -372,10 +374,15 @@ describe.each(DATABASES)("costs (%s)", (_name, makeDb) => {
     const [reddit] = await save([{ ...part, source: "Reddit" }]);
     expect(await updateCost(during(() => save([{ ...part, source: "Quora" }])), site, reddit.id!, { source: "Quora" }, { now: NOW })).toMatchObject({ status: "conflict" });
     expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM costs WHERE site_id = ?", [siteId]))!.n).toBe(4);
+    // The cost that is changed gets deleted: the one it would have replaced stays.
+    const [vimeo] = await save([{ ...part, source: "Vimeo" }]);
+    await save([{ ...part, source: "Twitch" }]);
+    expect(await updateCost(during(() => deleteCosts(rt.db, siteId, [vimeo.id!])), site, vimeo.id!, { source: "Twitch" }, { now: NOW, onConflict: "replace" })).toBeNull();
+    expect((await all()).filter((c) => c.source === "Twitch")).toHaveLength(1);
     // Many at once
-    const all = await Promise.all([1, 2, 3, 4].map((amount) => save([{ ...month, amount, source: "TikTok" , name: `n${amount}` }, { ...month, amount, source: "Yahoo", from: `2026-06-0${amount}` }])));
-    expect(all.filter((r) => r[1].status === "created")).toHaveLength(1);
-    expect(all.every((r) => r[0].status === "created")).toBe(true);
+    const many = await Promise.all([1, 2, 3, 4].map((amount) => save([{ ...month, amount, source: "TikTok" , name: `n${amount}` }, { ...month, amount, source: "Yahoo", from: `2026-06-0${amount}` }])));
+    expect(many.filter((r) => r[1].status === "created")).toHaveLength(1);
+    expect(many.every((r) => r[0].status === "created")).toBe(true);
   });
 
   it("is for members who see revenue, and only admins write", async () => {

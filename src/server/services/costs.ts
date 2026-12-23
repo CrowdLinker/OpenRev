@@ -527,9 +527,13 @@ async function tryUpdate(
 }
 
 export async function deleteCosts(db: Database, siteId: string, ids: string[]): Promise<number> {
-  let n = 0;
-  for (const s of removeStatements(siteId, ids)) n += (await db.run(s.sql, s.params)).changes;
-  return n;
+  if (!ids.length) return 0;
+  // A change that replaces other costs, and is under way, has to see that its own cost is gone.
+  const claim: Statement = {
+    sql: "INSERT INTO cost_versions (site_id, version) VALUES (?, ?) ON CONFLICT (site_id) DO UPDATE SET version = excluded.version",
+    params: [siteId, uuid()],
+  };
+  return (await db.batch([claim, ...removeStatements(siteId, ids)])).slice(1).reduce((n, r) => n + r.changes, 0);
 }
 
 /** A cost as the API and the dashboard see it: amounts in minor units, like payments. */
@@ -601,10 +605,11 @@ const MAX_CONVERSIONS = 400;
  */
 export async function recomputeCosts(rt: Runtime, site: Pick<Site, "id" | "currency">): Promise<void> {
   const groups = await unlimitedReads(rt.db).all<Pick<CostRow, "currency" | "day_from">>(
-    `SELECT currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ? GROUP BY currency, day_from ORDER BY day_from DESC LIMIT ${MAX_CONVERSIONS}`,
+    `SELECT currency, day_from FROM costs WHERE site_id = ? AND cost_currency <> ? GROUP BY currency, day_from ORDER BY RANDOM() LIMIT ${MAX_CONVERSIONS}`,
     [site.id, site.currency],
   );
   if (!groups.length) return;
+  // In random order, so that days whose rates keep failing don't hold up the others.
   const rates = await ratesOn(rt.db, groups.map((g) => g.day_from));
   const statements: Statement[] = groups.filter((g) => rates.exact(g.day_from) || g.currency === site.currency).map((g) => ({
     sql: "UPDATE costs SET cost = CAST(ROUND(amount * CAST(? AS DOUBLE PRECISION)) AS BIGINT), cost_currency = ? WHERE site_id = ? AND currency = ? AND day_from = ? AND cost_currency <> ?",
