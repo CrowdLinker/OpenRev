@@ -261,7 +261,7 @@ curl "https://analytics.example.com/api/v1/analytics/breakdowns/source?period=30
   -H "Authorization: Bearer or_xxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-**MCP server.** Ask Claude, Cursor or any MCP client *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
+**MCP server.** [Connect ChatGPT or Claude](docs/guides/assistants.md) by signing in, or any MCP client with an API key, and ask *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
 ```bash
 claude mcp add --transport http openrev https://analytics.example.com/mcp \

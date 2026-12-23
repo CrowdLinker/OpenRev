@@ -45,7 +45,7 @@ function sitesWithOldRows(db: Database, table: "events" | "sessions", time: stri
        UNION ALL
        SELECT (SELECT MIN(t.site_id) FROM ${table} t WHERE t.site_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
      )
-     SELECT id FROM ids WHERE id IS NOT NULL AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)
+     SELECT id FROM ids WHERE id IS NOT NULL AND id NOT LIKE 'by-hand:%' AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)
      ORDER BY id`,
     [cutoff],
   );

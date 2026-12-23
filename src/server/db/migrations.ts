@@ -678,6 +678,19 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 20,
+    name: "link payments later and by hand",
+    // match_set_by: the payment whose source the owner set by hand, on it and on those of the same customer that followed.
+    // match_before: how it was linked until then, for undoing it. The reasons are worked out again, since a payment
+    // now follows its customer's others (services/link.ts).
+    sql: `
+ALTER TABLE payments ADD COLUMN match_set_by TEXT;
+ALTER TABLE payments ADD COLUMN match_before TEXT;
+CREATE INDEX IF NOT EXISTS payments_set_by ON payments (match_set_by) WHERE match_set_by IS NOT NULL;
+UPDATE payments SET match_reason = NULL WHERE last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced', 'unknown');
+`,
+  },
+  {
     id: 21,
     name: "test payments",
     // See services/test-payments.ts. test_mode: the owner says that this connection is to a test or sandbox account.
@@ -701,6 +714,122 @@ CREATE TABLE IF NOT EXISTS test_payments (
 );
 CREATE INDEX IF NOT EXISTS test_payments_last ON test_payments (site_id, integration_id, received_at);
 CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
+`,
+  },
+  {
+    id: 22,
+    name: "connected assistants",
+    // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
+    // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
+    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at`: someone signed in
+    // opened its consent page. `used_at`: someone allowed it.
+    // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
+    // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
+    // or refresh token was used twice; the row stays a while to tell the person.
+    // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
+    // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
+    // when a code or refresh token was exchanged: a second try with it means that someone copied it. `claim` is which
+    // request exchanged it last. `parent` is the refresh token a token came from, and `reuses` how often a used one
+    // gave new tokens again.
+    sql: `
+CREATE TABLE IF NOT EXISTS assistant_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  fetched_at BIGINT,
+  opened_at BIGINT,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistant_clients_unused ON assistant_clients (created_at) WHERE used_at IS NULL AND opened_at IS NULL;
+CREATE TABLE IF NOT EXISTS assistants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  connected_at BIGINT,
+  last_used_at BIGINT,
+  ended_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
+CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);
+CREATE TABLE IF NOT EXISTS assistant_sites (
+  assistant_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  revenue INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (assistant_id, site_id)
+);
+CREATE INDEX IF NOT EXISTS assistant_sites_site ON assistant_sites (site_id);
+CREATE TABLE IF NOT EXISTS assistant_codes (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT
+);
+CREATE INDEX IF NOT EXISTS assistant_codes_assistant ON assistant_codes (assistant_id);
+CREATE TABLE IF NOT EXISTS assistant_tokens (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT,
+  parent TEXT,
+  reuses INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS assistant_tokens_assistant ON assistant_tokens (assistant_id);
+CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
+`,
+  },
+  {
+    id: 24,
+    name: "costs",
+    // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
+    // website's timezone: `day_from` to `day_to` (inclusive), or with `monthly` one `amount` for every month that
+    // starts on `day_from`, until `day_to` if there is one. `cost` is the amount in the website's currency, at the rate
+    // of its first day. `channel_auto`: nobody chose the channel, it was taken from the visits. `cost_key` is what makes a
+    // cost the same one when it arrives again: the sender's own id, or what it was for and when (services/costs.ts).
+    // `cost_currency` is empty while the rate of its first day couldn't be fetched. cost_versions changes with every
+    // save, so that two at once can't both miss the other's costs.
+    sql: `
+CREATE TABLE IF NOT EXISTS costs (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  cost_key TEXT NOT NULL,
+  external_id TEXT,
+  day_from TEXT NOT NULL,
+  day_to TEXT,
+  monthly INTEGER NOT NULL DEFAULT 0,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  cost BIGINT NOT NULL,
+  cost_currency TEXT NOT NULL,
+  channel TEXT,
+  channel_auto INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  campaign TEXT,
+  name TEXT,
+  clicks BIGINT,
+  impressions BIGINT,
+  origin TEXT NOT NULL,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS costs_key ON costs (site_id, cost_key);
+CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
+
+CREATE TABLE IF NOT EXISTS cost_versions (
+  site_id TEXT PRIMARY KEY,
+  version TEXT NOT NULL
+);
 `,
   },
   {

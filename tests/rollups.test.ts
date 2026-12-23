@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
+import { handSiteId, setByHand } from "../src/server/services/by-hand";
 import { recordServerGoal } from "../src/server/services/ingest";
 import { deleteOldRows, passDays } from "../src/server/services/retention";
 import { checkDay, eraseStatements, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
@@ -120,6 +121,29 @@ describe.each([
       }
       expect(new Map(stats.filter((r) => r.dim === "prop" && num(r.ts) === from).map((r) => [`${r.meta}=${r.value}`, num(r.events)]))).toEqual(props);
     }
+  });
+
+  it("never counts a source that was set by hand as a visit, and keeps it when old visits are deleted", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 8 });
+    const rt = await fullRuntime(db);
+    await rollUpAll(rt, NOW);
+    const before = await dump(db);
+    await db.run(
+      "INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, created_at) VALUES ('hand', ?, 'stripe', 'hand', 'new', 900, 'USD', 900, 'USD', ?, ?)",
+      [site.id, END - 5 * DAY, END],
+    );
+    await setByHand(rt, site, "hand", { source: "Podcast" });
+    const kept = () => db!.all("SELECT id FROM sessions WHERE site_id = ?", [handSiteId(site.id)]);
+    expect(await kept()).toHaveLength(1);
+    expect(await rebuilt(db)).toEqual(before);
+    const later = Date.now() + 3 * DAY;
+    expect(await deleteOldRows(db, END, { batches: 1000, until: Infinity }, await passDays(rt, END, later))).toBe(true);
+    expect(await db.all("SELECT id FROM sessions WHERE site_id = ?", [site.id])).toEqual([]);
+    // Also without RAW_MAX_GB, when no website's rows wait for their totals.
+    expect(await deleteOldRows(db, END, { batches: 1000, until: Infinity })).toBe(true);
+    expect(await kept()).toHaveLength(1);
+    expect(await dump(db)).toEqual(before);
   });
 
   it("knows how long ago each day's visitors came before", async () => {
