@@ -81,7 +81,7 @@ final class Client: @unchecked Sendable {
     private var whenReady: [() -> Void] = []
 
     private var installSource: InstallSource?
-    private var installTimes: InstallTimes?
+    private var installedAt: InstallDate?
     /// The install's event waits for what Apple says.
     private var askingApple = false
     private var askedApple = false
@@ -120,12 +120,12 @@ final class Client: @unchecked Sendable {
 
     /// Loads what the last launch left. With `hold`, events aren't sent until the app has been on its first screen, or in
     /// front without one, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
-    /// start here: a slow launch can take longer than that. With `times`, a new install is reported
+    /// start here: a slow launch can take longer than that. With `installedAt`, a new install is reported
     /// too, once `install` has said what Apple knows.
-    func start(hold: Double, install: InstallSource? = nil, times: InstallTimes? = nil) {
+    func start(hold: Double, install: InstallSource? = nil, installedAt: InstallDate? = nil) {
         queue.async { [self] in
             installSource = install
-            installTimes = times
+            self.installedAt = installedAt
             holding = hold > 0
             holdTime = hold
             // Launched in the background: events still go out.
@@ -285,7 +285,7 @@ final class Client: @unchecked Sendable {
                 state = saved
             } else {
                 state = SavedState(visitor: .init(id: Self.newId(), createdAt: clock.now()))
-                if let facts = installTimes?() { state?.install = .init(id: Self.newId(), facts: facts) }
+                if let date = installedAt?() { state?.install = .init(id: Self.newId(), installedAt: date) }
                 save()
             }
         } catch {
@@ -366,13 +366,13 @@ final class Client: @unchecked Sendable {
         // Not after the hold: a first visit can be over by then.
         if let installSource, !askedApple {
             askingApple = true
-            return installSource { [weak self] facts in
+            return installSource(install.installedAt) { [weak self] facts in
                 guard let self else { return }
                 self.queue.async { [self] in
                     askingApple = false
                     askedApple = true
                     appleToken = facts["appleToken"]
-                    state?.install?.facts.merge(facts.filter { $0.key != "appleToken" }) { $1 }
+                    state?.install?.facts = facts.filter { $0.key != "appleToken" }
                     save()
                     reportInstall()
                     if sending == nil { endRound() }

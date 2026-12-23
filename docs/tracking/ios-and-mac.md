@@ -216,8 +216,8 @@ your proceeds instead if you want revenue without Apple's commission.
 
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's Application Support folder.
 They're left out of backups. iOS deletes them with the app; macOS leaves them. It sends the screen, the app version, the system and its version,
-the kind of device with its model, and the language. After an install, it also sends when the app was installed and
-updated, when the person first got it, and with `appleAds` Apple's code. It doesn't read the advertising id, contacts or location, and
+the kind of device with its model, and the language. After an install, it also sends that the app
+was installed, whether the person had it before, and with `appleAds` Apple's code. The dates it works this out from stay on the phone. It doesn't read the advertising id, contacts or location, and
 doesn't track people across other companies' apps, so it needs no App Tracking Transparency prompt.
 
 ```swift

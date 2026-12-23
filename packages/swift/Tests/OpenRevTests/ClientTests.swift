@@ -71,7 +71,7 @@ final class ClientTests: XCTestCase {
         private var waiting: [@Sendable ([String: JSON]) -> Void] = []
         private var count = 0
         var asked: Int { lock.withLock { count } }
-        var source: InstallSource { { done in self.lock.withLock { self.count += 1; self.waiting.append(done) } } }
+        var source: InstallSource { { _, done in self.lock.withLock { self.count += 1; self.waiting.append(done) } } }
 
         func answer(_ facts: [String: JSON]) {
             let blocks = lock.withLock { defer { waiting = [] }; return waiting }
@@ -88,11 +88,11 @@ final class ClientTests: XCTestCase {
         app.client.screen("Home")
         app.settle()
         XCTAssertEqual(app.server.events.map { $0["type"]?.text }, ["pageview"], "the install waits for Apple, screens don't")
-        apple.answer(["firstGotAt": .int(1_700_000_000_000), "appleToken": .string("token")])
+        apple.answer(["reinstall": .bool(true), "appleToken": .string("token")])
         app.settle()
         let install = installs(app).first?["install"]?.fields
-        XCTAssertEqual(install?["installedAt"]?.number, 1_749_999_940_000)
-        XCTAssertEqual(install?["firstGotAt"]?.number, 1_700_000_000_000)
+        XCTAssertEqual(install?["reinstall"], .bool(true))
+        XCTAssertEqual(install?.keys.sorted(), ["appleToken", "id", "reinstall"], "no dates leave the phone")
         XCTAssertEqual(install?["appleToken"]?.text, "token")
         XCTAssertTrue(Client.isId(install?["id"]?.text ?? ""))
         app.kill()
@@ -105,7 +105,7 @@ final class ClientTests: XCTestCase {
 
     func testALinkThatNamesTheVisitorReportsTheInstallAgain() {
         let app = FakeApp()
-        app.launch(install: { $0(["appleToken": .string("token")]) })
+        app.launch(install: { $1(["appleToken": .string("token")]) })
         app.settle()
         for _ in 0..<2 { app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001") }
         app.settle()
@@ -120,7 +120,7 @@ final class ClientTests: XCTestCase {
         let app = FakeApp()
         app.launch()
         app.kill()
-        app.launch(install: { $0([:]) })
+        app.launch(install: { $1([:]) })
         app.settle()
         XCTAssertEqual(installs(app).count, 0)
     }
@@ -128,7 +128,7 @@ final class ClientTests: XCTestCase {
     func testAnInstallCountsWhenTheyOptIn() {
         let app = FakeApp()
         app.server.mode = "offline"
-        app.launch(install: { $0([:]) })
+        app.launch(install: { $1([:]) })
         app.settle()
         app.client.setOptOut(true)
         app.settle()
@@ -136,7 +136,7 @@ final class ClientTests: XCTestCase {
         app.server.mode = "ok"
         let apple = FakeApple()
         // An update of the app meanwhile changes nothing: the first launch saw the install.
-        app.launch(install: apple.source, installedAt: 5)
+        app.launch(install: apple.source, installedAt: nil)
         XCTAssertEqual(apple.asked, 0, "Apple isn't asked while they're opted out")
         XCTAssertEqual(app.server.events.count, 0)
         app.client.setOptOut(false)
@@ -144,7 +144,6 @@ final class ClientTests: XCTestCase {
         apple.answer([:])
         app.settle()
         XCTAssertEqual(installs(app).count, 1)
-        XCTAssertEqual(installs(app).first?["install"]?.fields?["installedAt"]?.number, 1_749_999_940_000)
     }
 
     func testAShortFirstVisitStillReportsTheInstall() {
@@ -168,7 +167,7 @@ final class ClientTests: XCTestCase {
     func testAnInstallSurvivesAnOptOutWhileTheStorageIsLocked() throws {
         let app = FakeApp()
         app.server.mode = "offline"
-        app.launch(install: { $0([:]) })
+        app.launch(install: { $1([:]) })
         app.settle()
         app.kill()
         app.server.mode = "ok"
@@ -176,7 +175,7 @@ final class ClientTests: XCTestCase {
         let saved = try Data(contentsOf: state)
         try FileManager.default.removeItem(at: state)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)  // exists, but can't be read
-        app.launch(install: { $0([:]) })
+        app.launch(install: { $1([:]) })
         app.client.setOptOut(true)
         app.settle()
         try FileManager.default.removeItem(at: state)
@@ -203,15 +202,23 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(app.server.names, ["new"])
     }
 
+    func testTellsInstallsFromUpdatesAndReinstalls() {
+        let app = FakeApp()
+        app.launch(install: { $1([:]) }, installedAt: nil)
+        app.settle()
+        XCTAssertEqual(installs(app).count, 0, "an update brought the SDK")
+        let day = Date(timeIntervalSince1970: 1_750_000_000)
+        XCTAssertFalse(Install.isUpdate(installed: day, updated: day + 60))
+        XCTAssertTrue(Install.isUpdate(installed: day, updated: day + 3600))
+        XCTAssertFalse(Install.isReinstall(installed: day, firstGot: day - 3600))
+        XCTAssertTrue(Install.isReinstall(installed: day, firstGot: day - 30 * 86_400))
+    }
+
     #if os(iOS) && !targetEnvironment(macCatalyst)
     func testKnowsWhenTheAppWasInstalled() {
-        let times = Install.times() ?? [:]
-        let now = Date().timeIntervalSince1970 * 1000
-        for name in ["installedAt", "updatedAt"] {
-            let time = times[name]?.number ?? 0
-            XCTAssertGreaterThan(time, 1_600_000_000_000, name)
-            XCTAssertLessThanOrEqual(time, now + 1000, name)
-        }
+        guard let installed = Install.date() else { return XCTFail("the dates of the app's folders can't be read") }
+        XCTAssertGreaterThan(installed.timeIntervalSince1970, 1_600_000_000)
+        XCTAssertLessThanOrEqual(installed.timeIntervalSinceNow, 1)
     }
     #endif
 

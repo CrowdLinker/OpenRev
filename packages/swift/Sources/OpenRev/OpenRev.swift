@@ -52,7 +52,7 @@ public enum OpenRev {
             )
             // Before anyone can use it. iOS and macOS hand over the link that opened the app after its first screen
             // appears.
-            client.start(hold: 2000, install: Install.source(appleAds: appleAds), times: Install.times)
+            client.start(hold: 2000, install: Install.source(appleAds: appleAds), installedAt: Install.date)
             return client
         }
         guard let client = made else {

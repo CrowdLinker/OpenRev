@@ -200,8 +200,8 @@ describe.each([
     const old = await install({ installedAt: Date.now() - 90 * DAY, updatedAt: Date.now() - DAY });
     expect(old.res).toEqual({ ok: false, reason: "not_an_install" });
     expect(await rt.db.first("SELECT COUNT(*) AS n FROM sessions WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
-    expect((await install({ firstGotAt: Date.now() - 400 * DAY })).row).toMatchObject({ kind: "reinstall" });
-    expect((await install({ firstGotAt: Date.now() - 2 * 3_600_000 })).row).toMatchObject({ kind: "install" });
+    expect((await install({ reinstall: true })).row).toMatchObject({ kind: "reinstall" });
+    expect((await install({ reinstall: "no" })).row).toMatchObject({ kind: "install" });
     expect(await report()).toMatchObject({ installs: 1, unknown: 1, reinstalls: 1 });
   });
 
@@ -211,7 +211,7 @@ describe.each([
     expect((await install({}, { install: undefined })).res).toEqual({ ok: false, reason: "invalid_install" });
     expect((await install({}, { href: "app://com.other.app/" })).res).toEqual({ ok: false, reason: "app_not_allowed" });
     // Nonsense in the rest is left out.
-    expect((await install({ installedAt: "x", updatedAt: -1, firstGotAt: 1e20, referrer: { a: 1 }, appleToken: "no token" })).row).toMatchObject({ kind: "install", basis: "none", source: null, apple_token: null });
+    expect((await install({ installedAt: "x", updatedAt: -1, referrer: { a: 1 }, appleToken: "no token" })).row).toMatchObject({ kind: "install", basis: "none", source: null, apple_token: null });
   });
 
   it("credits the website's visit that led to the app, also when its link opens the app later", async () => {

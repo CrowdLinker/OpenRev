@@ -138,8 +138,8 @@ What the SDKs send to `POST /api/events`, once per install:
 | Field of `install` | |
 | --- | --- |
 | `id` | Required. The same install counts once, however often it's sent. Send it again, with a new event `id`, when a link gave the app another visitor, or Google Play answered late: within two days. |
-| `installedAt`, `updatedAt` | When this app was installed and last updated, in milliseconds. If the update is more than 10 minutes later, it isn't counted. |
-| `firstGotAt` | iPhone: Apple's original purchase date. More than a day before `installedAt`, it's a reinstall. Leave it out for pre-orders. |
+| `installedAt`, `updatedAt` | When this app was installed and last updated, in milliseconds. If the update is more than 10 minutes later, it isn't counted. An app that checks this itself can leave them out, as the Swift SDK does. |
+| `reinstall` | `true` if this person had the app before. On an iPhone, Apple's original purchase date tells: the Swift SDK compares it with the time of the install, unless it was a pre-order. |
 | `referrer`, `clickedAt` | Android: Google Play's install referrer as it is, and the time of the click. |
 | `appleToken` | iPhone: the token from `AAAttribution.attributionToken()`. |
 

@@ -16,6 +16,8 @@ struct SavedState: Codable, Sendable, Equatable {
     /// What there is to say about this install, for the server. `due`: it has yet to be told.
     struct Install: Codable, Sendable, Equatable {
         var id: String
+        /// Stays on the device: only what follows from it is sent.
+        var installedAt: Date
         var facts: [String: JSON] = [:]
         var due = true
     }

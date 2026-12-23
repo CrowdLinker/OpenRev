@@ -17,10 +17,9 @@ final class FakeApp: @unchecked Sendable {
     private(set) var client: Client!
 
     /// Starts the app. With `hold`, it's still waiting for the link that opened it.
-    func launch(url: String? = nil, hold: Double = 0, inFront: Bool = true, install: InstallSource? = nil, installedAt: Int = 1_749_999_940_000, info: AppInfo = FakeApp.info) {
+    func launch(url: String? = nil, hold: Double = 0, inFront: Bool = true, install: InstallSource? = nil, installedAt: Date? = Date(timeIntervalSince1970: 1_749_999_940), info: AppInfo = FakeApp.info) {
         client = Client(info: info, store: Store(folder: folder), transport: server, clock: time.clock)
-        let times: InstallTimes = { ["installedAt": .int(installedAt)] }
-        client.start(hold: hold, install: install, times: install == nil ? nil : times)
+        client.start(hold: hold, install: install, installedAt: { install == nil ? nil : installedAt })
         if inFront { client.foreground() }
         if let url { client.handleURL(url) }
         settle()

@@ -13,8 +13,6 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** An app is an update, not an install, when its last update is this much later than its install. */
 const UPDATE_GAP = 10 * MINUTE;
-/** Someone who got the app this long before this install had it before. */
-const REINSTALL_GAP = DAY;
 /** How long an app may say that its visitor turned out to be someone the website knows. */
 const MOVE_WINDOW = 2 * DAY;
 const APPLE_TOKEN_LIFE = DAY;
@@ -27,8 +25,8 @@ export interface IncomingInstall {
   id?: unknown;
   installedAt?: unknown;
   updatedAt?: unknown;
-  /** When this person first got the app, on this device or another one (Apple's original purchase date). */
-  firstGotAt?: unknown;
+  /** This person had the app before, on this device or another one. */
+  reinstall?: unknown;
   /** Google Play's install referrer, as it is. */
   referrer?: unknown;
   clickedAt?: unknown;
@@ -110,10 +108,9 @@ export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall
 
   const installedAt = time(body.installedAt, now);
   const updatedAt = time(body.updatedAt, now);
-  const firstGotAt = time(body.firstGotAt, now);
   // The app was there already, and an update brought the SDK.
   if (installedAt && updatedAt && updatedAt - installedAt > UPDATE_GAP) return { reason: "not_an_install" };
-  const kind = installedAt && firstGotAt && installedAt - firstGotAt > REINSTALL_GAP ? "reinstall" : "install";
+  const kind = body.reinstall === true ? "reinstall" : "install";
 
   const { source: named, sealed } = await referrerSource(rt, site, body.referrer);
   const source = (named.basis === "none" && !input.isNewVisitor && (await websiteSource(db, site, visitorId))) || named;
