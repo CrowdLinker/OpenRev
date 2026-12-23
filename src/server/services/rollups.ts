@@ -590,19 +590,19 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
   };
 
   // Days with a goal that came in later, a few per run. One that fails goes to the end of the line.
-  const changed = await db.all<{ site_id: string; ts: number; ts_end: number }>(
-    `SELECT d.site_id, d.ts, d.ts_end FROM rollup_days d JOIN sites s ON s.id = d.site_id
+  const changed = await db.all<{ site_id: string; ts: number; ts_end: number; erased: number }>(
+    `SELECT d.site_id, d.ts, d.ts_end, d.erased FROM rollup_days d JOIN sites s ON s.id = d.site_id
      WHERE d.redo > 0 AND d.ts >= COALESCE(s.raw_from, 0) ORDER BY d.redo, d.ts, d.site_id LIMIT ${Math.max(1, Math.floor(budget.days / 3))}`,
   );
-  for (const { site_id, ts, ts_end } of changed) {
+  for (const { site_id, ts, ts_end, erased } of changed) {
     if (Date.now() >= budget.until) break;
     const site = await getSite(db, site_id);
     if (!site) continue;
     const [start, end] = [Number(ts), Number(ts_end)];
     // Some of its visits are gone, so its totals stay as they are.
-    const missing = (await compareDay(db, site_id, start, end))?.state === "missing";
+    const missing = !Number(erased) && (await compareDay(db, site_id, start, end))?.state === "missing";
     if (missing) {
-      await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ?", [site_id, start]);
+      await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ? AND erased = 0", [site_id, start]);
       continue;
     }
     // Before it's tried, so that one that is cut short counts too.
@@ -652,4 +652,27 @@ export function lateGoalStatements(siteId: string, goal: { started: number; visi
       },
     ],
   };
+}
+
+/**
+ * For erasing people: run these in one transaction with the statements that delete their sessions and events, before
+ * those. The days they visited are added up again without them, by the next run. A day whose raw rows are gone, or
+ * partly gone, keeps its totals: those are counts, and don't say who.
+ */
+export function eraseStatements(siteId: string, visitorIds: string[]): Statement[] {
+  // A day that's being added up right now won't be used: it still has them.
+  const out: Statement[] = [{ sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] }];
+  const rows = (table: string, time: string) => `FROM ${table} o WHERE o.site_id = rollup_days.site_id AND o.${time} >= rollup_days.ts AND o.${time} < rollup_days.ts_end`;
+  // D1 takes 100 parameters per statement.
+  for (let i = 0; i < visitorIds.length; i += 45) {
+    const ids = visitorIds.slice(i, i + 45);
+    const theirs = `o.visitor_id IN (${ids.map(() => "?").join(",")})`;
+    out.push({
+      sql: `UPDATE rollup_days SET redo = 1, erased = 1 WHERE site_id = ? AND ts >= COALESCE((SELECT raw_from FROM sites WHERE id = ?), 0)
+              AND (EXISTS (SELECT 1 ${rows("sessions", "started_at")} AND ${theirs}) OR EXISTS (SELECT 1 ${rows("events", "ts")} AND ${theirs}))
+              AND (erased > 0 OR (visits <= (SELECT COUNT(*) ${rows("sessions", "started_at")}) AND views + goals + outbounds <= (SELECT COUNT(*) ${rows("events", "ts")})))`,
+      params: [siteId, siteId, ...ids, ...ids],
+    });
+  }
+  return out;
 }

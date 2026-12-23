@@ -16,9 +16,11 @@ import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecre
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
+import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
-import { recomputeRevenue } from "../services/payments";
+import { recomputeRevenue, withoutBefore } from "../services/payments";
 import { deleteDrafts } from "../services/rollups";
+import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
@@ -46,9 +48,11 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { deleteRefusal } from "../services/setup";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
+import { costRoutes } from "./costs";
 import { importRoutes } from "./imports";
 import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
@@ -227,6 +231,7 @@ export function siteRoutes() {
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
+      if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
@@ -285,7 +290,10 @@ export function siteRoutes() {
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
     const updated = (await getSite(rt.db, site.id))!;
-    if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
+    if (currencyChanged) {
+      rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
+      rt.waitUntil(recomputeCosts(rt, updated).catch(() => {}));
+    }
     return c.json({ site: memberSite(updated, canSeeRevenue) });
   });
 
@@ -355,6 +363,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/imports", importRoutes());
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
+  app.route("/sites/:siteId/costs", costRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
 
   // ---- team -------------------------------------------------------------------
@@ -566,10 +575,16 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
+      // Their connected assistants lose the website for good: someone added back has to allow it again.
+      {
+        sql: `DELETE FROM assistant_sites WHERE site_id = ? AND assistant_id IN (SELECT id FROM assistants WHERE user_id = ?)${proxy ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role IS NOT NULL)" : ""}`,
+        params: [site.id, target, ...(proxy ? [site.id, target, target] : [])],
+      },
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
-      const [removed] = await db.batch(removal);
+      // Takes the account's row first, as allowing an assistant does (services/assistants.ts).
+      const [, removed] = await db.batch([{ sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [target] }, ...removal]);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
       fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
@@ -1016,11 +1031,12 @@ export function siteRoutes() {
   app.get("/sites/:siteId/export/:kind", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
-    if (kind === "payments" && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
+    if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
     const tables: Record<string, string> = {
       sessions: "SELECT * FROM sessions WHERE site_id = ? ORDER BY started_at DESC LIMIT 100000",
       events: "SELECT * FROM events WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
       payments: "SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
+      costs: "SELECT * FROM costs WHERE site_id = ? ORDER BY day_from DESC, id LIMIT 100000",
       // A visitor's row moves last_seen once per session; the latest session has the last activity.
       visitors: `SELECT v.site_id, v.id, v.first_seen,
                    CASE WHEN ls.last_active > v.last_seen THEN ls.last_active ELSE v.last_seen END AS last_seen,
@@ -1034,7 +1050,7 @@ export function siteRoutes() {
     if (!sql) fail(404, "Unknown export");
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = rows.length ? Object.keys(rows[0]) : [];
+    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
       let s = String(v);
@@ -1055,8 +1071,8 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "cost_versions"];
+  const config = ["site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     // First, so a day that's being added up right now isn't used (rollups.ts).
@@ -1066,6 +1082,8 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     ...deleteDrafts(siteId),
     { sql: "DELETE FROM instance WHERE key = ?", params: [`rollup-problem:${siteId}`] },
+    { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
+    deleteRefusal(siteId),
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });
   // A reset keeps the Search Console connection but syncs its history again.

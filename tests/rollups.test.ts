@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
+import { handSiteId, setByHand } from "../src/server/services/by-hand";
 import { recordServerGoal } from "../src/server/services/ingest";
-import { checkDay, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
+import { deleteOldRows, passDays } from "../src/server/services/retention";
+import { checkDay, eraseStatements, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
 import { pageviewUsage } from "../src/server/services/usage";
 import { runScheduled } from "../src/server/services/scheduler";
 import { offsetAt } from "../src/server/lib/time";
-import { getSite } from "../src/server/services/sites";
+import { getSite, invalidateSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
@@ -119,6 +121,29 @@ describe.each([
       }
       expect(new Map(stats.filter((r) => r.dim === "prop" && num(r.ts) === from).map((r) => [`${r.meta}=${r.value}`, num(r.events)]))).toEqual(props);
     }
+  });
+
+  it("never counts a source that was set by hand as a visit, and keeps it when old visits are deleted", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 8 });
+    const rt = await fullRuntime(db);
+    await rollUpAll(rt, NOW);
+    const before = await dump(db);
+    await db.run(
+      "INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, created_at) VALUES ('hand', ?, 'stripe', 'hand', 'new', 900, 'USD', 900, 'USD', ?, ?)",
+      [site.id, END - 5 * DAY, END],
+    );
+    await setByHand(rt, site, "hand", { source: "Podcast" });
+    const kept = () => db!.all("SELECT id FROM sessions WHERE site_id = ?", [handSiteId(site.id)]);
+    expect(await kept()).toHaveLength(1);
+    expect(await rebuilt(db)).toEqual(before);
+    const later = Date.now() + 3 * DAY;
+    expect(await deleteOldRows(db, END, { batches: 1000, until: Infinity }, await passDays(rt, END, later))).toBe(true);
+    expect(await db.all("SELECT id FROM sessions WHERE site_id = ?", [site.id])).toEqual([]);
+    // Also without RAW_MAX_GB, when no website's rows wait for their totals.
+    expect(await deleteOldRows(db, END, { batches: 1000, until: Infinity })).toBe(true);
+    expect(await kept()).toHaveLength(1);
+    expect(await dump(db)).toEqual(before);
   });
 
   it("knows how long ago each day's visitors came before", async () => {
@@ -475,6 +500,58 @@ describe.each([
     await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - DAY / 2 });
     expect(await rollUpAll(rt, NOW)).toBe(0);
     expect(await dump(db)).toEqual(before);
+  });
+
+  it("adds days up again without a person who is erased, but never one that has lost other rows", async () => {
+    db = await makeDb();
+    await fillSite(db, { end: END, days: 8, perDay: 8 });
+    const rt = await fullRuntime(db);
+    await rollUpAll(rt, NOW);
+    const days = await db.all<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days ORDER BY ts");
+    // Rows of the third day that aren't theirs are gone already, and of the fourth only visits.
+    const [events, visits] = [days[2], days[3]].map((d) => [Number(d.ts), Number(d.ts_end)]);
+    const seen = (await db.all<{ visitor_id: string }>("SELECT DISTINCT visitor_id FROM sessions ORDER BY visitor_id")).map((r) => r.visitor_id);
+    const [other, ...people] = seen;
+    await db.run("UPDATE events SET visitor_id = ? WHERE id = (SELECT MIN(id) FROM events WHERE ts >= ? AND ts < ?)", [other, ...events]);
+    await db.run("DELETE FROM events WHERE visitor_id = ? AND ts >= ? AND ts < ?", [other, ...events]);
+    await db.run("UPDATE sessions SET visitor_id = ? WHERE id = (SELECT MIN(id) FROM sessions WHERE started_at >= ? AND started_at < ?)", [other, ...visits]);
+    await db.run("DELETE FROM sessions WHERE visitor_id = ? AND started_at >= ? AND started_at < ?", [other, ...visits]);
+    const of = (d: Database, ts: number) => Promise.all(["rollup_days", "rollup_stats"].map((t) => d.all(`SELECT * FROM ${t} WHERE ts = ? ORDER BY ${t === "rollup_days" ? "ts" : "dim, value, meta"}`, [ts])));
+    const before = [await of(db, events[0]), await of(db, visits[0])];
+    // All but one visitor, more than fit in one statement, and the last one before the others were dealt with.
+    const erase = (ids: string[]) => db.batch([...eraseStatements(SITE, ids), ...ids.flatMap((id) => ["events", "sessions"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ? AND visitor_id = ?`, params: [SITE, id] })))]);
+    await erase(people.slice(1));
+    await erase(people.slice(0, 1));
+    for (let i = 0; i < 10; i++) await rollUpAll(rt, NOW);
+    expect(await db.all("SELECT ts FROM rollup_days WHERE redo > 0 OR erased > 0")).toEqual([]);
+    expect([await of(db, events[0]), await of(db, visits[0])]).toEqual(before);
+    // The other days have only the one who is left.
+    const whole = `ts NOT IN (${events[0]}, ${visits[0]})`;
+    const left = await db.first<Row>(`SELECT COUNT(*) AS n FROM sessions WHERE NOT (started_at >= ? AND started_at < ?) AND NOT (started_at >= ? AND started_at < ?)`, [...events, ...visits]);
+    const kept = await db.first<Row>(`SELECT SUM(visits) AS n, COUNT(*) AS days FROM rollup_days WHERE ${whole}`);
+    expect(num(kept?.n)).toBe(num(left?.n));
+    expect(num(kept?.days)).toBe(days.length - 2);
+  });
+
+  it("doesn't add up what RETENTION_DAYS left of a day that was marked before RAW_MAX_GB was taken away", async () => {
+    db = await makeDb();
+    await fillSite(db, { end: END, days: 4, perDay: 8 });
+    const rt = await fullRuntime(db);
+    await rollUpAll(rt, NOW);
+    const totals = async () => (await dump(db)).slice(1);
+    const before = await totals();
+    const { visitor_id: id } = (await db.first<{ visitor_id: string }>("SELECT visitor_id FROM sessions ORDER BY started_at DESC LIMIT 1"))!;
+    const day = (await db.first<{ ts: number }>("SELECT ts FROM rollup_days ORDER BY ts DESC LIMIT 1"))!;
+    await db.batch([...eraseStatements(SITE, [id]), ...["events", "sessions"].map((t) => ({ sql: `DELETE FROM ${t} WHERE visitor_id = ?`, params: [id] }))]);
+    expect(await db.first("SELECT ts FROM rollup_days WHERE redo > 0 AND ts = ?", [day.ts])).not.toBeNull();
+    // Half of the last day goes, and everything before.
+    const cutoff = Number(day.ts) + DAY / 2;
+    rt.config.rawMaxGb = 0;
+    expect(await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, NOW))).toBe(true);
+    rt.config.rawMaxGb = (await fullRuntime(db)).config.rawMaxGb;
+    invalidateSite(SITE);
+    for (let i = 0; i < 5; i++) await rollUpAll(rt, NOW);
+    expect(await totals()).toEqual(before);
   });
 
   it("adds up goals by the hour beyond the biggest ones per hour, and values that come later stay within the limit", async () => {

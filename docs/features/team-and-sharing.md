@@ -39,6 +39,9 @@ earlier link. Anyone with the link can set the password, so send it privately.
 Setting a password with a link signs the account out everywhere, then signs it in in the browser that used the link.
 Changing your password or your email makes unused links stop working.
 
+A new password also disconnects your [assistants](../guides/assistants.md). API keys and account tokens keep working:
+revoke the ones that someone may have seen.
+
 ## Who sees revenue
 
 Each member has a **Can see revenue** toggle in **Settings → Team**. It's always on for owners, and it applies at once.
