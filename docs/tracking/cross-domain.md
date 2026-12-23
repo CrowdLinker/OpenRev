@@ -18,7 +18,9 @@ Track one journey across several hostnames, for example a marketing site, an app
 - Keep `data-domain="example.com"` (the root domain) on every subdomain. The visitor and session cookies are then set on `.example.com` and shared, so moving from `www` to `app` keeps the same visitor and session.
 - Without `data-domain`, cookies are host-only: each subdomain gets its own visitor id.
 - Visits coming from one of your subdomains are not counted as referrals, and links between them are not counted as outbound clicks.
-- Use the **Hostname** tab in the dashboard's pages panel to split traffic by subdomain.
+- Use the **Hostname** tab in the dashboard's pages panel to split traffic by subdomain. A visit counts under the
+  hostname it started on, also when the visitor then moves to another one. A leading `www.` is dropped, so
+  `www.example.com` and `example.com` are one row.
 
 ## Different domains
 

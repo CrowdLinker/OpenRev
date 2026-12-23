@@ -368,7 +368,7 @@ function TrackingSettings({ site }: { site: Site }) {
   const trackerBase = useTrackerBase();
   return (
     <>
-      <Section title="Install the tracking script" description="Add this snippet to every page of your website. It's ~4 kB, loads asynchronously and never slows your site down.">
+      <Section title="Install the tracking script" description="Add this snippet to every page of your website. It's ~4 kB compressed, loads asynchronously and never slows your site down.">
         <InstallGuide site={site} cookieless={site.settings.cookieless} />
         <div className="mt-5">
           <VerifyInstall siteId={site.id} />

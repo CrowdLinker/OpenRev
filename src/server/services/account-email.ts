@@ -17,6 +17,12 @@ export const memberAlertScope = (userId: string, siteId?: string): AlertScope =>
   params: siteId ? [userId, siteId] : [userId],
 });
 
+/** The email alerts on the websites the user is not a member of, which they only see as an instance admin. */
+export const nonMemberAlertScope = (userId: string): AlertScope => ({
+  from: "FROM alerts a WHERE a.channel = 'email' AND NOT EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = a.site_id AND m.user_id = ?)",
+  params: [userId],
+});
+
 /** Every email alert, for people who can see every website. */
 export const allAlertScope: AlertScope = { from: "FROM alerts a WHERE a.channel = 'email'", params: [] };
 

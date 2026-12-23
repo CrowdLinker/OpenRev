@@ -740,6 +740,9 @@ export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" 
   };
 }
 
+/** The least time between two scheduled digests of one alert: under a day, so a clock change can't skip one. */
+const DIGEST_GAP_MS = 20 * 3_600_000;
+
 async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number) {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const hour = Number.isFinite(cfg.hour) ? Number(cfg.hour) : 8;
@@ -747,9 +750,23 @@ async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number
   if (local.hour !== hour) return;
   const weekday = new Date(Date.UTC(local.year, local.month - 1, local.day)).getUTCDay();
   if (cfg.frequency === "weekly" && weekday !== 1) return; // Mondays
-  if (alert.last_triggered_at && now - Number(alert.last_triggered_at) < 20 * 3_600_000) return;
+  // One digest per day, counted by the scheduled sends themselves. `last_triggered_at` also moves when someone presses
+  // "Send test", which would otherwise cancel the next morning's digest. The claim is one statement, so two instances
+  // running the scheduler at once send one digest.
+  const job = `digest:${alert.id}`;
+  const before = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [job]);
+  // A digest an earlier version sent earlier this hour is known from `last_triggered_at` only.
+  if (!before && alert.last_triggered_at && Number(alert.last_triggered_at) >= now - (local.minute * 60_000 + (now % 60_000))) return;
+  if (before && Number(before.last_run_at) > now - DIGEST_GAP_MS) return;
+  // The message is built before the claim: if its reports fail, nothing is claimed and the next run tries again.
   const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
-  await trigger(rt, alert, site, await digestMessage(rt, site, frequency, now), () => digestMessage(rt, site, frequency, now, { revenue: false }));
+  const message = await digestMessage(rt, site, frequency, now);
+  const claimed = await rt.db.run(
+    "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
+    [job, now, now - DIGEST_GAP_MS],
+  );
+  if (!claimed.changes) return;
+  await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, now, { revenue: false }));
 }
 
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {

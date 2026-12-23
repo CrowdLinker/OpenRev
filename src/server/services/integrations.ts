@@ -3,7 +3,7 @@ import { decryptString, encryptString } from "../lib/crypto";
 import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
-import { isKnownVisitor, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { notifyPayment } from "./notify";
@@ -157,6 +157,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
+    for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
     for (const g of result.goals ?? []) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
       if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
@@ -187,6 +188,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
     await recordPayment(rt, site, { ...p, provider: provider.id });
     imported++;
   }
+  for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
   return { imported, nextCursor: page.nextCursor };
 }
 

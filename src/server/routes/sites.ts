@@ -46,7 +46,7 @@ import {
   type SiteSettings,
 } from "../services/sites";
 import * as stats from "../services/stats";
-import { fail, readJson, requireUser, siteForUser, stringList } from "./helpers";
+import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { importRoutes } from "./imports";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
@@ -144,7 +144,7 @@ export function siteRoutes() {
     const user = requireUser(c);
     const db = c.get("rt").db;
     const body = await readJson<{ domain?: string; name?: string; timezone?: string; currency?: string }>(c);
-    const domain = normalizeDomain(body.domain ?? "");
+    const domain = typeof body.domain === "string" ? normalizeDomain(body.domain) : "";
     if (!isValidDomain(domain)) fail(400, "Please enter a valid domain, like example.com");
     const timezone = body.timezone && isValidTimezone(body.timezone) ? body.timezone : "UTC";
     const currency = body.currency && isValidCurrency(body.currency) ? body.currency.toUpperCase() : "USD";
@@ -153,7 +153,7 @@ export function siteRoutes() {
     await db.batch([
       {
         sql: "INSERT INTO sites (id, domain, name, timezone, currency, settings, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        params: [id, domain, body.name?.trim() || domain, timezone, currency, JSON.stringify({ attribution: "last_non_direct" }), user.id, now],
+        params: [id, domain, optionalText(body.name) || domain, timezone, currency, JSON.stringify({ attribution: "last_non_direct" }), user.id, now],
       },
       { sql: "INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'owner', 1, ?)", params: [id, user.id, now] },
     ]);
@@ -472,7 +472,11 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId/invites/:inviteId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
-    await c.get("rt").db.run("DELETE FROM invites WHERE site_id = ? AND id LIKE ?", [site.id, c.req.param("inviteId").replace(/[%_]/g, "") + "%"]);
+    // The list gives the first 12 characters of each id (the whole id is the invitation link). Anything shorter, such
+    // as "%", which is empty once the wildcards are out, would match many invitations, or all of them.
+    const prefix = c.req.param("inviteId").replace(/[%_\\]/g, "");
+    if (prefix.length < 12) fail(400, "Unknown invitation");
+    await c.get("rt").db.run("DELETE FROM invites WHERE site_id = ? AND id LIKE ?", [site.id, prefix + "%"]);
     return c.json({ ok: true });
   });
 
@@ -600,7 +604,7 @@ export function siteRoutes() {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const user = requireUser(c);
     const body = await readJson<{ name?: string }>(c);
-    return c.json(await createApiKey(c.get("rt").db, { userId: user.id, siteId: site.id, name: body.name?.trim() || "API key" }));
+    return c.json(await createApiKey(c.get("rt").db, { userId: user.id, siteId: site.id, name: optionalText(body.name) || "API key" }));
   });
 
   app.delete("/sites/:siteId/keys/:keyId", async (c) => {
@@ -649,7 +653,7 @@ export function siteRoutes() {
       id,
       site.id,
       provider.id,
-      body.name?.trim() || provider.name,
+      optionalText(body.name) || provider.name,
       await encryptConfig(rt, config),
       Date.now(),
     ]);
@@ -683,7 +687,7 @@ export function siteRoutes() {
     const fixed = row.last_error !== null && !unchanged;
     // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
     await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
-      body.name?.trim() || row.name,
+      optionalText(body.name) || row.name,
       body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0,
       await encryptConfig(rt, config),
       row.id,
@@ -748,7 +752,7 @@ export function siteRoutes() {
     await c.get("rt").db.run("INSERT INTO funnels (id, site_id, name, steps, created_at) VALUES (?, ?, ?, ?, ?)", [
       id,
       site.id,
-      body.name?.trim().slice(0, 100) || "Funnel",
+      optionalText(body.name)?.slice(0, 100) || "Funnel",
       JSON.stringify(steps),
       Date.now(),
     ]);
@@ -760,7 +764,7 @@ export function siteRoutes() {
     const body = await readJson<{ name?: string; steps?: unknown }>(c);
     const steps = body.steps ? JSON.stringify(cleanSteps(body.steps)) : null;
     await c.get("rt").db.run("UPDATE funnels SET name = COALESCE(?, name), steps = COALESCE(?, steps) WHERE id = ? AND site_id = ?", [
-      body.name?.trim().slice(0, 100) || null,
+      optionalText(body.name)?.slice(0, 100) || null,
       steps,
       c.req.param("funnelId"),
       site.id,
@@ -973,7 +977,9 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
-    await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
+    // The record of a digest's last scheduled send goes with it.
+    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name = ?", [`digest:${c.req.param("alertId")}`]);
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });
@@ -1040,7 +1046,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
+  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
   const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

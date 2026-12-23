@@ -25,9 +25,13 @@ Filters work here too: filter by country or campaign, for example, to see the MR
 
 ## Where the numbers come from
 
-MRR is built from subscription payments only: payments with a subscription id, from any
+MRR is built from subscription payments only: payments with a subscription id, from a
 [payment provider](../revenue/README.md) or the [Payments API](../api/README.md#post-payments). There's nothing extra to
 connect, and imported history counts too.
+
+Shopify and WooCommerce are the exception: their orders don't say which subscription they belong to, so renewals count
+as revenue but subscriptions sold there don't appear in MRR. With Lemon Squeezy, select the `subscription_created`
+webhook event so that a subscription's first payment counts ([details](../revenue/lemonsqueezy.md)).
 
 - **One payment pays for one billing period.** A $120 yearly payment is $10 of MRR, a $30 quarterly one $10.
 - **A subscription stays active** while renewals keep coming. A renewal up to 7 days late (card retries, dunning) doesn't

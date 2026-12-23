@@ -83,6 +83,10 @@ server {
 }
 ```
 
+On a port other than 80 or 443 (say `https://analytics.example.com:8443`), set `PUBLIC_URL` to that address, port
+included. nginx's `$host` leaves the port out, and the dashboard refuses to save anything from an address that is
+neither the forwarded host nor `PUBLIC_URL` ("Cross-origin request blocked").
+
 OpenRev reads the visitor IP from `X-Forwarded-For` (set `TRUST_PROXY=false` if the container is exposed directly to the internet without a proxy). Behind Cloudflare's proxy, the `CF-Connecting-IP` and `CF-IPCountry` headers are used automatically. Login rate limits use the connection's address, or, when the connection comes from a private or loopback address (a proxy on the same host or Docker network), the address that proxy appends (the last `X-Forwarded-For` entry). If untrusted clients can also reach the container from the same private network, set `TRUST_PROXY` to the address your proxy connects from (for example `TRUST_PROXY=172.18.0.1`, or a CIDR such as `10.0.0.0/24`; separate several with commas) so only that proxy is trusted. If another proxy such as Cloudflare sits in front of Nginx, set up Nginx's `realip` module so that address is the visitor's.
 
 ## Geolocation
@@ -96,6 +100,20 @@ docker compose pull && docker compose up -d     # or: npm run update
 ```
 
 Migrations run automatically at startup.
+
+**Compose files before 0.2.3 ignored some settings.** They only passed part of `.env` to the container. If you update
+your copy of `docker-compose.yml` or `docker-compose.postgres.yml` (`git pull`, or `npm run update`), these now take
+effect too: `DATABASE_URL` (SQLite file only), `DATABASE_POOL_SIZE`, `DATABASE_STATEMENT_TIMEOUT`,
+`ALERT_EMAILS_MEMBERS_ONLY`, `RETENTION_DAYS`, `TRUST_PROXY`, `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL`,
+the `PROXY_AUTH_*` settings, `GEOIP_DB` and `GEOIP_AUTO_DOWNLOAD`. Look through your `.env` before you update:
+
+- `RETENTION_DAYS` starts deleting raw events and sessions older than that many days.
+- `DATABASE_URL` set to a `postgres://` address moves OpenRev to that database, which starts empty; your data stays in
+  the SQLite file in the volume. Set to a file path, it puts the database outside the `/data` volume (the startup log
+  warns), where it is lost when the container is recreated. Remove the line **before** you update to keep using the
+  database you have. If OpenRev has already run with a file path there, stop it, copy that file into the volume as
+  `/data/openrev.db` (`docker compose cp`), and only then remove the line.
+- `BASE_PATH`, `TRUST_PROXY` and `PROXY_AUTH_SECRET` change how the dashboard is reached and who can sign in.
 
 ## Health check
 

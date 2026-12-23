@@ -117,7 +117,8 @@ export function initials(name: string) {
     .split(/[\s@._-]+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
+    // The first character, not the first code unit: half of an emoji shows as a broken glyph.
+    .map((p) => [...p][0]!.toUpperCase())
     .join("");
 }
 

@@ -248,20 +248,11 @@ export function Delta({ value, invert }: { value: number | null; invert?: boolea
   );
 }
 
-export function Avatar({ name, image, size = 32 }: { name: string; image?: string | null; size?: number }) {
-  const [failed, setFailed] = useState(false);
-  if (image && image.startsWith("https://") && !failed) {
-    return (
-      <img
-        src={image}
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size }}
-      />
-    );
-  }
+/**
+ * A visitor's initials on a colour of their own. The `image` a website sends with identify() is not loaded: it can be
+ * any https address, and whoever sets one would see when a member opens the dashboard, and from which IP address.
+ */
+export function Avatar({ name, size = 32 }: { name: string; image?: string | null; size?: number }) {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
