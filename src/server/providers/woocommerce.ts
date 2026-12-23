@@ -75,6 +75,7 @@ export function parseWooOrder(o: Obj, config: ProviderConfig = {}): ProviderResu
         email,
         name,
         ref: str(o.order_key),
+        origin: o.created_via === "admin" ? "admin" : o.created_via === "checkout" || o.created_via === "store-api" ? "checkout" : null,
         description: `Order #${o.number ?? orderId}${firstItem.name ? ` — ${firstItem.name}` : ""}`,
       });
     }
@@ -106,6 +107,7 @@ export function parseWooOrder(o: Obj, config: ProviderConfig = {}): ProviderResu
 
 export const woocommerce: PaymentProvider = {
   id: "woocommerce",
+  ownerRun: true,
   name: "WooCommerce",
   website: "https://woocommerce.com",
   description:

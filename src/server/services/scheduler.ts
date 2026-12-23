@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
@@ -86,5 +87,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     const cutoff = now - days * 86_400_000;
     await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
   }
+
+  // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
+  // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
   return ran;
 }
