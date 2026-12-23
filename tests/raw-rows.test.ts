@@ -605,6 +605,45 @@ describe.each([
     await db.close?.();
   });
 
+  it("never counts, archives or deletes a source set by hand, and credits its payment", async () => {
+    const { db, rt } = await full();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { files, store } = memoryArchive();
+    rt.archive = store;
+    // It's a row in sessions of a website that isn't in `sites`, and only its payment points to it.
+    const hand = `by-hand:${SITE}`;
+    const payment = (await db.first<{ id: string; ts: number }>("SELECT id, ts FROM payments WHERE site_id = ? ORDER BY ts LIMIT 1", [SITE]))!;
+    const visits = await count(db, "rollup_days");
+    const setSource = async (source: string) => {
+      await db.run("DELETE FROM sessions WHERE site_id = ?", [hand]);
+      await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, pageviews, channel, source) VALUES (?, ?, ?, ?, ?, 0, 'Referral', ?)", [`by-hand:${payment.id}`, hand, `by-hand:${payment.id}`, FROM + DAY, FROM + DAY, source]);
+      await db.run("UPDATE payments SET first_session_id = ?, last_session_id = ?, touch_session_id = ? WHERE id = ?", [...Array(3).fill(`by-hand:${payment.id}`), payment.id]);
+    };
+    await setSource("a podcast");
+    const before = await reports(db);
+    expect(JSON.stringify(before.source)).toContain("a podcast");
+    await rollUpAll(rt, NOW);
+    await until(rt);
+    rt.config.retentionDays = 30;
+    const cutoff = NOW - 30 * DAY;
+    await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, NOW));
+    expect(await count(db, "sessions", "site_id = ?", [hand])).toBe(1);
+    expect(await count(db, "rollup_days")).toBe(visits);
+    for (const table of ["rollup_days", "rollup_hours", "rollup_stats"]) expect(await count(db, table, "site_id = ?", [hand])).toBe(0);
+    expect([...files].filter(([k]) => k.endsWith(".gz")).some(([k, d]) => k.includes("by-hand") || gunzipSync(d).toString().includes("by-hand:"))).toBe(false);
+    const revenue = async (source: string) => {
+      const site = (await getSite(db, SITE))!;
+      const q = { site, range: { from: FROM, to: NOW, interval: "day", timezone: "UTC", previous: { from: FROM - (NOW - FROM), to: FROM } }, filters: [] } as unknown as stats.StatsQuery;
+      return (await stats.breakdown(db, q, "source", { limit: 500 })).find((r) => r.value === source)?.revenue ?? 0;
+    };
+    const amount = await revenue("a podcast");
+    expect(amount).toBeGreaterThan(0);
+    // Revenue isn't in the totals, so another source needs no day to be added up again.
+    await setSource("a friend");
+    expect([await revenue("a podcast"), await revenue("a friend")]).toEqual([0, amount]);
+    await db.close?.();
+  });
+
   it("deletes the archive with the website, or its data", async () => {
     const { db, rt } = await full(2);
     vi.spyOn(console, "error").mockImplementation(() => {});
