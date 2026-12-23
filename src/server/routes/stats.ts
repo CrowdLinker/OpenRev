@@ -35,6 +35,7 @@ const PII_FIELDS = [
   // How the owner's checkout is set up, not something for the public
   "match_method",
   "match_reason",
+  "match_set_by",
   "origin",
 ];
 

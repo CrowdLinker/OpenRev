@@ -30,7 +30,7 @@ An assistant that is connected to both your ad account and OpenRev's [MCP server
 
 > Copy last month's Google Ads costs to OpenRev, per campaign and day.
 
-It uses the tool `add_costs`, with a key of someone who is an admin of the website and sees revenue. Ask again whenever you like: days it already sent are corrected, not added.
+It uses the tool `add_costs`, with a key of someone who is an admin of the website and sees revenue. An assistant you [connected by signing in](../guides/assistants.md) only reads, so it needs a key for this. Ask again whenever you like: days it already sent are corrected, not added.
 
 ## From Google Ads and Meta Ads
 

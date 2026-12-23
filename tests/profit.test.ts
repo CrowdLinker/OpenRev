@@ -3,6 +3,7 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { buildStatsQuery } from "../src/server/routes/helpers";
+import { setByHand, undoByHand } from "../src/server/services/by-hand";
 import { saveCosts } from "../src/server/services/costs";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { getSite, type Site } from "../src/server/services/sites";
@@ -91,6 +92,39 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
       new_customers: 1, cost_per_customer: 1000, note: null,
     });
     expect(totals).toMatchObject({ cost: 1000, revenue: 3500, profit: 2500 });
+  });
+
+  it("credits money whose source was set by hand to that source, and never as a visitor", async () => {
+    const a = await visit("a", "2026-06-02", { channel: "Referral", source: "blog.example" });
+    await pay("a", "2026-06-02", 1000, a);
+    await pay("nobody", "2026-06-10", 4000, null);
+    await pay("nobody", "2026-06-24", 500, null, "renewal");
+    await pay("else", "2026-06-11", 700, null);
+    await rt.db.run("UPDATE payments SET visitor_id = NULL, customer_id = 'c1' WHERE visitor_id = 'nobody'");
+    await rt.db.run("UPDATE payments SET visitor_id = NULL, customer_id = 'c2' WHERE visitor_id = 'else'");
+    const ids = (await rt.db.all<{ id: string }>("SELECT id FROM payments WHERE customer_id IS NOT NULL ORDER BY ts")).map((r) => r.id);
+    await cost({ amount: 15, from: "2026-06-01", to: "2026-06-30", source: "my podcast" });
+    const of = async (group: ProfitGroup, query = {}) => (await report(group, query)).rows;
+    const before = await of("source");
+    expect(before.find((r) => r.cost)).toMatchObject({ value: "my podcast", revenue: 0, note: "costs_without_visits" });
+
+    // The first sale's source is named: the customer's renewal follows. The other customer never bought on the website.
+    await setByHand(rt, site, ids[0], { source: "My podcast" });
+    await setByHand(rt, site, ids[1], { outside: true });
+    const rows = await of("source");
+    expect(rows.find((r) => r.cost)).toMatchObject({
+      visitors: 0, cost: 1500, revenue: 4500, new_revenue: 4000, renewal_revenue: 500, profit: 3000, new_customers: 1, cost_per_customer: 1500, paid_back: 3, payback_days: 0, note: null,
+    });
+    expect(rows.find((r) => r.value === "__unattributed__")).toMatchObject({ revenue: 700, visitors: 0 });
+    expect(rows.find((r) => r.value === "blog.example")).toMatchObject({ revenue: 1000, visitors: 1 });
+    for (const group of ["channel", "utm_campaign"] as const) expect((await of(group)).reduce((sum, r) => sum + r.visitors, 0), group).toBe(1);
+    // Also when filtering by it, and it isn't a visit that was deleted.
+    expect((await report("source", { filters: JSON.stringify([{ dim: "source", op: "is", values: ["my podcast"] }]) })).totals).toMatchObject({ cost: 1500, revenue: 4500, new_customers: 1 });
+    expect((await report("source")).deleted_visits_revenue).toBe(0);
+
+    await undoByHand(rt, site, ids[0]);
+    await undoByHand(rt, site, ids[1]);
+    expect(await of("source")).toEqual(before);
   });
 
   it("says when a subscription has paid its cost back, also after the period", async () => {
