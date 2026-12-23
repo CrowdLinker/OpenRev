@@ -194,6 +194,7 @@ describe.each([
     // A visit that changes while its day is added up: nothing is kept, and the next run gets it right.
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await db.run("UPDATE sites SET rolled_until = NULL");
+    await db.run("DELETE FROM rollup_days");
     let changed = false;
     const racing: Database = {
       ...db,
