@@ -18,6 +18,8 @@ struct TodayScreen: View {
     @State private var pages = Reading<Rows<BreakdownRow>>()
     @State private var payments = Reading<Rows<Payment>>()
 
+    @State private var hasRoom = true
+
     private var showsMoney: Bool { app.seesRevenue(site) }
     private var currency: String { overview.currency ?? site.currency }
     /// Large, and larger for people who read large text.
@@ -61,7 +63,7 @@ struct TodayScreen: View {
 
     private var hero: some View {
         Card {
-            if width == .regular {
+            if width == .regular, hasRoom {
                 HStack(alignment: .top, spacing: 32) {
                     VStack(alignment: .leading, spacing: 20) {
                         headline
@@ -76,6 +78,8 @@ struct TodayScreen: View {
                 figures
             }
         }
+        // Next to another app's window, a wide layout can still be a narrow one.
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 500 } action: { hasRoom = $0 }
     }
 
     private var main: Metric { showsMoney ? .revenue : .visitors }

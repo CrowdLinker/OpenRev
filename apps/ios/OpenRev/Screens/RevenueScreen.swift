@@ -238,8 +238,11 @@ struct Fact {
 
 struct Facts: View {
     let items: [Fact]
-    @ScaledMetric(relativeTo: .footnote) private var width = 88.0
-    init(_ items: [Fact]) { self.items = items }
+    @ScaledMetric private var width: Double
+    init(_ items: [Fact], width: Double = 88) {
+        self.items = items
+        _width = ScaledMetric(wrappedValue: width, relativeTo: .footnote)
+    }
 
     var body: some View {
         AdaptiveGrid(minimum: width, spacing: 12, lineSpacing: 12) {

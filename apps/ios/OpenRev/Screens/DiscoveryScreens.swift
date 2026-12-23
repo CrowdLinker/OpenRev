@@ -237,7 +237,7 @@ struct SocialScreen: View {
         for (platform, total) in totals { facts.append(Fact("Visits from \(platform.title)", formats.count(total.visits))) }
         let revenue = totals.compactMap(\.1.creditedRevenue)
         if showsMoney, !revenue.isEmpty { facts.append(Fact("Revenue", formats.money(revenue.reduce(0, +), reading.currency ?? site.currency))) }
-        return Facts(facts)
+        return Facts(facts, width: 135)
     }
 }
 

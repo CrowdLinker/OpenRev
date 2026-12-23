@@ -221,7 +221,8 @@ struct PairScreen: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Image("Logo").resizable().scaledToFit().frame(width: 68, height: 68).accessibilityHidden(true)
+            // What went wrong needs the room on a small phone.
+            if problem == nil { Image("Logo").resizable().scaledToFit().frame(width: 68, height: 68).accessibilityHidden(true) }
             Text("Connect to \(host)?").font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text("Only go on if this is your OpenRev.").foregroundStyle(.secondary)
             if let problem { Text(problem.text).font(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }

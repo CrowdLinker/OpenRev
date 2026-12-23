@@ -169,13 +169,12 @@ struct SectionStack: View {
     @Environment(\.site) private var site
     /// The stack follows its own state: in a split view it misses changes to the window's.
     @State private var path: [Route] = []
+    /// What both had last, which tells which of the two has moved since. The stack can appear again right after going
+    /// back, before the window knows: taking the window's then would bring back the screen that was just left.
+    @State private var agreed: [Route] = []
 
     var body: some View {
-        NavigationStack(path: Binding { path } set: { new in
-            // Both at once: when the stack appeared again between the two, a screen that was left came back.
-            path = new
-            window.paths[section] = new
-        }) {
+        NavigationStack(path: $path) {
             root
                 .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
@@ -188,11 +187,22 @@ struct SectionStack: View {
                         .environment(\.openSection, { window.section = $0 })
                 }
         }
-        .onAppear { path = window.paths[section] ?? [] }
-        .onChange(of: window.paths[section] ?? []) { _, new in if new != path { path = new } }
+        .onAppear(perform: agree)
+        .onChange(of: path, agree)
+        .onChange(of: window.paths[section] ?? [], agree)
         .environment(window.settings(for: section))
         // The number of people online leads to who they are.
         .environment(\.openSection, { window.section = $0 })
+    }
+
+    private func agree() {
+        let saved = window.paths[section] ?? []
+        if saved != agreed {
+            path = saved
+        } else if saved != path {
+            window.paths[section] = path
+        }
+        agreed = window.paths[section] ?? []
     }
 
     @ViewBuilder private var root: some View {

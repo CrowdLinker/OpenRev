@@ -163,7 +163,7 @@ struct Columns<Content: View>: View {
     private var columnWidth: CGFloat { width == .regular ? min(520, minimum * max(1, scale)) : minimum }
 
     var body: some View {
-        AdaptiveGrid(minimum: columnWidth, spacing: 16, lineSpacing: 16) { content }
+        AdaptiveGrid(minimum: columnWidth, spacing: 16, lineSpacing: 16, fillsWidth: true) { content }
     }
 }
 
@@ -173,9 +173,12 @@ nonisolated struct AdaptiveGrid: Layout {
     var minimum: CGFloat
     var spacing: CGFloat
     var lineSpacing: CGFloat
+    /// Fewer views than columns share the whole width.
+    var fillsWidth = false
 
-    private func columns(in width: CGFloat) -> (count: Int, width: CGFloat) {
-        let count = max(1, Int((width + spacing) / (max(1, minimum) + spacing)))
+    private func columns(in width: CGFloat, for views: Int) -> (count: Int, width: CGFloat) {
+        let fitting = max(1, Int((width + spacing) / (max(1, minimum) + spacing)))
+        let count = fillsWidth ? min(fitting, max(1, views)) : fitting
         return (count, max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count)))
     }
 
@@ -187,13 +190,13 @@ nonisolated struct AdaptiveGrid: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimum
-        let columns = self.columns(in: width)
+        let columns = self.columns(in: width, for: subviews.count)
         let heights = self.heights(subviews, count: columns.count, width: columns.width)
         return CGSize(width: width, height: heights.reduce(0, +) + lineSpacing * CGFloat(max(0, heights.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let columns = self.columns(in: bounds.width)
+        let columns = self.columns(in: bounds.width, for: subviews.count)
         var y = bounds.minY
         for (line, height) in heights(subviews, count: columns.count, width: columns.width).enumerated() {
             for column in 0..<columns.count where line * columns.count + column < subviews.count {
