@@ -15,6 +15,13 @@ import { SiteLayout } from "./pages/SiteLayout";
 import { SitesPage } from "./pages/Sites";
 
 export function App() {
+  const [location] = useLocation();
+  // For people without an account: it asks for nothing but the report, not even who is signed in.
+  if (location.startsWith("/report/")) return <Route path="/report/:token?">{(params) => <ReportPage token={params.token ?? ""} />}</Route>;
+  return <Main />;
+}
+
+function Main() {
   const instance = useApi<Instance>("/api/instance");
   const me = useApi<{ user: User | null }>("/api/auth/me");
   const [location, navigate] = useLocation();
@@ -45,8 +52,6 @@ export function App() {
       </Switch>
     );
   }
-
-  if (location.startsWith("/report/")) return <Route path="/report/:token">{(params) => <ReportPage token={params.token} />}</Route>;
 
   if (!instance.data || (me.loading && !me.data)) return <Loading className="min-h-screen" />;
   const user = me.data?.user ?? null;

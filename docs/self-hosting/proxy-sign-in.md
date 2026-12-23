@@ -88,7 +88,7 @@ With `PROXY_AUTH_SECRET` set:
 - Admins can't make someone an admin or remove it, for people the proxy signed in.
 
 These work as before: API keys and account tokens, the MCP server, public share links,
-[seller's reports](../features/seller-report.md) (`/report/*` and `/api/report/*`), the tracking script, events,
+[seller's reports](../features/seller-report.md) (`/report/*`, `/api/report/*`, `/assets/*` and `/favicon.svg`), the tracking script, events,
 badges and payment webhooks.
 
 An existing account is linked the first time someone with its email signs in through the proxy. It keeps its websites

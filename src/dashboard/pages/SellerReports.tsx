@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, FileText, Loader2, Trash2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { MIN_CUSTOMERS, REPORT_SECTIONS, type ProviderMode, type ReportSection } from "../../server/lib/seller-report";
 import { monthName, SECTION_LABELS, SellerReportView } from "../components/SellerReport";
@@ -52,6 +52,8 @@ function lastMonths(n: number): string[] {
 }
 const MONTHS = lastMonths(120);
 
+const times = (n: number) => (n === 1 ? "once" : `${num(n, false)} times`);
+
 function Status({ r }: { r: ReportInfo }) {
   if (!r.shared) return <Badge>Not shared</Badge>;
   if (r.expires_at && r.expires_at <= Date.now()) return <Badge color="amber">Ended</Badge>;
@@ -83,7 +85,7 @@ export function SellerReportSettings({ site }: { site: Site }) {
                   </span>
                   <Status r={r} />
                   <span className="ml-auto text-xs text-zinc-500">
-                    Made {new Date(r.made_at ?? 0).toLocaleDateString()} · opened {num(r.opens)} times
+                    Made {new Date(r.made_at ?? 0).toLocaleDateString()} · opened {times(r.opens)}
                   </span>
                 </Link>
               </li>
@@ -104,10 +106,18 @@ function NewReport({ site }: { site: Site }) {
   const [error, setError] = useState<unknown>();
   const [draft, setDraft] = useState<{ id: string; checks: CheckInfo[]; errors: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
+  // Leaving the page stops the look-up: nothing is made or opened behind the owner's back.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const freeze = async (id: string) => {
     await api(`${base}/${id}/freeze`, { body: {} });
-    navigate(`/reports/${id}`);
+    if (here.current) navigate(`/reports/${id}`);
   };
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -125,6 +135,7 @@ function NewReport({ site }: { site: Site }) {
     const now = [...checks];
     for (let i = 0; i < now.length; i++) {
       while (!now[i].done && !now[i].blocked) {
+        if (!here.current) return;
         try {
           now[i] = { ...now[i], ...(await api<{ check: CheckInfo }>(`${base}/${id}/checks/${now[i].id}`, { body: {} })).check, id: now[i].id };
         } catch (err) {
@@ -135,7 +146,7 @@ function NewReport({ site }: { site: Site }) {
       }
       setDraft({ id, checks: [...now], errors });
     }
-    if (now.every((c) => c.done && c.mode !== "test" && !c.missing && !c.different)) await freeze(id);
+    if (here.current && now.length && now.every((c) => c.done && c.mode === "live" && !c.missing && !c.different)) await freeze(id);
   };
   const start = () =>
     run(async () => {
@@ -192,7 +203,7 @@ function NewReport({ site }: { site: Site }) {
             {!draft.checks.length && <li>No payment provider is connected, so nothing can be looked up again. The report will say so.</li>}
             {draft.checks.map((c) => {
               const failed = draft.errors[c.id];
-              const attention = !!failed || !!c.blocked || c.mode === "test" || c.missing > 0 || c.different > 0;
+              const attention = !!failed || !!c.blocked || c.mode !== "live" || c.missing > 0 || c.different > 0;
               return (
                 <li key={c.id} className="flex gap-2">
                   {attention ? <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> : c.done ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-money-600" /> : <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-zinc-400" />}
@@ -200,8 +211,9 @@ function NewReport({ site }: { site: Site }) {
                     <span className="font-medium">{c.name}</span>{" "}
                     {c.blocked ? BLOCKED[c.blocked] : failed ? `couldn't be asked: ${failed}` : c.done ? `answered with ${num(c.read, false)} payments and refunds.` : `is being asked. ${num(c.read, false)} payments and refunds so far.`}
                     {c.mode === "test" && " It's in test mode: its payments aren't real money, and the report will say so."}
+                    {c.mode === "unknown" && !c.blocked && " Its key doesn't tell whether its payments are real or tests, and the report will say so."}
                     {c.missing > 0 && ` ${num(c.missing, false)} from your period aren't in OpenRev. Import past payments in Settings → Revenue to add them.`}
-                    {c.different > 0 && ` ${num(c.different, false)} have another amount or date there than in OpenRev.`}
+                    {c.different > 0 && ` ${num(c.different, false)} aren't the same there as in OpenRev: another amount, date, customer or subscription.`}
                   </div>
                 </li>
               );
@@ -225,7 +237,7 @@ function NewReport({ site }: { site: Site }) {
               </Button>
             </div>
           )}
-          {busy && <p className="text-xs text-zinc-500">Keep this page open. A long history can take some minutes.</p>}
+          {busy && <p className="text-xs text-zinc-500">Keep this page open. A long history can take some minutes. If you leave, start again.</p>}
         </div>
       )}
     </Section>
@@ -245,6 +257,7 @@ export function SellerReportPage({ reportId }: { reportId: string }) {
   const { data, error, setData } = useApi<{ report: ReportInfo; data: string | null }>(path);
   const [failed, setFailed] = useState<unknown>();
   const [password, setPassword] = useState("");
+  const [lastDay, setLastDay] = useState<string>();
   if (error) return <ErrorBox error={error} />;
   if (!data || !path) return <Loading />;
   const r = data.report;
@@ -252,11 +265,15 @@ export function SellerReportPage({ reportId }: { reportId: string }) {
     setFailed(undefined);
     try {
       setData({ ...data, report: (await api<{ report: ReportInfo }>(path, { method: "PATCH", body })).report });
-      setPassword("");
+      if (body.password !== undefined) setPassword("");
+      if (body.expires_at !== undefined) setLastDay(undefined);
     } catch (err) {
       setFailed(err);
     }
   };
+
+  const [y, m, d] = (lastDay ?? "").split("-").map(Number);
+  const unsavedDay = lastDay === undefined ? {} : { expires_at: lastDay ? new Date(y, m - 1, d + 1).getTime() - 1 : null };
 
   return (
     <div className="space-y-5">
@@ -268,13 +285,14 @@ export function SellerReportPage({ reportId }: { reportId: string }) {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <Toggle
               checked={r.shared}
-              onChange={(shared) => change({ shared })}
+              onChange={(shared) => change(shared ? { shared, ...unsavedDay, ...(password ? { password } : {}) } : { shared })}
+              disabled={!r.shared && password.length > 0 && password.length < 8}
               label="Share with a link"
               help={r.shared ? "Whoever has the link can open the report, without an account. Switch it off and the link stops working at once." : "Read the report below first: the buyer sees exactly that. Then switch this on."}
             />
             <div className="flex items-center gap-3 text-xs text-zinc-500">
               <Status r={r} />
-              Opened {num(r.opens, false)} times{r.last_opened_at && `, last ${timeAgo(r.last_opened_at)}`}
+              Opened {times(r.opens)}{r.last_opened_at && `, last ${timeAgo(r.last_opened_at)}`}
             </div>
           </div>
           {r.shared && r.url && (
@@ -285,18 +303,16 @@ export function SellerReportPage({ reportId }: { reportId: string }) {
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Last day (optional)" help="After this day the link stops working.">
-              <input
-                className="input"
-                type="date"
-                aria-label="Last day"
-                min={day(Date.now())}
-                value={r.expires_at ? day(r.expires_at) : ""}
-                onChange={(e) => {
-                  const [y, m, d] = e.target.value.split("-").map(Number);
-                  if (e.target.value && y < 2000) return; // still typing the year
-                  void change({ expires_at: e.target.value ? new Date(y, m - 1, d + 1).getTime() - 1 : null });
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void change(unsavedDay);
                 }}
-              />
+              >
+                <input className="input min-w-0 flex-1" type="date" aria-label="Last day" min={day(Date.now())} value={lastDay ?? (r.expires_at ? day(r.expires_at) : "")} onChange={(e) => setLastDay(e.target.value)} />
+                <Button disabled={lastDay === undefined}>Save</Button>
+              </form>
             </Field>
             <Field label="Password (optional)" help={r.has_password ? "The report has a password. Send it another way than the link." : "At least 8 characters. Send it another way than the link."}>
               <form

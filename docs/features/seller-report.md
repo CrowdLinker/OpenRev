@@ -26,13 +26,16 @@ deletes its reports.
 
 | In the report | What it means |
 |---|---|
-| **Found again at the provider** | When the report was made, OpenRev asked the provider and got the same payment, with the same amount and date |
-| **Signed by the provider** | The provider's signed webhook brought it. Not looked up again |
-| **Read from the provider** | **Import past payments** brought it. Not looked up again |
+| **Found again at the provider** | When the report was made, OpenRev asked the provider and got the same payment: the same amount in the provider's currency, a date within 3 days, and the same customer and subscription where both have them |
+| **Read from the provider** | **Import past payments** brought it. Not found again |
+| **Came with the provider's signature** | A signed webhook brought it. Not found again. You have the secret for that signature, so a buyer can't rely on it alone |
 | **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
 | **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
-| **Not known** | Stored before OpenRev kept how payments came in, and not found again |
+| **Not known** | OpenRev can't tell how it came in, or whether it's from the provider's test mode |
 | **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top |
+
+The report also lists what was asked at each provider: when, which account (Stripe tells its name), and how many payments
+are there but not in OpenRev or aren't the same. Amounts converted from another currency are only roughly checked.
 
 To get the strongest evidence, connect your provider with an API key and import past payments before you make the report.
 
@@ -70,8 +73,13 @@ A report has no names, emails, ids or single payments. No amount rests on fewer 
 - Channels, sources, campaigns and months with fewer are put together.
 - Providers and currencies with fewer are put together too. If that is still too few, their money is left out of the
   whole report, and the report names them.
+- Payments that don't say who paid (no customer id, email or visit) count as no customer.
+- MRR is rounded, by at most 2% of its highest month.
 - The shares of your biggest customers are whole percents, without names.
 - Sources and campaigns whose name looks like an email address, a phone number or an id are never shown by name.
+
+A buyer who compares two months can still guess roughly what one customer who came or left paid, or how much one very big
+customer pays. They can't see who it is.
 
 Other campaign names are shown as they are, so check them before you share. A period with fewer than 5 paying customers
 gets no report.
@@ -79,9 +87,11 @@ gets no report.
 ## Good to know
 
 - Revenue is what customers paid, minus refunds. Taxes and the provider's fees are still in it.
-- MRR counts as on the [MRR page](mrr.md).
+- MRR counts as on the [MRR page](mrr.md). In **How long customers stay**, a yearly plan counts as going on until its year
+  ends, even if it was cancelled.
 - The link isn't in search engines and isn't cached. Whoever has it can open it, so use a password when it matters, and
   send it another way than the link.
 - To get a PDF, print the page. A PDF can be edited by anyone, so send the link with it.
 - Traffic from days whose raw visits were replaced by daily totals is in the report as well.
-- Behind a [sign-in proxy](../self-hosting/proxy-sign-in.md), let `/report/*` and `/api/report/*` through.
+- Behind a [sign-in proxy](../self-hosting/proxy-sign-in.md), let `/report/*`, `/api/report/*`, `/assets/*` and
+  `/favicon.svg` through.

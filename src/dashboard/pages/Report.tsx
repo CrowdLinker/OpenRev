@@ -15,7 +15,7 @@ export function ReportPage({ token }: { token: string }) {
   const [dark, toggle] = useTheme();
   const asked = useRef(false);
   // What the link said when it was opened, whatever happens to the address later.
-  const [expected] = useState(() => /^#([0-9a-f]{64})$/.exec(window.location.hash)?.[1] ?? null);
+  const [expected] = useState(() => window.location.hash.slice(1) || null);
 
   const open = async (body: { password?: string }) => {
     setBusy(true);

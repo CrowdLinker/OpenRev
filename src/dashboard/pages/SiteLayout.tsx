@@ -52,7 +52,7 @@ export function SiteNav({
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
-    <nav className="scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
+    <nav className="print:hidden scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
       {items.map((item) => {
         const active = item.match ? item.match(location) : location.startsWith(item.href);
         const Icon = item.icon;
