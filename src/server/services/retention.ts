@@ -1,8 +1,10 @@
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { randomId } from "../lib/ids";
-import { startOfLocalDay } from "../lib/time";
+import { formatLocalDate } from "../lib/time";
 import { getInstanceValue, setInstanceValue } from "./instance";
+import { haveBegun, nextDay, rollupProblems } from "./rollups";
+import { getSite } from "./sites";
 
 /** Rows deleted per statement. Cloudflare advises about 1,000: D1 stops a statement after 30 seconds, and other requests wait for it. */
 const BATCH_ROWS = 1000;
@@ -110,46 +112,94 @@ const TURN = "retention-turn";
  * other can take hours: this way it always has a day's raw rows, its totals, or both.
  */
 export const BACKUP_GAP = 2 * 86_400_000;
-/** How much longer than RETENTION_DAYS rows stay when their day can't be added up. Then to the start of that day, so three days in all. */
-const MAX_WAIT = 2 * 86_400_000;
+/** How long a day may keep failing before RETENTION_DAYS deletes it without totals. */
+const MAX_WAIT = 3 * 86_400_000;
+/** The same for a day that's to be added up again (`rollup_days.redo`): how many times it was tried. */
+const MAX_REDO = 100;
+
+/** What RETENTION_DAYS still waits for, as of the last run. */
+export interface Waiting {
+  /** Days that are old enough to go, but have no totals yet, of all websites. */
+  days: number;
+  /** The last time a day was added up, and since when that hasn't changed. */
+  last: number;
+  since: number;
+  at: number;
+}
+const WAITING = "retention-waiting";
+
+export async function retentionWaiting(db: Database, now = Date.now()): Promise<Waiting | null> {
+  const value = await getInstanceValue(db, WAITING);
+  const waiting = value ? (JSON.parse(value) as Waiting) : null;
+  // Older when RETENTION_DAYS was taken away since.
+  return waiting && waiting.at > now - 86_400_000 ? waiting : null;
+}
 
 /**
  * For websites with daily totals (rollups.ts): moves `raw_from` past the days that RETENTION_DAYS deletes, so reports
  * read their totals. Returns until when each website's rows may go: not before their day has been added up for a while.
  * Null when there are no daily totals.
  *
- * A day that can't be added up only waits three days: RETENTION_DAYS is a promise to delete. It then goes without totals.
- * `rolled_until` moves past it first, so it's never added up from what's left of it.
+ * A day that wasn't added up yet waits for its turn, however old it is: what's deleted without totals can't be made
+ * again. But RETENTION_DAYS is a promise to delete, so a day that was tried and keeps failing goes without them
+ * (giveUp).
  */
 export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): Promise<((siteId: string) => number) | null> {
   const db = rt.db;
-  // Also when the very first day fails: then there's only a note about it.
-  if (!(await db.first("SELECT 1 AS begun WHERE EXISTS (SELECT 1 FROM sites WHERE rolled_until IS NOT NULL) OR EXISTS (SELECT 1 FROM instance WHERE key LIKE 'rollup-problem:%')"))) return null;
-  const limit = cutoff - MAX_WAIT;
-  if (rt.config.rawMaxGb) {
-    const waiting = await db.all<{ id: string; timezone: string; rolled_until: number | null }>(
-      `SELECT s.id, s.timezone, s.rolled_until FROM sites s WHERE COALESCE(s.rolled_until, 0) < ?
-         AND (EXISTS (SELECT 1 FROM sessions o WHERE o.site_id = s.id AND o.started_at >= COALESCE(s.rolled_until, 0) AND o.started_at < ?)
-           OR EXISTS (SELECT 1 FROM events o WHERE o.site_id = s.id AND o.ts >= COALESCE(s.rolled_until, 0) AND o.ts < ?))`,
-      [limit, limit, limit],
-    );
-    for (const site of waiting) {
-      const day = startOfLocalDay(site.timezone, limit);
-      if (day <= Number(site.rolled_until ?? 0)) continue;
-      // Another version, so a run that's adding up one of these days right now can't keep it.
-      await db.run("UPDATE sites SET rolled_until = ?, raw_from = ?, rollup_version = ? WHERE id = ? AND COALESCE(rolled_until, 0) < ?", [day, day, randomId(), site.id, day]);
-    }
-  }
-  // Everything before a website's first day whose totals are new or are to be added up again, unless that day has waited long enough.
-  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND (y.created_at > ? OR y.redo > 0) AND y.ts_end > ? AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
+  if (!(await haveBegun(rt))) return null;
+  if (rt.config.rawMaxGb) await giveUp(db, cutoff, now);
+  // Everything before a website's first day whose totals are new, or are to be made again.
+  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND (y.created_at > ? OR y.redo BETWEEN 1 AND ${MAX_REDO}) AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
   const passed = `(SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ? AND d.ts_end <= ${settled})`;
-  const params = [cutoff, now - BACKUP_GAP, limit];
+  const params = [cutoff, now - BACKUP_GAP];
   await db.run(`UPDATE sites SET raw_from = ${passed} WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < ${passed}`, [...params, ...params]);
   if (!rt.config.rawMaxGb) return null;
-  const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP, limit]);
+  const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP]);
   const until = new Map(rows.map((s) => [s.id, Number(s.settled)]));
-  // A website without a finished day waits too: the days before the limit are past rolled_until by now.
-  return (siteId) => until.get(siteId) ?? Infinity;
+  return (siteId) => until.get(siteId) ?? 0;
+}
+
+/**
+ * Lets days go without totals when they can't be added up: one per website and run, whole days only, and only when it
+ * was tried and the website had nothing but failures for MAX_WAIT. The job then goes on with the next day. It's the
+ * same when the job adds up nothing at all for that long, for any website: then it can't even start.
+ */
+async function giveUp(db: Database, cutoff: number, now: number): Promise<void> {
+  const first = (table: string, time: string) => `(SELECT MIN(o.${time}) FROM ${table} o WHERE o.site_id = s.id AND o.${time} >= COALESCE(s.rolled_until, 0) AND o.${time} < ?)`;
+  const rows = await db.all<{ id: string; visit: number | null; event: number | null }>(
+    `SELECT s.id, ${first("sessions", "started_at")} AS visit, ${first("events", "ts")} AS event FROM sites s WHERE COALESCE(s.rolled_until, 0) < ?`,
+    [cutoff, cutoff, cutoff],
+  );
+  const waiting = rows.flatMap((r) => {
+    const times = [r.visit, r.event].filter((t) => t != null).map(Number);
+    return times.length ? [{ id: r.id, from: Math.min(...times) }] : [];
+  });
+  if (!waiting.length) {
+    await db.run("DELETE FROM instance WHERE key = ?", [WAITING]);
+    return;
+  }
+  const last = Number((await db.first<{ t: number | null }>("SELECT MAX(created_at) AS t FROM rollup_days"))?.t ?? 0);
+  const before = await retentionWaiting(db, now);
+  const state: Waiting = {
+    days: waiting.reduce((n, w) => n + Math.ceil((cutoff - w.from) / 86_400_000), 0),
+    last,
+    since: before?.last === last ? before.since : now,
+    at: now,
+  };
+  await setInstanceValue(db, WAITING, JSON.stringify(state));
+  const stalled = state.since <= now - MAX_WAIT;
+  const problems = await rollupProblems(db);
+  for (const { id } of waiting) {
+    const problem = problems.get(id);
+    if (!stalled && !(problem && problem.since <= now - MAX_WAIT)) continue;
+    const site = await getSite(db, id);
+    const day = site && (await nextDay(db, site, now));
+    // After it gave up on a day, the next one has to be tried first.
+    if (!day || day.end > cutoff || (!stalled && problem?.day !== day.start)) continue;
+    // Another version, so a run that's adding up this day right now can't keep it: some of its rows may be gone by then.
+    await db.run("UPDATE sites SET rolled_until = ?, raw_from = ?, rollup_version = ? WHERE id = ? AND COALESCE(rolled_until, 0) <= ?", [day.end, day.end, randomId(), id, day.start]);
+    console.error(`[openrev] ${id}: ${formatLocalDate(site.timezone, day.start)} can't be added up, so RETENTION_DAYS deletes its visits without keeping their totals.`);
+  }
 }
 
 /**

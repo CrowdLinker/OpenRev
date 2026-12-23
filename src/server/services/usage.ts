@@ -2,6 +2,7 @@ import { formatLocalDate } from "../lib/time";
 import type { Database } from "../db/types";
 import { getInstanceValue } from "./instance";
 import { ROOM_STATE, type RoomState } from "./raw-rows";
+import { retentionWaiting } from "./retention";
 import { rollupProblems, type RollupProblem } from "./rollups";
 
 /**
@@ -41,6 +42,8 @@ export interface UsageReport {
   problems?: { site: string; day: string; since: string; differs: string[] }[];
   /** With RAW_MAX_GB: since when the database is bigger than that with nothing left to delete. Left out when it isn't. */
   full?: { since: string; size: number; max: number };
+  /** With RAW_MAX_GB and RETENTION_DAYS: how many days are old enough to be deleted, but wait to be added up first. */
+  waitingDays?: number;
 }
 
 /** A day is only worth telling about when it failed this many times: a goal for an old visit can get in the way once. */
@@ -97,12 +100,13 @@ export function usageCountQuery(now: number, previous: number) {
 export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
-  const [sites, counts, adding, deleting, room] = await Promise.all([
+  const [sites, counts, adding, deleting, room, waiting] = await Promise.all([
     db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
     rollupProblems(db, "delete"),
     getInstanceValue(db, ROOM_STATE),
+    retentionWaiting(db, now),
   ]);
 
   const perSite = new Map(sites.map((s) => [s.id, labels.map(() => 0)]));
@@ -135,5 +139,6 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
     ...(problems.length ? { problems } : {}),
     ...(full ? { full: { since: new Date(full.since).toISOString(), size: full.size, max: full.max } } : {}),
+    ...(waiting && { waitingDays: waiting.days }),
   };
 }

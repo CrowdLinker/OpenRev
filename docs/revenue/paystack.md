@@ -26,7 +26,7 @@ its totals don't match your Paystack dashboard.
 1. On the same **Settings → API Keys & Webhooks** page, paste the OpenRev URL into **Live Webhook URL** and save.
 2. Paystack sends every event to that URL; OpenRev uses `charge.success` and `refund.processed` and ignores the rest.
 
-For test mode, create a second OpenRev integration with your `sk_test_…` key and put its URL in **Test Webhook URL**.
+For test mode, create a second OpenRev integration with your `sk_test_…` key and put its URL in **Test Webhook URL**. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
 
 ## 3. Pass the visitor id at checkout
 

@@ -4,6 +4,7 @@ import type { Database } from "../src/server/db/types";
 import { deleteOldRows, passDays, startOf } from "../src/server/services/retention";
 import { rollUp } from "../src/server/services/rollups";
 import { getSite } from "../src/server/services/sites";
+import { pageviewUsage } from "../src/server/services/usage";
 import { runScheduled } from "../src/server/services/scheduler";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -21,7 +22,7 @@ const session = (db: Database, site: string, id: string, visitor: string, ts: nu
   db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, ?, ?, ?, 'Direct')", [id, site, visitor, ts, last]);
 const event = (db: Database, site: string, id: string, ts: number) =>
   db.run("INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path) VALUES (?, ?, 's', 'v', ?, 'pageview', '/')", [id, site, ts]);
-const count = async (db: Database, table: string) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))?.n);
+const count = async (db: Database, table: string, where = "1 = 1", params: number[] = []) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`, params))?.n);
 
 describe.each([
   ["sqlite", testDb],
@@ -100,32 +101,135 @@ describe.each([
       await db.close?.();
     });
 
-    it("waits three days at most, also when no day could ever be added up", async () => {
-      const db = await makeDb();
-      await fillSite(db, { end, days: 6, perDay: 12 });
+    /** Fails to add up the days that start at one of `bad`, or every day. */
+    const failingOn = (db: Database, bad: number[] | "all"): Database => ({
+      ...db,
+      first: async <T>(sql: string, params?: never[]) =>
+        sql.includes("COUNT(*) AS visits") && (bad === "all" || bad.some((day) => [day, day + DAY].every((t) => (params as unknown[]).includes(t)))) ? Promise.reject(new Error("timed out")) : db.first<T>(sql, params),
+    });
+    /** Runs both jobs like the scheduler, every `step`, and returns the time after the last run. */
+    const jobs = async (rt: Runtime, from: number, runs: number, step: number, retention = 10, perRun = 5) => {
       vi.spyOn(console, "error").mockImplementation(() => {});
-      const failing: Database = { ...db, first: async <T>(sql: string, params?: never[]) => (sql.includes("COUNT(*) AS visits") ? Promise.reject(new Error("timed out")) : db.first<T>(sql, params)) };
-      // Until noon of the fourth day, rows are older than 30 days.
-      const now = end + 27.5 * DAY;
-      await expect(rollUp(await fullRuntime(failing), now)).rejects.toThrow("timed out");
+      for (let i = 0; i < runs; i++) {
+        const now = from + i * step;
+        await rollUp(rt, now, { days: perRun, until: Infinity }).catch(() => {});
+        const cutoff = now - retention * DAY;
+        await deleteOldRows(rt.db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, now));
+      }
+      return from + runs * step;
+    };
+    const MINUTES = 60_000;
+    const visits = async (db: Database) => Number((await db.first<{ n: number }>("SELECT SUM(visits) AS n FROM rollup_days"))?.n);
+
+    it("waits for days that had no turn yet, however old they are", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 40, perDay: 8 });
+      const all = await count(db, "sessions");
       const rt = await fullRuntime(db);
-      // The first day has waited long enough. The run stops in the middle of it.
-      expect(await retain(rt, now, 2)).toBe(false);
-      expect(await oldest(db)).toBeLessThan(end - 5 * DAY);
-      // It isn't added up from what's left. The next one is, and all of it is still there.
-      const left = Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE ts >= ?", [end - 5 * DAY]))?.n);
-      await rollUp(rt, now, { days: 100, until: Infinity });
-      expect(await days(db)).toEqual([5, 4, 3, 2, 1].map((d) => end - d * DAY));
-      expect(await site(db)).toMatchObject({ raw_from: end - 5 * DAY });
-      while (!(await retain(rt, now)));
-      expect(await oldest(db)).toBeGreaterThanOrEqual(end - 5 * DAY);
-      expect(await count(db, "events")).toBe(left);
+      const now = end + 2.5 * DAY;
+      // RAW_MAX_GB and RETENTION_DAYS are set at the same time. The first run gets through five days.
+      await jobs(rt, now, 1, 10 * MINUTES);
+      expect(await count(db, "sessions")).toBe(all);
+      expect((await pageviewUsage(db, { now })).waitingDays).toBe(28);
+      // All have totals after a few runs, and nothing went before.
+      const later = await jobs(rt, now + 10 * MINUTES, 10, 10 * MINUTES);
+      expect(await days(db)).toHaveLength(40);
+      expect(await visits(db)).toBe(all);
+      expect((await pageviewUsage(db, { now: later })).waitingDays).toBeUndefined();
+      // Then the rows go, and the totals stay. Also when it's lowered further.
+      const last = await jobs(rt, now + 3 * DAY, 2, 10 * MINUTES, 10);
+      expect(await oldest(db)).toBeGreaterThanOrEqual(last - 10 * DAY - 20 * MINUTES);
+      await jobs(rt, last, 2, 10 * MINUTES, 7);
+      expect(await visits(db)).toBe(all);
+      await db.close?.();
+    });
+
+    it("can be lowered while the job catches up", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 40, perDay: 8 });
+      const all = await count(db, "sessions");
+      const rt = await fullRuntime(db);
+      let now = await jobs(rt, end + 2.5 * DAY, 3, 10 * MINUTES, 50);
+      expect(await days(db)).toHaveLength(15);
+      now = await jobs(rt, now, 10, 10 * MINUTES, 10);
+      expect(await days(db)).toHaveLength(40);
+      expect(await visits(db)).toBe(all);
+      // However slow it is: a day per run, a run per day.
+      await db.close?.();
+      const slow = await makeDb();
+      await fillSite(slow, { end, days: 40, perDay: 8 });
+      await jobs(await fullRuntime(slow), end + 2.5 * DAY, 45, DAY, 10, 1);
+      expect(await days(slow)).toHaveLength(40);
+      expect(await visits(slow)).toBe(all);
+      await slow.close?.();
+    }, 60_000);
+
+    it.each([["the first day", 40], ["one in the middle", 25]])("gives up on a day that keeps failing after three days, and only on that one: %s", async (_which, ago) => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 40, perDay: 8 });
+      const bad = end - ago * DAY;
+      const rt = await fullRuntime(failingOn(db, [bad]));
+      const start = end + 2.5 * DAY;
+      const waited = await jobs(rt, start, 11, 6 * 3_600_000);
+      expect(waited).toBeLessThan(start + 3 * DAY);
+      expect(await days(db)).toHaveLength(40 - ago);
+      expect(await count(db, "sessions", "started_at >= ? AND started_at < ?", [bad, bad + DAY])).toBeGreaterThan(0);
+      expect((await pageviewUsage(db, { now: waited })).problems).toMatchObject([{ day: new Date(bad).toISOString().slice(0, 10) }]);
+      await jobs(rt, waited, 24, 6 * 3_600_000);
+      expect(await days(db)).toEqual(Array.from({ length: 40 }, (_, i) => end - (40 - i) * DAY).filter((d) => d !== bad));
+      expect(await count(db, "sessions", "started_at >= ? AND started_at < ?", [bad, bad + DAY])).toBe(0);
+      expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-problem:%'")).toEqual([]);
+      await db.close?.();
+    }, 60_000);
+
+    it("still deletes when every day keeps failing, whole days only, and one after the other was tried", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 20, perDay: 4 });
+      const rt = await fullRuntime(failingOn(db, "all"));
+      const now = await jobs(rt, end + 2.5 * DAY, 12, 6 * 3_600_000);
+      expect(await oldest(db)).toBeLessThan(end - 19 * DAY);
+      await jobs(rt, now, 30, 10 * MINUTES);
+      const cutoff = now - 10 * DAY;
+      const { rolled_until } = await site(db);
+      expect(rolled_until).toBeGreaterThan(cutoff - DAY);
+      expect(rolled_until).toBeLessThanOrEqual(cutoff + DAY);
+      expect(await oldest(db)).toBeGreaterThanOrEqual(rolled_until!);
+      expect(await days(db)).toEqual([]);
+      await db.close?.();
+    }, 60_000);
+
+    it("notices a day whose run is cut short each time, and a job that can't even start", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 12, perDay: 4 });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const now = end + 2.5 * DAY;
+      const draft = `~${SITE}~cut`;
+      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-draft:${draft}`, JSON.stringify({ at: Date.now() - 2 * 3_600_000, day: end - 12 * DAY })]);
+      const rt = await fullRuntime(db);
+      await rollUp(rt, now, { days: 0, until: Infinity });
+      const problem = JSON.parse(String((await db.first<{ value: string }>("SELECT value FROM instance WHERE key LIKE 'rollup-problem:%'"))?.value));
+      expect(problem).toMatchObject({ day: end - 12 * DAY, tries: 1, differs: ["it was cut short"] });
+      await db.run("DELETE FROM instance WHERE key LIKE 'rollup-%'");
+
+      // Nothing is ever tried here, and nothing says why. After three days it counts as failing.
+      await db.run("UPDATE sites SET rolled_until = ?", [end - 12 * DAY]);
+      const stuck = async (at: number) => {
+        const cutoff = at - 10 * DAY;
+        await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, at));
+      };
+      const all = await count(db, "sessions");
+      for (let h = 0; h < 72; h += 12) await stuck(now + h * 3_600_000);
+      expect(await count(db, "sessions")).toBe(all);
+      await stuck(now + 3 * DAY);
+      expect((await site(db)).rolled_until).toBe(end - 11 * DAY);
+      expect(await oldest(db)).toBeGreaterThanOrEqual(end - 11 * DAY);
       await db.close?.();
     });
 
     it("doesn't keep the totals of a day it gave up on meanwhile", async () => {
       const db = await makeDb();
       await fillSite(db, { end, days: 6, perDay: 6 });
+      vi.spyOn(console, "error").mockImplementation(() => {});
       const now = end + 28 * DAY;
       let gaveUp = false;
       const racing: Database = {
@@ -138,12 +242,12 @@ describe.each([
           return db.batch(list);
         },
       };
-      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-problem:${SITE}`, JSON.stringify({ day: end - 6 * DAY, since: now, tries: 1, differs: [] })]);
+      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-problem:${SITE}`, JSON.stringify({ day: end - 6 * DAY, since: now - 4 * DAY, tries: 9, differs: [] })]);
       expect(await rollUp(await fullRuntime(racing), now, { days: 1, until: Infinity })).toBe(0);
+      expect(gaveUp).toBe(true);
       expect(await days(db)).toEqual([]);
       await rollUp(await fullRuntime(db), now, { days: 100, until: Infinity });
-      // The limit is midnight four days before the end, so the day that starts there is the first with totals.
-      expect((await days(db))[0]).toBe(end - 4 * DAY);
+      expect(await days(db)).toEqual([5, 4, 3, 2, 1].map((d) => end - d * DAY));
       await db.close?.();
     });
   });

@@ -26,7 +26,7 @@ OpenRev supports **Paddle Billing** (the current Paddle platform with `txn_…` 
 4. Save, open the destination again and copy its **Secret key** (`pdl_ntfset_…`).
 5. In OpenRev click **Edit** on the Paddle integration and paste the secret key.
 
-Sandbox and live accounts have separate destinations and secrets; use one OpenRev integration per environment.
+Sandbox and live accounts have separate destinations and secrets; use one OpenRev integration per environment. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
 **Import past transactions (optional, beta):** in Paddle, create an API key (**Developer tools → Authentication → API
 keys**) with read access to transactions, adjustments and customers. Paste it into OpenRev as **API key**, then click

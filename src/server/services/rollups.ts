@@ -100,10 +100,22 @@ const deleteDraft = (draft: string): Statement[] => [
   { sql: "DELETE FROM instance WHERE key = ?", params: [DRAFT + draft] },
 ];
 
-/** Deletes what runs that were cut short left behind. */
-async function deleteOldDrafts(db: Database): Promise<void> {
+/**
+ * Deletes what runs that were cut short left behind, and notes that their day failed: a day that's too much for the
+ * server may never get to say so itself.
+ */
+async function deleteOldDrafts(db: Database, problems: Map<string, RollupProblem>): Promise<void> {
   const rows = await db.all<{ key: string; value: string }>(`SELECT key, value FROM instance WHERE key LIKE '${DRAFT}%'`);
-  for (const row of rows) if (Number(row.value) < Date.now() - DRAFT_AGE) await db.batch(deleteDraft(row.key.slice(DRAFT.length)));
+  for (const row of rows) {
+    const { at, day } = JSON.parse(row.value) as { at: number; day: number };
+    if (at >= Date.now() - DRAFT_AGE) continue;
+    const draft = row.key.slice(DRAFT.length);
+    const siteId = draft.split("~")[1];
+    const site = await db.first<{ rolled_until: number | null; v: string }>("SELECT rolled_until, COALESCE(rollup_version, '') AS v FROM sites WHERE id = ?", [siteId]);
+    // Unless it was added up since, or was one that's added up again (`redo` counts those).
+    if (site && Number(site.rolled_until ?? 0) <= day) await noteProblem(db, problems, siteId, day, ["it was cut short"], at, site.v);
+    await db.batch(deleteDraft(draft));
+  }
 }
 
 /** One SUM per gap column, over the previous visit `p.t` (null for someone who wasn't seen before `start`). */
@@ -399,7 +411,7 @@ export async function rollUpDay(database: Database, site: Site, start: number, e
   version ??= await versionOf(db, site.id);
   if (version === undefined) return ["the website is gone"];
   const draft = `~${site.id}~${randomId()}`;
-  await setInstanceValue(db, DRAFT + draft, String(Date.now()));
+  await setInstanceValue(db, DRAFT + draft, JSON.stringify({ at: Date.now(), day: start }));
   let wrong: string[] | null = null;
   try {
     wrong = await buildDay(db, { ...site, draft }, start, end, now, version);
@@ -483,6 +495,7 @@ const problemKey = (kind: ProblemKind, siteId = "") => `${kind}-problem:${siteId
 export interface RollupProblem {
   /** When the day starts. */
   day: number;
+  /** Since when, and how many times in a row, the website had a day that failed. RETENTION_DAYS can give up on one (retention.ts). */
   since: number;
   tries: number;
   /** What was different the last time. */
@@ -505,8 +518,7 @@ export async function noteProblem(db: Database, known: Map<string, RollupProblem
     known.delete(siteId);
     return;
   }
-  const same = before?.day === day ? before : null;
-  const problem = { day, since: same?.since ?? now, tries: (same?.tries ?? 0) + 1, differs: wrong.slice(0, 5) };
+  const problem = { day, since: before?.since ?? now, tries: (before?.tries ?? 0) + 1, differs: wrong.slice(0, 5) };
   known.set(siteId, problem);
   await db.batch([
     // Makes PostgreSQL wait for a reset that's going on.
@@ -520,7 +532,7 @@ export async function noteProblem(db: Database, known: Map<string, RollupProblem
 }
 
 /** The oldest day with visits or events that has no totals yet, once it's long enough over. Days without any are skipped. */
-async function nextDay(db: Database, site: Site, now: number): Promise<{ start: number; end: number } | null> {
+export async function nextDay(db: Database, site: Site, now: number): Promise<{ start: number; end: number } | null> {
   const from = site.rolled_until ?? 0;
   const row = await db.first<{ visit: number | null; event: number | null }>(
     `SELECT (SELECT MIN(started_at) FROM sessions WHERE site_id = ? AND started_at >= ?) AS visit,
@@ -561,15 +573,20 @@ export interface RollUpBudget {
   until: number;
 }
 
+/** A small database never needs totals, so it doesn't pay for them. Once begun they go on, or days would be missing. */
+export async function haveBegun(rt: Runtime): Promise<boolean> {
+  const db = unlimitedReads(rt.db);
+  if (await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1")) return true;
+  const max = rt.config.rawMaxGb;
+  return !!max && ((await db.size?.()) ?? 0) >= (max * GB) / 2;
+}
+
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
 export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
-  const max = rt.config.rawMaxGb;
-  if (!max) return 0;
+  if (!rt.config.rawMaxGb || !(await haveBegun(rt))) return 0;
   const db = unlimitedReads(rt.db);
-  // A small database never needs totals, so it doesn't pay for them. Once begun they go on, or days would be missing.
-  if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1")) && ((await db.size?.()) ?? 0) < (max * GB) / 2) return 0;
-  await deleteOldDrafts(db);
   const problems = await rollupProblems(db);
+  await deleteOldDrafts(db, problems);
   let done = 0;
   let tried = 0;
   let failure: unknown;
@@ -597,20 +614,24 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
   };
 
   // Days with a goal that came in later, a few per run. One that fails goes to the end of the line.
-  const changed = await db.all<{ site_id: string; ts: number; ts_end: number }>(
-    `SELECT d.site_id, d.ts, d.ts_end FROM rollup_days d JOIN sites s ON s.id = d.site_id
+  const changed = await db.all<{ site_id: string; ts: number; ts_end: number; erased: number }>(
+    `SELECT d.site_id, d.ts, d.ts_end, d.erased FROM rollup_days d JOIN sites s ON s.id = d.site_id
      WHERE d.redo > 0 AND d.ts >= COALESCE(s.raw_from, 0) ORDER BY d.redo, d.ts, d.site_id LIMIT ${Math.max(1, Math.floor(budget.days / 3))}`,
   );
-  for (const { site_id, ts, ts_end } of changed) {
+  for (const { site_id, ts, ts_end, erased } of changed) {
     if (Date.now() >= budget.until) break;
     const site = await getSite(db, site_id);
     if (!site) continue;
     const [start, end] = [Number(ts), Number(ts_end)];
     // Some of its visits are gone, so its totals stay as they are.
-    const missing = (await compareDay(db, site_id, start, end))?.state === "missing";
-    if (missing) await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ?", [site_id, start]);
-    else if (await add(site, { start, end }, true)) done++;
-    else await db.run("UPDATE rollup_days SET redo = redo + 1 WHERE site_id = ? AND ts = ? AND redo > 0", [site_id, start]);
+    const missing = !Number(erased) && (await compareDay(db, site_id, start, end))?.state === "missing";
+    if (missing) {
+      await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ? AND erased = 0", [site_id, start]);
+      continue;
+    }
+    // Before it's tried, so that one that is cut short counts too.
+    await db.run("UPDATE rollup_days SET redo = redo + 1 WHERE site_id = ? AND ts = ? AND redo > 0", [site_id, start]);
+    if (await add(site, { start, end }, true)) done++;
   }
 
   while (pending.length) {
@@ -663,6 +684,29 @@ export function lateGoalStatements(site: Site, goal: LateGoal, now = Date.now())
       ...(settled(goal.ts) ? addGoal(site, goal) : []),
     ],
   };
+}
+
+/**
+ * For erasing people: run these in one transaction with the statements that delete their sessions and events, before
+ * those. The days they visited are added up again without them, by the next run. A day whose raw rows are gone, or
+ * partly gone, keeps its totals: those are counts, and don't say who.
+ */
+export function eraseStatements(siteId: string, visitorIds: string[]): Statement[] {
+  // A day that's being added up right now won't be used: it still has them.
+  const out: Statement[] = [{ sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] }];
+  const rows = (table: string, time: string) => `FROM ${table} o WHERE o.site_id = rollup_days.site_id AND o.${time} >= rollup_days.ts AND o.${time} < rollup_days.ts_end`;
+  // D1 takes 100 parameters per statement.
+  for (let i = 0; i < visitorIds.length; i += 45) {
+    const ids = visitorIds.slice(i, i + 45);
+    const theirs = `o.visitor_id IN (${ids.map(() => "?").join(",")})`;
+    out.push({
+      sql: `UPDATE rollup_days SET redo = 1, erased = 1 WHERE site_id = ? AND ts >= COALESCE((SELECT raw_from FROM sites WHERE id = ?), 0)
+              AND (EXISTS (SELECT 1 ${rows("sessions", "started_at")} AND ${theirs}) OR EXISTS (SELECT 1 ${rows("events", "ts")} AND ${theirs}))
+              AND (erased > 0 OR (visits <= (SELECT COUNT(*) ${rows("sessions", "started_at")}) AND views + goals + outbounds <= (SELECT COUNT(*) ${rows("events", "ts")})))`,
+      params: [siteId, siteId, ...ids, ...ids],
+    });
+  }
+  return out;
 }
 
 export interface LateGoal {

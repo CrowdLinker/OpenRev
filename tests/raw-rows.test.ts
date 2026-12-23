@@ -19,6 +19,7 @@ import { pageviewUsage } from "../src/server/services/usage";
 import * as stats from "../src/server/services/stats";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { eraseStatements } from "../src/server/services/rollups";
 import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
 
 vi.mock("cloudflare:sockets", () => ({ connect: () => ({}) }));
@@ -563,6 +564,44 @@ describe.each([
     const rows = inDay.filter(([k]) => k.includes("/events-")).flatMap(([, data]) => gunzipSync(data).toString().trim().split("\n").map((line) => JSON.parse(line) as { id: string; visitor_id: string }));
     expect(rows.map((r) => r.id).sort()).toEqual(left.map((r) => r.id).sort());
     expect(rows.some((r) => r.visitor_id === visitor_id)).toBe(false);
+    await db.close?.();
+  });
+
+  it("adds days up again without a person who is erased, and leaves days without all their visits alone", async () => {
+    const { db, rt } = await full();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { files, store } = memoryArchive();
+    rt.archive = store;
+    const stats = (where: string) => db.all<Record<string, unknown>>(`SELECT * FROM rollup_stats WHERE ${where} ORDER BY dim, ts, value, meta`);
+    const days = (where: string) => db.all<Record<string, unknown>>(`SELECT * FROM rollup_days WHERE ${where} ORDER BY ts`).then((l) => l.map(({ created_at: _, redo: __, ...d }) => d));
+    const list = await db.all<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days ORDER BY ts");
+    // The first day's rows are gone, and those of the second partly, as after restoring a backup.
+    await db.run("UPDATE sites SET raw_from = ?", [list[1].ts]);
+    await clearDay(db, SITE, Number(list[0].ts), Number(list[0].ts_end), NOW, all());
+    await db.run("DELETE FROM events WHERE ts >= ? AND ts < ? AND id IN (SELECT id FROM events WHERE ts >= ? ORDER BY ts LIMIT 3)", [list[1].ts, list[1].ts_end, list[1].ts]);
+    const old = `ts < ${list[2].ts}`;
+    const before = { days: await days(old), stats: await stats(old) };
+    const people = (await db.all<{ visitor_id: string }>("SELECT visitor_id FROM sessions WHERE started_at >= ? GROUP BY visitor_id ORDER BY COUNT(*) DESC, visitor_id LIMIT 60", [list[2].ts])).map((r) => r.visitor_id);
+    const erase = (ids: string[]) =>
+      db.batch([...eraseStatements(SITE, ids), ...ids.flatMap((id) => ["events", "sessions"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ? AND visitor_id = ?`, params: [SITE, id] })))]);
+    // One more before the first was dealt with.
+    await erase(people.slice(0, 59));
+    await erase(people.slice(59));
+    await rollUpAll(rt, NOW);
+    for (let i = 0; i < 20; i++) await rollUpAll(rt, NOW);
+    expect(await count(db, "rollup_days", "redo > 0 OR erased > 0")).toBe(0);
+    expect({ days: await days(old), stats: await stats(old) }).toEqual(before);
+    const after = { days: await days(`NOT (${old})`), stats: await stats(`NOT (${old})`) };
+    const visits = await count(db, "sessions", "started_at >= ? AND started_at < ?", [list[2].ts, END]);
+    expect(after.days.reduce((n, d) => n + Number(d.visits), 0)).toBe(visits);
+    // Nothing is missing from them now, so they're archived as whole days.
+    await settle(db);
+    await until(rt);
+    const manifests = [...files].filter(([k]) => k.endsWith("manifest.json")).map(([, d]) => JSON.parse(new TextDecoder().decode(d)) as { from: number; incomplete?: true });
+    expect(manifests.filter((m) => m.incomplete).map((m) => m.from)).toEqual([Number(list[1].ts)]);
+    expect(manifests.length).toBeGreaterThan(5);
+    const text = [...files].filter(([k]) => k.endsWith(".gz")).map(([, d]) => gunzipSync(d).toString()).join("");
+    expect(people.filter((id) => text.includes(`"${id}"`))).toEqual([]);
     await db.close?.();
   });
 

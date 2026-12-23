@@ -238,7 +238,7 @@ curl -X POST "$OPENREV/api/v1/payments" \
 
 Payments in the range with the attributed session (`source`, `channel`, `country`, `utm_campaign`…). Params: date range, filters, `limit` (1–200, default 50), `offset`.
 
-Payments here and in the reply to `POST /payments` have a `received_via` field that says how OpenRev got them, from the strongest evidence to the weakest: `import` (read from the provider's API), `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's) or `api` (sent with this endpoint). It is `null` for payments from before OpenRev kept this. When the same payment comes in again, by webhook, import or API, stronger evidence replaces weaker if its type, amount, currency, date and subscription agree. If you add a subscription to a payment with this endpoint, the payment counts as `api`. Share links leave the field empty.
+Payments here and in the reply to `POST /payments` have a `received_via` field that says how OpenRev got them, from the strongest evidence to the weakest: `import` (read from the provider's API), `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's) or `api` (sent with this endpoint, or a [test payment](../revenue/README.md#test-payments) that you count as revenue). It is `null` for payments from before OpenRev kept this. When the same payment comes in again, by webhook, import or API, stronger evidence replaces weaker if its type, amount, currency, date and subscription agree. If you add a subscription to a payment with this endpoint, the payment counts as `api`. Share links leave the field empty.
 
 Each payment also says how it was traced (`match_method`) and, when it has no source, why (`match_reason`). The values are listed under [Why a payment has no source](../revenue/README.md#why-a-payment-has-no-source). `origin` is where the provider says it was sold, when it tells: `checkout`, `no_checkout`, `invoice`, `pos` or `admin`.
 
@@ -357,6 +357,9 @@ added up, archived or deleted after three tries: `[{ "site": "k3j9x0q2m1ab", "da
 That website's later days wait for it, so the database keeps growing. It also has
 `full` (`since`, and `size` and `max` in bytes) while the database is bigger than `RAW_MAX_GB` with nothing left to
 delete. Both are good to have an alert on. When all is well, neither is there.
+
+With `RETENTION_DAYS` too, `waitingDays` is how many days are old enough to be deleted, but wait to be added up first.
+It goes down while the job catches up, and isn't there when nothing waits.
 
 - Months run oldest first. The last one is the current month, counted up to `to`. They're calendar months in UTC,
   whatever each website's timezone.
