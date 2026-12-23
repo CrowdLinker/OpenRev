@@ -924,6 +924,20 @@ ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
 `,
   },
+  {
+    id: 38,
+    name: "plan changes on payment links",
+    // How much more or less a subscription costs per month since the payment, tax included, in the payment's minor units:
+    // for providers whose invoice of a mid-cycle change lists only what changed. billed_at: when a bill came to nothing (a
+    // downgrade, or credit paid for all of it). There's no payment then, but MRR needs it.
+    // paid_until: when the period that the bill belongs to ends.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN plan_change BIGINT;
+ALTER TABLE payment_links ADD COLUMN billed_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN paid_until BIGINT;
+CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, billed_at) WHERE billed_at IS NOT NULL;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

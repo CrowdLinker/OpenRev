@@ -453,8 +453,17 @@ export interface PaymentLink {
   planAmount?: number | null;
   /** How often the plan bills, for a partial charge. Unlike `interval`, it isn't given to the payment. */
   planInterval?: BillingInterval | null;
-  /** Set when the payment is for only part of a billing period: its total divided by its total before tax. */
+  /** Set when the payment isn't the plan's price for one billing period: what to multiply `planAmount` with to add tax. */
   partialTax?: number | null;
+  /**
+   * For a charge whose statement lists only what changed: how much more (or less) the subscription costs per month from
+   * then on, tax included (minor units). MRR adds it to what it was, and uses `planAmount` when it doesn't know that.
+   */
+  planChange?: number | null;
+  /** For a bill that came to nothing, so has no payment: when it was billed (ms). MRR still follows its plan. */
+  billedAt?: number | null;
+  /** When the period that the charge belongs to ends (ms), if the provider tells. */
+  paidUntil?: number | null;
   /** From the provider's test mode (history import). A webhook says it for the whole event. */
   test?: boolean;
 }
@@ -533,8 +542,8 @@ export async function linkSubscription(db: Database, siteId: string, provider: s
   // Two writes, not one batch: the payment's own look-up (recordPayment) must be able to see the link once it's stored.
   await db.run(
     `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, trial_ended_at, plan_amount, partial_tax,
-                                plan_interval, plan_interval_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                plan_change, billed_at, paid_until, plan_interval, plan_interval_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
        billing_interval_count = CASE WHEN payment_links.billing_interval IS NULL THEN excluded.billing_interval_count
                                      ELSE payment_links.billing_interval_count END,
@@ -542,6 +551,9 @@ export async function linkSubscription(db: Database, siteId: string, provider: s
        trial_ended_at = COALESCE(payment_links.trial_ended_at, excluded.trial_ended_at),
        plan_amount = COALESCE(payment_links.plan_amount, excluded.plan_amount),
        partial_tax = COALESCE(payment_links.partial_tax, excluded.partial_tax),
+       plan_change = COALESCE(payment_links.plan_change, excluded.plan_change),
+       billed_at = COALESCE(payment_links.billed_at, excluded.billed_at),
+       paid_until = COALESCE(payment_links.paid_until, excluded.paid_until),
        plan_interval = COALESCE(payment_links.plan_interval, excluded.plan_interval),
        plan_interval_count = COALESCE(payment_links.plan_interval_count, excluded.plan_interval_count)
        WHERE payment_links.subscription_id = excluded.subscription_id`,
@@ -555,6 +567,9 @@ export async function linkSubscription(db: Database, siteId: string, provider: s
       link.trialEndedAt ? Math.round(link.trialEndedAt) : null,
       link.planAmount && link.planAmount > 0 ? Math.round(link.planAmount) : null,
       link.partialTax ?? null,
+      link.planChange ?? null,
+      link.billedAt ? Math.round(link.billedAt) : null,
+      link.paidUntil ? Math.round(link.paidUntil) : null,
       link.planInterval?.unit ?? null,
       link.planInterval?.count ?? null,
       Date.now(),
