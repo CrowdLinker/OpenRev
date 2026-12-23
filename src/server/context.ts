@@ -187,13 +187,17 @@ export function getPeerIp(c: Context<AppEnv>): string | null {
   return chain[chain.length - 1] ?? socket;
 }
 
+/** http or https, as the visitor used it: what the first proxy says, if it's one of the two, or the request itself. */
+export function requestProto(c: Context<AppEnv>): string {
+  const sent = c.req.header("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
+  return sent === "http" || sent === "https" ? sent : new URL(c.req.url).protocol.replace(":", "");
+}
+
 /** The public base URL for links: PUBLIC_URL (path included), or the address of the request with its prefix. */
 export function publicUrl(c: Context<AppEnv>): string {
   const basePath = c.get("basePath") ?? "";
   const configured = configuredPublicUrl(c.get("rt").config.publicUrl, basePath);
   if (configured) return configured;
-  const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
-  const host = c.req.header("x-forwarded-host") || url.host;
-  return `${proto}://${host}${basePath}`;
+  const host = c.req.header("x-forwarded-host") || new URL(c.req.url).host;
+  return `${requestProto(c)}://${host}${basePath}`;
 }

@@ -711,6 +711,18 @@ CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
 `,
   },
   {
+    id: 23,
+    name: "who ended or opened an assistant",
+    // assistants.ended_by: 'app' when the app ended its own connection, 'openrev' when a code or refresh token was used
+    // twice. Empty on rows that ended before this, all of them by OpenRev. assistant_clients.opened_by: who opened the
+    // app's consent page first, so that only the last few they never allowed are kept.
+    sql: `
+ALTER TABLE assistants ADD COLUMN ended_by TEXT;
+ALTER TABLE assistant_clients ADD COLUMN opened_by TEXT;
+CREATE INDEX IF NOT EXISTS assistant_clients_opened ON assistant_clients (opened_by, opened_at) WHERE used_at IS NULL AND opened_by IS NOT NULL;
+`,
+  },
+  {
     id: 24,
     name: "costs",
     // What was spent on marketing, typed in, uploaded, or sent with the API or by an assistant. Days are dates in the
