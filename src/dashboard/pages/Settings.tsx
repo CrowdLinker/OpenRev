@@ -5,6 +5,7 @@ import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
+import { LastTest, TestAccount, type LastTestPayment } from "../components/TestPayments";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -180,6 +181,7 @@ function GeneralSettings({ site }: { site: Site }) {
     cookieless: !!site.settings.cookieless,
     allowLocalhost: !!site.settings.allowLocalhost,
     strictHostnames: site.settings.strictHostnames !== false,
+    countTestPayments: !!site.settings.countTestPayments,
     hideRevenue: !!site.settings.hideRevenue,
   });
   const { busy, error, saved, save } = useSave(site);
@@ -235,6 +237,7 @@ function GeneralSettings({ site }: { site: Site }) {
           <Toggle checked={form.cookieless} onChange={(v) => set({ cookieless: v })} label="Cookieless mode" help="No cookies: visitors are identified by a daily-rotating anonymous hash. Better for GDPR, less accurate for multi-day attribution." />
           <Toggle checked={form.strictHostnames} onChange={(v) => set({ strictHostnames: v })} label="Only accept events from my domains" help="Ignore events from hostnames that aren't your domain, its subdomains or additional domains." />
           <Toggle checked={form.allowLocalhost} onChange={(v) => set({ allowLocalhost: v })} label="Accept events from localhost" help="Useful while developing. Also add data-allow-localhost=&quot;true&quot; to the script tag." />
+          <Toggle checked={form.countTestPayments} onChange={(v) => set({ countTestPayments: v })} label="Count test payments as revenue" help="For a staging website. Normally, payments made in your payment provider's test mode stay out of your reports." />
           <Toggle
             checked={form.hideRevenue}
             onChange={(v) => set({ hideRevenue: v })}
@@ -259,6 +262,7 @@ function GeneralSettings({ site }: { site: Site }) {
                 cookieless: form.cookieless,
                 allowLocalhost: form.allowLocalhost,
                 strictHostnames: form.strictHostnames,
+                countTestPayments: form.countTestPayments,
                 hideRevenue: form.hideRevenue,
               },
             } as Partial<Site>)
@@ -466,6 +470,7 @@ interface ProviderInfo {
   events: string[];
   metadataHint: string | null;
   supportsImport: boolean;
+  marksTests: boolean;
 }
 
 interface Integration {
@@ -479,6 +484,8 @@ interface Integration {
   config: Record<string, string | null>;
   webhook_url: string;
   created_at: number;
+  test_mode: boolean;
+  last_test: LastTestPayment | null;
 }
 
 function RevenueSettings({ site }: { site: Site }) {
@@ -571,15 +578,18 @@ function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { 
     setImportError(null);
     let cursor: string | null = null;
     let total: number | null = 0;
+    let tests = 0;
     try {
       do {
         setImporting(total === null ? "Importing…" : `Importing… ${total} payments`);
         // Without "Can see revenue" the count is left out, and so is it here.
-        const r: { imported?: number; nextCursor: string | null } = await api(`/api/sites/${site.id}/integrations/${i.id}/import`, { body: { cursor } });
+        const r: { imported?: number; tests?: number; nextCursor: string | null } = await api(`/api/sites/${site.id}/integrations/${i.id}/import`, { body: { cursor } });
         total = r.imported === undefined || total === null ? null : total + r.imported;
+        tests += r.tests ?? 0;
         cursor = r.nextCursor;
       } while (cursor);
-      setImporting(total === null ? "Imported ✓" : `Imported ${total} payments ✓`);
+      const left = tests ? ` ${tests} test ${tests === 1 ? "payment" : "payments"} left out.` : "";
+      setImporting(total === null ? "Imported ✓" : `Imported ${total} payments ✓${left}`);
       onChange();
     } catch (err) {
       setImportError(err);
@@ -593,6 +603,7 @@ function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 font-medium">
             {i.name}
+            {i.test_mode && <Badge>Test account</Badge>}
             {!i.enabled ? <Badge>Paused</Badge> : i.missing.length ? <Badge color="amber">Add {i.missing.join(", ").toLowerCase()}</Badge> : i.last_error ? <Badge color="red">Error</Badge> : i.last_event_at ? <Badge color="green">Receiving events</Badge> : <Badge color="amber">Waiting for first event</Badge>}
           </div>
           <div className="mt-0.5 text-xs text-zinc-500">
@@ -643,6 +654,7 @@ function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { 
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {importing && <div className="mt-2 text-xs text-zinc-500">{importing}</div>}
       <ErrorBox error={importError} />
       {showSetup && <SetupInstructions integration={i} provider={provider} onClose={() => setShowSetup(false)} />}
@@ -654,6 +666,7 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
   const [providerId, setProviderId] = useState(integration?.provider ?? "");
   const provider = providers.find((p) => p.id === providerId);
   const [config, setConfig] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(integration?.config ?? {}).map(([k, v]) => [k, v ?? ""])));
+  const [testMode, setTestMode] = useState(!!integration?.test_mode);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
@@ -662,8 +675,8 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
     setError(null);
     try {
       const r = integration
-        ? await api<{ integration: Integration }>(`/api/sites/${site.id}/integrations/${integration.id}`, { method: "PATCH", body: { config } })
-        : await api<{ integration: Integration }>(`/api/sites/${site.id}/integrations`, { body: { provider: providerId, config } });
+        ? await api<{ integration: Integration }>(`/api/sites/${site.id}/integrations/${integration.id}`, { method: "PATCH", body: { config, test_mode: testMode } })
+        : await api<{ integration: Integration }>(`/api/sites/${site.id}/integrations`, { body: { provider: providerId, config, test_mode: testMode } });
       onCreated(r.integration);
     } catch (err) {
       setError(err);
@@ -702,7 +715,14 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
               }
             >
               {f.type === "select" ? (
-                <select className="input" value={config[f.key] ?? ""} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}>
+                <select
+                  className="input"
+                  value={config[f.key] ?? ""}
+                  onChange={(e) => {
+                    setConfig({ ...config, [f.key]: e.target.value });
+                    if (f.key === "environment") setTestMode(e.target.value === "test" || e.target.value === "sandbox");
+                  }}
+                >
                   <option value="">—</option>
                   {f.options?.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -717,10 +737,17 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
               )}
             </Field>
           ))}
+          {(!provider.marksTests || testMode) && <TestAccount provider={provider.name} checked={testMode} onChange={setTestMode} />}
           <ErrorBox error={error} />
           <div className="flex justify-between gap-2">
             {!integration ? (
-              <Button variant="ghost" onClick={() => setProviderId("")}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setProviderId("");
+                  setTestMode(false);
+                }}
+              >
                 ← All providers
               </Button>
             ) : (

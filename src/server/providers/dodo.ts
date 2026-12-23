@@ -139,7 +139,8 @@ export const dodo: PaymentProvider = {
   async importHistory(config, cursor): Promise<ImportPage> {
     const key = config.apiKey;
     if (!key) throw new Error("A Dodo Payments API key is required to import past payments.");
-    const base = config.environment === "test" ? "https://test.dodopayments.com" : "https://live.dodopayments.com";
+    const test = config.environment === "test";
+    const base = test ? "https://test.dodopayments.com" : "https://live.dodopayments.com";
     // cursor format: "<phase>:<page>" where phase is payments | refunds; pages count from 0
     const [phase = "payments", pageStr] = (cursor ?? "payments:0").split(":");
     if (phase !== "payments" && phase !== "refunds") throw new Error("Invalid import cursor");
@@ -173,6 +174,6 @@ export const dodo: PaymentProvider = {
     let next: string | null = null;
     if (items.length === 100) next = `${phase}:${page + 1}`;
     else if (phase === "payments") next = "refunds:0";
-    return { payments, nextCursor: next };
+    return { payments: payments.map((p) => ({ ...p, test })), nextCursor: next };
   },
 };
