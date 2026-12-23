@@ -7,6 +7,7 @@ import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { withoutRevenue } from "../lib/revenue";
+import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
@@ -188,8 +189,12 @@ export function v1Routes() {
   app.get("/analytics/overview", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
+    // `compare=elapsed`: a period that isn't over compares with the same part of the previous one, and says which.
+    const elapsed = c.req.query("compare") === "elapsed";
+    if (elapsed) q.range = comparedSoFar(q.range);
     const { current, previous } = await stats.overview(c.get("rt").db, q, c.req.query("compare") !== "0");
-    return ok(c, { ...current, currency: s.currency }, { previous, range: rangeInfo(q) }, { purchaseConversion: true });
+    const extra = { previous, range: rangeInfo(q), ...(elapsed ? { previous_range: q.range.previous } : {}) };
+    return ok(c, { ...current, currency: s.currency }, extra, { purchaseConversion: true });
   });
 
   app.get("/analytics/timeseries", async (c) => {

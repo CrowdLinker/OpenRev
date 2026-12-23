@@ -72,7 +72,21 @@ export function openApiSpec(base: string) {
     },
     paths: {
       "/websites": { get: { summary: "List websites accessible with this key", responses: ok("Websites") } },
-      "/analytics/overview": { get: { summary: "Visitors, revenue, conversion rate, bounce rate... with previous-period comparison", parameters: rangeParams, responses: ok("Overview metrics") } },
+      "/analytics/overview": {
+        get: {
+          summary: "Visitors, revenue, conversion rate, bounce rate... with previous-period comparison",
+          parameters: [
+            ...rangeParams,
+            {
+              name: "compare",
+              in: "query",
+              schema: { type: "string", enum: ["0", "elapsed"] },
+              description: "`0` leaves the previous period out. `elapsed` compares a period that isn't over with the same part of the previous one, returned in `previous_range`.",
+            },
+          ],
+          responses: ok("Overview metrics"),
+        },
+      },
       "/analytics/timeseries": {
         get: {
           summary: "Metrics over time",
