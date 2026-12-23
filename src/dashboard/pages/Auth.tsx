@@ -6,9 +6,10 @@ import { Button, cx, ErrorBox, Field, Loading } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { url } from "../lib/base";
 import { useAuth } from "../lib/context";
+import { nextPathFrom } from "../lib/next-path";
 import { mayRedirectToLogin, proxyLoginHref, redirectToProxyLogin, type ProxyAuth } from "../lib/proxy-auth";
 
-export function AuthCard({ title, subtitle, children, wide }: { title: string; subtitle?: ReactNode; children?: ReactNode; wide?: boolean }) {
+export function AuthCard({ title, subtitle, children, wide }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode; wide?: boolean }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
       <Logo className="mb-8 text-lg" />
@@ -21,11 +22,8 @@ export function AuthCard({ title, subtitle, children, wide }: { title: string; s
   );
 }
 
-/** Where to go after signing in: `?next=` when it's a path on this site (never another origin), else the dashboard. */
-export function nextPath(): string {
-  const next = new URLSearchParams(window.location.search).get("next");
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
-}
+/** Where to go after signing in: `?next=` when it's a page on this site, else the dashboard. */
+export const nextPath = () => nextPathFrom(window.location.search, window.location.origin);
 
 export function LoginPage() {
   const { refresh, instance } = useAuth();
@@ -44,7 +42,7 @@ export function LoginPage() {
     try {
       await api("/api/auth/login", { body: { email, password } });
       await refresh();
-      navigate(next);
+      navigate(next, { replace: true });
     } catch (err) {
       setError(err);
     } finally {
@@ -174,7 +172,7 @@ export function ResetPasswordPage() {
   }
   if (saved) {
     return (
-      <AuthCard title="Password saved" subtitle="You're signed in here, and signed out everywhere else.">
+      <AuthCard title="Password saved" subtitle="You're signed in here, and signed out everywhere else. Your assistants are disconnected.">
         <div className="space-y-4">
           <RemainingAccess />
           <Button variant="primary" className="w-full" onClick={() => navigate("/")}>
@@ -185,7 +183,7 @@ export function ResetPasswordPage() {
     );
   }
   return (
-    <AuthCard title="Choose a new password" subtitle="You'll be signed out everywhere else.">
+    <AuthCard title="Choose a new password" subtitle="You'll be signed out everywhere else, and your assistants are disconnected.">
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -203,8 +201,9 @@ export function ResetPasswordPage() {
           // page load signs them in with the new session cookie.
           try {
             await refresh();
-            const access = await api<{ assistants: { ended_at: number | null }[]; keys: number }>("/api/assistants");
-            if (access.keys || access.assistants.some((assistant) => !assistant.ended_at)) setSaved(true);
+            // Without an answer, that page says so.
+            const access = await api<{ keys: number }>("/api/assistants").catch(() => null);
+            if (!access || access.keys) setSaved(true);
             else navigate("/");
           } catch {
             window.location.assign(url("/"));

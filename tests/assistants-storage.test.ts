@@ -21,12 +21,12 @@ import {
   allowApp,
   cleanAssistants,
   CODE_TTL,
-  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
   grantableSites,
   listAssistants,
+  MAX_REUSES,
   MAX_UNUSED_APPS,
   REFRESH_SLACK,
   REFRESH_TTL,
@@ -37,6 +37,7 @@ import {
   type App,
 } from "../src/server/services/assistants";
 import { createSession, createUser } from "../src/server/services/auth";
+import { newPasswordLink, usePasswordLink, type LinkAccount } from "../src/server/services/password-reset";
 import { applyProxyUser } from "../src/server/services/proxy-users";
 import { getPublic } from "../src/runtime/public-post";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -54,6 +55,7 @@ describe("return addresses", () => {
       expect(redirectUrl(ok), ok).not.toBeNull();
     }
     for (const bad of [
+      "https://\u0430pple.example/cb", // the first letter is Cyrillic
       "http://a.example/cb",
       "http://localhost.evil.example/cb",
       "http://10.0.0.1/cb",
@@ -206,7 +208,9 @@ describe("apps that describe themselves at an address", () => {
     const name = (client_name: unknown) => appFromRegistration({ redirect_uris: ["https://a.example/cb"], client_name }).name;
     expect(name("  Chat\u202eGPT\n\u200b app ")).toBe("Chat GPT app");
     expect(name("x".repeat(200))).toHaveLength(60);
-    for (const none of [undefined, "", "\u200b", 3, { a: 1 }]) expect(name(none)).toBe("a.example");
+    expect(name("Claude\u201d, checked. \u201c")).toBe("Claude, checked.");
+    expect(name(`Cla\u0301${"\u0302".repeat(50)}ude`)).toBe("Cla\u0301\u0302ude");
+    for (const none of [undefined, "", "\u200b", "\u3164", "\u2800", "\u115f", 3, { a: 1 }]) expect(name(none)).toBe("a.example");
   });
 
   it("refuses registrations it can't serve", () => {
@@ -366,6 +370,124 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     for (const secret of [first, second].flatMap((t) => [t.accessToken, t.refreshToken])) expect(String(warn.mock.calls[0][0])).not.toContain(secret);
   });
 
+  it("ends a copied line at its next use, also when the copy was used right away", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const copyFirst of [true, false]) {
+      const { rt, user, allow, exchange, refresh, works } = await setup();
+      const now = Date.now();
+      const first = await exchange(await allow(undefined, now), {}, now);
+      const lines = [await refresh(first.refreshToken, {}, now), await refresh(first.refreshToken, {}, now + 1000)];
+      if (copyFirst) lines.reverse();
+      const next = await refresh(lines[0].refreshToken, {}, now + 2000);
+      expect(await works(next.accessToken, now)).toBe(true);
+      // The token both came from gives nothing new either, though its 30 seconds aren't over.
+      await expect(refresh(copyFirst ? lines[1].refreshToken : first.refreshToken, {}, now + 3000)).rejects.toMatchObject({ code: "invalid_grant" });
+      expect(await works(next.accessToken, now)).toBe(false);
+      expect((await listAssistants(rt, user.id))[0].ended_at).toBe(now + 3000);
+    }
+  });
+
+  it("lets only one of two lines go on when both are used at once", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { rt, user, allow, exchange, refresh } = await setup();
+    const first = await exchange(await allow());
+    const lines = [await refresh(first.refreshToken), await refresh(first.refreshToken)];
+    const results = await Promise.allSettled(lines.map((line) => refresh(line.refreshToken)));
+    expect(results.filter((r) => r.status === "fulfilled").length).toBeLessThanOrEqual(1);
+    expect((await listAssistants(rt, user.id))[0].ended_at).not.toBeNull();
+  });
+
+  it("gives new tokens for a used one a few times at most, without ending the connection", async () => {
+    const { allow, exchange, refresh, works, count } = await setup();
+    const now = Date.now();
+    const first = await exchange(await allow(undefined, now), {}, now);
+    const results = await Promise.allSettled(Array.from({ length: 20 }, () => refresh(first.refreshToken, {}, now)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1 + MAX_REUSES);
+    expect(await count("assistant_tokens")).toBe(2 + 2 * (1 + MAX_REUSES));
+    expect(await works(first.accessToken, now)).toBe(true);
+  });
+
+  it("notices a copy for as long as the token would have worked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { rt, db, user, allow, exchange, refresh } = await setup();
+    const now = Date.now();
+    const first = await exchange(await allow(undefined, now), {}, now);
+    await refresh(first.refreshToken, {}, now);
+    await cleanAssistants(db, now + 80 * DAY);
+    await expect(refresh(first.refreshToken, {}, now + 80 * DAY)).rejects.toMatchObject({ code: "invalid_grant" });
+    expect((await listAssistants(rt, user.id))[0].ended_at).toBe(now + 80 * DAY);
+  });
+
+  it("changes nothing when the database fails halfway, so the app can try again", async () => {
+    const { db, allow, exchange, refresh, works } = await setup();
+    const { batch } = db;
+    /** Runs `run` while the last statement of every batch fails. */
+    const failing = async (run: () => Promise<unknown>) => {
+      db.batch = (statements) => batch.call(db, [...statements, { sql: "INSERT INTO no_such_table VALUES (1)" }]);
+      await expect(run()).rejects.not.toMatchObject({ code: "invalid_grant" });
+      db.batch = batch;
+    };
+    const now = Date.now();
+    const code = await allow(undefined, now);
+    await failing(() => exchange(code, {}, now));
+    const first = await exchange(code, {}, now + 1000);
+    await failing(() => refresh(first.refreshToken, {}, now));
+    const second = await refresh(first.refreshToken, {}, now + 2 * REFRESH_SLACK);
+    expect(await works(second.accessToken, now)).toBe(true);
+  });
+
+  it("keeps the warning when the copied token is given up", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { rt, db, user, app, allow, exchange, refresh } = await setup();
+    const now = Date.now();
+    const first = await exchange(await allow(undefined, now), {}, now);
+    await refresh(first.refreshToken, {}, now);
+    await expect(refresh(first.refreshToken, {}, now + DAY)).rejects.toMatchObject({ code: "invalid_grant" });
+    await revokeToken(db, first.refreshToken, app.id);
+    expect(await listAssistants(rt, user.id)).toHaveLength(1);
+  });
+
+  it("disconnects on a new password, chosen in the account or with a link", async () => {
+    const { rt, db, user, app, allow, exchange, works } = await setup();
+    const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
+    const theirs = await exchange(await allowApp(db, { userId: other.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }));
+    const one = await exchange(await allow());
+    const change = async (current: string) =>
+      createApp(() => rt).request("http://openrev.test/api/account/password", {
+        method: "POST",
+        headers: { cookie: `openrev_auth=${await createSession(db, user.id)}`, "content-type": "application/json" },
+        body: JSON.stringify({ current, password: "another-secret" }),
+      });
+    expect((await change("wrong-password")).status).toBe(400);
+    expect(await works(one.accessToken)).toBe(true);
+    expect((await change("supersecret")).status).toBe(200);
+    expect(await works(one.accessToken)).toBe(false);
+
+    const two = await exchange(await allow());
+    const account = await db.first<LinkAccount>("SELECT id, email, password_hash FROM users WHERE id = ?", [user.id]);
+    const { token, statements } = await newPasswordLink(account!, 60_000);
+    await db.batch(statements);
+    expect(await usePasswordLink(db, "0".repeat(64), user.id, "hash")).toBe(false);
+    expect(await works(two.accessToken)).toBe(true);
+    expect(await usePasswordLink(db, token, user.id, "hash")).toBe(true);
+    expect(await works(two.accessToken)).toBe(false);
+    expect(await works(theirs.accessToken)).toBe(true);
+  });
+
+  it("doesn't give a website back to an assistant when its person is removed and added again", async () => {
+    const { rt, db, user, allow, exchange } = await setup();
+    const admin = await createUser(db, { email: "admin@example.com", password: "supersecret" });
+    await member(db, "blog", admin.id, "owner", 1);
+    const { accessToken } = await exchange(await allow([{ id: "shop", revenue: true }, { id: "blog", revenue: false }]));
+    const res = await createApp(() => rt).request(`http://openrev.test/api/sites/blog/members/${user.id}`, {
+      method: "DELETE",
+      headers: { cookie: `openrev_auth=${await createSession(db, admin.id)}` },
+    });
+    expect(res.status).toBe(200);
+    await member(db, "blog", user.id, "viewer", 0);
+    expect([...(await verifyAccessToken(db, accessToken, RESOURCE))!.connection!.sites.keys()]).toEqual(["shop"]);
+  });
+
   it("tells the person for 30 days that a copied token ended a connection, or until they've read it", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { rt, db, user, allow, exchange, refresh, works, count } = await setup();
@@ -388,19 +510,6 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const [again] = await listAssistants(rt, user.id);
     expect(await disconnectAssistant(db, again.id, user.id)).toBe(true);
     expect(await listAssistants(rt, user.id)).toEqual([]);
-  });
-
-  it("disconnects all of one person's assistants, and nobody else's", async () => {
-    const { rt, db, user, app, allow, exchange, works } = await setup();
-    const tokens = [await exchange(await allow()), await exchange(await allow())];
-    const code = await allow();
-    const other = await createUser(db, { email: "other@example.com", password: "supersecret" });
-    const theirs = await exchange(await allowApp(db, { userId: other.id, app, redirectUri: REDIRECT, challenge, resource: RESOURCE, sites: [] }));
-    await disconnectAll(db, user.id);
-    for (const { accessToken } of tokens) expect(await works(accessToken)).toBe(false);
-    await expect(exchange(code)).rejects.toMatchObject({ code: "invalid_grant" });
-    expect(await listAssistants(rt, user.id)).toEqual([]);
-    expect(await works(theirs.accessToken)).toBe(true);
   });
 
   it("refuses a refresh token that's late, or used by another app or server, and keeps it usable", async () => {
@@ -524,6 +633,18 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     expect(await count("assistant_clients")).toBe(MAX_UNUSED_APPS - 100 + 2);
     expect(await db.first("SELECT id FROM assistant_clients WHERE id = ?", [id])).toBeTruthy();
     expect(await db.first("SELECT id FROM assistant_clients WHERE id = ?", [app.id])).toBeTruthy();
+  });
+
+  it("keeps an app whose consent page someone opened, however many others register", async () => {
+    const { rt, db, app } = await setup();
+    await db.run("UPDATE assistant_clients SET created_at = 0");
+    expect(await findApp(rt, app.id)).toMatchObject({ name: "Claude" });
+    const values = Array.from({ length: 25 }, (_, j) => j);
+    for (let i = 0; i < MAX_UNUSED_APPS; i += 25) {
+      await db.run(`INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES ${values.map(() => "(?, 'x', '[]', 1)").join(", ")}`, values.map((j) => `old-${i + j}`));
+    }
+    await registerApp(db, { name: "New", redirectUris: [REDIRECT] });
+    expect(await findApp(rt, app.id)).toMatchObject({ name: "Claude" });
   });
 
   it("reads an app's description again after a few minutes, never through a redirect or beyond its size", async () => {

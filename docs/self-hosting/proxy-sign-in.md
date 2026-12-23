@@ -228,7 +228,8 @@ People can still [connect ChatGPT, Claude and other assistants](../guides/assist
 on the way. For that:
 
 - Let `/mcp`, `/api/oauth/*` and `/.well-known/oauth-*` through without a sign-in, with their `Authorization` header. The
-  assistants call them from their own servers.
+  assistants call them from their own servers. With OpenRev under a path, that's `/analytics/mcp` and so on, and also the
+  [addresses at the root of the domain](sub-path.md#assistants).
 - Send people back to the full `next` address after they sign in, with everything after its `?`.
 
 Someone the proxy removes loses their assistants too.

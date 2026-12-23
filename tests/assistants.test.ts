@@ -122,7 +122,7 @@ describe.each(engines)("connecting an assistant on %s", (_name, makeDb) => {
 
     const page = await signedIn("/api/assistants/request", { body: { query: ask(client) } });
     expect(page.json).toMatchObject({
-      app: { name: "Chat", site: null, host: "chat.example", local: false },
+      app: { name: "Chat", source: null, host: "chat.example", address: REDIRECT, local: false },
       user: { id: user.id, email: "jo@example.com" },
       sites: [{ id: "shop", revenue: true }, { id: "blog", revenue: false }],
     });
@@ -288,7 +288,7 @@ describe("attacks on connecting an assistant", () => {
     const { key } = await createApiKey(rt.db, { userId: user.id, siteId: null, name: "k" });
     for (const headers of [{}, { Authorization: `Bearer ${access}` }, { Authorization: `Bearer ${key}` }] as Record<string, string>[]) {
       expect((await call("/api/assistants", { headers })).status).toBe(401);
-      expect((await call("/api/assistants", { method: "DELETE", headers })).status).toBe(401);
+      expect((await call("/api/assistants/x", { method: "DELETE", headers })).status).toBe(401);
       for (const path of ["request", "allow"]) expect((await call(`/api/assistants/${path}`, { headers, body: { query, sites: ["shop"], user: user.id } })).status).toBe(401);
     }
   });
@@ -399,12 +399,23 @@ describe("attacks on connecting an assistant", () => {
   });
 
   it("floods: registrations, failed calls and consent requests are limited, per address and per person", async () => {
+    // One connection usually has all IPv6 addresses that share their first 64 bits.
+    let n = 0;
+    rt.remoteAddress = () => `2001:db8:${peer}:1::${(++n).toString(16)}`;
+    const good = await connect();
     let last = 0;
-    for (let i = 0; i < 31; i++) last = (await call("/api/oauth/register", { body: { redirect_uris: [REDIRECT] } })).status;
+    for (let i = 0; i < 300; i++) last = (await call("/api/oauth/register", { body: { redirect_uris: [REDIRECT] } })).status;
     expect(last).toBe(429);
     const client = "app_unknown";
     for (let i = 0; i < 101; i++) last = (await refresh(client, `orr_${i}`)).status;
     expect(last).toBe(429);
+    // Calls that are right still work from that address: assistants share theirs with everyone.
+    const next = await refresh(good.client, good.refresh);
+    expect(next.status).toBe(200);
+    const { json } = await allow(ask(good.client));
+    expect((await exchange(good.client, new URL(json.url).searchParams.get("code")!)).status).toBe(200);
+    expect((await call("/api/oauth/revoke", { form: { client_id: good.client, token: next.json.refresh_token } })).status).toBe(200);
+    expect((await rpc(next.json.access_token, "tools/list")).status).toBe(401);
     rt.remoteAddress = () => "203.0.113.200";
     expect((await refresh(client, "orr_x")).status).toBe(400);
     for (let i = 0; i < 61; i++) last = (await signedIn("/api/assistants/request", { body: { query: ask(client) } })).status;
@@ -426,14 +437,14 @@ describe("attacks on connecting an assistant", () => {
     }
     expect(asked).toEqual([]);
     // A false name: the page gets the site that really describes the app, and where the answer goes.
-    expect((await signedIn("/api/assistants/request", { body: { query: ask(evil, { redirect_uri }) } })).json.app).toEqual({ name: "ChatGPT", site: "evil.example", host: "evil.example", local: false });
+    expect((await signedIn("/api/assistants/request", { body: { query: ask(evil, { redirect_uri }) } })).json.app).toEqual({ name: "ChatGPT", source: evil, host: "evil.example", address: redirect_uri, local: false });
     expect(asked).toEqual([evil]);
   });
 
   it("lookalikes: the return host is given in full, and an app on someone's own computer is marked", async () => {
     const long = `chatgpt.com.${"a".repeat(50)}.${"b".repeat(50)}.evil.example`;
     const lookalike = await register([`https://${long}/cb`], "ChatGPT");
-    expect((await signedIn("/api/assistants/request", { body: { query: ask(lookalike, { redirect_uri: `https://${long}/cb` }) } })).json.app).toMatchObject({ site: null, host: long });
+    expect((await signedIn("/api/assistants/request", { body: { query: ask(lookalike, { redirect_uri: `https://${long}/cb` }) } })).json.app).toMatchObject({ source: null, host: long, address: `https://${long}/cb` });
     const local = await register(["http://localhost/cb"], "Chat");
     const { json } = await signedIn("/api/assistants/request", { body: { query: ask(local, { redirect_uri: "http://localhost:4567/cb" }) } });
     expect(json.app).toMatchObject({ host: "localhost:4567", local: true });
@@ -448,21 +459,23 @@ describe("attacks on connecting an assistant", () => {
       expect((await allow(ask(client))).json.error).toMatch(/https/);
       expect((await signedIn("/api/assistants")).json.secure).toBe(false);
     }
+    // Without PUBLIC_URL, a header that anyone can send doesn't change the address.
+    rt.config.publicUrl = undefined;
+    const forged = { "x-forwarded-proto": "https", "x-forwarded-host": "evil.example" };
+    expect((await signedIn("/api/assistants", { headers: forged })).json.address).toMatch(/^https:\/\/(?!evil).*\/mcp$/);
     rt.config.publicUrl = "http://localhost:3000";
     expect((await signedIn("/api/assistants")).json).toMatchObject({ secure: true, address: "http://localhost:3000/mcp" });
   });
 
-  it("leaves other people's connections alone, and ends all of one's own", async () => {
+  it("leaves other people's connections alone", async () => {
     const { access } = await connect();
-    await connect();
     const other = await createUser(rt.db, { email: "other@example.com", password: "supersecret" });
     const theirs = { cookie: `openrev_auth=${await createSession(rt.db, other.id)}` };
     const [{ id }] = (await signedIn("/api/assistants")).json.assistants;
     expect((await call(`/api/assistants/${id}`, { method: "DELETE", headers: theirs })).status).toBe(404);
     expect((await call("/api/assistants", { headers: theirs })).json.assistants).toEqual([]);
-    expect((await call("/api/assistants", { method: "DELETE", headers: theirs })).status).toBe(200);
     expect((await rpc(access, "tools/list")).status).toBe(200);
-    expect((await signedIn("/api/assistants", { method: "DELETE" })).status).toBe(200);
+    expect((await signedIn(`/api/assistants/${id}`, { method: "DELETE" })).status).toBe(200);
     expect((await rpc(access, "tools/list")).status).toBe(401);
     expect((await signedIn("/api/assistants")).json.assistants).toEqual([]);
   });

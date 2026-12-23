@@ -59,17 +59,18 @@ What the assistant reads goes to the company that runs it. Their terms say what 
 
 ## Before you press Allow
 
-OpenRev's page shows which app asks and where access goes. Some apps choose their own name, and OpenRev can't check it:
-the page says so. Go by the address, and only continue if you started connecting the app yourself. ChatGPT returns to
-`chatgpt.com`, and Claude to `claude.ai`.
+OpenRev's page shows which app asks and where access goes. Every app chooses its own name, and OpenRev can't check it. Go
+by the address, and only continue if you started connecting the app yourself just now. ChatGPT returns to `chatgpt.com`,
+and Claude to `claude.ai`. **Allow** starts to work after the page has been in front for a second.
 
 ## Disconnect an assistant
 
 **Account → Assistants** lists your assistants, their websites and when they were last used. **Disconnect** ends an
 assistant's access at once. An assistant that nobody uses for 90 days is disconnected too.
 
-- **A new password doesn't disconnect assistants**, and doesn't revoke API keys. After you change it, OpenRev shows what
-  still has access, with a button to disconnect all assistants.
+- **A new password disconnects all your assistants.** Connect the ones you use again. API keys and account tokens keep
+  working, since other systems may use them: revoke the ones that someone may have seen.
+- **When you're removed from a website and added again**, connect the assistant again to let it read that website.
 - **"OpenRev disconnected it, because its sign-in was used twice."** The assistant's sign-in works once and is then
   replaced. When an old one comes back, someone may have copied it, so OpenRev ends the connection. It can also be a
   mistake in the app. If you still use the assistant, connect it again.
@@ -78,7 +79,7 @@ assistant's access at once. An assistant that nobody uses for 90 days is disconn
 
 | What you see | What to do |
 | --- | --- |
-| The assistant says it can't find how to sign in, or asks for a client ID | Open `https://YOUR-OPENREV/.well-known/oauth-authorization-server`. It should show JSON with your own https address as `issuer`. If it shows another address, set `PUBLIC_URL`. |
+| The assistant says it can't find how to sign in, or asks for a client ID | Open `https://YOUR-OPENREV/.well-known/oauth-authorization-server`. It should show JSON with your own https address as `issuer`. If it says "Not found", OpenRev doesn't know that it's on https: let your proxy send `X-Forwarded-Proto: https`, or set `PUBLIC_URL`. If it shows another address, set `PUBLIC_URL`. |
 | The same, with OpenRev under a path | Your proxy has to pass on [one more address](../self-hosting/sub-path.md#assistants). |
 | The assistant says it can't reach the server | It connects from the internet. Check your firewall, and any sign-in page in front of OpenRev: see [below](#behind-a-proxy-or-a-firewall). |
 | "The app asked for another address" | Paste the address exactly as OpenRev shows it. |
@@ -93,6 +94,9 @@ header passed on. Each one checks for itself who calls:
 - `/mcp`
 - `/api/oauth/*`
 - `/.well-known/oauth-*`
+
+With OpenRev under a path, such as `/analytics`, open these three with the path in front (`/analytics/mcp`), and also the
+[addresses at the root of the domain](../self-hosting/sub-path.md#assistants).
 
 `/oauth/authorize` is the page people see. It can be behind a sign-in page, if that page returns people to the full
 address, with everything after the `?`. This also works with [proxy sign-in](../self-hosting/proxy-sign-in.md).
@@ -111,7 +115,7 @@ authorization server.
 - **PKCE** with S256 is required. `resource`, when sent, must be OpenRev's own `/mcp` address. Each answer carries `iss`
   (RFC 9207).
 - **Tokens:** a code works once, for 2 minutes. An access token lasts an hour. A refresh token lasts 90 days and is
-  replaced each time it's used. OpenRev stores only hashes of them.
+  replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. OpenRev stores only hashes of them.
 - **Scope:** `analytics:read`. `analytics:write` is reserved, and no app gets it.
 
 What the two products need:

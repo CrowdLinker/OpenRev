@@ -91,7 +91,10 @@ export function AccountPage() {
               </div>
             </form>
           </Section>
-          <Section title="Password">
+          <Section
+            title="Password"
+            description="A new password signs you out everywhere else and disconnects your assistants. API keys and account tokens keep working."
+          >
             <form
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={async (e) => {
@@ -131,7 +134,8 @@ export function AccountPage() {
         </>
       )}
       {showsPhone && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
-      <AssistantsSection />
+      {/* A new password ends the connections: the list loads again. */}
+      <AssistantsSection key={String(pwOk)} />
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
         <KeysList version={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>

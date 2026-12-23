@@ -29,8 +29,8 @@ export const REFRESH_TTL = 90 * DAY;
  * refreshes from two servers at once, isn't cut off. Later, using it again ends the connection.
  */
 export const REFRESH_SLACK = 30_000;
-/** How long a used refresh token is remembered, to notice that someone copied it. */
-const USED_REFRESH_KEPT = 30 * DAY;
+/** How often it does so before it's refused. */
+export const MAX_REUSES = 5;
 /** How long the person's list shows a connection that OpenRev ended because someone may have copied its tokens. */
 const ENDED_KEPT = 30 * DAY;
 /** How long an app's description is used before it's read again. */
@@ -56,10 +56,11 @@ export interface App extends AppDetails {
 
 /** Stores an app that registers itself, and returns its client ID. */
 export async function registerApp(db: Database, app: AppDetails, now = Date.now()): Promise<string> {
-  const unused = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_clients WHERE used_at IS NULL");
+  // Not the ones whose consent page someone is looking at.
+  const unused = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL");
   if (Number(unused?.n) >= MAX_UNUSED_APPS) {
     // The oldest make room. Turning new apps away instead would let anyone block everyone's connections.
-    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL ORDER BY created_at LIMIT 100)");
+    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL ORDER BY created_at LIMIT 100)");
   }
   const id = `app_${randomToken(16)}`;
   await db.run("INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)", [id, app.name, JSON.stringify(app.redirectUris), now]);
@@ -100,16 +101,17 @@ async function readDocument(rt: Runtime, url: URL): Promise<string> {
 
 /** The app behind a client ID. Only for signed-in people: it can make OpenRev read an address the app chose. */
 export async function findApp(rt: Runtime, clientId: string, now = Date.now()): Promise<App> {
-  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null }>("SELECT name, redirect_uris, fetched_at FROM assistant_clients WHERE id = ?", [clientId]);
+  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null; opened_at: number | null }>("SELECT name, redirect_uris, fetched_at, opened_at FROM assistant_clients WHERE id = ?", [clientId]);
   const url = documentUrl(clientId);
   const known = row && (!url || now - Number(row.fetched_at) < DOCUMENT_TTL);
+  if (known && !row.opened_at) await rt.db.run("UPDATE assistant_clients SET opened_at = ? WHERE id = ?", [now, clientId]);
   if (known) return { id: clientId, name: row.name, redirectUris: JSON.parse(row.redirect_uris), site: url && url.host };
   if (!url) throw new OAuthError("invalid_client", "OpenRev doesn't know this app any more. Remove the connection in the app and add it again.");
   const app = appFromDocument(clientId, await readDocument(rt, url));
   await rt.db.run(
-    `INSERT INTO assistant_clients (id, name, redirect_uris, created_at, fetched_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO assistant_clients (id, name, redirect_uris, created_at, fetched_at, opened_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, fetched_at = excluded.fetched_at`,
-    [clientId, app.name, JSON.stringify(app.redirectUris), now, now],
+    [clientId, app.name, JSON.stringify(app.redirectUris), now, now, now],
   );
   return { id: clientId, ...app, site: url.host };
 }
@@ -207,11 +209,6 @@ export async function disconnectAssistant(db: Database, id: string, userId: stri
   return (await db.run("DELETE FROM assistants WHERE id = ? AND user_id = ?", [id, userId])).changes > 0;
 }
 
-/** Ends all of a person's connections. */
-export async function disconnectAll(db: Database, userId: string): Promise<void> {
-  await db.run("DELETE FROM assistants WHERE user_id = ?", [userId]);
-}
-
 // ---------------------------------------------------------------------------
 // Tokens
 // ---------------------------------------------------------------------------
@@ -246,15 +243,36 @@ async function endCopied(db: Database, row: Holder, now: number): Promise<never>
   throw new OAuthError("invalid_grant", EXPIRED);
 }
 
-async function newTokens(db: Database, row: Holder, now: number, also: Statement[] = []): Promise<Tokens> {
+/**
+ * Writes new tokens in the same batch as `claim`, the update that marks the code or refresh token as used, and only if
+ * it did. So of two requests at the same moment one gets tokens, and when the database fails halfway, nothing has
+ * happened and the app can try again. Null when the claim changed nothing.
+ */
+async function newTokens(
+  db: Database,
+  row: Holder,
+  now: number,
+  source: { table: "assistant_codes" | "assistant_tokens"; id: string },
+  steps: (claim: string) => { before?: Statement[]; claim: Statement; after?: Statement[] },
+): Promise<Tokens | null> {
   const accessToken = `ora_${randomToken(32)}`;
   const refreshToken = `orr_${randomToken(32)}`;
-  const insert = async (token: string, kind: string, ttl: number) => ({
-    sql: "INSERT INTO assistant_tokens (id, assistant_id, kind, expires_at) VALUES (?, ?, ?, ?)",
-    params: [await sha256Hex(token), row.assistant_id, kind, now + ttl],
+  // Known to this request only, so it also says which one claimed.
+  const claim = await sha256Hex(refreshToken);
+  const { before = [], claim: mark, after = [] } = steps(claim);
+  const insert = (id: string, kind: string, ttl: number): Statement => ({
+    sql: `INSERT INTO assistant_tokens (id, assistant_id, kind, expires_at, parent)
+          SELECT ?, assistant_id, ?, CAST(? AS BIGINT), ? FROM ${source.table} WHERE id = ? AND claim = ?`,
+    params: [id, kind, now + ttl, source.table === "assistant_tokens" ? source.id : null, source.id, claim],
   });
-  await db.batch([await insert(accessToken, "access", ACCESS_TTL), await insert(refreshToken, "refresh", REFRESH_TTL), ...also]);
-  return { accessToken, refreshToken, scope: row.scope };
+  const results = await db.batch([
+    ...before,
+    mark,
+    insert(await sha256Hex(accessToken), "access", ACCESS_TTL),
+    insert(claim, "refresh", REFRESH_TTL),
+    ...after,
+  ]);
+  return results[before.length].changes ? { accessToken, refreshToken, scope: row.scope } : null;
 }
 
 /** Exchanges the one-time code from the consent page. `resource` is this server's own address. */
@@ -274,33 +292,60 @@ export async function exchangeCode(
   if (!(await verifierMatches(input.verifier, row.challenge))) throw new OAuthError("invalid_grant", "code_verifier doesn't match this sign-in");
   if (row.used_at !== null) return endCopied(db, row, now);
   if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
-  // The update is the claim: of two requests at the same moment, one finds the code unused.
-  const { changes } = await db.run("UPDATE assistant_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
-  if (!changes) return endCopied(db, row, now);
-  return newTokens(db, row, now, [{ sql: "UPDATE assistants SET connected_at = ? WHERE id = ?", params: [now, row.assistant_id] }]);
+  const tokens = await newTokens(db, row, now, { table: "assistant_codes", id }, (claim) => ({
+    claim: { sql: "UPDATE assistant_codes SET used_at = ?, claim = ? WHERE id = ? AND used_at IS NULL", params: [now, claim, id] },
+    after: [{ sql: "UPDATE assistants SET connected_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM assistant_codes WHERE id = ? AND claim = ?)", params: [now, row.assistant_id, id, claim] }],
+  }));
+  return tokens ?? endCopied(db, row, now);
 }
 
-/** Exchanges a refresh token for new tokens. It works once (see REFRESH_SLACK). */
+/**
+ * Exchanges a refresh token for new tokens. It works once (see REFRESH_SLACK).
+ *
+ * Within the slack, one token can give several new ones. Only the first of them that is used goes on: its use marks the
+ * others, and the token they came from, as used long ago. So a copied token can't live on quietly next to the app's own:
+ * whichever of the two comes second ends the connection.
+ */
 export async function refreshTokens(db: Database, input: { refreshToken: string; clientId: string; resource: string }, now = Date.now()): Promise<Tokens> {
   const id = await sha256Hex(input.refreshToken);
-  const read = () =>
-    db.first<Holder>(`SELECT t.assistant_id, t.expires_at, t.used_at, a.client_id, a.resource, a.scope FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'refresh'`, [id]);
-  const row = await read();
+  const row = await db.first<Holder & { parent: string | null }>(
+    `SELECT t.assistant_id, t.expires_at, t.used_at, t.parent, a.client_id, a.resource, a.scope FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'refresh'`,
+    [id],
+  );
   checkHolder(row, input);
   if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
-  const { changes } = await db.run("UPDATE assistant_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
-  if (!changes) {
-    const usedAt = row.used_at ?? (await read())?.used_at ?? 0;
-    if (now - Number(usedAt) > REFRESH_SLACK) return endCopied(db, row, now);
-  }
-  return newTokens(db, row, now);
+  const source = { table: "assistant_tokens", id } as const;
+  const first =
+    row.used_at === null &&
+    (await newTokens(db, row, now, source, (claim) => ({
+      // Changes nothing: it locks the token this one came from, so PostgreSQL runs refreshes of its other ones in turn.
+      before: [{ sql: "UPDATE assistant_tokens SET reuses = reuses WHERE id = ?", params: [row.parent] }],
+      claim: { sql: "UPDATE assistant_tokens SET used_at = ?, claim = ? WHERE id = ? AND used_at IS NULL", params: [now, claim, id] },
+      after: [
+        {
+          sql: `UPDATE assistant_tokens SET used_at = 0 WHERE (id = ? OR (parent = ? AND id <> ? AND kind = 'refresh'))
+                  AND EXISTS (SELECT 1 FROM assistant_tokens m WHERE m.id = ? AND m.claim = ?)`,
+          params: [row.parent, row.parent, id, id, claim],
+        },
+      ],
+    })));
+  const tokens =
+    first ||
+    (await newTokens(db, row, now, source, (claim) => ({
+      claim: { sql: "UPDATE assistant_tokens SET reuses = reuses + 1, claim = ? WHERE id = ? AND used_at >= ? AND reuses < ?", params: [claim, id, now - REFRESH_SLACK, MAX_REUSES] },
+    })));
+  if (tokens) return tokens;
+  // Too often within the slack: refused, but no sign of a copy yet.
+  const last = await db.first<{ used_at: number }>("SELECT used_at FROM assistant_tokens WHERE id = ?", [id]);
+  if (last && Number(last.used_at) >= now - REFRESH_SLACK) throw new OAuthError("invalid_grant", EXPIRED);
+  return endCopied(db, row, now);
 }
 
 /** An app gives up a token (RFC 7009). A refresh token ends the connection. Unknown tokens are ignored. */
 export async function revokeToken(db: Database, token: string, clientId: string): Promise<void> {
   const id = await sha256Hex(token);
   const row = await db.first<{ assistant_id: string; kind: string }>(
-    "SELECT t.assistant_id, t.kind FROM assistant_tokens t JOIN assistants a ON a.id = t.assistant_id WHERE t.id = ? AND a.client_id = ?",
+    "SELECT t.assistant_id, t.kind FROM assistant_tokens t JOIN assistants a ON a.id = t.assistant_id WHERE t.id = ? AND a.client_id = ? AND a.ended_at IS NULL",
     [id, clientId],
   );
   if (row?.kind === "refresh") await db.run("DELETE FROM assistants WHERE id = ?", [row.assistant_id]);
@@ -330,7 +375,8 @@ export async function verifyAccessToken(db: Database, token: string, resource: s
 /** The daily clean-up: what has expired, what's left of ended connections, and apps nobody uses. */
 export async function cleanAssistants(db: Database, now = Date.now()): Promise<void> {
   await db.run("DELETE FROM assistant_codes WHERE expires_at < ?", [now - DAY]);
-  await db.run("DELETE FROM assistant_tokens WHERE expires_at < ? OR used_at < ?", [now, now - USED_REFRESH_KEPT]);
+  // Used refresh tokens stay as long as they would have worked: until then, a second use means that someone copied one.
+  await db.run("DELETE FROM assistant_tokens WHERE expires_at < ?", [now]);
   await db.run("DELETE FROM assistants WHERE ended_at < ?", [now - ENDED_KEPT]);
   // Never exchanged, unused for as long as a refresh token lasts, or of a deleted account.
   await db.run(

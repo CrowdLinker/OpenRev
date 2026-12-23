@@ -1,11 +1,12 @@
 import { Hono, type Context } from "hono";
-import { getPeerIp, publicUrl, type AppEnv, type AuthUser } from "../context";
+import { getPeerIp, type AppEnv, type AuthUser } from "../context";
 import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
+import { configuredPublicUrl } from "../lib/base-path";
+import { networkOf } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
 import {
   ACCESS_TTL,
   allowApp,
-  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -21,13 +22,18 @@ import { fail, readJson, requireUser } from "./helpers";
 
 /**
  * Connecting an assistant to the MCP server by signing in. Apps find out how from discoveryRoutes (/.well-known). Then
- * there are two sets of routes: the ones apps call, without a session (oauthRoutes, under /api/oauth), and the ones behind the consent page and Settings (assistantRoutes, under
- * /api/assistants). Rules are in lib/assistants.ts, storage in services/assistants.ts.
+ * there are two sets of routes: the ones apps call, without a session (oauthRoutes, under /api/oauth), and the ones
+ * behind the consent page and Settings (assistantRoutes, under /api/assistants). Rules are in lib/assistants.ts, storage
+ * in services/assistants.ts.
  */
 
 const attempts = new RateLimiter(15 * 60_000);
-/** Per address and 15 minutes. Assistants call from a few addresses that everyone's connections share. */
-const MAX_REGISTRATIONS = 30;
+/**
+ * Per address and 15 minutes. Assistants call from a few addresses that everyone's connections share, so other people's
+ * calls count too: enough registrations for all of them, and too few to push out every app that hasn't been used yet
+ * (MAX_UNUSED_APPS).
+ */
+const MAX_REGISTRATIONS = 300;
 const MAX_FAILURES = 100;
 /** Per person and 15 minutes: each can make OpenRev read an address that an app chose. */
 const MAX_REQUESTS = 60;
@@ -35,8 +41,19 @@ const MAX_REQUESTS = 60;
 const TOO_MANY = "Too many attempts. Try again in a few minutes.";
 const NEEDS_HTTPS = "Connecting by signing in needs https. If OpenRev is on https already, set PUBLIC_URL to its address.";
 
+/**
+ * This OpenRev's own address, for everything about signing in to it. Unlike elsewhere, X-Forwarded-Host doesn't count:
+ * anyone can send it, and a cache on the way could then give others an answer that names another site.
+ */
+export function assistantBase(c: Context<AppEnv>): string {
+  const basePath = c.get("basePath") ?? "";
+  const url = new URL(c.req.url);
+  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
+  return configuredPublicUrl(c.get("rt").config.publicUrl, basePath) ?? `${proto}://${url.host}${basePath}`;
+}
+
 /** The address of the MCP server: what people paste into the assistant, and what tokens are made for. */
-export const mcpAddress = (c: Context<AppEnv>) => `${publicUrl(c)}/mcp`;
+export const mcpAddress = (c: Context<AppEnv>) => `${assistantBase(c)}/mcp`;
 
 /** Reads parameters that may each appear once (OAuth 2.1, section 3.1). Control characters are never part of one. */
 function readParams(text: string): Map<string, string> {
@@ -62,7 +79,7 @@ function readParams(text: string): Map<string, string> {
 export function discoveryRoutes() {
   const app = new Hono<AppEnv>();
   app.get("/:document{(oauth|openid)-[a-z-]+}/:path{.*}?", (c) => {
-    const base = publicUrl(c);
+    const base = assistantBase(c);
     const notFound = () => c.json({ error: "Not found" }, 404, { "Cache-Control": "no-store" });
     // Without https there's no signing in, so apps aren't sent there: they ask for a key instead.
     if (!secureBase(base)) return notFound();
@@ -99,7 +116,7 @@ export function discoveryRoutes() {
 
 /** The WWW-Authenticate header of a refused call to /mcp: it tells apps that they can sign in, and where to start. */
 export function signInHint(c: Context<AppEnv>, sentToken: boolean): string | undefined {
-  const base = publicUrl(c);
+  const base = assistantBase(c);
   if (!secureBase(base) || base.includes('"')) return undefined;
   // This address is inside OpenRev's own path, so it works behind a proxy that only passes that path on.
   return `Bearer ${sentToken ? 'error="invalid_token", ' : ""}resource_metadata="${base}/.well-known/oauth-protected-resource/mcp", scope="${READ}"`;
@@ -114,15 +131,21 @@ function answer(c: Context<AppEnv>, status: 200 | 201 | 400 | 401 | 429, body: R
   return c.json(body, status, { "Cache-Control": "no-store", Pragma: "no-cache" });
 }
 
-/** Runs a route that apps call. Failed calls count towards a limit per address, and don't log what was sent. */
+const tooMany = (c: Context<AppEnv>) => answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
+
+/**
+ * Runs a route that apps call. Failed calls count towards a limit per address, and don't log what was sent. The limit
+ * only changes the answer to calls that fail: others at the same address must not be able to stop one with a valid code
+ * or token. Those are too long to guess, so it isn't the limit that protects them.
+ */
 async function forApps(c: Context<AppEnv>, run: () => Promise<Response>): Promise<Response> {
-  const peer = `failed:${getPeerIp(c)}`;
-  if (attempts.limited(peer, MAX_FAILURES)) return answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
   try {
-    if (!secureBase(publicUrl(c))) throw new OAuthError("invalid_request", NEEDS_HTTPS);
+    if (!secureBase(assistantBase(c))) throw new OAuthError("invalid_request", NEEDS_HTTPS);
     return await run();
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
+    const peer = `failed:${networkOf(getPeerIp(c))}`;
+    if (attempts.limited(peer, MAX_FAILURES)) return tooMany(c);
     attempts.record(peer);
     return answer(c, err.code === "invalid_client" ? 401 : 400, { error: err.code, error_description: err.message });
   }
@@ -147,9 +170,6 @@ export function oauthRoutes() {
   // Dynamic client registration (RFC 7591), for apps that don't describe themselves at an address of their own.
   app.post("/register", (c) =>
     forApps(c, async () => {
-      const peer = `register:${getPeerIp(c)}`;
-      if (attempts.limited(peer, MAX_REGISTRATIONS)) return answer(c, 429, { error: "temporarily_unavailable", error_description: TOO_MANY });
-      attempts.record(peer);
       let body: unknown;
       try {
         body = JSON.parse(await c.req.text());
@@ -158,6 +178,9 @@ export function oauthRoutes() {
       }
       if (typeof body !== "object" || body === null || Array.isArray(body)) throw new OAuthError("invalid_client_metadata", "Send a JSON object");
       const details = appFromRegistration(body as Record<string, unknown>);
+      const peer = `register:${networkOf(getPeerIp(c))}`;
+      if (attempts.limited(peer, MAX_REGISTRATIONS)) return tooMany(c);
+      attempts.record(peer);
       const id = await registerApp(c.get("rt").db, details);
       return answer(c, 201, {
         client_id: id,
@@ -246,7 +269,7 @@ class RefusedRequest extends Error {
  * to OpenRev lead anywhere.
  */
 async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): Promise<ConsentRequest> {
-  const base = publicUrl(c);
+  const base = assistantBase(c);
   if (!secureBase(base)) throw new OAuthError("invalid_request", NEEDS_HTTPS);
   if (typeof query !== "string") throw new OAuthError("invalid_request", "The app's request is missing");
   const params = readParams(query);
@@ -283,14 +306,9 @@ export function assistantRoutes() {
   app.get("/", async (c) => {
     const user = requireUser(c);
     const rt = c.get("rt");
-    // Keys too: after changing their password, people see everything that still has access.
+    // Keys too: after changing their password, people see that these still work.
     const keys = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?", [user.id]);
-    return c.json({ address: mcpAddress(c), secure: secureBase(publicUrl(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
-  });
-
-  app.delete("/", async (c) => {
-    await disconnectAll(c.get("rt").db, requireUser(c).id);
-    return c.json({ ok: true });
+    return c.json({ address: mcpAddress(c), secure: secureBase(assistantBase(c)), assistants: await listAssistants(rt, user.id), keys: Number(keys?.n) });
   });
 
   app.delete("/:id", async (c) => {
@@ -308,9 +326,10 @@ export function assistantRoutes() {
     return c.json({
       app: {
         name: request.app.name,
-        /** The site that vouches for the name. Without one, the app chose its name itself. */
-        site: request.app.site,
+        /** Where the app describes itself, if it does. That doesn't prove its name either. */
+        source: request.app.site && request.app.id,
         host: returnsTo.host,
+        address: returnsTo.origin + returnsTo.pathname,
         local: isLoopback(returnsTo),
       },
       user: { id: user.id, email: user.email },
