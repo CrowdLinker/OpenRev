@@ -287,6 +287,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `UPDATE payments SET ${NO_VISIT}, match_reason = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       { sql: `DELETE FROM customers WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [site.id, ...part, ...ownEmails] },
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
+      own("test_payments"),
       own("checkout_refs"),
       own("events"),
       own("sessions"),

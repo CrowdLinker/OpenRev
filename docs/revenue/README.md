@@ -55,6 +55,17 @@ Some sales could never be traced, so the share leaves them out and shows them ap
 
 Members who can't see revenue don't see it, and neither do share links.
 
+## Test payments
+
+Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
+
+- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
+- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**.
+
+For a staging website, turn on **Count test payments as revenue** in **Settings → General**.
+
+Test payments recorded before OpenRev told them apart stay in your reports, and a later refund of one still counts.
+
 ## Attribution models
 
 Choose per website in **Settings → General** (applies retroactively):

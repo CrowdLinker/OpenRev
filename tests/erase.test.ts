@@ -49,7 +49,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
   const NAMELESS = { visitor_id: null, first_session_id: null, last_session_id: null, touch_session_id: null, email: null, name: null, ref: null, description: null, match_method: null, match_reason: "erased" };
   /** Every value the website's tables hold, as text. */
   const everything = async () => {
-    const tables = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "replay_recordings", "erased"];
+    const tables = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "test_payments", "replay_recordings", "erased"];
     return JSON.stringify(await Promise.all(tables.map((t) => db.all(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id]))));
   };
   /** Jane on her laptop, where she bought, and on her phone; and Bob. */
@@ -66,6 +66,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
   it("deletes everything about them, keeps the amounts, and leaves others alone", async () => {
     await people();
     const bob = await payment("tx-bob");
+    await db.run("INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, visitor_id) VALUES (?, 'stripe', 'tx-test', 'int', 'new', 0, 0, 'visitor-laptop')", [site.id]);
     const counts = await erasePerson(rt, site, { visitorId: "visitor-laptop" });
     expect(counts).toMatchObject({ visitors: 2, visits: 2, payments: 1, emails: [JANE], userIds: ["usr-jane"] });
     expect(counts!.events).toBeGreaterThanOrEqual(2);

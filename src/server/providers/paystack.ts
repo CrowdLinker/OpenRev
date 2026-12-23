@@ -129,6 +129,8 @@ export const paystack: PaymentProvider = {
   events: ["charge.success", "refund.processed"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
+  marksTests: true,
+
   async verify(req: WebhookRequest, config) {
     return verifyHmacSignature({
       algorithm: "sha512",
@@ -142,7 +144,7 @@ export const paystack: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parsePaystackEvent(event);
+    return { ...parsePaystackEvent(event), test: event.data?.domain === "test" };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -161,7 +163,7 @@ export const paystack: PaymentProvider = {
     for (const item of items) {
       if (phase === "transactions") {
         const p = chargePayment(item);
-        if (p) payments.push(p);
+        if (p) payments.push({ ...p, test: item.domain === "test" });
         continue;
       }
       if (item.status && item.status !== "processed") continue;
@@ -170,10 +172,11 @@ export const paystack: PaymentProvider = {
       // A charge refunded in full is reversed, so the successful transactions skipped it: import it before its refund.
       if (tx?.status === "reversed") {
         const original = chargePayment(tx);
-        if (original) payments.push(original);
+        if (original) payments.push({ ...original, test: tx.domain === "test" });
       }
       const refund = { ...item, transaction_reference: tx?.reference, customer: item.customer ?? tx?.customer, metadata: item.metadata ?? tx?.metadata };
-      payments.push(...parsePaystackEvent({ event: "refund.processed", data: refund }).payments);
+      const test = (item.domain ?? tx?.domain) === "test";
+      payments.push(...parsePaystackEvent({ event: "refund.processed", data: refund }).payments.map((p) => ({ ...p, test })));
     }
     const pageCount = Number(list.meta?.pageCount) || page;
     let next: string | null = null;
