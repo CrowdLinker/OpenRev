@@ -384,7 +384,7 @@ export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?
     withRevenue
       ? db.all<{ page: string; revenue: number }>(
           `SELECT COALESCE(s.entry_page, '/') AS page, SUM(p.revenue) AS revenue
-           FROM payments p JOIN sessions s ON s.id = p.${attr}
+           FROM payments p JOIN sessions s ON s.id = p.${attr} AND s.site_id = p.site_id
            WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND s.channel = 'Organic Search' AND s.source = 'Google'
            GROUP BY COALESCE(s.entry_page, '/')`,
           [q.site.id, q.range.from, q.range.to],

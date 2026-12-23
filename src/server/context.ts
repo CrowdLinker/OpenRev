@@ -103,6 +103,11 @@ export interface Runtime {
    */
   postPublic?: (url: URL, body: string, headers: Record<string, string>) => Promise<{ status: number; body: string }>;
   /**
+   * GETs an https URL that someone else chose, connecting only to public addresses and following no redirects (Node).
+   * Rejects when the answer is longer than `maxBytes` or slow. Without it, plain fetch is used on Cloudflare only.
+   */
+  getPublic?: (url: URL, headers: Record<string, string>, maxBytes: number) => Promise<{ status: number; body: string }>;
+  /**
    * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
    * settings are ignored.
    */
@@ -140,6 +145,8 @@ export interface ApiKeyAuth {
   id: string;
   userId: string;
   siteId: string | null;
+  /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
+  connection?: { scopes: string[]; /** Website id → whether they allowed revenue there. */ sites: Map<string, boolean> };
 }
 
 export interface ClientIp {
