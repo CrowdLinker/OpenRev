@@ -78,6 +78,7 @@ describe.each(DATABASES)("revenue traced (%s)", (_name, makeDb) => {
     expect(r.left_out).toEqual({
       before_openrev: { revenue: 300, payments: 2 },
       outside_website: { revenue: 400, payments: 1 },
+      set_by_hand: { revenue: 0, payments: 0 },
       not_checked: { revenue: 500, payments: 1 },
     });
   });

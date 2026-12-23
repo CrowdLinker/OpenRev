@@ -2,10 +2,12 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { checkoutCode, checkoutFor, frameworksFor, type Framework } from "../../shared/checkout";
 import { traceReason } from "../../shared/trace-reasons";
-import { useApi, useLocalStorage } from "../lib/api";
+import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
+import { AiMessage, useFramework } from "./AiMessage";
+import { WhereFrom, type Sale } from "./ByHand";
 import { Card, CodeBlock, Modal } from "./ui";
 
 interface Sales {
@@ -21,7 +23,7 @@ interface TracedReport extends Share {
   first_payments: Share;
   renewals: Share;
   reasons: ({ reason: string; provider: string } & Sales)[];
-  left_out: { before_openrev: Sales; outside_website: Sales; not_checked: Sales };
+  left_out: { before_openrev: Sales; outside_website: Sales; set_by_hand: Sales; not_checked: Sales };
 }
 
 /** "Revenue traced" of the period, for members who see revenue. It doesn't follow filters. */
@@ -60,6 +62,7 @@ export function TracedLine() {
           </Link>
         </>
       )}
+      {t.left_out.set_by_hand.payments > 0 && <> · {money(t.left_out.set_by_hand.revenue, t.currency)} has a source set by hand, which doesn't count.</>}
     </p>
   );
 }
@@ -72,6 +75,8 @@ export function TracedCard() {
   const left = [
     { label: "From before OpenRev", ...t.left_out.before_openrev },
     { label: "Not sold on your website", ...t.left_out.outside_website },
+    // Beside the number instead, when there is one.
+    { label: "Source set by hand", ...t.left_out.set_by_hand, payments: t.rate === null ? t.left_out.set_by_hand.payments : 0 },
     { label: "Not checked yet", ...t.left_out.not_checked },
   ].filter((x) => x.payments > 0);
   if (!t.payments && !left.length) return null;
@@ -87,7 +92,7 @@ export function TracedCard() {
   return (
     <Card className="p-4">
       <h3 className="text-sm font-semibold">Revenue traced</h3>
-      <p className="text-xs text-zinc-500">How much of your revenue OpenRev credits to a visit. Filters don't change it.</p>
+      <p className="text-xs text-zinc-500">How much of your revenue OpenRev credits to a visit by itself. Filters don't change it.</p>
       {t.rate !== null && (
         <>
           <div className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-3">
@@ -100,6 +105,11 @@ export function TracedCard() {
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
             <div className="h-full rounded-full bg-money-500" style={{ width: `${t.rate * 100}%` }} />
           </div>
+          {t.left_out.set_by_hand.payments > 0 && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Doesn't count {money(t.left_out.set_by_hand.revenue, t.currency)} ({sales(t.left_out.set_by_hand.payments)}) whose source was set by hand.
+            </p>
+          )}
         </>
       )}
       {t.reasons.length > 0 && (
@@ -123,7 +133,7 @@ export function TracedCard() {
       )}
       {left.length > 0 && (
         <p className="mt-3 border-t border-zinc-100 pt-3 text-xs text-zinc-500 dark:border-zinc-800">
-          Left out, because it could never be traced or isn't checked yet: {left.map((x) => `${x.label} ${money(x.revenue, t.currency)} (${sales(x.payments)})`).join(" · ")}
+          Left out, because it doesn't say how well your set-up works: {left.map((x) => `${x.label} ${money(x.revenue, t.currency)} (${sales(x.payments)})`).join(" · ")}
         </p>
       )}
       {t.rate === null && t.left_out.before_openrev.payments > 0 && (
@@ -145,7 +155,7 @@ function checkoutName(provider: string) {
 }
 
 /** In the payments table, for a sale without a source: why, and a way to the fix. */
-export function NoSource({ reason, provider }: { reason: string | null; provider: string }) {
+export function NoSource({ reason, provider, sale, onChanged }: { reason: string | null; provider: string; sale: Sale; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -153,13 +163,26 @@ export function NoSource({ reason, provider }: { reason: string | null; provider
       <button onClick={() => setOpen(true)} className="block text-left text-xs text-brand-600 hover:underline dark:text-brand-400">
         {traceReason(reason, provider).label}
       </button>
-      {open && <ReasonModal reason={reason} provider={provider} onClose={() => setOpen(false)} />}
+      {sale.match_set_by && <span className="text-xs text-zinc-500">Set by hand</span>}
+      {open && (
+        <ReasonModal
+          reason={reason}
+          provider={provider}
+          sale={sale}
+          onChanged={() => {
+            setOpen(false);
+            onChanged();
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
 
-export function ReasonModal({ reason, provider, onClose }: { reason: string | null; provider: string; onClose: () => void }) {
-  const r = traceReason(reason, provider);
+/** With `sale`, it's about that one, and the person can say where it came from. */
+export function ReasonModal({ reason, provider, sale, onChanged, onClose }: { reason: string | null; provider: string; sale?: Sale; onChanged?: () => void; onClose: () => void }) {
+  const r = sale?.match_set_by && reason === "outside_website" ? { ...traceReason(reason, provider), why: "Someone on your team said that this sale wasn't made on your website." } : traceReason(reason, provider);
   return (
     <Modal open onClose={onClose} title={r.label} wide={!!r.checkout}>
       <div className="space-y-4 text-sm">
@@ -177,6 +200,7 @@ export function ReasonModal({ reason, provider, onClose }: { reason: string | nu
             {r.link.text} →
           </a>
         )}
+        {sale && onChanged && <WhereFrom sale={sale} onChanged={onChanged} />}
       </div>
     </Modal>
   );
@@ -185,8 +209,15 @@ export function ReasonModal({ reason, provider, onClose }: { reason: string | nu
 /** The code that passes the visitor's id, for the provider and the framework the person picks (kept per website). */
 export function CheckoutCode({ provider, what = "checkout" }: { provider: string; what?: "checkout" | "subscription" }) {
   const { site } = useSite();
-  const [framework, setFramework] = useLocalStorage<Framework>(`openrev_framework_${site?.id}`, "nextjs");
+  const [framework, setFramework] = useFramework();
   const code = checkoutCode(provider, framework, what);
+  if (site?.settings.cookieless)
+    return (
+      <div className="space-y-3">
+        <p className="text-zinc-600 dark:text-zinc-400">Your website is in cookieless mode, so there's no visitor id to pass. Send buyers back to a page of your website after they pay, with OpenRev's script on it.</p>
+        <AiMessage provider={provider} what={what} />
+      </div>
+    );
   const { plain, hint } = checkoutFor(provider);
   const frameworks = frameworksFor(provider);
   return (
@@ -204,6 +235,8 @@ export function CheckoutCode({ provider, what = "checkout" }: { provider: string
             </select>
           </label>
           <CodeBlock code={code} />
+          {!!site?.settings.appIds?.length && <p className="text-zinc-600 dark:text-zinc-400">In your phone app there's no cookie: pass OpenRev.visitorId() instead.</p>}
+          <AiMessage provider={provider} what={what} />
         </>
       )}
       {code && hint && <p className="text-zinc-600 dark:text-zinc-400">{hint}</p>}

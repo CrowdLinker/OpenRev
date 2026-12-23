@@ -1,5 +1,5 @@
 import type { Database } from "../db/types";
-import type { MatchReason } from "./match";
+import { SET_BY_HAND, type MatchReason } from "./match";
 import { attributionColumn, type StatsQuery } from "./stats";
 
 /** Sales and what they brought in, in minor units of the website's currency. */
@@ -25,8 +25,10 @@ export interface TracedReport extends TracedShare {
   left_out: {
     /** Made before the script saw its first visit, and renewals of subscriptions that started before it. */
     before_openrev: Sales;
-    /** Made elsewhere, says the provider: an invoice, a point of sale, an order made by hand. */
+    /** Made elsewhere, says the provider (an invoice, a point of sale, an order made by hand) or the owner. */
     outside_website: Sales;
+    /** The owner named the source or picked the visit. OpenRev didn't find it, so it doesn't tell whether the set-up works. */
+    set_by_hand: Sales;
     /** Stored before OpenRev kept reasons, and not looked at yet (explainOldPayments). */
     not_checked: Sales;
   };
@@ -43,7 +45,7 @@ export function leftOut(reason: MatchReason | null): LeftOut | null {
 }
 
 /**
- * "Revenue traced": how much of the range's sales is credited to a visit, and why the rest isn't. Refunds don't count
+ * "Revenue traced": how much of the range's sales OpenRev credits to a visit by itself, and why the rest isn't. Refunds don't count
  * (they'd hide the sale they give back), and filters don't apply: they pick visits, so everything they leave is traced.
  */
 export async function tracedRevenue(db: Database, q: StatsQuery): Promise<TracedReport> {
@@ -51,7 +53,7 @@ export async function tracedRevenue(db: Database, q: StatsQuery): Promise<Traced
     // Like the reports, which show a sale as unattributed once the visit it was credited to is deleted.
     `SELECT type, provider, state, SUM(revenue) AS revenue, COUNT(*) AS payments
        FROM (SELECT p.type, p.provider, p.revenue,
-                    CASE WHEN s.id IS NOT NULL THEN 'traced' WHEN p.last_session_id IS NOT NULL THEN 'visit_deleted' ELSE p.match_reason END AS state
+                    CASE WHEN ${SET_BY_HAND} THEN 'by_hand' WHEN s.id IS NOT NULL THEN 'traced' WHEN p.last_session_id IS NOT NULL THEN 'visit_deleted' ELSE p.match_reason END AS state
                FROM payments p LEFT JOIN sessions s ON s.id = p.${attributionColumn(q.site, q.attribution)}
               WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.type <> 'refund') x
       GROUP BY type, provider, state`,
@@ -62,7 +64,7 @@ export async function tracedRevenue(db: Database, q: StatsQuery): Promise<Traced
   const total = share();
   const first = share();
   const renewals = share();
-  const left: TracedReport["left_out"] = { before_openrev: none(), outside_website: none(), not_checked: none() };
+  const left: TracedReport["left_out"] = { before_openrev: none(), outside_website: none(), set_by_hand: none(), not_checked: none() };
   const reasons = new Map<string, TracedReport["reasons"][number]>();
   const add = (to: Sales, r: Sales) => {
     to.revenue += r.revenue;
@@ -72,7 +74,7 @@ export async function tracedRevenue(db: Database, q: StatsQuery): Promise<Traced
     const sales = { revenue: Number(row.revenue ?? 0), payments: Number(row.payments) };
     const traced = row.state === "traced";
     const reason = traced ? null : (row.state as MatchReason | null);
-    const out = traced ? null : leftOut(reason);
+    const out = traced ? null : row.state === "by_hand" ? "set_by_hand" : leftOut(reason);
     if (out) {
       add(left[out], sales);
       continue;
