@@ -489,6 +489,24 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect((await newCheck(s.rt, Object.assign(row, { test_mode: 1 }))).mode).toBe("test");
   });
 
+  it("says that tests may be in it when the setting is off again, but not for a provider of the owner's own", async () => {
+    const s = await setup(make);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `a${i}`, day: "2026-02-10", who: `c${i}`, via: "api", provider: "own-shop" });
+    expect((await s.make()).data).toMatchObject({ counts_tests: false, maybe_tests: false });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `t${i}`, via: "api" });
+    expect((await s.make()).data).toMatchObject({ counts_tests: false, maybe_tests: true });
+  });
+
+  it("rounds months by the money paid, also when nearly all of it was given back", async () => {
+    const s = await setup(make);
+    for (let i = 0; i < 12; i++) {
+      await s.pay({ id: `p${i}`, day: "2026-02-10", who: `c${i}`, amount: 10_000 });
+      await s.pay({ id: `r${i}`, day: "2026-02-11", who: `c${i}`, type: "refund", amount: -9990 });
+    }
+    const { data } = await s.make();
+    expect([data.months_rounded_to, data.providers[0].rounded_to].every((x) => x >= 1000)).toBe(true);
+  });
+
   it("calls nothing from a test account checked, also when the website counts tests", async () => {
     const s = await setup(make);
     await s.rt.db.run("UPDATE sites SET settings = ?", [JSON.stringify({ countTestPayments: true })]);
