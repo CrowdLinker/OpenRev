@@ -259,15 +259,18 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     last: existing?.last_session_id ?? null,
     touch: existing?.touch_session_id ?? null,
   };
+  const original =
+    input.type === "refund" && input.relatedTransactionId
+      ? await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) LIMIT 1", [
+          site.id,
+          input.provider,
+          input.relatedTransactionId,
+          input.relatedTransactionId,
+        ])
+      : null;
   if (visitorId && !sessions.last) {
-    if (input.type === "refund" && input.relatedTransactionId) {
-      const original = await db.first<PaymentRow>(
-        "SELECT * FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) LIMIT 1",
-        [site.id, input.provider, input.relatedTransactionId, input.relatedTransactionId],
-      );
-      if (original?.last_session_id) {
-        sessions = { first: original.first_session_id, last: original.last_session_id, touch: original.touch_session_id };
-      }
+    if (original?.last_session_id) {
+      sessions = { first: original.first_session_id, last: original.last_session_id, touch: original.touch_session_id };
     }
     if (!sessions.last) sessions = await attributionSessions(db, site.id, visitorId, keptTs, input.sessionId);
   }
@@ -286,8 +289,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count, match_method, origin, received_via)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin, received_via, refunded_ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
@@ -304,6 +307,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               match_method = COALESCE(payments.match_method, excluded.match_method),
               match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
               origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
+              refunded_ts = COALESCE(payments.refunded_ts, excluded.refunded_ts),
               received_via = ${KEEP_STRONGEST}`,
       params: [
         id,
@@ -333,6 +337,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         newVisitor ? null : method,
         input.origin ?? null,
         input.receivedVia ?? null,
+        original ? Number(original.ts) : null,
       ],
     },
   ];

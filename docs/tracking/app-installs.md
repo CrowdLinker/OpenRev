@@ -16,7 +16,7 @@ prompt, the clipboard, or a device's fingerprint.
 | Where the person came from | Android | iPhone |
 | --- | --- | --- |
 | A link with [campaign parameters](channels.md) to your store page | The source and the campaign | Unknown |
-| A link on your website that [carries the visitor](mobile-apps.md#from-the-website-to-the-app) | The visit that led to it | Only once such a link opens the app, within two days of the install |
+| A link on your website that [carries the visitor](mobile-apps.md#from-the-website-to-the-app) | The visit that led to it | Only once such a link opens the app, within a day of the first time it was opened |
 | Meta ads (Facebook, Instagram) | The campaign, ad set and ad, with [Meta's key](#meta-ads-on-android) | Only [Apple's totals](#totals-from-apple) |
 | Google Ads | "Google Ads". Google's app campaigns don't say which campaign | Only Apple's totals |
 | Apple Ads | – | The campaign, ad group and ad, once [turned on](#apple-ads) in the app |
@@ -29,6 +29,7 @@ prompt, the clipboard, or a device's fingerprint.
 - **Reinstalls** have their own column and aren't in the installs. On an iPhone, Apple says when a person first got the
   app, also on another device. On Android nothing says it for certain, so a reinstall there can count as an install.
 - **Revenue since** is what these people have paid after the install, up to today, not only in the period you chose.
+  Refunds of these payments are taken off, once OpenRev has the payment they're for.
   It needs payments that are [linked to the app's visitor](mobile-apps.md#revenue). With **cookieless mode** on, the
   visitor's id changes every day, so later payments can't be linked.
 - **After a view** are installs of people who saw the ad and didn't tap it. Only Apple tells the two apart.
@@ -134,7 +135,7 @@ What the SDKs send to `POST /api/events`, once per install:
 
 | Field of `install` | |
 | --- | --- |
-| `id` | Required. The same install counts once, however often it's sent. Send it again, with a new event `id`, when a link gave the app another visitor within two days. |
+| `id` | Required. The same install counts once, however often it's sent. Send it again, with a new event `id`, when a link gave the app another visitor, or Google Play answered late: within two days. |
 | `installedAt`, `updatedAt` | When this app was installed and last updated, in milliseconds. If the update is more than 10 minutes later, it isn't counted. |
 | `firstGotAt` | iPhone: Apple's original purchase date. More than a day before `installedAt`, it's a reinstall. Leave it out for pre-orders. |
 | `referrer`, `clickedAt` | Android: Google Play's install referrer as it is, and the time of the click. |

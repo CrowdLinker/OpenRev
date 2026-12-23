@@ -697,7 +697,9 @@ CREATE TABLE IF NOT EXISTS cost_versions (
     // part of it that Meta encrypts), 'meta_sealed' (the same, without a key that opens it), 'apple_ads' (Apple's
     // answer), 'website' (the visit whose link carried the visitor into the app) or 'none'. interaction: 'click' or
     // 'view' of the ad. clicked_at: when. apple_token: asked about until Apple answers, then deleted. sealed: Meta's
-    // encrypted part, kept until a key opens it. try_at: when to try either again.
+    // encrypted part, kept until a key opens it. try_at: when to try either again. app_visitor_id: the app's own visitor
+    // id, from before a link said who the visitor is; what they paid until then stays under it.
+    // payments.refunded_ts: for a refund, when the sale it's for was made, if OpenRev has that sale.
     // install_settings: config holds Meta's decryption keys, encrypted; hints their last characters; app_store_ids the
     // apps whose postbacks count.
     sql: `
@@ -705,6 +707,7 @@ CREATE TABLE IF NOT EXISTS installs (
   site_id TEXT NOT NULL,
   id TEXT NOT NULL,
   visitor_id TEXT NOT NULL,
+  app_visitor_id TEXT,
   session_id TEXT,
   ts BIGINT NOT NULL,
   app_id TEXT NOT NULL,
@@ -736,6 +739,7 @@ CREATE TABLE IF NOT EXISTS install_settings (
   app_store_ids TEXT NOT NULL DEFAULT '[]',
   updated_at BIGINT NOT NULL
 );
+ALTER TABLE payments ADD COLUMN refunded_ts BIGINT;
 `,
   },
   {

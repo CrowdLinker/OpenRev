@@ -7,7 +7,7 @@ import { isValidClientId, randomToken, uuid } from "../lib/ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
-import { askAboutInstall, readInstall, type IncomingInstall } from "./installs";
+import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
@@ -451,7 +451,13 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     }
   }
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (err) {
+    // The same install twice at once: the other one was first, and this one changed nothing.
+    if (install && (await isRecorded(db, site.id, install.id))) return { ok: true, visitorId, sessionId };
+    throw err;
+  }
   if (afterCommit) await afterCommit();
   return { ok: true, visitorId, sessionId };
 }

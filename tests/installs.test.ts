@@ -6,7 +6,8 @@ import { isFromApple, readPostback } from "../src/server/lib/apple-postbacks";
 import { toBase64 } from "../src/server/lib/crypto";
 import { APPLE_ADS_URL, askApple, openMeta, playSource } from "../src/server/lib/install-source";
 import { appleRetry, forgetSealed, saveInstallSettings, settleInstalls } from "../src/server/services/installs";
-import { invalidateSite } from "../src/server/services/sites";
+import { recordPayment } from "../src/server/services/payments";
+import { getSiteCached, invalidateSite } from "../src/server/services/sites";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -73,6 +74,10 @@ describe("the source Google Play gives", () => {
 
 describe("Apple's postbacks", () => {
   it("accepts what Apple signed, in every version, and nothing else", async () => {
+    // The same signed text, with a part of it moved into another field.
+    const { "source-app-id": shownIn, ...rest } = V3;
+    expect(readPostback({ ...rest, "fidelity-type": `${shownIn}\u20631` })).toBeNull();
+    expect(readPostback({ ...V4, "postback-sequence-index": "0" })).toBeNull();
     for (const body of [V4, V4_LOW, V3, V3_LOST, V22]) expect(await isFromApple(readPostback(body)!), body.version).toBe(true);
     for (const change of [{ "source-identifier": "5238" }, { "app-id": 1 }, { redownload: true }, { "transaction-id": "x" }, { "postback-sequence-index": 1 }, { "did-win": false }, { "fidelity-type": 0 }]) {
       const read = readPostback({ ...V4, ...change });
@@ -274,6 +279,49 @@ describe.each([
     expect(await rt.db.first("SELECT basis, apple_token, try_at FROM installs WHERE site_id = ? AND id = ?", [siteId, second.row!.id])).toEqual({ basis: "none", apple_token: null, try_at: null });
   });
 
+  it("asks Apple first, whatever else is waiting", async () => {
+    apple(new Response("", { status: 500 }));
+    const { row } = await install({ appleToken: TOKEN });
+    for (let i = 0; i < 3; i++) await install({ referrer: META_REFERRER });
+    await rt.db.run("UPDATE installs SET try_at = 1 WHERE site_id = ? AND sealed IS NOT NULL", [siteId]);
+    apple(ANSWER);
+    await settleInstalls(rt, Date.now() + 3_600_000, 2);
+    expect(await rt.db.first("SELECT basis FROM installs WHERE site_id = ? AND id = ?", [siteId, row!.id])).toEqual({ basis: "apple_ads" });
+    expect(await rt.db.first("SELECT COUNT(*) AS n FROM installs WHERE site_id = ? AND try_at IS NOT NULL", [siteId])).toEqual({ n: 1 });
+  });
+
+  it("counts an install sent twice at once", async () => {
+    const body = (event: string) => ({
+      type: "install", websiteId: siteId, href: "app://com.lumen.app/", id: event, visitorId: "visitor-twice", sessionId: "session-twice", app: { os: "ios" }, install: { id: "install-twice" },
+    });
+    const answers = await Promise.all([call("/api/events", { body: body("event-twice-1") }), call("/api/events", { body: body("event-twice-2") })]);
+    expect(answers.map((a) => a.json.ok)).toEqual([true, true]);
+    expect(await report()).toMatchObject({ installs: 1 });
+    expect(await rt.db.first("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND type = 'install'", [siteId])).toEqual({ n: 1 });
+  });
+
+  it("takes a referrer that Google Play gave late, but only for what's unknown", async () => {
+    const first = await install({});
+    const again = (n: number, referrer: string) =>
+      call("/api/events", { body: { ...first.body, id: `event-late-${n}`, install: { ...first.body.install, referrer, clickedAt: Date.now() - 1000 } } });
+    await again(1, "utm_source=newsletter&utm_campaign=june");
+    await again(2, "utm_source=other");
+    expect((await report()).rows).toMatchObject([{ source: "Newsletter", campaign: "june", installs: 1 }]);
+  });
+
+  it("keeps what someone paid before a link said who they are", async () => {
+    const first = await install({});
+    const pay = (id: string, visitorId: string) =>
+      rt.db.run(
+        "INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, created_at) VALUES (?, ?, 'stripe', ?, 'new', 1000, 'USD', 1000, 'USD', ?, ?, 0)",
+        [`${siteId}-${id}`, siteId, id, Date.now() + 1000, visitorId],
+      );
+    await pay("early", first.visitorId);
+    await call("/api/events", { body: { ...first.body, id: "event-moved-1", visitorId: "visitor-web-77", sessionId: "session-web-77" } });
+    await pay("later", "visitor-web-77");
+    expect(await report()).toMatchObject({ installs: 1, revenue: 2000, customers: 1 });
+  });
+
   it("stops asking Apple for an address that sends too much", async () => {
     const calls = apple({ attribution: false });
     rt.remoteAddress = () => (_name === "sqlite" ? "203.0.113.77" : "203.0.113.78");
@@ -337,7 +385,11 @@ describe.each([
     await pay(a.visitorId, "t2", 1000, now + 30 * DAY, "renewal");
     await pay(a.visitorId, "before", 5000, now - 10 * DAY);
     await pay(b.visitorId, "t3", 700, now);
-    await pay(b.visitorId, "t4", -700, now, "refund");
+    const record = async (input: object) => recordPayment(rt, (await getSiteCached(rt.db, siteId))!, { provider: "stripe", currency: "USD", ...input } as Parameters<typeof recordPayment>[2]);
+    await record({ transactionId: "r3", type: "refund", amount: 700, relatedTransactionId: "t3", timestamp: now });
+    // Of something bought before the install, or that OpenRev never saw: it isn't in the revenue, so it isn't taken off.
+    await record({ transactionId: "rb", type: "refund", amount: 5000, relatedTransactionId: "before", timestamp: now });
+    await record({ transactionId: "ru", type: "refund", amount: 300, relatedTransactionId: "missing", visitorId: a.visitorId, timestamp: now });
     const r = await report();
     expect(r.rows).toMatchObject([
       { source: "Newsletter", installs: 2, revenue: 2000, customers: 1 },

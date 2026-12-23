@@ -64,26 +64,28 @@ function readSkAdNetwork(body: Json): ReadPostback | null {
   const app = text(body["app-id"]);
   const id = text(body["transaction-id"]);
   if (!network || !source || !app || !id || typeof body.redownload !== "boolean") return null;
+  // Signed as text, so another type could move words between fields under the same signature.
+  const [fidelity, won, index] = [body["fidelity-type"], body["did-win"], body["postback-sequence-index"]];
+  if ((major >= 2.2 && fidelity !== 0 && fidelity !== 1) || (major >= 3 && typeof won !== "boolean") || (v4 && index !== 0 && index !== 1 && index !== 2)) return null;
   const shownIn = text(body["source-app-id"]) ?? (v4 ? text(body["source-domain"], 300) : null);
   const parts = [version, network, source, app, id, String(body.redownload)];
   if (shownIn !== null) parts.push(shownIn);
-  if (major >= 2.2) parts.push(String(body["fidelity-type"]));
-  if (major >= 3) parts.push(String(body["did-win"]));
-  if (v4) parts.push(String(body["postback-sequence-index"]));
+  if (major >= 2.2) parts.push(String(fidelity));
+  if (major >= 3) parts.push(String(won));
+  if (v4) parts.push(String(index));
   const signature = rawSignature(fromBase64(String(body["attribution-signature"] ?? "")));
   if (!signature) return null;
-  const sequence = v4 ? Number(body["postback-sequence-index"]) : 0;
   return {
     postback: {
       kind: "skadnetwork",
       id,
-      sequence: [0, 1, 2].includes(sequence) ? sequence : 0,
+      sequence: v4 ? (index as number) : 0,
       app_store_id: app,
       network,
       source_identifier: source,
       conversion: body.redownload ? "redownload" : "download",
-      interaction: major < 2.2 ? null : body["fidelity-type"] === 0 ? "view" : "click",
-      won: major < 3 || body["did-win"] === true,
+      interaction: major < 2.2 ? null : fidelity === 0 ? "view" : "click",
+      won: major < 3 || won === true,
       test: Number(body["source-app-id"] ?? 1) === 0,
     },
     signed: bytes(parts.join("\u2063")),

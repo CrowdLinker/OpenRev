@@ -65,6 +65,14 @@ async function websiteSource(db: Database, site: Site, visitorId: string): Promi
   return visit ? { ...NO_SOURCE, basis: "website", source: visit.source ?? "Direct", campaign: visit.utm_campaign } : null;
 }
 
+/** What Google Play's referrer says, with Meta's part of it opened if the website has the key. */
+async function referrerSource(rt: Runtime, site: Site, referrer: unknown): Promise<{ source: InstallSource; sealed: SealedMeta | null }> {
+  if (typeof referrer !== "string" || !referrer) return { source: NO_SOURCE, sealed: null };
+  const { source, sealed } = playSource(referrer);
+  const opened = sealed ? await openMeta(sealed, await metaKeys(rt, site.id)) : null;
+  return opened ? { source: opened, sealed: null } : { source, sealed };
+}
+
 /** Checks an app's `install` event and finds its source, without writing anything yet. */
 export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall | undefined, input: InstallInput): Promise<ReadInstall> {
   if (!body || typeof body !== "object" || !isValidClientId(body.id)) return { reason: "invalid_install" };
@@ -74,14 +82,28 @@ export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall
 
   const before = await db.first<{ visitor_id: string; ts: number; basis: string }>("SELECT visitor_id, ts, basis FROM installs WHERE site_id = ? AND id = ?", [site.id, id]);
   if (before) {
-    // Without cookies the visitor's id changes every day by itself.
-    if (before.visitor_id === visitorId || site.settings.cookieless || now - Number(before.ts) > MOVE_WINDOW) return { known: true, move: [] };
-    // A link from the website opened the app after the install was sent, and says who the visitor is.
-    const found = before.basis === "none" ? await websiteSource(db, site, visitorId) : null;
-    const move: Statement[] = [{ sql: "UPDATE installs SET visitor_id = ? WHERE site_id = ? AND id = ?", params: [visitorId, site.id, id] }];
-    if (found) {
-      // Unless Apple named an ad meanwhile.
-      move.push({ sql: `UPDATE installs SET ${SOURCE_COLUMNS.map((c) => `${c} = ?`).join(", ")} WHERE site_id = ? AND id = ? AND basis = 'none'`, params: [...sourceValues(found), site.id, id] });
+    const move: Statement[] = [];
+    if (now - Number(before.ts) > MOVE_WINDOW) return { known: true, move };
+    // A link from the website opened the app after the install was sent, and says who the visitor is. Without cookies the
+    // visitor's id changes every day by itself.
+    const moved = before.visitor_id !== visitorId && !site.settings.cookieless;
+    if (moved) {
+      move.push({
+        sql: "UPDATE installs SET app_visitor_id = COALESCE(app_visitor_id, visitor_id), visitor_id = ? WHERE site_id = ? AND id = ?",
+        params: [visitorId, site.id, id],
+      });
+    }
+    if (before.basis === "none") {
+      // Google Play can be too busy to answer when the app is first opened.
+      const { source, sealed } = await referrerSource(rt, site, body.referrer);
+      const found = source.basis === "none" && moved ? await websiteSource(db, site, visitorId) : source;
+      if (found && found.basis !== "none") {
+        // Unless Apple named an ad meanwhile.
+        move.push({
+          sql: `UPDATE installs SET ${SOURCE_COLUMNS.map((c) => `${c} = ?`).join(", ")}, clicked_at = ?, sealed = ? WHERE site_id = ? AND id = ? AND basis = 'none'`,
+          params: [...sourceValues(found), found.interaction ? time(body.clickedAt, now) : null, sealed ? JSON.stringify(sealed) : null, site.id, id],
+        });
+      }
     }
     return { known: true, move };
   }
@@ -93,21 +115,9 @@ export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall
   if (installedAt && updatedAt && updatedAt - installedAt > UPDATE_GAP) return { reason: "not_an_install" };
   const kind = installedAt && firstGotAt && installedAt - firstGotAt > REINSTALL_GAP ? "reinstall" : "install";
 
-  let found = NO_SOURCE;
-  let sealed: SealedMeta | null = null;
-  if (typeof body.referrer === "string" && body.referrer) {
-    ({ source: found, sealed } = playSource(body.referrer));
-    if (sealed) {
-      const opened = await openMeta(sealed, await metaKeys(rt, site.id));
-      if (opened) {
-        found = opened;
-        sealed = null;
-      }
-    }
-  }
-  if (found.basis === "none" && !input.isNewVisitor) found = (await websiteSource(db, site, visitorId)) ?? found;
+  const { source: named, sealed } = await referrerSource(rt, site, body.referrer);
+  const source = (named.basis === "none" && !input.isNewVisitor && (await websiteSource(db, site, visitorId))) || named;
   const appleToken = isAppleToken(body.appleToken) ? body.appleToken : null;
-  const source = found;
 
   return {
     known: false,
@@ -123,6 +133,10 @@ export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall
     }),
   };
 }
+
+/** Whether an install is there: the same one sent twice at once meets the first one's row. */
+export const isRecorded = async (db: Database, siteId: string, id: string) =>
+  !!(await db.first("SELECT 1 AS found FROM installs WHERE site_id = ? AND id = ?", [siteId, id]));
 
 // ---- Apple Ads -----------------------------------------------------------------------------------
 
@@ -176,7 +190,10 @@ export async function askAboutInstall(rt: Runtime, site: Site, install: { id: st
 
 /** The scheduled job: tokens Apple had no answer for yet, and Meta's encrypted parts after a key was added. */
 export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100): Promise<void> {
-  const rows = await rt.db.all<Waiting>("SELECT site_id, id, ts, apple_token, sealed FROM installs WHERE try_at IS NOT NULL AND try_at <= ? ORDER BY try_at LIMIT ?", [now, limit]);
+  // Apart, because Apple's tokens end after a day: a new key can queue thousands of Meta's parts.
+  const waiting = (what: string) =>
+    rt.db.all<Waiting>(`SELECT site_id, id, ts, apple_token, sealed FROM installs WHERE try_at IS NOT NULL AND try_at <= ? AND apple_token ${what} ORDER BY try_at LIMIT ?`, [now, limit]);
+  const rows = [...(await waiting("IS NOT NULL")), ...(await waiting("IS NULL"))];
   const keys = new Map<string, Promise<string[]>>();
   const settle = async (row: Waiting) => {
     if (row.apple_token) return void (await settleApple(rt.db, row, row.apple_token, now));
@@ -313,6 +330,11 @@ export interface InstallRow extends Omit<InstallSource, "interaction"> {
   customers: number;
 }
 
+interface Money {
+  revenue: number;
+  customers: number;
+}
+
 /**
  * Installs of the range by where they came from, and the revenue from those people since. An install counts when the
  * app is first opened. Reinstalls are counted apart. Filters don't apply: they pick visits.
@@ -326,28 +348,29 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
   const range = "i.site_id = ? AND i.ts >= ? AND i.ts < ?";
   const params = [q.site.id, q.range.from, q.range.to];
   type Keys = Record<`k${number}`, string | null>;
-  const [counts, paid, apple] = await Promise.all([
-    db.all<Keys & Record<"installs" | "clicks" | "views" | "reinstalls", number> & Record<InstallGroup, string | null>>(
-      `SELECT ${select}, ${levels.map((l) => `MAX(i.${l}) AS ${l}`).join(", ")},
-              SUM(CASE WHEN i.kind = 'install' THEN 1 ELSE 0 END) AS installs,
-              SUM(CASE WHEN i.kind = 'install' AND i.interaction = 'click' THEN 1 ELSE 0 END) AS clicks,
-              SUM(CASE WHEN i.kind = 'install' AND i.interaction = 'view' THEN 1 ELSE 0 END) AS views,
-              SUM(CASE WHEN i.kind = 'reinstall' THEN 1 ELSE 0 END) AS reinstalls
-         FROM installs i WHERE ${range} GROUP BY ${by}`,
-      params,
-    ),
-    q.revenue
-      ? db.all<Keys & { revenue: number; customers: number }>(
-          // Someone with the app on two devices counts once, for the first.
-          `SELECT ${select}, SUM(p.revenue) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN p.visitor_id END) AS customers
-             FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id = i.visitor_id AND p.ts >= i.ts
+  const kinds = `SUM(CASE WHEN i.kind = 'install' THEN 1 ELSE 0 END) AS installs, SUM(CASE WHEN i.kind = 'reinstall' THEN 1 ELSE 0 END) AS reinstalls`;
+  const earned = "COALESCE(SUM(p.revenue), 0) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN i.id END) AS customers";
+  // Someone with the app on two devices counts once, for the first. A refund counts if its sale does.
+  const payments = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
+             AND p.ts >= i.ts AND (p.type <> 'refund' OR p.refunded_ts >= i.ts)
             WHERE ${range} AND i.kind = 'install' AND NOT EXISTS (
               SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
-                AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))
-            GROUP BY ${by}`,
-          params,
-        )
-      : [],
+                AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))`;
+  // Links can have any campaign in them, so the rows have a limit, and the totals are counted apart.
+  const [counts, paid, totals, money, apple] = await Promise.all([
+    db.all<Keys & Record<"installs" | "clicks" | "views" | "reinstalls", number> & Record<InstallGroup, string | null>>(
+      `SELECT ${select}, ${levels.map((l) => `MAX(i.${l}) AS ${l}`).join(", ")}, ${kinds},
+              SUM(CASE WHEN i.kind = 'install' AND i.interaction = 'click' THEN 1 ELSE 0 END) AS clicks,
+              SUM(CASE WHEN i.kind = 'install' AND i.interaction = 'view' THEN 1 ELSE 0 END) AS views
+         FROM installs i WHERE ${range} GROUP BY ${by} ORDER BY installs DESC, reinstalls DESC LIMIT 1000`,
+      params,
+    ),
+    q.revenue ? db.all<Keys & Money>(`SELECT ${select}, ${earned} ${payments} GROUP BY ${by} ORDER BY revenue DESC LIMIT 1000`, params) : [],
+    db.first<Record<"installs" | "reinstalls" | "unknown", number | null>>(
+      `SELECT ${kinds}, SUM(CASE WHEN i.kind = 'install' AND i.basis = 'none' THEN 1 ELSE 0 END) AS unknown FROM installs i WHERE ${range}`,
+      params,
+    ),
+    q.revenue ? db.first<Money>(`SELECT ${earned} ${payments}`, params) : null,
     db.all<{ network: string; source_identifier: string | null } & Record<"installs" | "redownloads" | "reengagements" | "views", number>>(
       `SELECT network, source_identifier,
               SUM(CASE WHEN conversion = 'download' THEN 1 ELSE 0 END) AS installs,
@@ -360,9 +383,9 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
     ),
   ]);
   const keyOf = (r: Keys) => JSON.stringify(keys.map((_, n) => r[`k${n}`] ?? null));
-  const money = new Map(paid.map((r) => [keyOf(r), r]));
+  const paidBy = new Map(paid.map((r) => [keyOf(r), r]));
   const rows = counts.map((r): InstallRow => {
-    const m = money.get(keyOf(r));
+    const m = paidBy.get(keyOf(r));
     return {
       basis: r.k0 as InstallRow["basis"],
       source: r.k1,
@@ -382,15 +405,14 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
     };
   });
   rows.sort((a, b) => b.installs - a.installs || b.revenue - a.revenue || b.reinstalls - a.reinstalls || keyless(a).localeCompare(keyless(b)));
-  const sum = (key: "installs" | "reinstalls" | "revenue" | "customers", list = rows) => list.reduce((n, r) => n + r[key], 0);
   return {
     group,
-    installs: sum("installs"),
+    installs: Number(totals?.installs ?? 0),
     /** Of the installs, those nothing is known about. */
-    unknown: sum("installs", rows.filter((r) => r.basis === "none")),
-    reinstalls: sum("reinstalls"),
-    revenue: sum("revenue"),
-    customers: sum("customers"),
+    unknown: Number(totals?.unknown ?? 0),
+    reinstalls: Number(totals?.reinstalls ?? 0),
+    revenue: Number(money?.revenue ?? 0),
+    customers: Number(money?.customers ?? 0),
     rows: rows.slice(0, 200),
     /** Apple's own totals. They can't be told apart from the installs above, so never add them up. */
     apple_totals: apple.map((r) => ({
