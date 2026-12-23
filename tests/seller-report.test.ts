@@ -15,7 +15,12 @@ const DATABASES: [string, () => Promise<Database>][] = [
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
 
-afterEach(() => vi.unstubAllGlobals());
+/** Closed after each test: left open, their connections add up to more than a PostgreSQL server takes. */
+const open: Database[] = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const db of open.splice(0)) await db.close?.();
+});
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
@@ -54,7 +59,9 @@ interface Pay {
 }
 
 async function setup(make: () => Promise<Database>) {
-  const rt: Runtime = await testRuntime(await make());
+  const db = await make();
+  open.push(db);
+  const rt: Runtime = await testRuntime(db);
   const app = createApp(() => rt);
   const owner = client(app);
   expect((await owner("/api/auth/signup", { email: "owner@example.com", password: "password123", name: "Owner" })).status).toBeLessThan(300);
@@ -145,7 +152,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const { data } = await s.make();
     expect(data.total).toEqual({ revenue: 34_000, payments: 36, customers: 12, new_customers: 12, unknown_payments: 0 });
     expect(data.months.map((m) => [m.from, m.revenue, m.customers])).toEqual([["2026-01", 12_000, 12], ["2026-02", 12_000, 12], ["2026-03", 10_000, 12]]);
-    expect(data.channels!.map((c) => [c.name, c.revenue, c.customers])).toEqual([["Email", 18_000, 6], ["Organic Search", 16_000, 6]]);
+    expect(data.channels!.map((c) => [c.name, c.revenue, c.customers])).toEqual([["Email", 18_000, 5], ["Organic Search", 16_000, 5]]);
     expect(data.sources!.map((c) => [c.channel, c.name, c.revenue])).toEqual([["Email", "Newsletter", 18_000], ["Organic Search", "Google", 16_000]]);
     expect(data.campaigns!.map((c) => [c.name, c.revenue])).toEqual([["spring", 18_000], ["No campaign", 16_000]]);
     expect(data.customers).toMatchObject({ refunds: 2000, refund_payments: 5, refund_share: 6, biggest_channel: { name: "Email", share: 53 }, biggest: 9 });
@@ -204,7 +211,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     // Two of them also pay with Stripe: they stay customers, without this money.
     for (const who of ["c1", "c2", "whale"]) await s.pay({ id: `m-${who}`, day: "2026-02-20", who, provider: "api", via: "api", amount: 777_700, sub: `m-${who}` });
     const { data, text } = await s.make();
-    expect(data.left_out_providers).toEqual(["Payments API · USD"]);
+    expect(data.left_out_providers).toEqual([{ name: "Payments API · USD", reason: "few" }]);
     expect(data.small_providers).toBeNull();
     expect(text).not.toContain("7777");
     const { made_at: _a, left_out_providers: _b, ...rest } = data;
@@ -266,12 +273,12 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(calls.every((c) => c.startsWith("GET https://api.stripe.com/"))).toBe(true);
     const { data } = await s.freeze(id);
     expect(data.providers[0].found).toBe(5);
-    expect(data.checks).toEqual([{ name: "Stripe", account: "Shop Inc", mode: "live", state: "done", at: expect.any(String), missing: 1, missing_refunds: 0, different: 2 }]);
-    expect(data.evidence).toEqual([{ kind: "checked", share: 63, payments: 5 }, { kind: "signed", share: 38, payments: 3 }]);
+    expect(data.checks).toEqual([{ provider: "stripe", name: "Stripe", account: "Shop Inc", mode: "live", state: "done", at: expect.any(String), missing: 1, missing_refunds: 0, different: 2, missing_before: 1, not_found: 1, filtered: false }]);
+    expect(data.evidence).toEqual([{ kind: "checked", share: 63 }, { kind: "signed", share: 38 }]);
     expect(data.total.payments).toBe(8); // nothing added or corrected
     // Marks of this check don't count for a report made without one.
     const again = await s.make();
-    expect(again.data.evidence).toEqual([{ kind: "signed", share: 100, payments: 8 }]);
+    expect(again.data.evidence).toEqual([{ kind: "signed", share: 100 }]);
   });
 
   it("tells for how much of the linked money the provider holds the same visitor id", async () => {
@@ -359,13 +366,105 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     }
   });
 
+  it("doesn't let one payment be worked out from a channel and a campaign", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.visit("plain", "2026-02-01", "Email", "Newsletter");
+    await s.pay({ id: "single", day: "2026-02-15", who: "single", amount: 12_345, session: "plain" });
+    const { data } = await s.make();
+    expect(data.rounded_to).toBeGreaterThan(100);
+    for (const r of [...data.channels!, ...data.sources!, ...data.campaigns!]) {
+      expect(r.revenue % data.rounded_to).toBe(0);
+      expect(r.customers % 5).toBe(0);
+      expect(r).not.toHaveProperty("payments");
+    }
+  });
+
+  it("doesn't tell one subscriber's MRR through the changes", async () => {
+    const s = await setup(make);
+    await s.pay({ id: "stays", day: "2026-01-05", who: "stays", sub: "stays", amount: 7123 });
+    await s.pay({ id: "stays2", day: "2026-02-05", who: "stays", sub: "stays", amount: 7123, type: "renewal" });
+    await s.pay({ id: "stays3", day: "2026-03-05", who: "stays", sub: "stays", amount: 7123, type: "renewal" });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `g${i}`, day: "2026-01-06", who: `g${i}`, sub: `g${i}`, amount: 2500 });
+    const { data } = await s.make();
+    expect(data.mrr!.months.at(-1)!.mrr).toBeNull();
+    expect(data.mrr!.changes).toEqual([]);
+    expect(data.mrr!.changes_left_out).toBe(true);
+  });
+
+  it("shows no share or number of refunds of a few customers", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.pay({ id: "r", day: "2026-03-20", who: "c1", session: "s1", type: "refund", amount: -1000 });
+    expect((await s.make()).data.customers).toMatchObject({ refunds: null, refund_share: null, refund_payments: null });
+  });
+
+  it("says when a provider's payments don't tell who paid", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.pay({ id: "anon", day: "2026-02-15", who: "x", customer: null, provider: "api", via: "api" });
+    await s.rt.db.run("UPDATE payments SET email = NULL, visitor_id = NULL WHERE transaction_id = 'anon'");
+    expect((await s.make()).data.left_out_providers).toEqual([{ name: "Payments API · USD", reason: "anonymous" }]);
+  });
+
+  it("stops a look-up when the settings were changed", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    const r = await s.start();
+    expect(JSON.stringify(r)).not.toContain("settings");
+    await s.rt.db.run("UPDATE integrations SET config = 'other' WHERE id = 'i1'");
+    vi.stubGlobal("fetch", async () => Response.json({ data: [], has_more: false }));
+    expect((await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).status).toBe(400);
+  });
+
+  it("starts the traffic with the first visit, not with zeros", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.rt.db.run("DELETE FROM sessions WHERE started_at < ?", [at("2026-02-01")]);
+    await s.visit("later", "2026-03-02", "Email", "Newsletter");
+    const { traffic } = (await s.make()).data;
+    expect(traffic!.since).toBe("2026-03");
+    expect(traffic!.months.map((m) => m.month)).toEqual(["2026-03"]);
+  });
+
   it("never calls test payments real ones", async () => {
     const s = await setup(make);
     const { id } = await stripeShop(s, "rk_test_x");
     const { data } = await s.freeze(id);
     expect(data.checks[0].mode).toBe("test");
-    expect(data.evidence).toEqual([{ kind: "test", share: 100, payments: 8 }]);
+    expect(data.evidence).toEqual([{ kind: "test", share: 100 }]);
     expect(data.months.every((m) => !m.checked)).toBe(true);
+  });
+
+  it("reads from each payment whether it's a test when the key doesn't tell", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "lemonsqueezy", { webhookSecret: "x", apiKey: "eyJ0" });
+    const order = (i: number, extra: object) => ({ type: "orders", id: String(i), attributes: { status: "paid", total: 1000, currency: "USD", customer_id: `c${i}`, created_at: "2026-02-10T12:00:00Z", ...extra } });
+    for (let i = 0; i < 12; i++) await s.pay({ id: `order_${i}`, day: "2026-02-10", who: `c${i}`, customer: `c${i}`, provider: "lemonsqueezy" });
+    const report = async (test: (i: number) => object) => {
+      // The 13th isn't stored: a test that isn't there isn't missing.
+      const data = Array.from({ length: 13 }, (_, i) => order(i, test(i)));
+      vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/orders") ? data : [] }));
+      const r = await s.start();
+      for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+      const made = (await s.freeze(r.id)).data;
+      return [made.checks[0].mode, made.checks[0].missing, made.evidence.map((e) => [e.kind, e.share])];
+    };
+    expect(await report((i) => ({ test_mode: i >= 6 }))).toEqual(["live", 0, [["checked", 50], ["test", 50]]]);
+    expect(await report(() => ({ test_mode: true }))).toEqual(["test", 0, [["test", 100]]]);
+  });
+
+  it("doesn't call payments found again real when nothing tells", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "some-key" });
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}` });
+    const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10"));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    const report = (await s.freeze(r.id)).data;
+    expect(report.checks[0].mode).toBe("unknown");
+    expect(report.evidence).toEqual([{ kind: "unknown", share: 100 }]);
   });
 
   it("shows the provider's error, and checks nothing twice", async () => {

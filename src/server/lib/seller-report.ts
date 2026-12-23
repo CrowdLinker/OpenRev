@@ -32,11 +32,12 @@ type Share = number | null;
 export interface RevenueRow {
   name: string;
   small?: true;
+  /** Rounded to `rounded_to`: a channel and a campaign can differ by one customer, whose exact payment it would give away. */
   revenue: number;
   share: Share;
+  /** At least this many: rounded down to a multiple of 5, for the same reason. */
   customers: number;
-  payments: number;
-  /** Share of the row's payments found again at the provider. */
+  /** Share of the row's money found again at the provider, rounded down to tens. */
   checked: Share;
 }
 
@@ -47,6 +48,7 @@ export interface MonthRow {
   revenue: number;
   customers: number;
   payments: number;
+  /** Rounded down to tens. */
   checked: Share;
   channels?: { name: string; share: number }[];
 }
@@ -64,21 +66,28 @@ export interface SellerReport {
   left_out: ReportSection[];
   attribution: string;
   total: { revenue: number; payments: number; customers: number; new_customers: number; /** Payments that don't tell who paid. They count in no number of customers. */ unknown_payments: number };
+  /** The month of the first payment OpenRev has. "New" customers are new since then, as far as it knows. */
+  stored_since: string;
+  /** What revenue by channel, source and campaign is rounded to. */
+  rounded_to: number;
   months: MonthRow[];
-  evidence: { kind: Evidence; share: number; payments: number }[];
+  evidence: { kind: Evidence; share: number }[];
   providers: ProviderRow[];
   /** What was asked at each connected provider when the report was made, and what wasn't. */
   checks: ProviderCheck[];
   /** Providers and currencies with too few customers for a row of their own, put together in the report's currency. */
   small_providers: { names: string[]; months: ProviderMonth[] } | null;
-  /** The ones that are too few even together. None of their money is anywhere in the report. */
-  left_out_providers: string[];
+  /**
+   * The ones that are too few even together. None of their money is anywhere in the report. `anonymous`: some of their
+   * payments don't tell who paid, so nobody knows how many customers it was.
+   */
+  left_out_providers: { name: string; reason: "few" | "anonymous" }[];
   traced: {
     /** Shares of the money paid: linked to a visit, linked to a visit that was deleted since, and not linked. */
     linked: Share;
     deleted: Share;
     unlinked: Share;
-    /** Not linked, from customers who first paid before the website was in OpenRev: nothing could have traced them. */
+    /** Not linked, from customers who first paid before the website was in OpenRev: their first visit was never seen. */
     before: Share;
     /** Linked, as a share of everything but `before`. */
     of_traceable: Share;
@@ -94,7 +103,7 @@ export interface SellerReport {
     /** Refunded money, null when it rests on fewer than MIN_CUSTOMERS customers. */
     refunds: number | null;
     refund_share: Share;
-    refund_payments: number;
+    refund_payments: number | null;
     /** `name` is null when it has too few customers to be shown. */
     biggest_channel: { name: string | null; share: Share } | null;
     biggest: Share;
@@ -102,6 +111,8 @@ export interface SellerReport {
     top10: Share;
   };
   traffic?: {
+    /** From the first month with a visit. `since` is that month when the report starts earlier. */
+    since: string | null;
     months: { month: string; visitors: number; visits: number; pageviews: number }[];
     channels: { name: string; visitors: number }[];
     /** Share of visits that came from Google Analytics or Plausible, not from OpenRev's own script. */
@@ -128,6 +139,7 @@ export interface ProviderMonth {
 }
 
 export interface ProviderCheck {
+  provider: string;
   name: string;
   /** The account at the provider that was read, when the provider tells its name. */
   account: string | null;
@@ -140,6 +152,12 @@ export interface ProviderCheck {
   missing_refunds: number;
   /** Payments that both have, but not the same. */
   different: number;
+  /** Payments from before the period that the provider lists and OpenRev doesn't have: "new" customers may be old ones. */
+  missing_before: number;
+  /** Payments and refunds of the period in OpenRev that weren't in what the provider listed. Null when not counted. */
+  not_found: number | null;
+  /** The owner's settings leave some payments out: only some products, or one store. */
+  filtered: boolean;
 }
 
 export interface MrrSection {
@@ -162,6 +180,9 @@ export type MrrChange = "new" | "upgrades" | "returned" | "downgrades" | "lost";
 
 /** A whole percent. 100 only when it is all of it. */
 export const share = (part: number, whole: number): Share => (whole > 0 ? (part < whole ? Math.min(99, Math.round((100 * part) / whole)) : Math.round((100 * part) / whole)) : null);
+
+/** A share rounded down to tens. 100 only when it is all of it. */
+export const tens = (part: number, whole: number): Share => (whole > 0 ? Math.max(0, Math.floor((10 * part) / whole) * 10) : null);
 
 /** A round step of at most 2% of `max`: 1, 2 or 5 with zeros. */
 export function roundStep(max: number): number {
