@@ -34,7 +34,9 @@ struct ParityTests {
         let (a, b) = (Self.fields(real.value, sorted), Self.fields(demo.value, sorted))
         // The icon of a group that isn't a source is any of its sources': the app doesn't show it.
         let unusedIcon = endpoint.query.contains { $0.name == "group" && $0.value != "source" }
-        var differences = zip(a, b).filter { !Self.same($0, $1) && !Self.isStillHere($0, $1) && !(unusedIcon && $0.path.hasSuffix(".meta") && $1.path == $0.path) }.map { "\($0.path): \($0.value), not \($1.path == $0.path ? "" : $1.path + ": ")\($1.value)" }
+        let here = Self.stillHere(a, b)
+        #expect(here.count <= 12, "\(here.count) people can't all be in the middle of a visit")
+        var differences = zip(a, b).filter { one, other in !here.contains { one.path.hasPrefix($0) } }.filter { !Self.same($0, $1) && !(unusedIcon && $0.path.hasSuffix(".meta") && $1.path == $0.path) }.map { "\($0.path): \($0.value), not \($1.path == $0.path ? "" : $1.path + ": ")\($1.value)" }
         if a.count != b.count { differences.insert("\(a.count) fields, not \(b.count)", at: 0) }
         let query = endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
         #expect(differences.isEmpty, "\(endpoint.path)?\(query)\n\(differences.prefix(12).joined(separator: "\n"))\n(\(differences.count) in all; server first)")
@@ -52,10 +54,13 @@ struct ParityTests {
         return abs(a - b) <= max(1e-6, abs(a) * 1e-9)
     }
 
-    /// Someone in the middle of a visit: the server got the whole visit in advance, with its end, and the demo says now.
-    static func isStillHere(_ a: Field, _ b: Field) -> Bool {
-        guard a.path == b.path, a.path.hasSuffix(".lastSeen"), let a = Double(a.value), let b = Double(b.value) else { return false }
-        return min(a, b) > written.timeIntervalSince1970
+    /// The rows of people in the middle of a visit. The server got the whole visit in advance, with its end and what
+    /// they'll do until then, such as signing up; the demo only knows what happened so far.
+    static func stillHere(_ a: [Field], _ b: [Field]) -> [String] {
+        zip(a, b).compactMap { real, demo in
+            guard real.path == demo.path, real.path.hasSuffix("].lastSeen"), let ends = Double(real.value), let seen = Double(demo.value) else { return nil }
+            return min(ends, seen) > written.timeIntervalSince1970 ? String(real.path.dropLast("lastSeen".count)) : nil
+        }
     }
 
     /// Everything in a value, as text.
