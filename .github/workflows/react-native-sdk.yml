@@ -1,0 +1,174 @@
+name: React Native SDK
+
+# Makes new apps the way docs/tracking/mobile-apps.md says, with an old and the newest React Native and with Expo, and
+# drives their release builds against a real OpenRev. packages/react-native/e2e has the scripts.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - packages/react-native/**
+      - scripts/sdk-e2e.mjs
+      - .github/workflows/react-native-sdk.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# With pipefail: a failing test must not hide behind a pipe.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: react-native-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENREV_E2E_URL: http://localhost:3999
+
+jobs:
+  android:
+    name: Android, ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [0.76.9, 0.89.1, expo]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Start an OpenRev to send events to
+        run: &openrev |
+          npm ci
+          npm run build
+          node scripts/sdk-e2e.mjs > "$RUNNER_TEMP/openrev.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null && break; sleep 1; done
+          curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null
+      - name: Make the app
+        timeout-minutes: 10
+        run: packages/react-native/e2e/create.sh ${{ matrix.version }} android "$RUNNER_TEMP/app"
+      - name: Build it
+        timeout-minutes: 25
+        run: |
+          cd "$RUNNER_TEMP/app/Probe/android"
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --console=plain
+      - name: Start the emulator
+        timeout-minutes: 10
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          # avdmanager and the emulator look for devices in different folders by default.
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd && mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-35;google_apis;x86_64"
+          "$tools/sdkmanager" emulator "$image" < /dev/null > /dev/null
+          echo no | "$tools/avdmanager" create avd --name test --package "$image" --device pixel_5
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH" && export PATH=$ANDROID_HOME/platform-tools:$PATH
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install "$RUNNER_TEMP/app/Probe/android/app/build/outputs/apk/release/app-release.apk"
+      - name: Drive it
+        timeout-minutes: 8
+        run: node packages/react-native/e2e/drive.mjs android "$RUNNER_TEMP/shots" | tee "$RUNNER_TEMP/drive.log"
+      - name: The device's log
+        if: ${{ !cancelled() }}
+        run: timeout 30 adb logcat -d > "$RUNNER_TEMP/device.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.version }}
+          path: &artifacts |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/*.log
+
+  ios:
+    name: iOS, ${{ matrix.version }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { version: 0.76.9, runner: macos-15 }
+          - { version: 0.89.1, runner: macos-26 }
+          - { version: expo, runner: macos-26 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Start an OpenRev to send events to
+        run: *openrev
+      - name: Make the app
+        timeout-minutes: 10
+        run: packages/react-native/e2e/create.sh ${{ matrix.version }} ios "$RUNNER_TEMP/app"
+      - name: Install its pods
+        timeout-minutes: 15
+        run: |
+          xcodebuild -version
+          cd "$RUNNER_TEMP/app/Probe/ios"
+          # Where React Native offers itself prebuilt, that saves most of the build.
+          RCT_USE_RN_DEP=1 RCT_USE_PREBUILT_RNCORE=1 pod install
+      - name: Build it
+        timeout-minutes: 35
+        run: |
+          cd "$RUNNER_TEMP/app/Probe/ios"
+          xcodebuild build -workspace Probe.xcworkspace -scheme Probe -configuration Release -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES > "$RUNNER_TEMP/xcodebuild.log" 2>&1 \
+            || { grep -E "error:|BUILD" "$RUNNER_TEMP/xcodebuild.log" | head -30; tail -40 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
+      - name: Start the simulator
+        timeout-minutes: 20
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          runtimes = json.load(sys.stdin)['devices']
+          newest = max((r for r in runtimes if 'iOS' in r and runtimes[r]), key=lambda r: [int(n) for n in r.split('iOS-')[1].split('-')])
+          print(newest, file=sys.stderr)
+          print(next(d['udid'] for d in runtimes[newest] if d['name'].startswith('iPhone')))")
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$id" -b
+          app="$RUNNER_TEMP/build/Build/Products/Release-iphonesimulator/Probe.app"
+          xcrun simctl install "$id" "$app"
+          # Without asking "Open in Probe?" for each link.
+          xcrun simctl spawn "$id" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->example-library" -string com.example.openrev.sample
+          # Links time out while a simulator that just started is still busy, and now and then for as long as it runs:
+          # its link service hangs before the app even starts. So restart it then. Afterwards again as new, without what this left.
+          opens_links() { for _ in 1 2 3 4; do xcrun simctl openurl "$id" "example-library://ready" && return; sleep 10; done; return 1; }
+          for boot in 1 2 3; do
+            opens_links && break
+            [ "$boot" -lt 3 ] || { echo "::error::The simulator never opened a link, in three boots"; exit 1; }
+            echo "::warning::The simulator doesn't open links: restarting it"
+            xcrun simctl shutdown "$id"
+            xcrun simctl bootstatus "$id" -b
+          done
+          xcrun simctl terminate "$id" com.example.openrev.sample || true
+          xcrun simctl uninstall "$id" com.example.openrev.sample
+          xcrun simctl install "$id" "$app"
+      - name: Drive it
+        timeout-minutes: 10
+        run: node packages/react-native/e2e/drive.mjs ios "$RUNNER_TEMP/shots" "$SIMULATOR" | tee "$RUNNER_TEMP/drive.log"
+      - name: The device's log
+        if: ${{ !cancelled() && env.SIMULATOR }}
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          xcrun simctl io "$SIMULATOR" screenshot "$RUNNER_TEMP/shots/last.png" || true
+          xcrun simctl spawn "$SIMULATOR" log show --last 10m --predicate 'process == "Probe" OR process == "CoreSimulatorBridge" OR (process IN {"SpringBoard", "lsd", "runningboardd"} AND eventMessage CONTAINS "com.example.openrev.sample")' --style compact > "$RUNNER_TEMP/device.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-${{ matrix.version }}
+          path: *artifacts
