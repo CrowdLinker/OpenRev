@@ -599,6 +599,13 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
   WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
 `,
   },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
