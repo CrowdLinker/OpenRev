@@ -586,6 +586,82 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
 `,
   },
   {
+    id: 17,
+    name: "daily totals",
+    // Totals per website and day, for websites too big to keep every visit for ever (services/rollups.ts). A row of
+    // rollup_days is written last, once the day's totals were checked against the raw rows. rollup_hours has the same
+    // totals per hour, and rollup_stats per value of a dimension (source, page, country...). g1 to g8 say how long ago
+    // the day's visitors came before, so visitors can be counted over many days without counting anyone twice.
+    // sites.rolled_until: every day before it has totals. sites.raw_from: raw rows before it may be gone.
+    // sites.rollup_version changes when a day that's being added up is out of date. rollup_days.redo: to be added up again.
+    // Rows are kept in the order of their key alone (WITHOUT ROWID), which halves their size; PostgreSQL has no such
+    // tables, so migrationSql leaves those words out there.
+    sql: `
+ALTER TABLE sites ADD COLUMN rolled_until BIGINT;
+ALTER TABLE sites ADD COLUMN raw_from BIGINT;
+ALTER TABLE sites ADD COLUMN rollup_version TEXT;
+CREATE TABLE IF NOT EXISTS rollup_days (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  ts_end BIGINT NOT NULL,
+  visitors INTEGER NOT NULL,
+  new_visitors INTEGER NOT NULL,
+  visits INTEGER NOT NULL,
+  pageviews INTEGER NOT NULL,
+  bounces INTEGER NOT NULL,
+  duration BIGINT NOT NULL,
+  views INTEGER NOT NULL,
+  goals INTEGER NOT NULL,
+  outbounds INTEGER NOT NULL,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  redo INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_hours (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  visitors INTEGER NOT NULL DEFAULT 0,
+  new_visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_stats (
+  site_id TEXT NOT NULL,
+  dim TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  value TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '',
+  visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  events INTEGER NOT NULL DEFAULT 0,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, dim, ts, value, meta)
+) WITHOUT ROWID;
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
