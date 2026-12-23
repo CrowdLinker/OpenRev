@@ -1082,11 +1082,27 @@ function TeamSettings({ site }: { site: Site }) {
 
 // ---------------------------------------------------------------------------
 
-export function KeysList({ listPath, createPath, deletePath, label }: { listPath: string; createPath: string; deletePath: (id: string) => string; label: string }) {
+export function KeysList({
+  listPath,
+  createPath,
+  deletePath,
+  label,
+  version = 0,
+}: {
+  listPath: string;
+  createPath: string;
+  deletePath: (id: string) => string;
+  label: string;
+  /** Another number reloads the list and leaves a key that was just created on screen. */
+  version?: number;
+}) {
   const { data, reload } = useApi<{ keys?: Row[]; tokens?: Row[] }>(listPath);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<string | null>(null);
   const keys = data?.keys ?? data?.tokens ?? [];
+  useEffect(() => {
+    if (version) reload();
+  }, [version, reload]);
   return (
     <div>
       <form

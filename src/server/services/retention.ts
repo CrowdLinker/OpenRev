@@ -2,7 +2,10 @@ import type { Database } from "../db/types";
 
 /** Rows deleted per statement. Cloudflare advises about 1,000: D1 stops a statement after 30 seconds, and other requests wait for it. */
 const BATCH_ROWS = 1000;
-/** Batches per run. Each takes two D1 queries, and one Worker invocation may run about 1,000 for all jobs together. */
+/**
+ * Batches per run. Each takes two D1 queries, or three for sessions, so a run takes at most about 225 of the 1,000 one
+ * Worker invocation may run for all jobs together.
+ */
 const MAX_BATCHES = 75;
 const MAX_MS = 20_000;
 
@@ -36,7 +39,8 @@ function sitesWithOldRows(db: Database, table: "events" | "sessions", time: stri
        UNION ALL
        SELECT (SELECT MIN(t.site_id) FROM ${table} t WHERE t.site_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
      )
-     SELECT id FROM ids WHERE id IS NOT NULL AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)`,
+     SELECT id FROM ids WHERE id IS NOT NULL AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)
+     ORDER BY id`,
     [cutoff],
   );
 }
@@ -50,39 +54,70 @@ async function batchEnd(db: Database, table: "events" | "sessions", time: string
   return row ? Number(row.t) : null;
 }
 
+type Table = "events" | "sessions";
+const TIME = { events: "ts", sessions: "started_at" } as const;
+
+/** Deletes a website's next batch of old rows. Returns false when it was the last one. */
+async function deleteBatch(db: Database, table: Table, siteId: string, cutoff: number, rows: number): Promise<boolean> {
+  const end = await batchEnd(db, table, TIME[table], siteId, cutoff, rows);
+  const before = end === null ? cutoff : end + 1;
+  if (table === "events") {
+    await db.run("DELETE FROM events WHERE site_id = ? AND ts < ?", [siteId, before]);
+    return end !== null;
+  }
+  await db.batch([
+    // A visitor's row keeps the start of their latest session (ingest.ts); before old sessions go, it takes their
+    // last activity, so "last seen" stays right for visitors whose sessions are all deleted.
+    {
+      // "+ 0" keeps SQLite on sessions_visitor, so each lookup reads one visitor's sessions, not the site's.
+      sql: `UPDATE visitors SET last_seen = (
+              SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
+            WHERE site_id = ? AND id IN (SELECT o.visitor_id FROM sessions o WHERE o.site_id = ? AND o.started_at < ?)
+              AND EXISTS (SELECT 1 FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id
+                AND s.started_at < ? AND s.last_seen_at > visitors.last_seen)`,
+      params: [siteId, siteId, before, before],
+    },
+    { sql: "DELETE FROM sessions WHERE site_id = ? AND started_at < ?", params: [siteId, before] },
+  ]);
+  return end !== null;
+}
+
+/**
+ * Where run number `turn` starts in a list of `count`, when a run gets through about `step` of them: about where the
+ * last run ended. The step has no divisor in common with `count`, so over time every place gets to be first.
+ */
+export function startOf(turn: number, count: number, step: number): number {
+  const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
+  while (step > 1 && divisor(step, count) > 1) step--;
+  return count ? (turn * Math.max(1, step)) % count : 0;
+}
+
 /**
  * Deletes events and sessions older than `cutoff` (RETENTION_DAYS), oldest first, in small batches. A run that reaches
  * its budget returns false, and the next one goes on from there: each batch stands on its own, so it can stop anywhere.
+ *
+ * Nobody waits for ever: each table gets at least half of a run if it needs it, websites take turns batch by batch, and
+ * each run (`turn`) starts at another website.
  */
-export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget()): Promise<boolean> {
+export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget(), turn = Math.floor(Date.now() / 60_000)): Promise<boolean> {
   const rows = budget.rows ?? BATCH_ROWS;
-  for (const { id } of await sitesWithOldRows(db, "events", "ts", cutoff)) {
-    for (let end: number | null = 0; end !== null; ) {
-      if (!(await takeBatch(budget))) return false;
-      end = await batchEnd(db, "events", "ts", id, cutoff, rows);
-      await db.run("DELETE FROM events WHERE site_id = ? AND ts < ?", [id, end === null ? cutoff : end + 1]);
-    }
+  const half = Math.max(1, Math.floor(budget.batches / 2));
+  const waiting: Record<Table, string[]> = { events: [], sessions: [] };
+  const order: Table[] = turn % 2 ? ["sessions", "events"] : ["events", "sessions"];
+  for (const table of order) {
+    const sites = (await sitesWithOldRows(db, table, TIME[table], cutoff)).map((s) => s.id);
+    const start = startOf(turn, sites.length, half);
+    waiting[table] = [...sites.slice(start), ...sites.slice(0, start)];
   }
-  for (const { id } of await sitesWithOldRows(db, "sessions", "started_at", cutoff)) {
-    for (let end: number | null = 0; end !== null; ) {
-      if (!(await takeBatch(budget))) return false;
-      end = await batchEnd(db, "sessions", "started_at", id, cutoff, rows);
-      const before = end === null ? cutoff : end + 1;
-      await db.batch([
-        // A visitor's row keeps the start of their latest session (ingest.ts); before old sessions go, it takes their
-        // last activity, so "last seen" stays right for visitors whose sessions are all deleted.
-        {
-          // "+ 0" keeps SQLite on sessions_visitor, so each lookup reads one visitor's sessions, not the site's.
-          sql: `UPDATE visitors SET last_seen = (
-                  SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
-                WHERE site_id = ? AND id IN (SELECT o.visitor_id FROM sessions o WHERE o.site_id = ? AND o.started_at < ?)
-                  AND EXISTS (SELECT 1 FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id
-                    AND s.started_at < ? AND s.last_seen_at > visitors.last_seen)`,
-          params: [id, id, before, before],
-        },
-        { sql: "DELETE FROM sessions WHERE site_id = ? AND started_at < ?", params: [id, before] },
-      ]);
+  const work = async (table: Table, batches: number) => {
+    for (const queue = waiting[table]; queue.length && batches > 0; batches--) {
+      if (!(await takeBatch(budget))) return;
+      const id = queue.shift()!;
+      if (await deleteBatch(db, table, id, cutoff, rows)) queue.push(id);
     }
-  }
-  return true;
+  };
+  await work(order[0], half);
+  await work(order[1], Infinity);
+  await work(order[0], Infinity);
+  return !waiting.events.length && !waiting.sessions.length;
 }

@@ -37,6 +37,22 @@ Responses use an envelope:
 
 JSON request bodies are limited to 1,000,000 characters (about 1 MB); larger ones get `413`.
 
+### Signing an app in with a code
+
+An app can sign in without anyone typing an address or a token. **Account → Phone app** in the dashboard (open
+`/account#phone-app`) shows a QR code and a link:
+
+```
+openrev://connect?url=https%3A%2F%2Fanalytics.example.com&code=…
+```
+
+`url` is this instance's address, with its path if it has one, and `code` is a one-time code. It works once, for 10
+minutes, and a new one replaces it. Any app or script can use it:
+
+- `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
+  `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
+- `DELETE /pair` deletes the account token that makes the call, to sign the app out.
+
 ## Keys without revenue
 
 Keys also follow their user's **Can see revenue** on each website
@@ -106,6 +122,8 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 ```
 
 `conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
+
+By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
 ### `GET /analytics/timeseries`
 
