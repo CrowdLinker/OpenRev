@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
  */
 const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
   "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
-  "routes/stats.ts": [["recent"], "visitors online; goal names for the filter"],
+  "routes/stats.ts": [["recent"], "visitors online"],
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
   "services/archive.ts": [["job"], "copies a day before it's deleted"],
   "services/badge.ts": [["recent"], "visitors today and online"],
