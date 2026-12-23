@@ -1,7 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { importPage, type IntegrationRow } from "../src/server/services/integrations";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { signHex } from "./providers/_helpers";
@@ -28,7 +29,7 @@ const events = {
   },
   subscription: {
     meta: { event_name: "subscription_created" },
-    data: { type: "subscriptions", id: "42", attributes: { order_id: 7001, customer_id: 77, user_email: "ada@example.com", status: "active", created_at: paidAt } },
+    data: { type: "subscriptions", id: "42", attributes: { order_id: 7001, customer_id: 77, user_email: "ada@example.com", status: "active", created_at: paidAt, renews_at: new Date(Date.parse(paidAt) + 31 * DAY).toISOString() } },
   },
   invoice: {
     meta: { event_name: "subscription_payment_success" },
@@ -51,6 +52,8 @@ const ORDERS: Name[][] = [
 ];
 
 describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, makeDb) => {
+  afterEach(() => vi.unstubAllGlobals());
+
   // One database for the block (a pool of connections on PostgreSQL), one website per test.
   let rt: Runtime;
   let app: ReturnType<typeof createApp>;
@@ -78,7 +81,7 @@ describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, make
 
   async function setUp() {
     const siteId = (await call("/api/sites", { body: { domain: `shop${++sites}.example.com` } })).json.site.id as string;
-    const integrationId = (await call(`/api/sites/${siteId}/integrations`, { body: { provider: "lemonsqueezy", config: { webhookSecret: SECRET } } })).json.integration.id as string;
+    const integrationId = (await call(`/api/sites/${siteId}/integrations`, { body: { provider: "lemonsqueezy", config: { webhookSecret: SECRET, apiKey: "ls-api-key" } } })).json.integration.id as string;
     const send = async (event: Name | object) => {
       const raw = JSON.stringify(typeof event === "string" ? events[event] : event);
       const res = await call(`/api/webhooks/${integrationId}`, { raw, headers: { "Content-Type": "application/json", "X-Signature": await signHex("SHA-256", SECRET, raw) } });
@@ -96,7 +99,26 @@ describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, make
         "SELECT transaction_id, billing_interval, billing_interval_count FROM payments WHERE site_id = ? ORDER BY transaction_id",
         [siteId],
       );
-    return { send, state, intervals };
+    /** Runs "Import history" to the end against a stand-in for Lemon Squeezy's API. */
+    const importHistory = async (api: Record<"orders" | "subscription-invoices" | "subscriptions", object>) => {
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", async (url: string) => {
+        asked.push(url);
+        const resource = new URL(url).pathname.split("/").pop() as keyof typeof api;
+        return new Response(JSON.stringify({ meta: { page: { currentPage: 1, lastPage: 1 } }, ...api[resource] }));
+      });
+      const row = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [integrationId]))!;
+      let cursor: string | null = null;
+      do cursor = (await importPage(rt, row, cursor)).nextCursor;
+      while (cursor);
+      return asked;
+    };
+    const rows = () =>
+      rt.db.all<{ transaction_id: string; subscription_id: string | null; billing_interval: string | null }>(
+        "SELECT transaction_id, subscription_id, billing_interval FROM payments WHERE site_id = ? ORDER BY transaction_id",
+        [siteId],
+      );
+    return { send, state, intervals, importHistory, rows };
   }
 
   /** `subscription_created` as Lemon Squeezy sends it: the first period runs from `created_at` to `renews_at`. */
@@ -164,5 +186,69 @@ describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, make
     await send(paid);
     expect((await intervals()).map((p) => p.billing_interval)).toEqual([null]);
     expect((await state()).mrr.summary).toMatchObject({ subscribers: 1 });
+  });
+
+  it("waits for a renewal before counting a first payment whose interval the webhook didn't tell", async () => {
+    const { send, state, rows } = await setUp();
+    await send("order");
+    await send(created({ renews_at: null }));
+    // Counted as revenue, but not as a monthly subscription that would then look churned.
+    expect(await rows()).toEqual([{ transaction_id: "order_7001", subscription_id: null, billing_interval: null }]);
+    expect((await state()).mrr.summary).toMatchObject({ mrr: 0, subscribers: 0 });
+
+    const renewal = { ...events.invoice, data: { ...events.invoice.data, attributes: { ...events.invoice.data.attributes, billing_reason: "renewal", created_at: new Date().toISOString() } } };
+    await send(renewal);
+    expect((await rows()).map((r) => r.subscription_id)).toEqual(["42", "42"]);
+    expect((await state()).mrr.summary).toMatchObject({ subscribers: 1 });
+  });
+
+  it("imports history with each subscription's own interval, and leaves a lone payment of unknown interval out of MRR", async () => {
+    const { importHistory, rows, state } = await setUp();
+    const at = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOString();
+    const order = (id: string, total: number, daysAgo: number) => ({
+      type: "orders",
+      id,
+      attributes: { customer_id: Number(id), user_email: `c${id}@example.com`, currency: "USD", total, status: "paid", refunded_amount: 0, created_at: at(daysAgo) },
+    });
+    const invoice = (id: string, subscription: number, total: number, daysAgo: number, reason = "renewal") => ({
+      type: "subscription-invoices",
+      id,
+      attributes: { subscription_id: subscription, customer_id: subscription, billing_reason: reason, currency: "USD", status: "paid", total, refunded_amount: 0, created_at: at(daysAgo) },
+    });
+    const subscription = (id: string, orderId: number, variant: number, daysAgo: number) => ({
+      type: "subscriptions",
+      id,
+      // As the API returns an older subscription: `renews_at` is its next renewal, not the end of its first period.
+      attributes: { order_id: orderId, variant_id: variant, status: "active", created_at: at(daysAgo), renews_at: at(-20), trial_ends_at: null },
+    });
+    const asked = await importHistory({
+      orders: { data: [order("8001", 12_000, 200), order("8002", 2900, 40), order("8003", 5000, 200), order("8004", 1000, 40), order("8005", 700, 10)] },
+      "subscription-invoices": {
+        data: [invoice("9001", 101, 12_000, 200, "initial"), invoice("9002", 102, 2900, 9), invoice("9004", 104, 1000, 9)],
+      },
+      subscriptions: {
+        data: [subscription("101", 8001, 1, 200), subscription("102", 8002, 2, 40), subscription("103", 8003, 3, 200), subscription("104", 8004, 3, 40)],
+        // Variant 3 came without an interval.
+        included: [
+          { type: "variants", id: "1", attributes: { interval: "year", interval_count: 1 } },
+          { type: "variants", id: "2", attributes: { interval: "month", interval_count: 1 } },
+          { type: "variants", id: "3", attributes: { interval: null, interval_count: null } },
+        ],
+      },
+    });
+    expect(asked.filter((u) => u.includes("/subscriptions?"))).toEqual([expect.stringContaining("include=variant")]);
+    expect(await rows()).toEqual([
+      { transaction_id: "invoice_9002", subscription_id: "102", billing_interval: null },
+      { transaction_id: "invoice_9004", subscription_id: "104", billing_interval: null },
+      // Yearly, paid once 200 days ago: still a subscriber, at a twelfth of the payment a month.
+      { transaction_id: "order_8001", subscription_id: "101", billing_interval: "year" },
+      { transaction_id: "order_8002", subscription_id: "102", billing_interval: "month" },
+      // Interval unknown and no renewal: not counted, as before the import knew about subscriptions.
+      { transaction_id: "order_8003", subscription_id: null, billing_interval: null },
+      // Interval unknown, but a renewal shows the gap.
+      { transaction_id: "order_8004", subscription_id: "104", billing_interval: null },
+      { transaction_id: "order_8005", subscription_id: null, billing_interval: null },
+    ]);
+    expect((await state()).mrr.summary).toMatchObject({ mrr: 1000 + 2900 + 1000, subscribers: 3 });
   });
 });

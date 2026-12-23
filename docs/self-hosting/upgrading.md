@@ -31,7 +31,7 @@ their initials. The image is still stored and returned by the API.
 - **Lemon Squeezy:** a subscription's first payment now counts toward MRR, where it used to start at the first
   renewal. Select the `subscription_created` event on your Lemon Squeezy webhook if it isn't selected yet. For
   subscriptions that started earlier, click **Import history** again: it reads subscriptions too and links their
-  first payments. Nothing is counted twice.
+  first payments, each with its plan's billing interval. Nothing is counted twice.
 - **MCP:** an instance admin's account token reaches the websites the admin is a member of, as it already did over the
   REST API. If an assistant used such a token for other websites, add the admin to those websites.
 - The database gets one new table (`payment_links`) on the first start; there is nothing to do.

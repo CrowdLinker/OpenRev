@@ -172,7 +172,9 @@ describe("lemonsqueezy.importHistory", () => {
         );
       }
       if (url.includes("/subscriptions?")) {
-        return new Response(json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [{ type: "subscriptions", id: "42", attributes: { order_id: 1001, status: "active", created_at: "2024-05-01T10:00:00.000000Z", renews_at: "2024-09-01T10:00:00.000000Z" } }] }));
+        // The API refuses the include here: the list is then read without it.
+        if (url.includes("include=variant")) return new Response("{}", { status: 400 });
+        return new Response(json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [{ type: "subscriptions", id: "42", attributes: { order_id: 1001, variant_id: 5, status: "active", created_at: "2024-05-01T10:00:00.000000Z", renews_at: "2024-09-01T10:00:00.000000Z" } }] }));
       }
       return new Response(
         json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [invoiceEvent("x", {}).data, { ...invoiceEvent("x", { billing_reason: "initial" }).data, id: "5002" }] }),

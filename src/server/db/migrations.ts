@@ -582,6 +582,7 @@ CREATE TABLE IF NOT EXISTS payment_links (
   created_at BIGINT NOT NULL,
   PRIMARY KEY (site_id, provider, transaction_id)
 );
+CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
 ];

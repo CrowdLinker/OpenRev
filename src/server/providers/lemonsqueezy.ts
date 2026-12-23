@@ -1,5 +1,5 @@
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
-import { intervalFromPeriod } from "../lib/billing";
+import { intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -108,13 +108,30 @@ function invoiceRefund(id: string, a: Obj, custom: Obj | null): NormalizedPaymen
  *
  * A subscription doesn't say how often it bills, but when it is created its first period runs from `created_at` to
  * `renews_at`, which tells (`fresh`: the `subscription_created` event; later, `renews_at` is some other renewal). With
- * a trial `renews_at` is the trial's end, which says nothing: the interval is then left to the gaps between payments.
+ * a trial `renews_at` is the trial's end, which says nothing. The history import passes the interval of the
+ * subscription's variant instead (`known`). A link without an interval only counts once a renewal shows the gap
+ * (services/payments.ts).
  */
-function subscriptionLink(id: string, a: Obj, fresh: boolean): PaymentLink | null {
+function subscriptionLink(id: string, a: Obj, fresh: boolean, known?: BillingInterval | null): PaymentLink | null {
   const order = str(a.order_id);
   if (!order) return null;
   const trial = a.status === "on_trial" || !!a.trial_ends_at;
-  return { transactionId: `order_${order}`, subscriptionId: id, interval: fresh && !trial ? intervalFromPeriod(a.created_at, a.renews_at) : null };
+  return { transactionId: `order_${order}`, subscriptionId: id, interval: known ?? (fresh && !trial ? intervalFromPeriod(a.created_at, a.renews_at) : null) };
+}
+
+/**
+ * The billing interval of each variant that came with a list of subscriptions (`include=variant`). A variant's
+ * `interval` and `interval_count` are the plan's own, so they hold for a subscription of any age, with or without a trial.
+ */
+function variantIntervals(included: unknown): Map<string, BillingInterval> {
+  const out = new Map<string, BillingInterval>();
+  for (const row of (Array.isArray(included) ? included : []) as Obj[]) {
+    if (row?.type !== "variants") continue;
+    const id = str(row.id);
+    const interval = parseInterval(row.attributes?.interval, row.attributes?.interval_count);
+    if (id && interval) out.set(id, interval);
+  }
+  return out;
 }
 
 export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): ProviderResult {
@@ -260,7 +277,14 @@ export const lemonsqueezy: PaymentProvider = {
     const page = Math.max(1, Number(pageStr) || 1);
     const store = config.storeId?.trim() ? `&filter[store_id]=${encodeURIComponent(config.storeId.trim())}` : "";
     const resource = phase === "invoices" ? "subscription-invoices" : phase === "subscriptions" ? "subscriptions" : "orders";
-    const list = await lsGet(key, `${resource}?page[number]=${page}&page[size]=100${store}`);
+    const path = `${resource}?page[number]=${page}&page[size]=100${store}`;
+    let list: Obj;
+    if (phase === "subscriptions") {
+      // The variants come along in the same request and tell how often each subscription bills. Should the API refuse
+      // the include, the list is read without it: first payments are then linked only where renewals show the gap.
+      list = await lsGet(key, `${path}&include=variant`).catch(() => lsGet(key, path));
+    } else list = await lsGet(key, path);
+    const intervals = variantIntervals(list.included);
     const payments: NormalizedPayment[] = [];
     const links: PaymentLink[] = [];
     for (const row of (list.data ?? []) as Obj[]) {
@@ -268,7 +292,7 @@ export const lemonsqueezy: PaymentProvider = {
       const a: Obj = row.attributes ?? {};
       if (!id) continue;
       if (phase === "subscriptions") {
-        const link = subscriptionLink(id, a, false);
+        const link = subscriptionLink(id, a, false, intervals.get(str(a.variant_id) ?? ""));
         if (link) links.push(link);
       } else if (phase === "invoices") {
         const p = invoicePayment(id, a, null);
