@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { checkoutCode, checkoutFor, frameworksFor, type Framework } from "../../shared/checkout";
 import { traceReason } from "../../shared/trace-reasons";
-import { useApi, useLocalStorage } from "../lib/api";
+import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
+import { AiMessage, useFramework } from "./AiMessage";
 import { WhereFrom, type Sale } from "./ByHand";
 import { Card, CodeBlock, Modal } from "./ui";
 
@@ -200,8 +201,7 @@ export function ReasonModal({ reason, provider, sale, onChanged, onClose }: { re
 
 /** The code that passes the visitor's id, for the provider and the framework the person picks (kept per website). */
 export function CheckoutCode({ provider, what = "checkout" }: { provider: string; what?: "checkout" | "subscription" }) {
-  const { site } = useSite();
-  const [framework, setFramework] = useLocalStorage<Framework>(`openrev_framework_${site?.id}`, "nextjs");
+  const [framework, setFramework] = useFramework();
   const code = checkoutCode(provider, framework, what);
   const { plain, hint } = checkoutFor(provider);
   const frameworks = frameworksFor(provider);
@@ -220,6 +220,7 @@ export function CheckoutCode({ provider, what = "checkout" }: { provider: string
             </select>
           </label>
           <CodeBlock code={code} />
+          <AiMessage provider={provider} what={what} />
         </>
       )}
       {code && hint && <p className="text-zinc-600 dark:text-zinc-400">{hint}</p>}

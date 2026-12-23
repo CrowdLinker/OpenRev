@@ -182,6 +182,7 @@ function GeneralSettings({ site }: { site: Site }) {
     strictHostnames: site.settings.strictHostnames !== false,
     countTestPayments: !!site.settings.countTestPayments,
     hideRevenue: !!site.settings.hideRevenue,
+    hideSetup: !!site.settings.hideSetup,
   });
   const { busy, error, saved, save } = useSave(site);
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
@@ -243,6 +244,7 @@ function GeneralSettings({ site }: { site: Site }) {
             label="Hide revenue on share links"
             help="Public share links leave out revenue, payments and customer counts. Team members follow their own “Can see revenue” (Settings → Team)."
           />
+          <Toggle checked={!form.hideSetup} onChange={(v) => set({ hideSetup: !v })} label="Show the set-up checklist" help="On the Dashboard, for owners and admins, until everything on it works." />
         </div>
         <SaveRow
           busy={busy}
@@ -263,6 +265,7 @@ function GeneralSettings({ site }: { site: Site }) {
                 strictHostnames: form.strictHostnames,
                 countTestPayments: form.countTestPayments,
                 hideRevenue: form.hideRevenue,
+                hideSetup: form.hideSetup,
               },
             } as Partial<Site>)
           }

@@ -125,7 +125,7 @@ You can connect several providers to the same website.
 2. Copy the **webhook URL** into your provider's dashboard and subscribe to the listed events, then paste the signing secret into OpenRev.
 3. Pass the visitor id at checkout (see each guide). Read it server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
 
-The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
+The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. The Dashboard's [checklist](../guides/check-your-setup.md) shows whether your checkout passes the visitor id. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
 
 ## Reserved goals
 
