@@ -57,7 +57,7 @@ struct ReportsScreen: View {
                         BreakdownCard(title: "Places", dimensions: [.country, .region, .city], filters: filters)
                         BreakdownCard(title: "Devices", dimensions: [.device, .browser, .os], filters: filters)
                         BreakdownCard(title: "Goals", dimensions: [.goal], filters: filters)
-                        FunnelsCard(filters: filters).onAppear { isAtEnd = true }
+                        FunnelsCard(filters: filters).onNear { isAtEnd = true }
                         discovery
                     }
                 }
@@ -85,7 +85,7 @@ struct ReportsScreen: View {
 
     private var tiles: some View {
         let minimum: CGFloat = typeSize.isAccessibilitySize ? 240 : width == .regular ? 200 : 150
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 10)], spacing: 10) {
+        return AdaptiveGrid(minimum: minimum, spacing: 10, lineSpacing: 10) {
             ForEach(metrics) { item in
                 Button { metric = item } label: { tile(item) }
                     .buttonStyle(.plain)
@@ -242,6 +242,7 @@ struct BreakdownCard: View {
     @Environment(ReportSettings.self) private var settings
     @State private var chosen: ReportDimension?
     @State private var reading = Reading<Rows<BreakdownRow>>()
+    @State private var isNear = false
 
     private var dimension: ReportDimension { chosen ?? dimensions[0] }
 
@@ -266,7 +267,8 @@ struct BreakdownCard: View {
             NavigationLink("See all", value: Route.breakdown(dimension, filters)).font(.subheadline)
                 .accessibilityIdentifier("all-\(dimensions[0].rawValue)")
         }
-        .reading(reading, .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), limit: dimension == .country ? 300 : 8))
+        .onNear { isNear = true }
+        .reading(reading, isNear ? .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), limit: dimension == .country ? 300 : 8) : nil)
     }
 }
 
@@ -275,6 +277,7 @@ struct FunnelsCard: View {
     @Environment(\.site) private var site
     @Environment(\.formats) private var formats
     @State private var funnels = Reading<Rows<Funnel>>()
+    @State private var isNear = false
 
     var body: some View {
         Card("Funnels") {
@@ -301,6 +304,7 @@ struct FunnelsCard: View {
                 }
             }
         }
-        .reading(funnels, .funnels(websiteID: site.websiteID))
+        .onNear { isNear = true }
+        .reading(funnels, isNear ? .funnels(websiteID: site.websiteID) : nil)
     }
 }

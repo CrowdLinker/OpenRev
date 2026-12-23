@@ -151,7 +151,7 @@ struct TodayScreen: View {
         // The goal its owner follows is worth more than what can be worked out from the other two.
         let hasGoal = overview.value?.kpi != nil
         let metrics: [Metric] = showsMoney ? [.visitors, .conversionRate, hasGoal ? .goal : .revenuePerVisitor] : [.visits, .pageviews, hasGoal ? .goal : .bounceRate]
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: figureWidth), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14) {
+        return AdaptiveGrid(minimum: figureWidth, spacing: 12, lineSpacing: 14) {
             ForEach(metrics) { metric in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(metric == .revenuePerVisitor ? String(localized: "Per visitor") : metric.name(overview.value)).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)

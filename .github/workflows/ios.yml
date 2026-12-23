@@ -90,6 +90,13 @@ jobs:
           pkill -f "XCBBuildService|SWBBuildService|SourceKitService" || true
           # What the machine was busy with, for when a test had to wait.
           while sleep 20; do date -u +%T; top -l 1 -n 12 -o mem -stats command,mem | sed -n '3,10p;12,30p'; done > "$RUNNER_TEMP/machine.log" 2>&1 &
+          # What the app was doing, if it's busy for so long that it must be stuck.
+          busy=0; hangs=0
+          while sleep 10; do
+            pid=$(pgrep -x OpenRev | head -1) || { busy=0; continue; }
+            if [ "$(ps -o %cpu= -p "$pid" | cut -d. -f1 | tr -d ' ')" -gt 70 ]; then busy=$((busy + 1)); else busy=0; fi
+            if [ $busy -ge 3 ] && [ $hangs -lt 4 ]; then hangs=$((hangs + 1)); busy=0; sample "$pid" 2 -mayDie -file "$RUNNER_TEMP/hang-$hangs.log" || true; fi
+          done > /dev/null 2>&1 &
       - name: Test
         timeout-minutes: 40
         run: |

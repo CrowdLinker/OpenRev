@@ -214,14 +214,19 @@ final class ReportsUITests: AppTestCase {
             if chosen.count < 20 { list.swipeUp(velocity: .slow) }
         }
         XCTAssertEqual(chosen.count, 20)
-        let on = values.matching(NSPredicate(format: "selected == true")).firstMatch, off = values.matching(NSPredicate(format: "selected == false")).firstMatch
-        if !off.exists { list.swipeUp(velocity: .slow) }
+        let off = values.matching(NSPredicate(format: "selected == false")).firstMatch
+        for _ in 0..<4 where !off.exists { list.swipeUp(velocity: .slow) }
         XCTAssertFalse(wait(off).isEnabled, "This would be the 21st")
         shot("filter-twenty")
-        for _ in 0..<5 where !on.isHittable { list.swipeDown(velocity: .slow) }
+        // One in the middle, where no bar lies over it.
+        let middle = app.frame.height * 0.3...app.frame.height * 0.75
+        func selected() -> XCUIElement? { values.allElementsBoundByIndex.first { $0.isSelected && middle.contains($0.frame.midY) } }
+        for _ in 0..<4 where selected() == nil { list.swipeDown(velocity: .slow) }
+        let on = try XCTUnwrap(selected()), label = on.label
         XCTAssertTrue(on.isEnabled)
         on.tap()
-        XCTAssertTrue(wait(off).isEnabled)
+        let givenBack = values.matching(NSPredicate(format: "label == %@ AND selected == false", label)).firstMatch
+        XCTAssertTrue(wait(givenBack).isEnabled)
         app.navigationBars["Cities"].buttons["Use"].tap()
         wait(app.buttons["Filters: 1"], 15)
         // The server takes them.
@@ -314,7 +319,8 @@ final class ReportsUITests: AppTestCase {
         wait(text(containing: "subscribers"), 70)
         shot("recurring-by")
         go(to: "visitors")
-        wait(element("activity"), 70)
+        wait(element("map"), 70)
+        settled(scroll(to: element("activity")))
         shot("activity")
     }
 

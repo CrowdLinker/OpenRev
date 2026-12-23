@@ -242,7 +242,7 @@ struct Facts: View {
     init(_ items: [Fact]) { self.items = items }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
+        AdaptiveGrid(minimum: width, spacing: 12, lineSpacing: 12) {
             ForEach(items.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(items[index].title).font(.footnote).foregroundStyle(.secondary)

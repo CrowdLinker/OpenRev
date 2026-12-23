@@ -136,6 +136,16 @@ extension View {
         if isShown { redacted(reason: .placeholder).accessibilityHidden(true) } else { self }
     }
 
+    /// Runs when this is on the screen or will be after a little more scrolling, so that what's far below isn't asked for in vain.
+    func onNear(_ action: @escaping () -> Void) -> some View {
+        onGeometryChange(for: Bool.self) { view in
+            guard let screen = view.bounds(of: .scrollView) else { return true }
+            return screen.maxY + screen.height / 2 > 0
+        } action: { isNear in
+            if isNear { action() }
+        }
+    }
+
     /// Screens with cards: the background, and a readable width on large windows.
     func pageLayout() -> some View {
         padding(.horizontal, 16).padding(.bottom, 24).frame(maxWidth: 1240).frame(maxWidth: .infinity)
@@ -153,6 +163,45 @@ struct Columns<Content: View>: View {
     private var columnWidth: CGFloat { width == .regular ? min(520, minimum * max(1, scale)) : minimum }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: columnWidth), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) { content }
+        AdaptiveGrid(minimum: columnWidth, spacing: 16, lineSpacing: 16) { content }
+    }
+}
+
+/// As many equal columns as fit, like an adaptive `LazyVGrid`, which guesses the heights of what isn't on screen: with cards as
+/// different as these it can guess forever while someone scrolls, and the app hangs. The few things here can all be measured.
+nonisolated struct AdaptiveGrid: Layout {
+    var minimum: CGFloat
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    private func columns(in width: CGFloat) -> (count: Int, width: CGFloat) {
+        let count = max(1, Int((width + spacing) / (max(1, minimum) + spacing)))
+        return (count, max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    private func heights(_ subviews: Subviews, count: Int, width: CGFloat) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: count).map { start in
+            subviews[start..<min(start + count, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimum
+        let columns = self.columns(in: width)
+        let heights = self.heights(subviews, count: columns.count, width: columns.width)
+        return CGSize(width: width, height: heights.reduce(0, +) + lineSpacing * CGFloat(max(0, heights.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let columns = self.columns(in: bounds.width)
+        var y = bounds.minY
+        for (line, height) in heights(subviews, count: columns.count, width: columns.width).enumerated() {
+            for column in 0..<columns.count where line * columns.count + column < subviews.count {
+                subviews[line * columns.count + column].place(
+                    at: CGPoint(x: bounds.minX + CGFloat(column) * (columns.width + spacing), y: y), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: columns.width, height: nil))
+            }
+            y += height + lineSpacing
+        }
     }
 }
