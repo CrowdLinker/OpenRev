@@ -233,10 +233,11 @@ export function authRoutes() {
     if (!(await checkCurrentPassword(db, user.id, body.current))) fail(400, "Current password is incorrect");
     if (typeof body.password !== "string" || body.password.length < 8) fail(400, "New password must be at least 8 characters");
     // Signs out every other session: a password change is how users cut off someone who got in. Unused reset links stop
-    // working too.
+    // working too, and assistants connected by signing in are disconnected. API keys stay: they may run in other systems.
     await db.batch([
       { sql: "UPDATE users SET password_hash = ? WHERE id = ?", params: [await hashPassword(body.password), user.id] },
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [user.id] },
+      { sql: "DELETE FROM assistants WHERE user_id = ?", params: [user.id] },
       { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [user.id] },
     ]);
     await startSession(c, user.id);

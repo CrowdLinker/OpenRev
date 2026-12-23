@@ -561,6 +561,11 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
+      // Their connected assistants lose the website for good: someone added back has to allow it again.
+      {
+        sql: `DELETE FROM assistant_sites WHERE site_id = ? AND assistant_id IN (SELECT id FROM assistants WHERE user_id = ?)${proxy ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role IS NOT NULL)" : ""}`,
+        params: [site.id, target, ...(proxy ? [site.id, target, target] : [])],
+      },
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
