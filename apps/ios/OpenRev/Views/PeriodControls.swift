@@ -41,6 +41,8 @@ struct PeriodControls: ViewModifier {
                         }
                     }
                     .environment(settings)
+                    // Half a phone is enough to begin with; an iPad has room for all of it.
+                    .presentationDetents(width == .compact ? [.medium, .large] : [.large])
                 }
         } else {
             content
@@ -163,7 +165,6 @@ struct PeriodSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
     }
 }
 
@@ -213,7 +214,6 @@ struct FiltersSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 }

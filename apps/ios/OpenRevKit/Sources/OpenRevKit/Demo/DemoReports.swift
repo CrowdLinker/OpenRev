@@ -673,11 +673,25 @@ struct DemoReports {
                 recent.append(event.merging(names.origin(visit)) { a, _ in a })
             }
         }
+        // Whenever someone looks around, somebody is there: at a quiet hour the last few people stay longer.
+        let company = 1 + Int(catalog.visits.upperBound / 100)
+        var staying: Set<Int> = []
+        if live.count < company {
+            var latest: [(Int, DemoWorld.Visit)] = []
+            eachVisit(from: now - DemoWorld.dayLength, to: now + 1) { index, visit in latest.append((index, visit)) }
+            var visitors = Set(live.map(\.1.visitor))
+            for item in latest.reversed() where live.count < company && visitors.insert(item.1.visitor).inserted {
+                live.append(item)
+                staying.insert(item.0)
+            }
+        }
         var payments: [JSON] = []
         eachSale(from: now - DemoWorld.dayLength + 1, to: now + 1) { _, sale in payments.append(paymentJSON(sale)) }
         return [
             "visitors": Set(live.map(\.1.visitor)).count,
             "sessions": live.sorted { min($0.1.end, now) > min($1.1.end, now) }.map { index, visit -> JSON in
+                let isStaying = staying.contains(index)
+                let started = isStaying ? max(visit.start, now - 8 * 60_000) : visit.start
                 let place = catalog.places[Int(visit.place)]
                 let seen = (0..<max(1, pages(visit))).map(visit.page)
                 var score = 0.013 * catalog.sources[Int(visit.source)].intent
@@ -687,7 +701,7 @@ struct DemoReports {
                 if seen.contains(catalog.pricingPage) { score *= 2.2 }
                 if known(visit.visitor) != nil { score *= 1.5 }
                 var json: JSON = [
-                    "id": visitID(index), "visitor_id": visitorID(visit.visitor), "started_at": visit.start, "last_seen_at": min(visit.end, now),
+                    "id": visitID(index), "visitor_id": visitorID(visit.visitor), "started_at": started, "last_seen_at": isStaying ? now : min(visit.end, now),
                     "pageviews": pages(visit), "page": catalog.pages[seen.last ?? 0].path, "latitude": place.latitude, "longitude": place.longitude,
                     "is_new": visit.isNew ? 1 : 0, "buyer_score": min(0.99, score),
                 ]

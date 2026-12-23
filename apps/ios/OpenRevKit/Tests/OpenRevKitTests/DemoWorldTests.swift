@@ -36,4 +36,17 @@ import Testing
         }
         #expect(abs(visits(world) - visits(later)) < visits(world) / 8)
     }
+
+    @Test func someoneIsAlwaysOnline() async throws {
+        // Every hour of a day, the small ones too.
+        for hour in 0..<24 {
+            let date = Date(timeIntervalSince1970: 1_790_000_000 + Double(hour) * 3600)
+            let client = Client(address: DemoTransport.address, token: DemoTransport.token, transport: DemoTransport(clock: { date }))
+            for website in DemoTransport.websites {
+                let live = try await client.load(.realtime(websiteID: website.id)).value
+                #expect(live.visitors >= 3 && live.sessions.count >= 3, "\(website.name) at \(hour)")
+                #expect(Set(live.sessions.map(\.id)).count == live.sessions.count)
+            }
+        }
+    }
 }
