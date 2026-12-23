@@ -20,6 +20,8 @@ Open the **Your checkout tells OpenRev who buys** step. None of these tests coun
 
 On a busy website, the checkout opened last may be someone else's. That shows just as well whether your checkout passes the visitor.
 
+A website that has been in OpenRev for 30 days and sells nothing, or whose sales are traced, doesn't show it unless you turn it on.
+
 **Hide** closes the list for everyone. You can bring it back in **Settings → General → Show the set-up checklist**. Members who aren't admins and share links never show it, and it shows no amounts.
 
 ## Let your AI coding tool do it

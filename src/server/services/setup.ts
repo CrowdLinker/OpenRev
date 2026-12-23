@@ -1,7 +1,8 @@
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { publicIntegration, type IntegrationRow } from "./integrations";
-import type { MatchReason } from "./match";
+import type { MatchMethod, MatchReason } from "./match";
+import type { PaymentRow } from "./payments";
 import type { Site } from "./sites";
 import { lastTestPayments } from "./test-payments";
 
@@ -38,7 +39,9 @@ export async function noteRefusal(db: Database, siteId: unknown, reason: string 
   const now = Date.now();
   if (now - (noted.get(siteId) ?? 0) < NOTE_EVERY_MS) return;
   if (noted.size > 5000) noted.clear();
-  noted.set(siteId, now);
+  // Anyone can send a request as a bot. It mustn't hide what's wrong with the owner's own visits.
+  const bot = reason === "bot";
+  if (!bot) noted.set(siteId, now);
   let hostname = "";
   try {
     hostname = new URL(String(href)).hostname.toLowerCase().slice(0, 100);
@@ -48,7 +51,7 @@ export async function noteRefusal(db: Database, siteId: unknown, reason: string 
   await db.run(
     `INSERT INTO instance (key, value)
      SELECT ?, ? FROM sites WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE site_id = ?)
-     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+     ON CONFLICT (key) DO ${bot ? "NOTHING" : "UPDATE SET value = excluded.value"}`,
     [refusalKey(siteId), JSON.stringify({ reason, hostname }), siteId, siteId],
   );
 }
@@ -62,37 +65,48 @@ const CHECKOUT_WORKS = new Set<string>(["no_visit", "visit_deleted"] satisfies M
 
 interface Evidence {
   provider: string;
+  /** Credited to a visit, also one that was deleted since because it was old. */
   linked: boolean;
+  /** The checkout, or the page after it, said who bought. The buyer's email or an earlier sale doesn't show that. */
+  named: boolean;
   reason: string | null;
   at: number;
   test: boolean;
 }
 
+/** Sales looked at. Invoices and the like say nothing about the checkout, and there may be many of them. */
+const SALES = 300;
+const NAMED = new Set<string>(["checkout", "success_page"] satisfies MatchMethod[]);
+
 /** What the last sales, real and test, say about the checkout. Newest first. */
-async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationRow[]): Promise<Evidence[]> {
-  const rows = await rt.db.all<{ provider: string; ts: number; session: string | null; match_reason: string | null }>(
-    `SELECT p.provider, p.ts, s.id AS session, p.match_reason
-       FROM payments p LEFT JOIN sessions s ON s.id = p.last_session_id
-      WHERE p.site_id = ? AND p.type = 'new' AND p.match_set_by IS NULL
-      ORDER BY p.ts DESC LIMIT 20`,
+async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationRow[]) {
+  const rows = await rt.db.all<Pick<PaymentRow, "provider" | "ts" | "received_via" | "last_session_id" | "match_method" | "match_reason" | "match_set_by">>(
+    `SELECT provider, ts, received_via, last_session_id, match_method, match_reason, match_set_by
+       FROM payments WHERE site_id = ? AND type = 'new' ORDER BY ts DESC LIMIT ${SALES}`,
     [site.id],
   );
-  const sales = rows
-    .filter((r) => r.session || (r.match_reason && !NO_EVIDENCE.has(r.match_reason)))
-    .map((r) => ({ provider: r.provider, linked: !!r.session, reason: r.match_reason, at: Number(r.ts), test: false }));
+  const connected = new Set(integrations.map((i) => i.provider));
+  // Payments sent to the API can carry any provider's name.
+  const providerOf = (r: { provider: string; received_via: string | null }) => (r.received_via === "api" && !connected.has(r.provider) ? "api" : r.provider);
+  // Without cookies there's no id to pass: any way to find the buyer is as good as it gets.
+  const named = (method: string | null) => !!site.settings.cookieless || !method || NAMED.has(method);
+  const sales: Evidence[] = rows
+    .filter((r) => !r.match_set_by && (r.last_session_id || (r.match_reason && !NO_EVIDENCE.has(r.match_reason))))
+    .map((r) => ({ provider: providerOf(r), linked: !!r.last_session_id, named: !!r.last_session_id && named(r.match_method), reason: r.match_reason, at: Number(r.ts), test: false }));
   const tests = await lastTestPayments(rt, site.id);
   for (const i of integrations) {
     const t = tests.get(i.id);
-    if (t) sales.push({ provider: i.provider, linked: t.source !== null, reason: t.match_reason, at: t.received_at, test: true });
+    if (t) sales.push({ provider: i.provider, linked: t.source !== null, named: t.source !== null && named(t.match_method), reason: t.match_reason, at: t.received_at, test: true });
   }
-  return sales.sort((a, b) => b.at - a.at);
+  // A payment that no connection brought: the website sends them to the API.
+  const viaApi = rows.find((r) => !connected.has(r.provider));
+  return { sales: sales.sort((a, b) => b.at - a.at), viaApi: viaApi ? providerOf(viaApi) : null };
 }
 
-function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], sales: Evidence[]): SetupStep {
+function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], viaApi: string | null): SetupStep {
   const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error);
-  // A test checkout that OpenRev looked up itself doesn't show that events come in.
-  const sale = sales.find((s) => !s.test);
-  if (working || sale) return { id: "provider", state: "done", provider: working?.provider ?? sale?.provider };
+  if (working) return { id: "provider", state: "done", provider: working.provider };
+  if (viaApi) return { id: "provider", state: "done", provider: viaApi };
   const i = integrations.at(-1);
   if (!i) return { id: "provider", state: "todo" };
   const step = { id: "provider" as const, provider: i.provider };
@@ -102,29 +116,42 @@ function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>
   return { ...step, state: "waiting" };
 }
 
-/** Whether a sale can be traced on this website, step by step, from what OpenRev has seen. Says no amounts. */
-export async function setupSteps(rt: Runtime, site: Site): Promise<SetupStep[]> {
-  const [visit, refused, rows] = await Promise.all([
+/** After this long, a website that sells nothing, or whose sales are traced, isn't being set up any more. */
+const SETTLED_MS = 30 * 86_400_000;
+
+/**
+ * Whether a sale can be traced on this website, step by step, from what OpenRev has seen. Says no amounts.
+ * `shown`: whether the Dashboard has a reason to show it, unless the owner chose.
+ */
+export async function setupSteps(rt: Runtime, site: Site): Promise<{ steps: SetupStep[]; shown: boolean }> {
+  const [seen, refused, rows] = await Promise.all([
     rt.db.first("SELECT id FROM sessions WHERE site_id = ? LIMIT 1", [site.id]),
     rt.db.first<{ value: string }>("SELECT value FROM instance WHERE key = ?", [refusalKey(site.id)]),
     rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
   ]);
+  const { sales, viaApi } = await salesEvidence(rt, site, rows);
+  const provider = providerStep(await Promise.all(rows.map((r) => publicIntegration(rt, r, ""))), viaApi);
+  const best = (of: (s: Evidence) => boolean) => sales.find((s) => of(s) && !s.test) ?? sales.find(of);
+  const linked = best((s) => s.linked);
+  const named = best((s) => s.named);
+  // Old visits may be deleted by now. A sale linked to one shows that they came in.
+  const visit = !!seen || !!linked;
   const refusal = !visit && refused ? (JSON.parse(refused.value) as { reason: string; hostname: string }) : null;
-  const sales = await salesEvidence(rt, site, rows);
-  const provider = providerStep(await Promise.all(rows.map((r) => publicIntegration(rt, r, ""))), sales);
 
-  const linked = sales.find((s) => s.linked && !s.test) ?? sales.find((s) => s.linked);
   const last = sales[0];
-  const about = { provider: (linked ?? last)?.provider ?? provider.provider };
+  const about = { provider: (named ?? linked ?? last)?.provider ?? provider.provider };
   const failing = last && !linked ? { state: "problem" as const, reason: last.reason ?? "unknown", ...(last.test ? { test: true } : {}) } : null;
   // A sale also needs the provider to tell OpenRev about it.
-  const traced = !!linked && provider.state === "done";
-  const checkoutWorks = !!linked || (!!failing && CHECKOUT_WORKS.has(failing.reason));
-  return [
+  const traced = !!linked && (!linked.test || provider.state === "done");
+  const checkoutWorks = !!named || (!!failing && CHECKOUT_WORKS.has(failing.reason));
+  const steps: SetupStep[] = [
     { id: "script", state: visit || refusal ? "done" : "todo" },
     refusal ? { id: "visit", state: "problem", reason: refusal.reason, detail: refusal.hostname } : { id: "visit", state: visit ? "done" : "todo" },
     provider,
     { id: "checkout", ...about, ...(checkoutWorks ? { state: "done" } : (failing ?? { state: "todo" })) },
     { id: "sale", ...about, ...(traced ? { state: "done", ...(linked.test ? { test: true } : {}) } : checkoutWorks && failing ? failing : { state: "todo" }) },
   ];
+  const sellsNothing = !rows.length && !viaApi && !last;
+  const settled = visit && site.created_at < Date.now() - SETTLED_MS && (sellsNothing || (!!linked && !linked.test));
+  return { steps, shown: site.settings.hideSetup === undefined ? !settled : !site.settings.hideSetup };
 }

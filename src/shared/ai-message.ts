@@ -41,11 +41,12 @@ Use the way this project adds scripts (in Next.js, next/script in the root layou
     } else if (code) {
       const known = frameworksFor(provider);
       const f = known.find((x) => x.id === framework) ?? known[0];
-      tasks.push(`Pass the visitor's id to ${c.name} when a buyer checks out. The OpenRev script keeps it in the cookie "openrev_visitor_id". Find every place where this project ${what === "subscription" ? "creates a subscription" : "starts a payment"} and add the id there. This is how it looks in ${f.name}; in another framework, do the same its way:
+      const inBrowser = f.id === "browser";
+      tasks.push(`Pass the visitor's id to ${c.name} when a buyer checks out. The OpenRev script keeps it in the cookie "openrev_visitor_id". Find every place where this project ${what === "subscription" ? "creates a subscription" : "starts a payment"} and add the id there. ${inBrowser ? "This is how it looks" : `This is how it looks in ${f.name}; in another framework, do the same its way`}:
 
 ${block(code, f.lang)}
 
-Read the cookie in the request that starts the checkout, not in a webhook: a webhook has no buyer's cookies. Keep everything that is passed already, such as other metadata.
+${inBrowser ? "This runs in the buyer's browser, where the checkout is opened." : "Read the cookie in the request that starts the checkout, not in a webhook: a webhook has no buyer's cookies."} Keep everything that is passed already, such as other metadata.
 ${guide}`);
       checks.push(`Start a checkout in ${c.name}'s test mode, if it has one, from a page that loads the script. The value sent as ${provider === "api" ? "visitor_id" : "openrev_visitor_id"} must be the same as in the browser's openrev_visitor_id cookie, not "none".`);
     } else {

@@ -10,7 +10,7 @@ export function setupStepRoutes() {
   const app = new Hono<AppEnv>();
   app.get("/sites/:siteId/setup", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
-    return c.json({ steps: await setupSteps(c.get("rt"), site) });
+    return c.json(await setupSteps(c.get("rt"), site));
   });
 
   /** Whether OpenRev can ask the payment provider for the last opened checkout. */

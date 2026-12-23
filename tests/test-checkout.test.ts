@@ -58,10 +58,10 @@ describe.each(DATABASES)("the test checkout (%s)", (_name, makeDb) => {
     expect(asked[0]).toContain("created[gte]=");
     expect(await rt.db.all("SELECT id FROM payments WHERE site_id = ?", [site.id])).toEqual([]);
     // The checkout works, but nothing shows yet that Stripe tells OpenRev about sales.
-    const state = Object.fromEntries((await setupSteps(rt, site)).map((s) => [s.id, s.state]));
+    const state = Object.fromEntries((await setupSteps(rt, site)).steps.map((s) => [s.id, s.state]));
     expect(state).toMatchObject({ provider: "waiting", checkout: "done", sale: "todo" });
     await rt.db.run("UPDATE integrations SET last_event_at = 5 WHERE site_id = ?", [site.id]);
-    expect((await setupSteps(rt, site)).at(-1)).toMatchObject({ state: "done", test: true });
+    expect((await setupSteps(rt, site)).steps.at(-1)).toMatchObject({ state: "done", test: true });
   });
 
   it("says why a checkout isn't linked, and when there is none", async () => {
@@ -97,6 +97,6 @@ describe.each(DATABASES)("the test checkout (%s)", (_name, makeDb) => {
     expect(await simulateSale(rt, site, "paddle", "user_12345678")).toEqual({ source: null, match_reason: "unknown_visitor_id" });
     expect(await simulateSale(rt, site, "paddle", "none")).toEqual({ source: null, match_reason: "no_visitor_id" });
     for (const table of ["payments", "test_payments"]) expect(await rt.db.all(`SELECT * FROM ${table} WHERE site_id = ?`, [site.id])).toEqual([]);
-    expect((await setupSteps(rt, site))[3].state).toBe("todo");
+    expect((await setupSteps(rt, site)).steps[3].state).toBe("todo");
   });
 });
