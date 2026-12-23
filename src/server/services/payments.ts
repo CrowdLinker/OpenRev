@@ -82,9 +82,22 @@ export interface PaymentRow {
 }
 
 const viaRank = (col: string) => `CASE ${col} ${RECEIVED_VIA.map((v, i) => `WHEN '${v}' THEN ${i + 1}`).join(" ")} ELSE 0 END`;
-/** On a repeat: stronger evidence replaces weaker, but only when it is about the same payment as stored. */
-const KEEP_STRONGEST = `CASE WHEN payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
-                                  AND ${viaRank("excluded.received_via")} > ${viaRank("payments.received_via")} THEN excluded.received_via ELSE payments.received_via END`;
+/**
+ * On a repeat, the row says no more than what stands behind all of it. Stronger evidence replaces weaker only when it
+ * agrees with what is stored (a day apart at most: a webhook and an import can date a payment differently). Weaker
+ * evidence that adds the subscription or its interval, and so changes MRR, becomes the row's.
+ */
+const KEEP_STRONGEST = `CASE
+                WHEN ${viaRank("excluded.received_via")} > ${viaRank("payments.received_via")}
+                  AND payments.type = excluded.type AND payments.amount = excluded.amount AND payments.currency = excluded.currency
+                  AND payments.ts - excluded.ts BETWEEN -86400000 AND 86400000
+                  AND (payments.subscription_id IS NULL OR payments.subscription_id = excluded.subscription_id)
+                  AND (payments.billing_interval IS NULL OR (payments.billing_interval = excluded.billing_interval AND payments.billing_interval_count = excluded.billing_interval_count))
+                  THEN excluded.received_via
+                WHEN ${viaRank("excluded.received_via")} < ${viaRank("payments.received_via")}
+                  AND ((payments.subscription_id IS NULL AND excluded.subscription_id IS NOT NULL) OR (payments.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL))
+                  THEN excluded.received_via
+                ELSE payments.received_via END`;
 
 interface AttributionSessions {
   first: string | null;
@@ -315,8 +328,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   }
   if (existing && input.cumulative && Number(existing.amount) !== signed) {
     statements.push({
-      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = ? WHERE id = ?",
-      params: [signed, revenue, ts, input.receivedVia ?? null, existing.id],
+      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END WHERE id = ?",
+      params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],
     });
   }
   await db.batch(statements);

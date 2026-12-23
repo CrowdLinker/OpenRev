@@ -28,6 +28,7 @@ const PII_FIELDS = [
   "subscription_id",
   "ref",
   "description",
+  "received_via",
 ];
 
 function scrub<T extends Record<string, unknown>>(row: T): T {

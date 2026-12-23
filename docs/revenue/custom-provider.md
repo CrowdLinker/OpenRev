@@ -177,6 +177,7 @@ Rules (see `NormalizedPayment` in `src/server/services/payments.ts`):
 - `transactionId` must be unique per provider and identical for retries. If the provider sends two events for the same money (e.g. an order and a subscription payment for a subscription's first charge), map both to the same id or skip one of them.
 - `type`: `new` for first purchases, `renewal` for recurring charges, `refund` for refunds. Set `relatedTransactionId` on refunds and `cumulative: true` when the provider reports cumulative refunded totals.
 - Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason appears in the integration log.
+- `signsWebhooks: () => false` if webhooks prove themselves with a secret address (`urlTokenMatches`) instead of a signature. OpenRev keeps this with each payment.
 - Optional `goals`: `free_trial`, `trial_started`, `subscription_cancel_scheduled`, `subscription_ended`, `trial_converted`.
 - Optional `importHistory(config, cursor)` to backfill payments from the provider's API (paginated; return `nextCursor: null` when done).
 - Optional `normalize(value)` on a field cleans a setting before it is saved (Polar's **Products to count** trims, lowercases and de-duplicates product ids). Throw an `Error` to reject the value; the dashboard shows its message.

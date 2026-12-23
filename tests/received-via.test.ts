@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { hmacHex } from "../src/server/lib/crypto";
+import { PROVIDERS } from "../src/server/providers";
 import { createApiKey, createUser } from "../src/server/services/auth";
 import { encryptConfig, importPage, type IntegrationRow } from "../src/server/services/integrations";
 import { recordPayment, type NormalizedPayment } from "../src/server/services/payments";
@@ -17,6 +19,15 @@ const DATABASES: [string, () => Promise<Database>][] = [
 ];
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("knows every provider whose webhooks have only a secret address", () => {
+  for (const p of PROVIDERS) {
+    const code = readFileSync(new URL(`../src/server/providers/${p.id}.ts`, import.meta.url), "utf8");
+    if (/urlTokenMatches\(/.test(code)) expect(p.signsWebhooks, p.id).toBeDefined();
+  }
+  const custom = PROVIDERS.find((p) => p.id === "custom")!;
+  expect([custom.signsWebhooks!({ signatureAlgorithm: "none" }), custom.signsWebhooks!({})]).toEqual([false, true]);
+});
 
 describe.each(DATABASES)("how a payment came in (%s)", (_name, make) => {
   async function setup() {
@@ -83,5 +94,40 @@ describe.each(DATABASES)("how a payment came in (%s)", (_name, make) => {
     await recordPayment(rt, site, { ...refund, receivedVia: "webhook" });
     await recordPayment(rt, site, { ...refund, amount: 200, receivedVia: "import" });
     expect(await via("refund_1")).toBe("import");
+  });
+
+  const sale: NormalizedPayment = { provider: "stripe", transactionId: "in_1", type: "new", amount: 2900, currency: "USD", timestamp: 1_760_000_000_000 };
+
+  it("doesn't confirm what the provider says otherwise", async () => {
+    const { rt, site, via } = await setup();
+    const other: [string, Partial<NormalizedPayment>][] = [
+      ["same", {}],
+      ["hours", { timestamp: sale.timestamp! + 5 * 3_600_000 }],
+      ["date", { timestamp: sale.timestamp! + 40 * 86_400_000 }],
+      ["type", { type: "renewal" }],
+      ["currency", { currency: "EUR" }],
+      ["subscription", { subscriptionId: "sub_mine" }],
+      ["interval", { interval: { unit: "year", count: 1 } }],
+    ];
+    for (const [transactionId, claim] of other) {
+      await recordPayment(rt, site, { ...sale, ...claim, transactionId, receivedVia: "api" });
+      await recordPayment(rt, site, { ...sale, transactionId, receivedVia: "import" });
+    }
+    const got = Object.fromEntries(await Promise.all(other.map(async ([tx]) => [tx, await via(tx)])));
+    expect(got).toEqual({ same: "import", hours: "import", date: "api", type: "api", currency: "api", subscription: "api", interval: "api" });
+  });
+
+  it("goes down to the API's when the API adds a subscription", async () => {
+    const { rt, site, via } = await setup();
+    await recordPayment(rt, site, { ...sale, receivedVia: "webhook" });
+    await recordPayment(rt, site, { ...sale, receivedVia: "api", subscriptionId: "sub_mine", interval: { unit: "month", count: 1 } });
+    expect(await via("in_1")).toBe("api");
+  });
+
+  it("doesn't confirm a sale with a refund of the same id", async () => {
+    const { rt, site, via } = await setup();
+    await recordPayment(rt, site, { ...sale, amount: 1, currency: "JPY", receivedVia: "api" });
+    await recordPayment(rt, site, { ...sale, type: "refund", cumulative: true, receivedVia: "webhook" });
+    expect(await via("in_1")).toBe("api");
   });
 });
