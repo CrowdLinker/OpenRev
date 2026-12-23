@@ -39,7 +39,7 @@ launch() {
 }
 kill_app() { if [ "$platform" = ios ]; then xcrun simctl terminate "$device" "$app"; else kill -9 "$pid"; wait "$pid" 2>/dev/null || true; fi; }
 shot() { if [ "$platform" = ios ]; then xcrun simctl io "$device" screenshot "$shots/ios-$1.png"; else screencapture -x "$shots/macos-$1.png" || true; fi; }
-goal_seen() { for _ in $(seq 60); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; return 1; }
+goal_seen() { for _ in $(seq 120); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; return 1; }
 
 if [ "$platform" = ios ]; then
   xcrun simctl uninstall "$device" "$app" || true

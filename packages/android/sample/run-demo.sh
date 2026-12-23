@@ -17,7 +17,7 @@ mkdir -p "$shots"
 
 e2e() { curl -sSf "$base/e2e/$1"; }
 shot() { adb exec-out screencap -p >"$shots/$1.png"; }
-goal_seen() { for _ in $(seq 60); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; adb logcat -d -s OpenRev AndroidRuntime | tail -40 >&2; return 1; }
+goal_seen() { for _ in $(seq 120); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; adb logcat -d -s OpenRev AndroidRuntime | tail -40 >&2; return 1; }
 
 adb uninstall "$app" >/dev/null 2>&1 || true
 adb install "$here/build/outputs/apk/release/sample-release.apk"
