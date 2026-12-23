@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
+import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { getRates } from "../lib/currency";
@@ -73,25 +74,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
-    const days = rt.config.retentionDays;
-    if (days && days > 0) {
-      const cutoff = now - days * 86_400_000;
-      await rt.db.run("DELETE FROM events WHERE ts < ?", [cutoff]);
-      await rt.db.batch([
-        // A visitor's row keeps the start of their latest session (ingest.ts); before old sessions go, it takes their
-        // last activity, so "last seen" stays right for visitors whose sessions are all deleted.
-        {
-          // "+ 0" keeps SQLite on sessions_visitor, so each lookup reads one visitor's sessions, not the site's.
-          sql: `UPDATE visitors SET last_seen = (
-                  SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
-                WHERE EXISTS (
-                  SELECT 1 FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id
-                    AND s.started_at < ? AND s.last_seen_at > visitors.last_seen)`,
-          params: [cutoff],
-        },
-        { sql: "DELETE FROM sessions WHERE started_at < ?", params: [cutoff] },
-      ]);
-    }
   });
+
+  // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
+  const days = rt.config.retentionDays;
+  if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
   return ran;
 }
