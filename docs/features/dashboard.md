@@ -2,7 +2,7 @@
 
 ## Overview
 
-The top row shows **Visitors, Revenue, Conversion rate** (visitors who made a first purchase ÷ visitors), **Revenue per visitor, Bounce rate, Session time** and **Online now**, each compared with the previous period of the same length. Click a metric to plot it; click **Revenue** to toggle the revenue bars.
+The top row shows **Visitors, Revenue, Conversion rate** (visitors who made a first purchase ÷ visitors), **Revenue per visitor, Bounce rate, Session time** and **Online now**, each compared with the previous period of the same length. Click a metric to plot it; click **Revenue** to toggle the revenue bars. Under it, [**Revenue traced**](../revenue/README.md#revenue-traced) says how much of your revenue OpenRev credits to a visit.
 
 Below the chart, every panel shows visitors **and** revenue:
 
@@ -35,7 +35,7 @@ Search visitors by name, email, user id or visitor id, show only customers, or v
 
 ## Revenue
 
-Net revenue, new revenue, renewals, refunds, payments, average order value and customers; revenue by channel, referrer, campaign, country and landing page; **customer lifetime value** by first touch; and every payment with its attributed source.
+Net revenue, new revenue, renewals, refunds, payments, average order value and customers; revenue by channel, referrer, campaign, country and landing page; **customer lifetime value** by first touch; and every payment with its attributed source. **Revenue traced** shows how much of it is credited to a visit and why the rest isn't. Click the reason, there or beside a payment, to see how to fix it with your payment provider and framework.
 
 ## Funnels
 
