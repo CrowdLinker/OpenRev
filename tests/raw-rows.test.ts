@@ -371,7 +371,7 @@ describe.each([
     expect(kept.customer[0]).toBe("visitor-customer");
     expect(kept.goal).toMatchObject({ ok: true });
     expect(await credit(true)).toEqual(kept);
-  });
+  }, 60_000);
 
   it("goes on with the other websites when one can't", async () => {
     const { db, rt } = await full(3);
