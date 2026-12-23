@@ -90,7 +90,7 @@ async function saleOf(db: Database, siteId: string, p: PaymentRow, related?: str
   return new Set(sales.map(creditedTo)).size === 1 ? sales[0] : null;
 }
 
-const creditedTo = (p: PaymentRow) => (p.match_set_by ? `by hand ${p.match_set_by}` : p.last_session_id ? `visitor ${p.visitor_id}` : "");
+const creditedTo = (p: PaymentRow) => [p.match_set_by, p.first_session_id, p.last_session_id, p.touch_session_id].join(" ");
 
 /**
  * The payment that the owner said wasn't sold on the website, when this renewal belongs to it: it's of the same
