@@ -97,8 +97,16 @@ struct DemoCatalog: Sendable {
         .init(device: "desktop", browser: "Arc", os: "macOS", weight: 1),
     ]
 
+    private static var lumenTimeZone: TimeZone {
+        #if DEBUG
+        // Pictures for the App Store need a day that's almost over, whenever they're made.
+        if let zone = ProcessInfo.processInfo.environment["DEMO_TIME_ZONE"].flatMap(TimeZone.init(identifier:)) { return zone }
+        #endif
+        return TimeZone(identifier: "America/New_York") ?? .gmt
+    }
+
     static let lumen = DemoCatalog(
-        id: "demo-lumen", name: "Lumen", domain: "lumen.example", timeZone: TimeZone(identifier: "America/New_York") ?? .gmt, currency: "USD",
+        id: "demo-lumen", name: "Lumen", domain: "lumen.example", timeZone: lumenTimeZone, currency: "USD",
         kpiGoal: "signup", visits: 170...690, signupRate: 0.05, purchaseRate: 0.2, provider: "stripe",
         sources: [
             .init(channel: "Direct", weight: 21, intent: 0.9),

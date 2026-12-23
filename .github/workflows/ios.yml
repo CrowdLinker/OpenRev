@@ -115,7 +115,8 @@ jobs:
           cd "$RUNNER_TEMP/screens"
           for f in *.png; do
             if [ "${{ matrix.name }}" = iPad ] && [[ "$f" != portrait-* ]]; then sips -r 270 "$f" > /dev/null; fi
-            sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" > /dev/null
+            quality=80; if [[ "$f" = store-* ]]; then quality=95; fi
+            sips -s format jpeg -s formatOptions $quality "$f" --out "${f%.png}.jpg" > /dev/null
           done
           ls
       - uses: actions/upload-artifact@v4

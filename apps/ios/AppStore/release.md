@@ -24,8 +24,8 @@ Try on real devices what a simulator can't show: scanning the code with the came
 
 ## App Store
 
-1. Publish the policy in [privacy.md](privacy.md) and enter its address under App Privacy. Answer the question there with "No".
-2. Fill in the version page from [listing.md](listing.md), and upload the pictures in `screenshots/`: the iPhone ones under 6.9", the iPad ones under 13". Apple scales them for smaller devices.
+1. Publish the policy in [privacy.md](privacy.md) and enter its address under App Privacy. The same file has the answers to the questions there, and one to decide yourself.
+2. Fill in the version page from [listing.md](listing.md), and upload the pictures in `screenshots/` (made by `UITests/StoreUITests.swift`): the iPhone ones under 6.9", the iPad ones under 13". Apple scales them for smaller devices.
 3. Paste [review-notes.md](review-notes.md), and enter a name, phone number and email for the reviewer.
 4. Age rating, price (free) and countries.
 5. Choose the build, then Add for Review, Submit. Choose "Manually release this version" to pick the moment yourself.
