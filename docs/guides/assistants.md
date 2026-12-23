@@ -52,7 +52,8 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
   isn't included.
 - What you can see there: visitors, their names and emails if your website sends them, and revenue. If you can't see
   revenue on a website, the assistant can't either.
-- When you lose access to a website or to its revenue, so does the assistant, at the same moment. When your account is
+- When you lose access to a website or to its revenue, so does the assistant, at the same moment. If you may see revenue
+  again later, so can the assistant. When your account is
   deleted, its assistants are disconnected.
 
 What the assistant reads goes to the company that runs it. Their terms say what happens with it there.
@@ -71,6 +72,8 @@ assistant's access at once. An assistant that nobody uses for 90 days is disconn
 - **A new password disconnects all your assistants.** Connect the ones you use again. API keys and account tokens keep
   working, since other systems may use them: revoke the ones that someone may have seen.
 - **When you're removed from a website and added again**, connect the assistant again to let it read that website.
+- **"The app disconnected itself."** You removed the connection in the assistant. If you didn't, someone may have copied its
+  sign-in.
 - **"OpenRev disconnected it, because its sign-in was used twice."** The assistant's sign-in works once and is then
   replaced. When an old one comes back, someone may have copied it, so OpenRev ends the connection. It can also be a
   mistake in the app. If you still use the assistant, connect it again.
@@ -84,6 +87,7 @@ assistant's access at once. An assistant that nobody uses for 90 days is disconn
 | The assistant says it can't reach the server | It connects from the internet. Check your firewall, and any sign-in page in front of OpenRev: see [below](#behind-a-proxy-or-a-firewall). |
 | "The app asked for another address" | Paste the address exactly as OpenRev shows it. |
 | "OpenRev couldn't read the app's description" | OpenRev reads it from the app's website. Allow outgoing https, or choose automatic registration (DCR) in the assistant. |
+| The assistant can't register, or gets a 429 while connecting | At most 300 apps can register from one address in 15 minutes, and assistants share their addresses. Try again later. |
 | "OpenRev doesn't know this app any more" | Remove the connection in the assistant and add it again. |
 
 ## Behind a proxy or a firewall
@@ -115,7 +119,9 @@ authorization server.
 - **PKCE** with S256 is required. `resource`, when sent, must be OpenRev's own `/mcp` address. Each answer carries `iss`
   (RFC 9207).
 - **Tokens:** a code works once, for 2 minutes. An access token lasts an hour. A refresh token lasts 90 days and is
-  replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. OpenRev stores only hashes of them.
+  replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. The
+  app has to go on with one of them: using two ends the connection. A connection gets new tokens at most 60 times in 15
+  minutes. OpenRev stores only hashes of them.
 - **Scope:** `analytics:read`. `analytics:write` is reserved, and no app gets it.
 
 What the two products need:
