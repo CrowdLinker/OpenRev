@@ -114,7 +114,8 @@ function appClient(app: IncomingEvent["app"]): UserAgentInfo {
   return { browser: "App", browserVersion: str(app?.version, 20), os, osVersion: str(app?.osVersion, 20)?.split(".")[0] ?? null, device, inApp: null };
 }
 
-function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
+/** Whether the website's exclusion rules leave a request out. */
+export function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
   const s = site.settings;
   if (meta.ip && s.excludedIps?.some((rule) => ipMatches(rule, meta.ip!))) return true;
   if (s.excludedHostnames?.some((h) => h.toLowerCase().trim().replace(/^www\./, "") === hostname)) return true;
@@ -167,6 +168,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
       params: [visitorId, site.id, owner, sessionId, sessionId, sessionId],
     },
     { sql: "UPDATE checkout_refs SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (

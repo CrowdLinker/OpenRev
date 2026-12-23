@@ -8,6 +8,7 @@ import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
+import type { ReplayStorage } from "./services/replay";
 import type { Site } from "./services/sites";
 
 export const VERSION = "0.2.3";
@@ -102,6 +103,8 @@ export interface Runtime {
   smtpConnect?: SmtpConnect;
   /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
   responseCache?: ResponseCache;
+  /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */
+  replay?: ReplayStorage;
 }
 
 export type AppEnv = {

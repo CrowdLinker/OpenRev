@@ -27,6 +27,7 @@
 ## Product
 - [Using the dashboard](features/dashboard.md)
 - [MRR and churn](features/mrr.md)
+- [Session replay](features/session-replay.md) (being built: storage, limits and deletion)
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)

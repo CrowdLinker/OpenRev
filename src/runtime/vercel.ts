@@ -21,6 +21,7 @@ import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
 import { postPublic } from "./public-post";
@@ -100,6 +101,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
         smtpConnect: connectNodeSocket,
+        replay: replayStorage(env),
       }),
       (err) => {
         runtime = null;

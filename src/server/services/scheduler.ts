@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
+import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -73,11 +74,16 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
+    await deleteLeftoverRecordings(rt.db, now);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
   if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+
+  // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
+  await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));
+  await run("replay-delete", 60_000, () => purgeRecordings(rt, now));
   return ran;
 }

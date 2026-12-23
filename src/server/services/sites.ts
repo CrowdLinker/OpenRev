@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import type { ReplaySettings } from "./replay";
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
@@ -39,6 +40,8 @@ export interface SiteSettings {
   appIds?: string[];
   /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
   shareSections?: ShareSection[];
+  /** Session replay (services/replay.ts). Unset until someone saves its settings. */
+  replay?: Partial<ReplaySettings>;
 }
 
 export interface Site {

@@ -1,0 +1,568 @@
+import type { Runtime } from "../context";
+import type { Database, Statement } from "../db/types";
+import { isBot } from "../lib/bots";
+import { isValidClientId, uuid } from "../lib/ids";
+import { s3ConfigFromEnv, s3Store, type ObjectStore } from "../lib/object-store";
+import { normalizeGeo } from "../lib/geo";
+import { matchPath } from "../lib/validate";
+import { isExcluded, normalizePath, SESSION_TIMEOUT, type RequestMeta } from "./ingest";
+import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
+
+/**
+ * Session replay: where recordings are kept, which visits are recorded, and when recordings go.
+ *
+ * A recording's data never enters the database. It arrives in parts, each one a gzipped file in object storage under
+ * `replay/<website>/<recording>/<number>.gz`, and the database has one row per recording. Everything in a part comes
+ * from a visitor's browser: treat it as hostile wherever it's shown.
+ */
+
+// ---- storage ------------------------------------------------------------------
+
+export interface ReplayStorage {
+  store?: ObjectStore;
+  kind?: "r2" | "s3" | "folder";
+  /** Comes before every key (REPLAY_PREFIX), so that several instances can share a bucket. */
+  prefix?: string;
+  /** Storage is set up, but can't work: what's wrong with it. */
+  problem?: string;
+}
+
+/** Where recordings go: `own`, an R2 binding, else REPLAY_S3_*, else `fallback`, a folder. */
+export function replayStorage(env: Record<string, unknown>, own?: ReplayStorage | null, fallback?: () => ReplayStorage): ReplayStorage {
+  const prefix = typeof env.REPLAY_PREFIX === "string" ? env.REPLAY_PREFIX.trim().replace(/^\/+|\/+$/g, "") : "";
+  if (prefix && !/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(prefix)) return { problem: "REPLAY_PREFIX can have letters, digits, - _ and / only" };
+  if (own) return { ...own, prefix };
+  const s3 = s3ConfigFromEnv(env);
+  if (s3) return "problem" in s3 ? s3 : { store: s3Store(s3.config), kind: "s3", prefix };
+  return fallback ? { ...fallback(), prefix } : {};
+}
+
+const partKey = (rt: Runtime, siteId: string, id: string, part: number) => `${rt.replay?.prefix ? `${rt.replay.prefix}/` : ""}replay/${siteId}/${id}/${part}.gz`;
+
+// ---- settings -----------------------------------------------------------------
+
+export interface ReplaySettings {
+  enabled: boolean;
+  /** Percent of visits recorded. Visits that reach a goal or a checkout are recorded from then on whatever this says. */
+  sample: number;
+  /** Recordings kept per calendar month (UTC). */
+  monthlyLimit: number;
+  /** Days until a recording is deleted. */
+  keepDays: number;
+  /** "personal" masks emails and digits in the page's text, "all" masks all of it. Typed text is always masked. */
+  maskText: "personal" | "all";
+  /** CSS selectors: masked, left out altogether, and shown as they are. */
+  mask: string[];
+  block: string[];
+  unmask: string[];
+  excludedPaths: string[];
+  /** Pages that count as a checkout. */
+  checkoutPaths: string[];
+  /** Also record visitors who are tracked without cookies. */
+  cookieless: boolean;
+  /** Whether viewers can watch, not only owners and admins. */
+  viewers: boolean;
+}
+
+export const REPLAY_DEFAULTS: ReplaySettings = {
+  enabled: false,
+  sample: 100,
+  monthlyLimit: 1000,
+  keepDays: 30,
+  maskText: "personal",
+  mask: [],
+  block: [],
+  unmask: [],
+  excludedPaths: [],
+  checkoutPaths: ["/checkout*"],
+  cookieless: false,
+  viewers: false,
+};
+
+export const REPLAY_MAX = { monthlyLimit: 100_000, keepDays: 365 };
+
+/** A website's replay settings, with the default for whatever isn't stored. */
+export function replaySettings(settings: SiteSettings): ReplaySettings {
+  return { ...REPLAY_DEFAULTS, ...settings.replay };
+}
+
+/** The settings after a change, or what's wrong with it. Keys it doesn't know are ignored. */
+export function changeReplaySettings(current: ReplaySettings, input: Record<string, unknown>): ReplaySettings | { error: string } {
+  const next = { ...current };
+  for (const key of ["enabled", "cookieless", "viewers"] as const) {
+    if (input[key] === undefined) continue;
+    if (typeof input[key] !== "boolean") return { error: `${key} must be true or false` };
+    next[key] = input[key];
+  }
+  for (const [key, min, max, label] of [
+    ["sample", 0, 100, "The share of visits to record"],
+    ["monthlyLimit", 10, REPLAY_MAX.monthlyLimit, "The monthly limit"],
+    ["keepDays", 1, REPLAY_MAX.keepDays, "The number of days to keep recordings"],
+  ] as const) {
+    if (input[key] === undefined) continue;
+    const n = input[key];
+    if (typeof n !== "number" || !(n >= min && n <= max) || (key !== "sample" && !Number.isInteger(n))) {
+      return { error: `${label} must be ${key === "sample" ? "a" : "a whole"} number from ${min} to ${max}` };
+    }
+    next[key] = n;
+  }
+  if (input.maskText !== undefined) {
+    if (input.maskText !== "personal" && input.maskText !== "all") return { error: "maskText must be personal or all" };
+    next.maskText = input.maskText;
+  }
+  for (const key of ["mask", "block", "unmask", "excludedPaths", "checkoutPaths"] as const) {
+    if (input[key] === undefined) continue;
+    const list = input[key];
+    if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) return { error: `${key} must be a list of text` };
+    const clean = [...new Set((list as string[]).map((x) => x.trim()).filter(Boolean))];
+    // Refused, not cut short: a mask that silently isn't there would show what it should hide.
+    if (clean.length > 50) return { error: `${key} can have at most 50 entries` };
+    if (clean.some((x) => x.length > 200)) return { error: `Entries in ${key} can have at most 200 characters` };
+    // D1 takes LIKE patterns of at most 50 bytes.
+    const long = key === "checkoutPaths" && clean.find((x) => new TextEncoder().encode(like(x)).length > 50);
+    if (long) return { error: `The checkout page "${long}" is too long: use a shorter pattern with *` };
+    next[key] = clean;
+  }
+  return next;
+}
+
+// ---- which visits are recorded --------------------------------------------------
+
+/** One recording stops growing at these. */
+export const MAX_PARTS = 400;
+export const MAX_BYTES = 15 * 1024 * 1024;
+export const MAX_DURATION = 60 * 60_000;
+/** Largest part, compressed. */
+export const MAX_PART_BYTES = 1536 * 1024;
+/** Largest part sent as text. Browsers take at most 64 KB from a page that closes. */
+export const MAX_TEXT_BYTES = 128 * 1024;
+
+/** Whether a visit is in the sample. It follows from the session id, so the answer stays the same on every page. */
+export function inSample(sessionId: string, percent: number): boolean {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < sessionId.length; i++) h = Math.imul(h ^ sessionId.charCodeAt(i), 0x01000193) >>> 0;
+  // FNV-1a's low bits follow the last characters closely; mix them.
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+  return ((h ^ (h >>> 13)) >>> 0) % 10_000 < percent * 100;
+}
+
+/** Ordinary visits recorded per day at most, so that one busy day can't use up the month. */
+export const dailyMax = (monthlyLimit: number) => Math.max(5, Math.ceil(monthlyLimit / 10));
+
+/**
+ * Visits with a goal or a checkout recorded per day at most. Goals come from the public tracker, so without this anyone
+ * could use up the month, and push out what was recorded, by sending them.
+ */
+export const dailyMaxMatters = (monthlyLimit: number) => Math.max(10, Math.ceil(monthlyLimit / 4));
+
+/** What a website's visitors may upload per day, together: about five times what the biggest pages need. */
+export const dailyBytes = (monthlyLimit: number) => Math.max(50, monthlyLimit / 2) * 1024 * 1024;
+
+const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+/** The checkouts of payment providers, as the destination of an outbound click. */
+const CHECKOUT_LINKS = [
+  "https://buy.stripe.com/%",
+  "https://checkout.stripe.com/%",
+  "https://%.lemonsqueezy.com/checkout%",
+  "https://%.gumroad.com/%",
+  "https://gum.co/%",
+  "https://buy.polar.sh/%",
+  "https://checkout.dodopayments.com/%",
+  "https://www.creem.io/payment/%",
+  "https://paystack.com/%",
+  "https://rzp.io/%",
+];
+
+/** A path pattern (`*`) for LIKE. */
+const like = (pattern: string) => pattern.replace(/[\\%_]/g, "\\$&").replace(/\*+/g, "%");
+
+/** SQL for whether a session reached a checkout. `session` and `site` are columns or placeholders. */
+function checkoutSql(settings: ReplaySettings, site: string, session: string): { sql: string; params: string[] } {
+  const paths = settings.checkoutPaths.map(like);
+  const either = [
+    `(e.type = 'outbound' AND (${CHECKOUT_LINKS.map(() => "e.name LIKE ?").join(" OR ")}))`,
+    ...(paths.length ? [`(e.type = 'pageview' AND (${paths.map(() => "e.path LIKE ? ESCAPE '\\'").join(" OR ")}))`] : []),
+  ];
+  return {
+    sql: `EXISTS (SELECT 1 FROM events e WHERE e.session_id = ${session} AND e.site_id = ${site} AND (${either.join(" OR ")}))`,
+    params: [...CHECKOUT_LINKS, ...paths],
+  };
+}
+
+export type StartResult =
+  | { ok: true; id: string; maskText: "personal" | "all"; mask: string[]; block: string[]; unmask: string[]; excludedPaths: string[] }
+  | { ok: false; reason: string };
+
+export interface StartInput {
+  websiteId?: unknown;
+  sessionId?: unknown;
+  href?: unknown;
+  hash?: unknown;
+}
+
+/**
+ * Starts the recording of a visit, or goes on with it: every page load of a visit adds to the same one. The visit's
+ * session must exist, and the page mustn't be excluded from counting either.
+ */
+export async function startRecording(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<StartResult> {
+  const no = (reason: string): StartResult => ({ ok: false, reason });
+  if (!rt.replay?.store) return no("off");
+  if (typeof input.websiteId !== "string" || input.websiteId.length > 64 || !isValidClientId(input.sessionId)) return no("invalid");
+  const site = await getSiteCached(rt.db, input.websiteId);
+  if (!site) return no("off");
+  const settings = replaySettings(site.settings);
+  if (!settings.enabled) return no("off");
+  // Do Not Track or Global Privacy Control.
+  if (meta.optedOut) return no("opted_out");
+  if (isBot(meta.userAgent)) return no("bot");
+  let url: URL;
+  try {
+    url = new URL(String(input.href));
+  } catch {
+    return no("invalid");
+  }
+  if (!/^https?:$/.test(url.protocol) || !hostAllowed(site, url.hostname)) return no("invalid");
+  const path = normalizePath(url, !!input.hash);
+  // The website's own exclusions too: a visit can begin elsewhere and then open an excluded page.
+  if (isExcluded(site, url.hostname.toLowerCase().replace(/^www\./, ""), path, meta, normalizeGeo(meta.geo).country)) return no("excluded");
+  const excludedPaths = [...new Set([...(site.settings.excludedPaths ?? []).map((p) => p.trim()).filter(Boolean), ...settings.excludedPaths])];
+  if (excludedPaths.some((p) => matchPath(p, path))) return no("excluded");
+
+  const db = rt.db;
+  const sessionId = input.sessionId;
+  const session = await db.first<{ visitor_id: string; goals: number }>("SELECT visitor_id, goals FROM sessions WHERE id = ? AND site_id = ? AND last_seen_at > ?", [
+    sessionId,
+    site.id,
+    now - SESSION_TIMEOUT,
+  ]);
+  if (!session) return no("no_visit");
+  // Tracked without cookies: the setting, the cookieless script, or a visitor who hasn't consented yet.
+  const withoutCookies = !!site.settings.cookieless || /^h[0-9a-f]{31}$/.test(session.visitor_id);
+  if (withoutCookies && !settings.cookieless) return no("no_consent");
+
+  const answer = (id: string): StartResult => ({
+    ok: true,
+    id,
+    maskText: settings.maskText,
+    mask: settings.mask,
+    block: settings.block,
+    unmask: settings.unmask,
+    excludedPaths,
+  });
+  type Existing = { id: string; started_at: number; parts: number; bytes: number; deleted_at: number | null };
+  const existing = () => db.first<Existing>("SELECT id, started_at, parts, bytes, deleted_at FROM replay_recordings WHERE site_id = ? AND session_id = ?", [site.id, sessionId]);
+  const resume = (row: Existing) => {
+    if (row.deleted_at !== null) return no("deleted");
+    return Number(row.parts) < MAX_PARTS && Number(row.bytes) < MAX_BYTES && now - Number(row.started_at) < MAX_DURATION ? answer(row.id) : no("too_long");
+  };
+  const before = await existing();
+  if (before) return resume(before);
+
+  const sampled = inSample(sessionId, settings.sample);
+  let matters = Number(session.goals) > 0;
+  if (!matters) {
+    const checkout = checkoutSql(settings, "?", "?");
+    matters = !!(await db.first(`SELECT 1 AS yes WHERE ${checkout.sql}`, [sessionId, site.id, ...checkout.params]));
+  }
+  if (!sampled && !matters) return no("not_sampled");
+
+  const today = dayOf(now);
+  const [column, max] = matters ? (["matters", dailyMaxMatters(settings.monthlyLimit)] as const) : (["ordinary", dailyMax(settings.monthlyLimit)] as const);
+  const day = await db.first<{ n: number }>(`SELECT ${column} AS n FROM replay_days WHERE site_id = ? AND day = ?`, [site.id, today]);
+  if (Number(day?.n ?? 0) >= max) return no("daily_limit");
+  // A full month: a visit that matters takes the place of an ordinary one.
+  if ((await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit && !(matters && (await makeRoom(rt, site, settings, now)))) return no("limit");
+  const counted = await db.run(
+    `INSERT INTO replay_days (site_id, day, ${column}) VALUES (?, ?, 1)
+     ON CONFLICT (site_id, day) DO UPDATE SET ${column} = replay_days.${column} + 1 WHERE replay_days.${column} < ?`,
+    [site.id, today, max],
+  );
+  if (!counted.changes) return no("daily_limit");
+  const id = uuid();
+  // Only while the visit and the website are still there: one deleted meanwhile must not get a recording after all.
+  const added = await db.run(
+    `INSERT INTO replay_recordings (id, site_id, session_id, visitor_id, started_at, last_at, entry_page)
+     SELECT ?, s.site_id, s.id, s.visitor_id, CAST(? AS BIGINT), CAST(? AS BIGINT), ? FROM sessions s
+      WHERE s.id = ? AND s.site_id = ? AND s.visitor_id = ? AND EXISTS (SELECT 1 FROM sites w WHERE w.id = s.site_id)
+     ON CONFLICT (site_id, session_id) DO NOTHING`,
+    [id, now, now, path, sessionId, site.id, session.visitor_id],
+  );
+  if (added.changes) return answer(id);
+  // Another tab of the same visit was first, or the visit is gone.
+  await db.run(`UPDATE replay_days SET ${column} = ${column} - 1 WHERE site_id = ? AND day = ?`, [site.id, today]);
+  const other = await existing();
+  return other ? resume(other) : no("no_visit");
+}
+
+/** What the browser counted since the last part. */
+export interface PartCounts {
+  pages: number;
+  clicks: number;
+  errors: number;
+  rage: number;
+  dead: number;
+}
+
+async function gzip(data: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream("gzip") as never)).arrayBuffer());
+}
+
+/** Stores the next part of a recording. When it answers `stop`, the browser has nothing more to send. */
+export async function addPart(rt: Runtime, id: string, body: Uint8Array, counts: PartCounts, now = Date.now()): Promise<"ok" | "stop" | "invalid"> {
+  const store = rt.replay?.store;
+  if (!store) return "stop";
+  if (!isValidClientId(id) || body.length < 2 || body.length > MAX_PART_BYTES) return "invalid";
+  // The last part of a page is sent as text, because a page that closes can't wait for compression.
+  const compressed = body[0] === 0x1f && body[1] === 0x8b;
+  if (!compressed && body[0] !== 0x7b) return "invalid";
+  if (!compressed && body.length > MAX_TEXT_BYTES) return "invalid";
+  // Looked up before anything costly: anyone can send to this address.
+  const today = dayOf(now);
+  const found = await rt.db.first<{ site_id: string; day_bytes: number | null }>(
+    `SELECT r.site_id, d.bytes AS day_bytes FROM replay_recordings r LEFT JOIN replay_days d ON d.site_id = r.site_id AND d.day = ?
+     WHERE r.id = ? AND r.deleted_at IS NULL AND r.parts < ? AND r.bytes < ? AND r.started_at > ? AND r.last_at > ?`,
+    [today, id, MAX_PARTS, MAX_BYTES, now - MAX_DURATION, now - SESSION_TIMEOUT],
+  );
+  const site = found && (await getSiteCached(rt.db, found.site_id));
+  const settings = site && replaySettings(site.settings);
+  if (!settings?.enabled) return "stop";
+  const max = dailyBytes(settings.monthlyLimit);
+  if (Number(found!.day_bytes ?? 0) >= max) return "stop";
+  const data = compressed ? body : await gzip(body);
+  const room = await rt.db.run(
+    `INSERT INTO replay_days (site_id, day, bytes) VALUES (?, ?, ?)
+     ON CONFLICT (site_id, day) DO UPDATE SET bytes = replay_days.bytes + excluded.bytes WHERE replay_days.bytes < ?`,
+    [site!.id, today, data.length, max],
+  );
+  if (!room.changes) return "stop";
+  // Checked again in the same statement that counts the part, so that parts sent together can't pass a limit.
+  const row = await rt.db.first<{ parts: number }>(
+    `UPDATE replay_recordings SET parts = parts + 1, bytes = bytes + ?, last_at = ?, pages = pages + ?, clicks = clicks + ?, errors = errors + ?, rage = rage + ?, dead = dead + ?
+     WHERE id = ? AND deleted_at IS NULL AND parts < ? AND bytes < ? RETURNING parts`,
+    [data.length, now, counts.pages, counts.clicks, counts.errors, counts.rage, counts.dead, id, MAX_PARTS, MAX_BYTES],
+  );
+  if (!row) return "stop";
+  await store.put(partKey(rt, site!.id, id, Number(row.parts)), data);
+  return "ok";
+}
+
+/** A part's bytes, or null when it's missing. They came from a browser: gzip and JSON are only what they should be. */
+export async function readPart(rt: Runtime, siteId: string, id: string, part: number): Promise<Uint8Array | null> {
+  return (await rt.replay?.store?.get(partKey(rt, siteId, id, part))) ?? null;
+}
+
+// ---- the month's limit ------------------------------------------------------------
+
+export async function recordedThisMonth(db: Database, siteId: string, now: number): Promise<number> {
+  const row = await db.first<{ n: number }>("SELECT COALESCE(SUM(ordinary + matters - removed), 0) AS n FROM replay_days WHERE site_id = ? AND day >= ? AND day <= ?", [
+    siteId,
+    `${dayOf(now).slice(0, 7)}-01`,
+    dayOf(now),
+  ]);
+  return Number(row?.n ?? 0);
+}
+
+/** A recording nobody would miss: no payment, checkout, goal, error or rage click. */
+const ORDINARY = "paid = 0 AND checkout = 0 AND goals = 0 AND errors = 0 AND rage = 0";
+
+/** Marks which visits paid, reached a checkout or a goal. A payment can arrive days after the visit. */
+export async function markVisits(db: Database, siteId: string, settings: ReplaySettings, from: number, to: number): Promise<void> {
+  const checkout = checkoutSql(settings, "replay_recordings.site_id", "replay_recordings.session_id");
+  const scope = "site_id = ? AND started_at >= ? AND started_at <= ? AND deleted_at IS NULL";
+  // Each only writes the rows that change.
+  await db.run(
+    `UPDATE replay_recordings SET paid = 1 WHERE ${scope} AND paid = 0
+       AND EXISTS (SELECT 1 FROM payments p WHERE p.site_id = replay_recordings.site_id AND p.visitor_id = replay_recordings.visitor_id
+                     AND p.last_session_id = replay_recordings.session_id AND p.type = 'new')`,
+    [siteId, from, to],
+  );
+  await db.run(`UPDATE replay_recordings SET checkout = 1 WHERE ${scope} AND checkout = 0 AND ${checkout.sql}`, [siteId, from, to, ...checkout.params]);
+  await db.run(
+    `UPDATE replay_recordings SET goals = (SELECT s.goals FROM sessions s WHERE s.id = replay_recordings.session_id)
+      WHERE ${scope} AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = replay_recordings.session_id AND s.goals > replay_recordings.goals)`,
+    [siteId, from, to],
+  );
+}
+
+/** Looked at per attempt to make room. */
+const CANDIDATES = 200;
+const FULL_MS = 10 * 60_000;
+const fullJob = (siteId: string) => `replay-full:${siteId}`;
+
+/** Deletes some of the month's oldest ordinary recordings, about 1% of the limit. False when it found none. */
+async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: number): Promise<boolean> {
+  // Looking for them reads a lot. When there were none, they aren't looked for again for a while.
+  const failed = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [fullJob(site.id)]);
+  if (failed && now - Number(failed.last_run_at) < FULL_MS) return false;
+  const month = Date.parse(`${dayOf(now).slice(0, 7)}-01T00:00:00Z`);
+  const ordinary = (from: number, to: number, limit: number) =>
+    rt.db.all<{ id: string; started_at: number }>(
+      `SELECT id, started_at FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND started_at >= ? AND started_at <= ? AND last_at < ? AND ${ORDINARY}
+       ORDER BY started_at LIMIT ?`,
+      [site.id, from, to, now - SESSION_TIMEOUT, limit],
+    );
+  let rows = await ordinary(month, now, CANDIDATES);
+  if (rows.length) {
+    // One of them may have paid since the scheduled job last looked.
+    const [from, to] = [Number(rows[0].started_at), Number(rows[rows.length - 1].started_at)];
+    await markVisits(rt.db, site.id, settings, from, to);
+    rows = await ordinary(from, to, Math.min(40, Math.ceil(settings.monthlyLimit / 100)));
+  }
+  if (!rows.length) {
+    await rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [fullJob(site.id), now]);
+    return false;
+  }
+  await rt.db.batch(rows.flatMap((r) => giveBack(site.id, r.id, dayOf(Number(r.started_at)), now)));
+  return true;
+}
+
+/** Marks a recording as deleted and takes it off the month. In one transaction, so that it's counted once. */
+const giveBack = (siteId: string, id: string, day: string, now: number): Statement[] => [
+  {
+    sql: "UPDATE replay_days SET removed = removed + 1 WHERE site_id = ? AND day = ? AND EXISTS (SELECT 1 FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL)",
+    params: [siteId, day, id, siteId],
+  },
+  { sql: `UPDATE replay_recordings SET ${DELETED} WHERE id = ? AND site_id = ? AND deleted_at IS NULL`, params: [now, id, siteId] },
+];
+
+export interface ReplayUsage {
+  recordings: number;
+  bytes: number;
+  /** Counted towards the limit this month. */
+  month: number;
+  monthlyLimit: number;
+  /** The month's limit is reached: only visits that matter are recorded, in place of ordinary ones, until none are left. */
+  full: boolean;
+  replacing: boolean;
+  /** Today's share for ordinary visits is used up. */
+  fullToday: boolean;
+  /** Today's uploads reached their limit: nothing more is stored until tomorrow (UTC). */
+  stoppedToday: boolean;
+}
+
+export async function replayUsage(db: Database, site: Site, now = Date.now()): Promise<ReplayUsage> {
+  const { monthlyLimit } = replaySettings(site.settings);
+  const [all, month, today, spare] = await Promise.all([
+    db.first<{ n: number; bytes: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL", [site.id]),
+    recordedThisMonth(db, site.id, now),
+    db.first<{ ordinary: number; bytes: number }>("SELECT ordinary, bytes FROM replay_days WHERE site_id = ? AND day = ?", [site.id, dayOf(now)]),
+    db.first(`SELECT 1 AS yes FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND started_at >= ? AND ${ORDINARY} LIMIT 1`, [
+      site.id,
+      Date.parse(`${dayOf(now).slice(0, 7)}-01T00:00:00Z`),
+    ]),
+  ]);
+  const full = month >= monthlyLimit;
+  return {
+    recordings: Number(all?.n ?? 0),
+    bytes: Number(all?.bytes ?? 0),
+    month,
+    monthlyLimit,
+    full,
+    replacing: full && !!spare,
+    fullToday: Number(today?.ordinary ?? 0) >= dailyMax(monthlyLimit),
+    stoppedToday: Number(today?.bytes ?? 0) >= dailyBytes(monthlyLimit),
+  };
+}
+
+// ---- deleting -----------------------------------------------------------------------
+
+/**
+ * Deleting takes steps. First the row is marked, which hides the recording, stops its upload and forgets whose it was.
+ * Then the scheduled job deletes the files: if storage is down for a while, the row still says what to delete. The row
+ * goes a day later, so that a visit still going on doesn't start a new recording. The parameter is the time.
+ */
+const DELETED = "deleted_at = ?, visitor_id = '', entry_page = NULL";
+
+export const deleteSiteRecordings = (siteId: string, now = Date.now()): Statement => ({
+  sql: `UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL`,
+  params: [now, siteId],
+});
+
+type Marked = { id: string; site_id: string; parts: number };
+
+/** Files deleted per run. S3 takes one request per file, and a Worker may make 50 requests per run on the free plan. */
+const deleteBudget = (rt: Runtime) => (rt.replay?.kind === "r2" ? 20_000 : rt.platform === "cloudflare" ? 40 : 500);
+
+/** The last `count` files of a recording. */
+const lastParts = (rt: Runtime, r: Marked, count: number) => Array.from({ length: count }, (_, i) => partKey(rt, r.site_id, r.id, Number(r.parts) - i));
+
+/** Deletes files right away. What this doesn't reach, or an upload under way still adds, the scheduled job gets. */
+function deleteSoon(rt: Runtime, rows: Marked[]) {
+  const keys = rows.slice(0, 50).flatMap((r) => lastParts(rt, r, Number(r.parts)));
+  if (keys.length && rt.replay?.store) rt.waitUntil(rt.replay.store.delete(keys.slice(0, deleteBudget(rt))).catch((err) => console.error("[openrev] deleting recordings:", err)));
+}
+
+export async function deleteRecording(rt: Runtime, siteId: string, id: string): Promise<boolean> {
+  const row = await rt.db.first<Marked & { started_at: number }>("SELECT id, site_id, parts, started_at FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL", [id, siteId]);
+  if (!row) return false;
+  await rt.db.batch(giveBack(siteId, id, dayOf(Number(row.started_at)), Date.now()));
+  deleteSoon(rt, [row]);
+  return true;
+}
+
+async function markWhere(rt: Runtime, where: string, params: (string | number)[]): Promise<number> {
+  const rows = await rt.db.all<Marked>(`UPDATE replay_recordings SET ${DELETED} WHERE deleted_at IS NULL AND ${where} RETURNING id, site_id, parts`, [Date.now(), ...params]);
+  deleteSoon(rt, rows);
+  return rows.length;
+}
+
+export async function deleteAllRecordings(rt: Runtime, siteId: string): Promise<number> {
+  const deleted = await markWhere(rt, "site_id = ?", [siteId]);
+  await rt.db.run("UPDATE replay_days SET removed = ordinary + matters WHERE site_id = ?", [siteId]);
+  return deleted;
+}
+
+/** Deletes every recording of a person. Call it before their sessions are deleted. */
+export const deleteVisitorRecordings = (rt: Runtime, siteId: string, visitorId: string) =>
+  markWhere(rt, "site_id = ? AND (visitor_id = ? OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?))", [siteId, visitorId, siteId, visitorId]);
+
+/** An upload that began before the row was marked has ended by then. */
+const UPLOAD_MS = 2 * 60_000;
+
+/** Deletes the files of marked recordings, and a day later their rows. Returns how many recordings lost their last file. */
+export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<number> {
+  const { db } = rt;
+  await db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
+  const store = rt.replay?.store;
+  if (!store) return 0;
+  const rows = await db.all<Marked>("SELECT id, site_id, parts FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts > 0 ORDER BY deleted_at LIMIT 500", [now - UPLOAD_MS]);
+  let left = deleteBudget(rt);
+  const whole: Marked[] = [];
+  for (const r of rows) {
+    if (Number(r.parts) > left) break;
+    left -= Number(r.parts);
+    whole.push(r);
+  }
+  if (!whole.length && rows.length) {
+    // One with more files than a run deletes: from the last one down, and the row keeps how far it got.
+    await store.delete(lastParts(rt, rows[0], left));
+    await db.run("UPDATE replay_recordings SET parts = parts - ? WHERE id = ?", [left, rows[0].id]);
+    return 0;
+  }
+  await store.delete(whole.flatMap((r) => lastParts(rt, r, Number(r.parts))));
+  for (let i = 0; i < whole.length; i += 90) {
+    const ids = whole.slice(i, i + 90).map((r) => r.id);
+    await db.run(`UPDATE replay_recordings SET parts = 0 WHERE id IN (${ids.map(() => "?").join(", ")})`, ids);
+  }
+  return whole.length;
+}
+
+/** Marks recent visits, and recordings older than their website keeps them (or than RETENTION_DAYS). */
+export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise<void> {
+  // Only websites that ever saved replay settings can have recordings.
+  const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%'`);
+  for (const row of sites) {
+    const settings = replaySettings(parseSettings(row.settings));
+    const days = Math.min(settings.keepDays, rt.config.retentionDays && rt.config.retentionDays > 0 ? rt.config.retentionDays : Infinity);
+    await rt.db.run(`UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL AND started_at < ?`, [now, row.id, now - days * 86_400_000]);
+    if (settings.enabled) await markVisits(rt.db, row.id, settings, now - 3 * 86_400_000, now);
+  }
+  await rt.db.run("DELETE FROM jobs WHERE name LIKE 'replay-full:%' AND last_run_at < ?", [now - FULL_MS]);
+  await rt.db.run("DELETE FROM replay_days WHERE day < ?", [dayOf(now - 62 * 86_400_000)]);
+}
+
+/** Another server may have gone on recording for a moment after a website was deleted. Reads every row: once a day. */
+export async function deleteLeftoverRecordings(db: Database, now = Date.now()): Promise<void> {
+  await db.run(`UPDATE replay_recordings SET ${DELETED} WHERE deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM sites w WHERE w.id = replay_recordings.site_id)`, [now]);
+}

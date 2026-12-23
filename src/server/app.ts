@@ -19,6 +19,7 @@ import { authRoutes } from "./routes/auth";
 import { googleRoutes } from "./routes/google";
 import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
+import { replayUploadRoutes } from "./routes/replay";
 import { setupRoutes } from "./routes/setup";
 import { siteRoutes } from "./routes/sites";
 import { usageRoutes } from "./routes/usage";
@@ -121,6 +122,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.get("/api/health", (c) => c.json({ ok: true, version: VERSION, platform: c.get("rt").platform }));
 
   app.route("/", publicRoutes());
+  app.route("/", replayUploadRoutes());
   app.route("/api/v1", v1Routes());
   app.route("/mcp", mcpRoutes());
 
