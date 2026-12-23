@@ -366,11 +366,24 @@ export function resolveRange(
   };
 }
 
+/** The same time on the clock, `days` local days earlier. A time that clocks skipped that day is the moment they did. */
+function sameTimeBefore(tz: string, t: number, days: number): number {
+  const p = localParts(tz, t);
+  const hour = zonedTime(tz, p.year, p.month, p.day - days, p.hour);
+  const got = localParts(tz, hour).hour;
+  if (got !== p.hour) return got > p.hour ? hour : hour + HOUR;
+  return hour + p.minute * 60_000 + (t % 60_000);
+}
+
 /**
  * The same range, compared with the same part of the previous period: at 10:00, "today" compares with yesterday until
- * 10:00 instead of all of yesterday. Ranges that ended already stay as they are.
+ * 10:00 instead of all of yesterday, also when the clocks changed in between. Ranges that ended already stay as they are.
  */
-export function comparedSoFar(range: ResolvedRange, now = Date.now()): ResolvedRange {
-  const elapsed = Math.min(range.to, Math.max(now, range.from)) - range.from;
-  return { ...range, previous: { from: range.previous.from, to: range.previous.from + elapsed } };
+export function comparedSoFar(range: ResolvedRange, tz: string, now = Date.now()): ResolvedRange {
+  if (now >= range.to) return range;
+  const until = Math.max(now, range.from);
+  // The last 24 hours aren't days of a calendar.
+  if (range.period === "24h") return { ...range, previous: { from: range.previous.from, to: range.previous.from + (until - range.from) } };
+  const days = Math.round((range.to - range.from) / DAY);
+  return { ...range, previous: { from: sameTimeBefore(tz, range.from, days), to: Math.min(range.from, sameTimeBefore(tz, until, days)) } };
 }
