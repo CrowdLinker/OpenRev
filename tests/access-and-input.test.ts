@@ -49,7 +49,10 @@ describe.each(DATABASES)("access and input (%s)", (_name, makeDb) => {
   it("gives an instance admin's account token the same answer over MCP as over the API on a website they aren't a member of", async () => {
     const token = (await admin("/api/account/tokens", { name: "cli" })).json.key as string;
     const withToken = client({ token });
-    expect((await withToken(`/api/v1/overview?websiteId=${siteId}`)).status).toBe(404);
+    expect((await withToken(`/api/v1/analytics/overview?websiteId=${siteId}`)).status).toBe(404);
+    // The same request from a member's token is answered, so the 404 above is about membership.
+    const ownerToken = client({ token: (await owner("/api/account/tokens", { name: "cli" })).json.key as string });
+    expect((await ownerToken(`/api/v1/analytics/overview?websiteId=${siteId}`)).status).toBe(200);
     const tool = async (name: string, args: Record<string, unknown>) =>
       (await withToken("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { websiteId: siteId, ...args } } })).json.result;
     for (const [name, args] of [
@@ -92,11 +95,23 @@ describe.each(DATABASES)("access and input (%s)", (_name, makeDb) => {
     expect((await owner("/api/auth/me")).json.user.name).toBe("Owner");
   });
 
-  it("stores text without a NUL character, on every database", async () => {
-    expect((await owner("/api/account", { name: "Ow\u0000ner" }, "PATCH")).status).toBe(200);
+  it("refuses a NUL character in a request body, and drops one from the address bar", async () => {
+    expect((await owner("/api/account", { name: "Ow\u0000ner" }, "PATCH")).status).toBe(400);
+    expect((await owner(`/api/sites/${siteId}/notes`, { text: "Launch\u0000 day", date: "2026-01-05" })).status).toBe(400);
+    expect((await owner(`/api/sites/${siteId}/notes`, { "te\u0000xt": "Launch day" })).status).toBe(400);
     expect((await owner("/api/auth/me")).json.user.name).toBe("Owner");
-    expect((await owner(`/api/sites/${siteId}/notes`, { text: "Launch\u0000 day", date: "2026-01-05" })).status).toBe(200);
-    expect((await owner(`/api/sites/${siteId}/notes`)).json.notes[0].text).toBe("Launch day");
     expect((await owner(`/api/sites/${siteId}/stats/overview?period=7d&filter_page=${encodeURIComponent("/a\u0000b")}`)).status).toBe(200);
+  });
+
+  it("gives no extra sign-in or reset attempts for an address with NUL characters in it", async () => {
+    // Each spelling would have had its own counter while reaching the same account. None gets as far as a counter now.
+    const guest = client();
+    for (let i = 0; i < 12; i++) {
+      const email = `owner${"\u0000".repeat(i + 1)}@example.com`;
+      expect((await guest("/api/auth/login", { email, password: "wrong-password" })).status).toBe(400);
+      expect((await guest("/api/auth/password-reset", { email })).status).toBe(400);
+    }
+    // Those twelve used up none of the account's ten attempts (counters are per process, so one check per database).
+    expect((await guest("/api/auth/login", { email: "owner@example.com", password: "wrong-password" })).status).toBe(401);
   });
 });

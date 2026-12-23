@@ -757,13 +757,16 @@ async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number
   const before = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [job]);
   // A digest an earlier version sent earlier this hour is known from `last_triggered_at` only.
   if (!before && alert.last_triggered_at && Number(alert.last_triggered_at) >= now - (local.minute * 60_000 + (now % 60_000))) return;
+  if (before && Number(before.last_run_at) > now - DIGEST_GAP_MS) return;
+  // The message is built before the claim: if its reports fail, nothing is claimed and the next run tries again.
+  const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
+  const message = await digestMessage(rt, site, frequency, now);
   const claimed = await rt.db.run(
     "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
     [job, now, now - DIGEST_GAP_MS],
   );
   if (!claimed.changes) return;
-  const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
-  await trigger(rt, alert, site, await digestMessage(rt, site, frequency, now), () => digestMessage(rt, site, frequency, now, { revenue: false }));
+  await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, now, { revenue: false }));
 }
 
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {

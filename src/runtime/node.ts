@@ -49,7 +49,10 @@ async function openDatabase(): Promise<Database> {
   // In Docker, DATA_DIR is the volume: a database file elsewhere (a DATABASE_URL from a Node.js set-up, say) is lost
   // when the container is recreated.
   if (env.DATA_DIR && path !== ":memory:" && !resolve(path).startsWith(DATA_DIR + sep)) {
-    log(`Warning: DATABASE_URL puts the SQLite database outside DATA_DIR (${DATA_DIR}). In Docker, only DATA_DIR is kept in the volume: unset DATABASE_URL, or point it inside DATA_DIR.`);
+    log(
+      `Warning: DATABASE_URL puts the SQLite database outside DATA_DIR (${DATA_DIR}). In Docker, only DATA_DIR is kept in the volume, so this database is lost when the container is recreated. ` +
+        `To keep it: stop OpenRev, copy the database file into DATA_DIR, and only then remove DATABASE_URL or point it at the copy. Removing DATABASE_URL first starts an empty database.`,
+    );
   }
   return nodeSqliteDatabase(path);
 }

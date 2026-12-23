@@ -110,7 +110,9 @@ the `PROXY_AUTH_*` settings, `GEOIP_DB` and `GEOIP_AUTO_DOWNLOAD`. Look through 
 - `RETENTION_DAYS` starts deleting raw events and sessions older than that many days.
 - `DATABASE_URL` set to a `postgres://` address moves OpenRev to that database, which starts empty; your data stays in
   the SQLite file in the volume. Set to a file path, it puts the database outside the `/data` volume (the startup log
-  warns). Remove the line to keep using the database you have.
+  warns), where it is lost when the container is recreated. Remove the line **before** you update to keep using the
+  database you have. If OpenRev has already run with a file path there, stop it, copy that file into the volume as
+  `/data/openrev.db` (`docker compose cp`), and only then remove the line.
 - `BASE_PATH`, `TRUST_PROXY` and `PROXY_AUTH_SECRET` change how the dashboard is reached and who can sign in.
 
 ## Health check

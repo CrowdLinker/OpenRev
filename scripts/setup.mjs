@@ -186,10 +186,17 @@ async function docker(state) {
   env.PORT = port;
   env.OPENREV_SECRET ||= secret();
   if (db === "postgres") env.POSTGRES_PASSWORD ||= randomBytes(16).toString("hex");
-  // The compose files pass DATABASE_URL on. A SQLite path left by an earlier Node.js set-up would put the database
-  // outside the /data volume, so only a PostgreSQL URL is kept.
-  if (env.DATABASE_URL && !/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) delete env.DATABASE_URL;
-  writeEnv(env);
+  // docker-compose.yml passes DATABASE_URL on, so one left in .env would win over the SQLite choice made here: a
+  // PostgreSQL address would be used instead, and a file path from a Node.js set-up would put the database outside the
+  // /data volume. The line is kept as a comment, so the address isn't lost.
+  const kept = [];
+  if (db === "sqlite" && env.DATABASE_URL) {
+    kept.push("# Not used: SQLite in the Docker volume was chosen in `npm run setup`. To use this database instead, see docs/self-hosting/docker.md.");
+    kept.push(`# DATABASE_URL=${quoteEnv(String(env.DATABASE_URL), "DATABASE_URL")}`);
+    delete env.DATABASE_URL;
+    warn("DATABASE_URL in .env is now a comment: OpenRev will use SQLite in the Docker volume, as chosen.");
+  }
+  writeEnv(env, kept);
   ok("Wrote .env");
   const file = db === "postgres" ? "docker-compose.postgres.yml" : "docker-compose.yml";
   step("Starting containers");
@@ -252,9 +259,10 @@ function unquoteEnv(v) {
   if (/^".*"$/.test(v)) return v.slice(1, -1).replace(/\\n/g, "\n");
   return v;
 }
-function writeEnv(env) {
+function writeEnv(env, comments = []) {
   // Holds OPENREV_SECRET and database credentials: owner read/write only (mode applies to new files, chmod to old ones).
-  writeFileSync(".env", Object.entries(env).map(([k, v]) => `${k}=${quoteEnv(String(v), k)}`).join("\n") + "\n", { mode: 0o600 });
+  const lines = [...Object.entries(env).map(([k, v]) => `${k}=${quoteEnv(String(v), k)}`), ...comments];
+  writeFileSync(".env", lines.join("\n") + "\n", { mode: 0o600 });
   chmodSync(".env", 0o600);
 }
 

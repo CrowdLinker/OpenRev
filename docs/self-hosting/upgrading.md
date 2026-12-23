@@ -19,6 +19,10 @@ The compose files used to pass only part of `.env` to the container, so settings
 file they all apply: [check your `.env` first](docker.md#updating), above all `RETENTION_DAYS` (deletes old raw data)
 and `DATABASE_URL` (another database).
 
+If the startup log warns that the SQLite database is outside `DATA_DIR`, that file is not in the Docker volume and is
+lost when the container is recreated. Stop OpenRev, copy the file into the volume, and only then remove `DATABASE_URL`:
+removing it first starts an empty database.
+
 The dashboard no longer loads the `image` a website sends with [`identify`](../tracking/identify.md): visitors show
 their initials. The image is still stored and returned by the API.
 

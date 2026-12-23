@@ -172,7 +172,7 @@ describe("lemonsqueezy.importHistory", () => {
         );
       }
       if (url.includes("/subscriptions?")) {
-        return new Response(json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [{ type: "subscriptions", id: "42", attributes: { order_id: 1001, status: "active" } }] }));
+        return new Response(json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [{ type: "subscriptions", id: "42", attributes: { order_id: 1001, status: "active", created_at: "2024-05-01T10:00:00.000000Z", renews_at: "2024-09-01T10:00:00.000000Z" } }] }));
       }
       return new Response(
         json({ meta: { page: { currentPage: 1, lastPage: 1 } }, data: [invoiceEvent("x", {}).data, { ...invoiceEvent("x", { billing_reason: "initial" }).data, id: "5002" }] }),
@@ -188,7 +188,8 @@ describe("lemonsqueezy.importHistory", () => {
     // Subscriptions name the order that started them, which puts that order's payment in MRR.
     const third = await lemonsqueezy.importHistory!({ apiKey: "key" }, second.nextCursor);
     expect(third.payments).toEqual([]);
-    expect(third.links).toEqual([{ transactionId: "order_1001", subscriptionId: "42" }]);
+    // No interval: months later, `renews_at` is some later renewal, not the end of the first period.
+    expect(third.links).toEqual([{ transactionId: "order_1001", subscriptionId: "42", interval: null }]);
     expect(third.nextCursor).toBeNull();
   });
 });

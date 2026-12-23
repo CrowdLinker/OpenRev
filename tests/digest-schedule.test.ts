@@ -31,6 +31,8 @@ describe("scheduled digests", () => {
     rt = await testRuntime();
     rt.config.resendApiKey = "re_test";
     app = createApp(() => rt);
+    const read = rt.db.first.bind(rt.db);
+    realAlert = (id) => read("SELECT * FROM alerts WHERE id = ?", [id]);
     await call("/api/auth/signup", { email: "owner@example.com", password: "supersecret", name: "Owner" });
     siteId = (await call("/api/sites", { domain: "example.com", timezone: "UTC" })).json.site.id;
     vi.stubGlobal("fetch", async (_url: string | URL, init?: RequestInit) => {
@@ -41,6 +43,7 @@ describe("scheduled digests", () => {
   afterEach(() => {
     sent = [];
   });
+  let realAlert: (id: string) => Promise<unknown>;
 
   it("sends the next digest after a test send, once, and again the day after", async () => {
     // The digest's hour starts within the next hour, so the test send comes shortly before it.
@@ -74,6 +77,33 @@ describe("scheduled digests", () => {
     await runScheduledAlerts(rt, next + 15 * 60_000);
     expect(sent).toHaveLength(0);
     await runScheduledAlerts(rt, next + 24 * HOUR + 60_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("tries again later in the hour when the digest's reports failed", async () => {
+    const next = Math.ceil(Date.now() / HOUR) * HOUR + 9 * HOUR;
+    const hour = new Date(next).getUTCHours();
+    const alert = (await call(`/api/sites/${siteId}/alerts`, { type: "digest", channel: "email", config: { email: "owner@example.com", frequency: "daily", hour } })).json.alert;
+    // The database fails while the digest's figures are read (a timeout, say).
+    const reports = /FROM (sessions|events|payments)\b/;
+    const all = vi.spyOn(rt.db, "all").mockImplementation(async (sql: string) => {
+      if (reports.test(sql)) throw new Error("statement timeout");
+      return [];
+    });
+    const first = vi.spyOn(rt.db, "first").mockImplementation(async (sql: string) => {
+      if (reports.test(sql)) throw new Error("statement timeout");
+      return null;
+    });
+    // Only this alert is looked at: the mocked reads return no others.
+    all.mockImplementationOnce(async () => [(await realAlert(alert.id))!] as never);
+    await runScheduledAlerts(rt, next + 60_000);
+    all.mockRestore();
+    first.mockRestore();
+    expect(sent).toHaveLength(0);
+    expect(await rt.db.first("SELECT name FROM jobs WHERE name = ?", [`digest:${alert.id}`])).toBeNull();
+
+    await rt.db.run("UPDATE alerts SET enabled = 0 WHERE id <> ?", [alert.id]);
+    await runScheduledAlerts(rt, next + 2 * 60_000);
     expect(sent).toHaveLength(1);
   });
 });

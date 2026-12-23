@@ -12,4 +12,11 @@ describe("visitor avatars", () => {
     expect(html).not.toContain("tracker.example");
     expect(html).toContain("JD");
   });
+
+  it("keeps an emoji at the start of a name whole", () => {
+    const html = renderToStaticMarkup(createElement(Avatar, { name: "😀 Smith" }));
+    expect(html).toContain("😀S");
+    expect(html).not.toContain("\ufffd");
+    expect(html).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+  });
 });

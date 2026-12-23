@@ -19,7 +19,14 @@ export async function readJson<T = Record<string, unknown>>(c: Context): Promise
     const text = await c.req.text();
     if (!text) return {} as T;
     if (text.length > 1_000_000) fail(413, "Request body too large");
-    body = JSON.parse(text);
+    // No text field can hold a NUL character (PostgreSQL refuses it). Refused here, before anything is derived from
+    // the value: a rate-limit key built from an address, say, must be the address the account is looked up by.
+    let nul = false;
+    body = JSON.parse(text, (key, value) => {
+      if (key.includes("\0") || (typeof value === "string" && value.includes("\0"))) nul = true;
+      return value;
+    });
+    if (nul) fail(400, "Text can't contain the NUL character");
   } catch (err) {
     if (err instanceof HTTPException) throw err;
     fail(400, "Invalid JSON body");

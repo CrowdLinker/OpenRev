@@ -79,20 +79,32 @@ describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, make
   async function setUp() {
     const siteId = (await call("/api/sites", { body: { domain: `shop${++sites}.example.com` } })).json.site.id as string;
     const integrationId = (await call(`/api/sites/${siteId}/integrations`, { body: { provider: "lemonsqueezy", config: { webhookSecret: SECRET } } })).json.integration.id as string;
-    const send = async (name: Name) => {
-      const raw = JSON.stringify(events[name]);
+    const send = async (event: Name | object) => {
+      const raw = JSON.stringify(typeof event === "string" ? events[event] : event);
       const res = await call(`/api/webhooks/${integrationId}`, { raw, headers: { "Content-Type": "application/json", "X-Signature": await signHex("SHA-256", SECRET, raw) } });
       expect(res.status).toBe(200);
     };
     const state = async () => ({
-      payments: await rt.db.all<{ transaction_id: string; subscription_id: string | null; amount: number }>(
+      payments: await rt.db.all<{ transaction_id: string; subscription_id: string | null; amount: number; billing_interval?: string | null }>(
         "SELECT transaction_id, subscription_id, amount FROM payments WHERE site_id = ? ORDER BY transaction_id",
         [siteId],
       ),
       mrr: (await call(`/api/sites/${siteId}/stats/mrr?period=30d`)).json,
     });
-    return { send, state };
+    const intervals = () =>
+      rt.db.all<{ transaction_id: string; billing_interval: string | null; billing_interval_count: number | null }>(
+        "SELECT transaction_id, billing_interval, billing_interval_count FROM payments WHERE site_id = ? ORDER BY transaction_id",
+        [siteId],
+      );
+    return { send, state, intervals };
   }
+
+  /** `subscription_created` as Lemon Squeezy sends it: the first period runs from `created_at` to `renews_at`. */
+  const created = (attributes: Record<string, unknown>) => ({
+    meta: { event_name: "subscription_created" },
+    data: { type: "subscriptions", id: "42", attributes: { ...events.subscription.data.attributes, ...attributes } },
+  });
+  const after = (days: number) => new Date(Date.parse(paidAt) + days * DAY).toISOString();
 
   it.each(ORDERS)("counts it once when the webhooks arrive as %s, %s, %s, and again when replayed", async (...order) => {
     const { send, state } = await setUp();
@@ -115,5 +127,42 @@ describe.each(DATABASES)("Lemon Squeezy first payment in MRR (%s)", (_name, make
     expect(s.payments).toHaveLength(1);
     expect(s.payments[0].subscription_id).toBeNull();
     expect(s.mrr.summary).toMatchObject({ mrr: 0, subscribers: 0 });
+  });
+
+  it.each([
+    ["the order first", ["order", "subscription"]],
+    ["the subscription first", ["subscription", "order"]],
+  ] as const)("spreads a yearly first payment over twelve months, with %s", async (_label, order) => {
+    const { send, state, intervals } = await setUp();
+    const yearly = created({ renews_at: after(365) });
+    for (const name of order) await send(name === "order" ? "order" : yearly);
+    await send(yearly);
+    expect((await intervals()).map((p) => ({ ...p, billing_interval_count: Number(p.billing_interval_count) }))).toEqual([
+      { transaction_id: "order_7001", billing_interval: "year", billing_interval_count: 1 },
+    ]);
+    const s = await state();
+    // $29 a year is $2.42 a month, not $29.
+    expect(s.mrr.summary).toMatchObject({ mrr: 242, subscribers: 1, assumed_interval: 0 });
+  });
+
+  it("counts a monthly first payment in full", async () => {
+    const { send, state, intervals } = await setUp();
+    await send("order");
+    await send(created({ renews_at: after(31) }));
+    expect((await intervals())[0]).toMatchObject({ billing_interval: "month" });
+    expect((await state()).mrr.summary).toMatchObject({ mrr: 2900, subscribers: 1, assumed_interval: 0 });
+  });
+
+  it("takes no interval from a trial, whose renewal date is the end of the trial", async () => {
+    const { send, state, intervals } = await setUp();
+    // A 14-day trial of a yearly plan: the order is free, and `renews_at` says two weeks.
+    await send({ ...events.order, data: { ...events.order.data, attributes: { ...events.order.data.attributes, total: 0 } } });
+    await send(created({ status: "on_trial", trial_ends_at: after(14), renews_at: after(14) }));
+    expect((await state()).payments).toEqual([]);
+    // The first charge after the trial arrives as an invoice of the subscription.
+    const paid = { ...events.invoice, data: { ...events.invoice.data, attributes: { ...events.invoice.data.attributes, billing_reason: "renewal", created_at: new Date(Date.now() - DAY).toISOString() } } };
+    await send(paid);
+    expect((await intervals()).map((p) => p.billing_interval)).toEqual([null]);
+    expect((await state()).mrr.summary).toMatchObject({ subscribers: 1 });
   });
 });

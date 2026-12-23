@@ -1,4 +1,5 @@
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
+import { intervalFromPeriod } from "../lib/billing";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -102,10 +103,18 @@ function invoiceRefund(id: string, a: Obj, custom: Obj | null): NormalizedPaymen
   };
 }
 
-/** The order that started a subscription: its payment is the subscription's first. */
-function subscriptionLink(id: string, a: Obj): PaymentLink | null {
+/**
+ * The order that started a subscription: its payment is the subscription's first.
+ *
+ * A subscription doesn't say how often it bills, but when it is created its first period runs from `created_at` to
+ * `renews_at`, which tells (`fresh`: the `subscription_created` event; later, `renews_at` is some other renewal). With
+ * a trial `renews_at` is the trial's end, which says nothing: the interval is then left to the gaps between payments.
+ */
+function subscriptionLink(id: string, a: Obj, fresh: boolean): PaymentLink | null {
   const order = str(a.order_id);
-  return order ? { transactionId: `order_${order}`, subscriptionId: id } : null;
+  if (!order) return null;
+  const trial = a.status === "on_trial" || !!a.trial_ends_at;
+  return { transactionId: `order_${order}`, subscriptionId: id, interval: fresh && !trial ? intervalFromPeriod(a.created_at, a.renews_at) : null };
 }
 
 export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): ProviderResult {
@@ -152,7 +161,7 @@ export function parseLemonSqueezyEvent(event: Obj, eventName?: string | null): P
       break;
     }
     case "subscription_created": {
-      const link = subscriptionLink(id, a);
+      const link = subscriptionLink(id, a, true);
       if (link) links.push(link);
       if (a.status === "on_trial") {
         goals.push({ name: "trial_started", visitorId: pickVisitorId(custom), customerId: str(a.customer_id), email: a.user_email ?? null });
@@ -259,7 +268,7 @@ export const lemonsqueezy: PaymentProvider = {
       const a: Obj = row.attributes ?? {};
       if (!id) continue;
       if (phase === "subscriptions") {
-        const link = subscriptionLink(id, a);
+        const link = subscriptionLink(id, a, false);
         if (link) links.push(link);
       } else if (phase === "invoices") {
         const p = invoicePayment(id, a, null);
