@@ -273,6 +273,21 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(again.data.evidence).toEqual([{ kind: "signed", share: 100, payments: 8 }]);
   });
 
+  it("tells for how much of the linked money the provider holds the same visitor id", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    const held = ["visitor-0", "visitor-1", "somebody-else", null, null];
+    for (let i = 0; i < 5; i++) {
+      await s.visit(`s${i}`, "2026-02-09", "Email", "Newsletter");
+      await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}`, session: `s${i}`, visitor: `visitor-${i}` });
+    }
+    const data = held.map((id, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10", { metadata: id ? { openrev_visitor_id: id } : {} }));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    expect((await s.freeze(r.id)).data.traced).toMatchObject({ linked: 100, at_provider: 40 });
+  });
+
   it("never calls test payments real ones", async () => {
     const s = await setup(make);
     const { id } = await stripeShop(s, "rk_test_x");
