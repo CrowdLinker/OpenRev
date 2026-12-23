@@ -7,6 +7,7 @@
 //
 //   GET /e2e/site                  the website id; events are accepted from the app ids in APP_IDS
 //   GET /e2e/network?mode=         ok, down (connections are cut) or lose (events arrive, their answers don't)
+//   GET /e2e/demo?done=           whether the network is cut, and the users whose sample app is done being offline
 //   GET /e2e/web-visit?visitor=    a visit to the website from Hacker News that ends on /download
 //   GET /e2e/pay?user=             the payment a backend would record for a user the app identified
 //   GET /e2e/visitor?user= or ?id= what the reports show for that visitor
@@ -165,9 +166,15 @@ async function screenshots(dir) {
 
 let network = "ok";
 let events = 0;
+const doneOffline = new Set();
 const routes = {
   site: () => ({ websiteId: site.id, dashboard: `${server}/sites/${site.id}`, email: EMAIL, password: PASSWORD }),
   network: (q) => ({ network: (network = q.get("mode") ?? network), events }),
+  // The sample apps wait here until the network is cut, and say when they've tracked their offline event.
+  demo: (q) => {
+    if (q.get("done")) doneOffline.add(q.get("done"));
+    return { network, done: [...doneOffline] };
+  },
   "web-visit": (q) => webVisit(q.get("visitor")),
   pay: (q) => pay(q.get("user")),
   visitor: async (q) => summary(await visitorOf(q)),

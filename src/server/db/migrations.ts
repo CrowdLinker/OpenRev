@@ -604,13 +604,16 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
     name: "connected assistants",
     // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
     // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
-    // or the address of the app's own description (`fetched_at` says when it was read). `used_at`: someone allowed it.
+    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at`: someone signed in
+    // opened its consent page. `used_at`: someone allowed it.
     // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
     // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
     // or refresh token was used twice; the row stays a while to tell the person.
     // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
     // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
-    // when a code or refresh token was exchanged: a second try with it means that someone copied it.
+    // when a code or refresh token was exchanged: a second try with it means that someone copied it. `claim` is which
+    // request exchanged it last. `parent` is the refresh token a token came from, and `reuses` how often a used one
+    // gave new tokens again.
     sql: `
 CREATE TABLE IF NOT EXISTS assistant_clients (
   id TEXT PRIMARY KEY,
@@ -618,8 +621,10 @@ CREATE TABLE IF NOT EXISTS assistant_clients (
   redirect_uris TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   fetched_at BIGINT,
+  opened_at BIGINT,
   used_at BIGINT
 );
+CREATE INDEX IF NOT EXISTS assistant_clients_unused ON assistant_clients (created_at) WHERE used_at IS NULL AND opened_at IS NULL;
 CREATE TABLE IF NOT EXISTS assistants (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -648,7 +653,8 @@ CREATE TABLE IF NOT EXISTS assistant_codes (
   redirect_uri TEXT NOT NULL,
   challenge TEXT NOT NULL,
   expires_at BIGINT NOT NULL,
-  used_at BIGINT
+  used_at BIGINT,
+  claim TEXT
 );
 CREATE INDEX IF NOT EXISTS assistant_codes_assistant ON assistant_codes (assistant_id);
 CREATE TABLE IF NOT EXISTS assistant_tokens (
@@ -656,10 +662,21 @@ CREATE TABLE IF NOT EXISTS assistant_tokens (
   assistant_id TEXT NOT NULL,
   kind TEXT NOT NULL,
   expires_at BIGINT NOT NULL,
-  used_at BIGINT
+  used_at BIGINT,
+  claim TEXT,
+  parent TEXT,
+  reuses INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS assistant_tokens_assistant ON assistant_tokens (assistant_id);
+CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
 `,
+  },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
   },
 ];
 

@@ -37,7 +37,7 @@ const MAX_ADDRESS = 2000;
  * for odd spellings that a browser reads as a path on the page's own site, such as "https:example.com".
  */
 function plainUrl(value: unknown): URL | null {
-  if (typeof value !== "string" || value.length > MAX_ADDRESS || !/^https?:\/\/[^/][\x21-\x7e]*$/.test(value) || /[#\\]/.test(value)) return null;
+  if (typeof value !== "string" || value.length > MAX_ADDRESS || !/^https?:\/\/[\x21-\x2e\x30-\x7e][\x21-\x7e]*$/.test(value) || /[#\\]/.test(value)) return null;
   try {
     const url = new URL(value);
     return url.username || url.password ? null : url;
