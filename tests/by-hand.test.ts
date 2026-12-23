@@ -87,17 +87,20 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     expect(await rt.db.all("SELECT id FROM sessions WHERE site_id = ?", [handSiteId(site.id)])).toEqual([]);
   });
 
-  it("a chosen visit counts as traced, for the customer's later payments too, and leaves nothing behind", async () => {
+  it("a chosen visit is credited, for the customer's later payments too, but doesn't count as traced, and leaves nothing behind", async () => {
     const id = await visit("visitor-aaaa", 3 * DAY);
     const p = await pay("t1", 2 * DAY, { customerId: "c1", email: "a@example.com" });
     await setByHand(rt, site, p.id, { visit: id });
     expect(await link("t1")).toEqual({ visitor: "visitor-aaaa", session: id, method: "chosen", reason: null, by: p.id });
-    expect((await tracedRevenue(rt.db, q())).rate).toBe(1);
+    expect(await tracedRevenue(rt.db, q())).toMatchObject({ rate: null, left_out: { set_by_hand: { revenue: 1000, payments: 1 } } });
     await pay("t2", DAY, { type: "renewal", customerId: "c1", email: "a@example.com" });
     await pay("r1", 0, { type: "refund", relatedTransactionId: "t1", amount: 100 });
     // The provider sends the same payment again.
     await pay("t1", 2 * DAY, { customerId: "c1", email: "a@example.com", name: "Ana" });
     for (const tx of ["t2", "r1"]) expect(await link(tx)).toMatchObject({ session: id, method: "chosen", by: p.id });
+    // The renewal is left out as well, and still is once the visit is deleted.
+    await rt.db.run("DELETE FROM sessions WHERE site_id = ? AND id = ?", [site.id, id]);
+    expect(await tracedRevenue(rt.db, q())).toMatchObject({ rate: null, reasons: [], left_out: { set_by_hand: { revenue: 2000, payments: 2 } } });
     expect(await undoByHand(rt, site, p.id)).toBe(3);
     for (const tx of ["t1", "t2", "r1"]) expect(await link(tx)).toMatchObject({ visitor: null, session: null, by: null });
     // Nor does the next one find the visitor through the customer or the email.

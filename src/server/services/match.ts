@@ -34,6 +34,9 @@ export const MATCH_METHODS = [
 ] as const;
 export type MatchMethod = (typeof MATCH_METHODS)[number];
 
+/** The owner said which visit or source a payment came from, itself or through the sale it follows. OpenRev didn't find it, so it isn't traced. */
+export const SET_BY_HAND = "p.match_set_by IS NOT NULL AND p.last_session_id IS NOT NULL";
+
 /** Why a payment isn't credited to a visit. */
 export const MATCH_REASONS = [
   /** OpenRev hadn't seen any visit to the website yet. */
