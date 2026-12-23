@@ -46,6 +46,9 @@ These stay for ever, whatever the size of the database:
   the API sends `"limitedFrom"`.
 - **CSV exports** contain the visits that are left.
 - Someone who isn't identified, never paid, and comes back after their last visit was deleted counts as a new visitor.
+- Someone you identified who first pays long after their visits were deleted is credited to the right source. The pages
+  they saw and the goals they reached back then get no revenue, since those events are gone, and their profile and the
+  alert for the sale only show the visits that are left.
 - A day keeps up to 2,000 different values per report, such as pages. Rarer ones are added up together.
 - A goal that your server sends later, for a day whose visits are gone, still counts. How many visitors reached that goal
   can then be off by one.
@@ -103,6 +106,9 @@ Every day of a website is a folder, `openrev/<website id>/<date>_<start>/`, with
 - `manifest.json`: the number of rows, and a SHA-256 of each file's content. `"incomplete": true` means that some of the
   day's visits were gone already when it was archived, such as those of a person you deleted.
 
+The archive has no names or emails from profiles. But paths and goal properties are stored as they came, so they hold
+whatever your website put there.
+
 A year at 1 million pageviews a month takes about 1 GB. OpenRev never reads the archive again. It's for you: DuckDB, for
 example, opens it as it is.
 
@@ -115,9 +121,10 @@ Resetting or deleting a website deletes its archive too, within about ten minute
 ## Together with RETENTION_DAYS
 
 `RETENTION_DAYS` deletes by age, `RAW_MAX_GB` by size. You can set both. `RETENTION_DAYS` deletes everything older, also of
-people who paid. With both, the days it deletes keep their daily totals:
-once OpenRev has begun to add up days, a day waits until its totals are two days old. So `RETENTION_DAYS` below 5 works
-like 5. When you set it on a big database, the days that are old enough wait until they're added up, which can take
+people who paid.
+
+With both, the days it deletes keep their daily totals. Once OpenRev has begun to add up days, a day waits until its
+totals are two days old. So `RETENTION_DAYS` below 5 works like 5. When you set it on a big database, the days that are old enough wait until they're added up, which can take
 hours or days. The **Usage** card says how many are left.
 
 `RETENTION_DAYS` is a promise to delete. So a day that can't be added up for three days goes without totals, and only

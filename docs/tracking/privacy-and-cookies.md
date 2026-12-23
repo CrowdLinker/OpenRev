@@ -176,7 +176,7 @@ With [`RAW_MAX_GB`](../self-hosting/busy-websites.md), there are two more places
 
 - **Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. They stay as they
   are. If you put personal data in paths or goal properties, look for it in `rollup_stats` (columns `value` and `meta`).
-- **The archive** has visitor ids, but no names or emails. If you keep one, take the person out of it as well:
+- **The archive** has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came. If you keep one, take the person out of it as well:
 
   ```bash
   node scripts/forget-visitor.mjs /data/archive <visitor id>
