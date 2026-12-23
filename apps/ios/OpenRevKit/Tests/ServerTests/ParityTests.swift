@@ -28,6 +28,17 @@ struct ParityTests {
 
     /// `sorted` is for lists whose equal rows come in any order.
     func compare<Value>(_ endpoint: Endpoint<Value>, sorted: Bool = false) async throws {
+        // The server gets each sale and visit when its time comes, a moment after the demo counts it. Between the two
+        // they differ, but not for long: a real difference is still there later.
+        for wait in [3, 8] {
+            if try await differences(endpoint, sorted).isEmpty { return }
+            try await Task.sleep(for: .seconds(wait))
+        }
+        let found = try await differences(endpoint, sorted)
+        #expect(found.isEmpty, "\(found.joined(separator: "\n"))")
+    }
+
+    private func differences<Value>(_ endpoint: Endpoint<Value>, _ sorted: Bool) async throws -> [String] {
         async let realAnswer = Client(address: server.address(), token: server.ownerToken, transport: NetworkTransport()).load(endpoint)
         async let demoAnswer = Client(address: DemoTransport.address, token: DemoTransport.token, transport: Self.demo).load(endpoint)
         let (real, demo) = (try await realAnswer, try await demoAnswer)
@@ -35,14 +46,15 @@ struct ParityTests {
         // The icon of a group that isn't a source is any of its sources': the app doesn't show it.
         let unusedIcon = endpoint.query.contains { $0.name == "group" && $0.value != "source" }
         let here = Self.stillHere(a, b)
-        #expect(here.count <= 12, "\(here.count) people can't all be in the middle of a visit")
+        var problems = here.count > 12 ? ["\(here.count) people can't all be in the middle of a visit"] : []
         var differences = zip(a, b).filter { one, other in !here.contains { one.path.hasPrefix($0) } }.filter { !Self.same($0, $1) && !(unusedIcon && $0.path.hasSuffix(".meta") && $1.path == $0.path) }.map { "\($0.path): \($0.value), not \($1.path == $0.path ? "" : $1.path + ": ")\($1.value)" }
         if a.count != b.count { differences.insert("\(a.count) fields, not \(b.count)", at: 0) }
         let query = endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
-        #expect(differences.isEmpty, "\(endpoint.path)?\(query)\n\(differences.prefix(12).joined(separator: "\n"))\n(\(differences.count) in all; server first)")
+        if !differences.isEmpty { problems.append("\(endpoint.path)?\(query)\n\(differences.prefix(12).joined(separator: "\n"))\n(\(differences.count) in all; server first)") }
         let before = zip(Self.fields(real.report.previous as Any, false), Self.fields(demo.report.previous as Any, false)).filter { !Self.same($0, $1) }
-        #expect(before.isEmpty, "The period before of \(endpoint.path)?\(query): \(before)")
-        #expect(real.report.currency == nil || real.report.currency == demo.report.currency)
+        if !before.isEmpty { problems.append("The period before of \(endpoint.path)?\(query): \(before)") }
+        if let currency = real.report.currency, currency != demo.report.currency { problems.append("\(currency) isn't the currency of \(endpoint.path)") }
+        return problems
     }
 
     typealias Field = (path: String, value: String)
