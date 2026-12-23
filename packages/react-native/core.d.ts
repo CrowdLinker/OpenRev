@@ -1,4 +1,4 @@
-import type { OpenRevClient, OpenRevOptions } from "./index";
+import type { OpenRevClient, OpenRevOptions } from "./index.js";
 export const VERSION: string;
 export function createClient(
   options: OpenRevOptions & {

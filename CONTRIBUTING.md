@@ -59,7 +59,8 @@ Three packages live in `packages/`:
 - [`openrev-cli`](https://www.npmjs.com/package/openrev-cli), the [CLI](docs/guides/cli.md), in `packages/openrev`
   (the command is `openrev`, but npm refuses that package name as too close to `opener`);
 - [`openrev-react-native`](https://www.npmjs.com/package/openrev-react-native), the
-  [mobile SDK](docs/tracking/mobile-apps.md), in `packages/react-native`.
+  [mobile SDK](docs/tracking/mobile-apps.md), in `packages/react-native`. Its **React Native SDK** workflow runs it in
+  new apps on a simulator and an emulator (`packages/react-native/e2e`).
 
 They are published by the **Publish an npm package** workflow through npm trusted publishing, so no npm token is
 stored anywhere, and every release needs a maintainer's 2FA:
