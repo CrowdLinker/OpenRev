@@ -132,6 +132,7 @@ export function parseCustomEvent(body: Obj, config: ProviderConfig): ProviderRes
 
 export const custom: PaymentProvider = {
   id: "custom",
+  ownerRun: true,
   name: "Custom webhook",
   website: "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/custom-provider.md",
   description:
@@ -344,6 +345,8 @@ export const custom: PaymentProvider = {
   ],
   events: [],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id } (or the path you configure)",
+
+  signsWebhooks: (config) => (config.signatureAlgorithm || "sha256").trim().toLowerCase() !== "none",
 
   async verify(req: WebhookRequest, config) {
     const algorithm = (config.signatureAlgorithm || "sha256").trim().toLowerCase();

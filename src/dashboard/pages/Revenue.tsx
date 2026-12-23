@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { ErasePerson } from "../components/ErasePerson";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { NoSource, TracedCard } from "../components/Traced";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -53,6 +54,8 @@ export function RevenuePage() {
         <Tile label="Avg. order value" value={money(aov, cur)} delta={d(aov, prevAov)} />
         <Tile label="Customers" value={num(c?.customers ?? 0, false)} delta={d(c?.customers, p?.customers)} />
       </div>
+
+      <TracedCard />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownPanel
@@ -177,8 +180,10 @@ export function RevenuePage() {
                             <Favicon domain={pay.referrer_domain} /> {pay.source} <span className="text-xs text-zinc-400">{pay.channel}</span>
                             {pay.country && <Flag country={pay.country} />}
                           </span>
-                        ) : (
+                        ) : isPublic ? (
                           <span className="text-zinc-400">Unattributed</span>
+                        ) : (
+                          <NoSource reason={(pay.match_reason as string | null) ?? null} provider={String(pay.provider)} />
                         )}
                       </td>
                       <td className="py-2">

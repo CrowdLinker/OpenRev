@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
+import { intervalMs, isBillingUnit } from "../lib/billing";
 import type { PaymentRow } from "./payments";
 import { TOKEN as ERASED } from "./erase";
 import { getSite, type Site } from "./sites";
@@ -75,12 +76,18 @@ const RECENT_WITH_ID = 3;
 
 type Explained = Pick<
   PaymentRow,
-  "id" | "provider" | "type" | "ts" | "visitor_id" | "customer_id" | "subscription_id" | "email" | "origin"
+  "id" | "provider" | "type" | "ts" | "visitor_id" | "customer_id" | "subscription_id" | "email" | "origin" | "billing_interval" | "billing_interval_count"
 >;
 
 interface EarlierSale {
   match_reason: MatchReason | null;
   last_session_id: string | null;
+}
+
+/** How long before a renewal the charge before it was, with a few days to spare. A month when the provider doesn't say. */
+function cycle(p: Explained): number {
+  const unit = isBillingUnit(p.billing_interval) ? p.billing_interval : "month";
+  return intervalMs({ unit, count: Math.max(1, Number(p.billing_interval_count) || 1) }) + 3 * DAY;
 }
 
 /** The sale a renewal or refund goes back to. */
@@ -133,18 +140,22 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
   // The hour allows for clock differences, as when visits get credit (attributionSessions).
   const firstVisit = facts?.first_visit == null ? null : Number(facts.first_visit);
-  if (firstVisit === null || firstVisit > ts + HOUR) {
-    // Visits this old may have been there and be deleted by now, unless the website was added later than the sale.
-    const days = rt.config.retentionDays;
-    const deleted = !!days && ts < Date.now() - days * DAY && ts + HOUR >= site.created_at;
-    return deleted ? "unknown" : "before_script";
-  }
+  // Visits this old may have been there and be deleted by now, unless the website was added later than the sale.
+  const days = rt.config.retentionDays;
+  const maybeDeleted = (at: number) => !!days && at < Date.now() - days * DAY && at + HOUR >= site.created_at;
+  if (firstVisit === null || firstVisit > ts + HOUR) return maybeDeleted(ts) ? "unknown" : "before_script";
   if (known) return "no_visit";
 
   if (p.type !== "new") {
     const earlier = await earlierSale(db, site.id, p, relatedTransactionId);
     // Which sale a stored refund gives back isn't kept, so without its transaction there's nothing to look for.
-    if (!earlier) return p.type === "refund" && !relatedTransactionId ? "unknown" : "earlier_sale_missing";
+    if (!earlier) {
+      if (p.type === "refund") return relatedTransactionId ? "earlier_sale_missing" : "unknown";
+      // The charge before this one was made before the first visit, so the subscription started before it. Later renewals
+      // find this one and inherit the reason. Otherwise it may have started since: a free trial, or a missing import.
+      const before = ts - cycle(p);
+      return before < firstVisit && !maybeDeleted(before) ? "before_script" : "earlier_sale_missing";
+    }
     if (earlier.last_session_id) return "unknown";
     // Nothing to repair on these, so don't point there. A missing sale stays missing for the renewals after the first.
     if (earlier.match_reason && INHERITED.has(earlier.match_reason)) return earlier.match_reason;
@@ -183,7 +194,8 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
 export async function explainAgain(db: Database, siteId: string, provider: string): Promise<void> {
   await db.run(
     `UPDATE payments SET match_reason = NULL
-      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced')`,
+      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL
+        AND (match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced') OR (type = 'renewal' AND match_reason = 'before_script'))`,
     [siteId, provider],
   );
 }
