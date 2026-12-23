@@ -16,7 +16,7 @@ enum UITesting {
         if environment["KEEP"] == nil { try? FileManager.default.removeItem(at: folder) }
         let defaults = UserDefaults(suiteName: "ui-testing")!
         if environment["KEEP"] == nil { defaults.removePersistentDomain(forName: "ui-testing") }
-        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["WEEKS"] != nil { Weeks() } else { NetworkTransport() }
+        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["BUSY"] != nil { Busy() } else if environment["WEEKS"] != nil { Weeks() } else { NetworkTransport() }
         let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: Keychain(group: AccountStore.group),
             transport: transport)
         return connected(AppModel(store: store, defaults: defaults), environment)
@@ -63,6 +63,15 @@ enum UITesting {
                 request.url = parts.url
             }
             return try await NetworkTransport().send(request)
+        }
+    }
+
+    /// A server whose database gives up on one report: recurring revenue by channel.
+    nonisolated private struct Busy: Transport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            guard let url = request.url, url.path().hasSuffix("mrr/breakdown"), url.query()?.contains("group=channel") == true else { return try await NetworkTransport().send(request) }
+            let body = #"{"status":"error","error":{"code":503,"message":"The database is busy. Try again in a moment."}}"#
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: ["Retry-After": "30"])!)
         }
     }
 

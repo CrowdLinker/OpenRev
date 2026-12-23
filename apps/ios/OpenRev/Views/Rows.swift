@@ -168,8 +168,7 @@ struct BreakdownRowView: View {
                 }
             }
             if !details.isEmpty {
-                Text(details.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 1).minimumScaleFactor(0.8)
+                FactsLine(facts: details).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                     .padding(.leading, RowIcon.exists(for: dimension) && !typeSize.isAccessibilitySize ? 34 : 0)
             }
         }

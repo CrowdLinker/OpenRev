@@ -79,6 +79,22 @@ extension Reading {
     var currency: String? { loaded?.report.currency }
 }
 
+/// Facts on one line, as many as fit: a whole one less is better than half of one.
+struct FactsLine: View {
+    let facts: [String]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize || facts.count < 2 {
+            line(facts.count).lineLimit(typeSize.isAccessibilitySize ? 4 : 1)
+        } else {
+            ViewThatFits(in: .horizontal) { ForEach((1...facts.count).reversed(), id: \.self) { line($0).lineLimit(1) } }
+        }
+    }
+
+    private func line(_ count: Int) -> Text { Text(facts.prefix(count).joined(separator: " · ")) }
+}
+
 /// A quiet line inside a card with nothing in it.
 struct EmptyNote: View {
     let text: LocalizedStringResource
@@ -93,6 +109,7 @@ struct CardContent<Value: Decodable & Sendable, Content: View>: View {
     let reading: Reading<Value>
     var height: CGFloat = 160
     @ViewBuilder let content: (Value) -> Content
+    @Environment(WindowModel.self) private var window
 
     var body: some View {
         if let value = reading.value {
@@ -101,6 +118,9 @@ struct CardContent<Value: Decodable & Sendable, Content: View>: View {
             VStack(spacing: 4) {
                 Label(problem.title, systemImage: problem.symbol).font(.subheadline.weight(.medium))
                 Text(problem.advice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if problem.isTemporary {
+                    Button("Try again") { window.refresh() }.buttonStyle(.bordered).controlSize(.small).padding(.top, 6).disabled(reading.isLoading)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: height)
         } else {

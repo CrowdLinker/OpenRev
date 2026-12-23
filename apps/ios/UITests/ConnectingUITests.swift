@@ -94,7 +94,7 @@ final class ConnectingUITests: AppTestCase {
 
     func testAsksBeforePairing() throws {
         let code = String(repeating: "ab", count: 20)
-        try open()
+        try open(environment: ["CAMERA": "ready"])
         wait(element("connect"))
         XCUIDevice.shared.system.open(URL(string: "openrev://connect?url=\(server)&code=\(code)")!)
         let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
@@ -104,5 +104,10 @@ final class ConnectingUITests: AppTestCase {
         wait(text(containing: "expired"), 60)
         shot("pair")
         XCTAssertFalse(element("headline").exists)
+        // It can't work a second time.
+        XCTAssertFalse(element("pair").exists)
+        element("scan-again").tap()
+        wait(app.buttons["The right code"]).tap()
+        wait(element("pair"))
     }
 }

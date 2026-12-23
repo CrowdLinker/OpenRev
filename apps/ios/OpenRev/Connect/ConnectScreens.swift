@@ -227,10 +227,21 @@ struct PairScreen: View {
             Text("Only go on if this is your OpenRev.").foregroundStyle(.secondary)
             if let problem { Text(problem.text).font(.subheadline).foregroundStyle(.red).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             VStack(spacing: 10) {
-                Button { work = Task { await pair() } } label: {
-                    Group { if isWorking { ProgressView() } else { Text("Connect") } }.frame(maxWidth: .infinity).padding(.vertical, 6)
+                switch problem {
+                // The code is still good.
+                case nil, .offline, .unreachable:
+                    Button { work = Task { await pair() } } label: {
+                        Group { if isWorking { ProgressView() } else { Text("Connect") } }.frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent).disabled(isWorking).accessibilityIdentifier("pair")
+                case .pairingUnknown:
+                    Button { window.sheet = .connect } label: { Text("Use an address and a token").frame(maxWidth: .infinity).padding(.vertical, 6) }
+                        .buttonStyle(.borderedProminent)
+                case .pairingFailed, .tokenRefused:
+                    Button { window.sheet = .scan } label: { Text("Scan a new code").frame(maxWidth: .infinity).padding(.vertical, 6) }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("scan-again")
+                default: EmptyView()
                 }
-                .buttonStyle(.borderedProminent).disabled(isWorking).accessibilityIdentifier("pair")
                 Button("Cancel", role: .cancel) { dismiss() }.padding(.top, 4)
             }
             .controlSize(.large)

@@ -78,12 +78,13 @@ enum Route: Hashable {
     var isSearching = false
 
     enum Sheet: Identifiable {
-        case websites, settings, connect, pair(PairingLink)
+        case websites, settings, connect, scan, pair(PairingLink)
         var id: String {
             switch self {
             case .websites: "websites"
             case .settings: "settings"
             case .connect: "connect"
+            case .scan: "scan"
             case .pair(let link): link.id
             }
         }

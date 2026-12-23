@@ -329,6 +329,23 @@ final class ReportsUITests: AppTestCase {
         shot("activity")
     }
 
+    /// One report the server gives up on takes nothing else with it.
+    func testOneReportFails() throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["BUSY": "1"])
+        go(to: "revenue")
+        wait(element("revenue"), 70)
+        let retry = app.buttons["Try again"].firstMatch
+        settled(scroll(to: retry))
+        XCTAssertTrue(text(containing: "The server is busy").exists)
+        XCTAssertFalse(element("problem").exists)
+        shot("one-report-fails")
+        retry.tap()
+        wait(retry, 30)
+        app.buttons["Sources"].firstMatch.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 70))
+        scroll(to: element("all-payments"))
+    }
+
     func testSwitchesWebsites() throws {
         try open(as: key("OWNER_TOKEN"))
         wait(element("headline"), 70)

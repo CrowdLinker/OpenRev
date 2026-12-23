@@ -37,6 +37,7 @@ struct RootView: View {
                 case .websites: WebsitesScreen()
                 case .settings: SettingsScreen()
                 case .connect: ConnectScreen()
+                case .scan: ScannerScreen { window.sheet = .pair($0) }
                 case .pair(let link): PairScreen(link: link)
                 }
             }
