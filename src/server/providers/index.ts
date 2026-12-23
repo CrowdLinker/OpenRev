@@ -45,6 +45,7 @@ export function providerCatalog() {
     fields: p.fields,
     events: p.events,
     metadataHint: p.metadataHint ?? null,
+    marksTests: !!p.marksTests,
     supportsImport: typeof p.importHistory === "function",
   }));
 }
