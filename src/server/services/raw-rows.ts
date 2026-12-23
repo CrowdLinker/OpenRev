@@ -3,7 +3,7 @@ import { unlimitedReads, type Database } from "../db/types";
 import { archiveDay } from "./archive";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { BACKUP_GAP, takeBatch, type DeleteBudget } from "./retention";
-import { compareDay, noteProblem, rollUpDay, rollupProblems } from "./rollups";
+import { CHANGED, compareDay, noteProblem, rollUpDay, rollupProblems, versionOf } from "./rollups";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -89,14 +89,6 @@ export async function clearDay(db: Database, siteId: string, start: number, end:
   return true;
 }
 
-/** Adds a day up again. `rolled_until` goes back meanwhile, so a run that's cut short leaves no hole: rollUp goes on there. */
-async function repairDay(db: Database, site: Site, start: number, end: number, now: number): Promise<string[]> {
-  await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [start, site.id]);
-  const wrong = await rollUpDay(db, site, start, end, now);
-  if (!wrong.length) await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [site.rolled_until ?? end, site.id]);
-  return wrong;
-}
-
 export interface RoomState {
   /**
    * Bytes the deletes of the last runs should have freed, and bytes the database got smaller. If the size stops going
@@ -120,12 +112,13 @@ interface Day {
   ts: number;
   ts_end: number;
   created_at: number;
+  redo: number;
 }
 
 /** The oldest day of each website that still has all its raw rows, if it's old enough to go. Oldest first. */
 async function oldestDays(db: Database, now: number): Promise<Day[]> {
   return db.all<Day>(
-    `SELECT d.site_id, d.ts, d.ts_end, d.created_at FROM rollup_days d
+    `SELECT d.site_id, d.ts, d.ts_end, d.created_at, d.redo FROM rollup_days d
      JOIN (SELECT s.id AS id, MIN(x.ts) AS ts FROM sites s JOIN rollup_days x ON x.site_id = s.id AND x.ts >= COALESCE(s.raw_from, 0) AND x.ts_end <= s.rolled_until GROUP BY s.id) o
        ON d.site_id = o.id AND d.ts = o.ts
      WHERE d.ts_end <= ? ORDER BY d.ts, d.site_id`,
@@ -228,7 +221,9 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
     await db.run("UPDATE sites SET rolled_until = ? WHERE id = ?", [from, site.id]);
     return null;
   }
-  // Counted first: whatever comes in after this stops the last step.
+  // Read first: whatever comes in after this stops the last step.
+  const version = await versionOf(db, site.id);
+  if (version === undefined) return null;
   const [events, sessions] = (
     await Promise.all([
       db.first<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND ts >= ? AND ts < ?", [site.id, start, end]),
@@ -237,10 +232,11 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
   ).map((row) => Number(row?.n ?? 0));
   const found = await compareDay(db, site.id, start, end);
   if (!found) return null;
-  if (found.state === "differs") {
-    console.error(`[openrev] The totals of ${label} changed since they were added up, so they're added up again: ${found.wrong.slice(0, 5).join("; ")}`);
+  if (found.state === "differs" || (found.state === "right" && Number(day.redo))) {
+    if (found.wrong.length) console.error(`[openrev] The totals of ${label} changed since they were added up, so they're added up again: ${found.wrong.slice(0, 5).join("; ")}`);
     // Its new totals have to be there for a while too (BACKUP_GAP), so it goes in a later run.
-    await noteProblem(db, problems, site.id, start, await repairDay(db, site, start, end, now), now, "delete");
+    const wrong = await rollUpDay(db, site, start, end, now, version);
+    if (wrong[0] !== CHANGED) await noteProblem(db, problems, site.id, start, wrong, now, "delete");
     return null;
   }
   if (found.state === "missing") {
@@ -255,13 +251,13 @@ async function markDay(rt: Runtime, db: Database, site: Site, day: Day, now: num
       throw err;
     }
   }
-  // Only if nothing came in since the check: a goal adds an event, and new totals have another created_at.
+  // Only if nothing came in since the check. A goal, a reset and new totals change the version; the rows are counted too.
   const { changes } = await db.run(
-    `UPDATE sites SET raw_from = ? WHERE id = ? AND COALESCE(raw_from, 0) < ?
+    `UPDATE sites SET raw_from = ? WHERE id = ? AND COALESCE(raw_from, 0) < ? AND COALESCE(rollup_version, '') = ?
        AND (SELECT COUNT(*) FROM events WHERE site_id = ? AND ts >= ? AND ts < ?) = ?
        AND (SELECT COUNT(*) FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at < ?) = ?
        AND EXISTS (SELECT 1 FROM rollup_days WHERE site_id = ? AND ts = ? AND created_at = ?)`,
-    [end, site.id, end, site.id, start, end, events, site.id, start, end, sessions, site.id, start, day.created_at],
+    [end, site.id, end, version, site.id, start, end, events, site.id, start, end, sessions, site.id, start, day.created_at],
   );
   if (!changes) return null;
   await noteProblem(db, problems, site.id, start, [], now, "delete");

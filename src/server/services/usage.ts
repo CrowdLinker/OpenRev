@@ -1,3 +1,4 @@
+import { formatLocalDate } from "../lib/time";
 import type { Database } from "../db/types";
 import { getInstanceValue } from "./instance";
 import { ROOM_STATE, type RoomState } from "./raw-rows";
@@ -97,7 +98,7 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
   const [sites, counts, adding, deleting, room] = await Promise.all([
-    db.all<{ id: string; name: string; domain: string; raw_from: number | null }>("SELECT id, name, domain, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
+    db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
     rollupProblems(db, "delete"),
@@ -121,9 +122,9 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     site[m] += n;
     total[m] += n;
   }
-  const told = (p: RollupProblem | undefined, site: string) =>
-    p && p.tries >= PROBLEM_TRIES ? [{ site, day: new Date(p.day).toISOString(), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
-  const problems = sites.flatMap((s) => [...told(adding.get(s.id), s.id), ...told(deleting.get(s.id), s.id)]);
+  const told = (p: RollupProblem | undefined, s: { id: string; timezone: string }) =>
+    p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: formatLocalDate(s.timezone, p.day), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
+  const problems = sites.flatMap((s) => [...told(adding.get(s.id), s), ...told(deleting.get(s.id), s)]);
   const full = room ? (JSON.parse(room) as Partial<RoomState>).full : undefined;
   const series = (values: number[]) => labels.map((label, i) => ({ month: label, pageviews: values[i] }));
   return {

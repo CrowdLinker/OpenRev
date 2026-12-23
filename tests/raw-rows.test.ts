@@ -203,7 +203,7 @@ describe.each([
     const rt = await fullRuntime(db);
     rt.db.size = async () => 1e9;
     expect(await count(db, "rollup_stats", "value = 'late'")).toBe(0);
-    await makeRoom(rt, NOW, all());
+    await rollUpAll(rt, NOW);
     await settle(db);
     await until(rt);
     expect((await getSite(db, SITE))!.raw_from).toBeGreaterThan(FROM);
@@ -228,7 +228,10 @@ describe.each([
       },
     };
     expect((await makeRoom(rt, NOW, { batches: 1, until: Infinity })).marked).toBe(0);
-    // The next run archives the day again, with the goal.
+    expect((await getSite(db, SITE))!.raw_from).toBeUndefined();
+    // The next run adds the day up again, with the goal. Once those totals are old enough, it's archived again.
+    await makeRoom(rt, NOW, all());
+    await settle(db);
     await until(rt);
     expect((await getSite(db, SITE))!.raw_from).toBeGreaterThan(FROM);
     expect(await count(db, "rollup_stats", "value = 'late' AND dim = 'goal' AND events = 1")).toBe(1);
@@ -270,6 +273,7 @@ describe.each([
     const events = await count(db, "events");
     const before = await reports(db);
     const first = Number((await db.first<{ ts: number }>("SELECT MIN(ts) AS ts FROM rollup_days"))!.ts);
+    const rolled = (await getSite(db, SITE))!.rolled_until;
     await db.run("UPDATE rollup_days SET bounces = bounces + 1 WHERE ts = ?", [first]);
     const batch = rt.db.batch.bind(rt.db);
     const spy = vi.spyOn(rt.db, "batch").mockImplementation(async (statements) => {
@@ -278,11 +282,10 @@ describe.each([
     });
     await expect(makeRoom(rt, NOW, all())).rejects.toThrow("cut short");
     expect(await count(db, "events")).toBe(events);
-    expect(await getSite(db, SITE)).toMatchObject({ rolled_until: first });
-    // Not past it either, until its totals are back.
-    expect(await makeRoom(rt, NOW, all())).toMatchObject({ marked: 0 });
+    expect(await getSite(db, SITE)).toMatchObject({ rolled_until: rolled });
+    expect((await getSite(db, SITE))!.raw_from).toBeUndefined();
     spy.mockRestore();
-    await rollUpAll(rt, NOW);
+    expect(await makeRoom(rt, NOW, all())).toMatchObject({ marked: 0 });
     await settle(db);
     await until(rt);
     expect((await getSite(db, SITE))!.raw_from).toBeGreaterThan(first);
@@ -373,6 +376,48 @@ describe.each([
     expect(await credit(true)).toEqual(kept);
   }, 60_000);
 
+  it("adds a goal that arrives after its visits are gone to the totals, as if it had been there", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const totals = async (gone: boolean) => {
+      const { db, rt } = await full();
+      await db.run("UPDATE visitors SET user_id = id");
+      // Someone whose last visit, long ago, was one page without a goal.
+      const visit = (await db.first<{ visitor_id: string; started_at: number }>(
+        `SELECT o.visitor_id, o.started_at FROM sessions o WHERE o.pageviews = 1 AND o.goals = 0 AND o.started_at > ? AND o.started_at < ?
+           AND NOT EXISTS (SELECT 1 FROM sessions l WHERE l.visitor_id = o.visitor_id AND l.started_at > o.started_at) ORDER BY o.started_at LIMIT 1`,
+        [FROM + DAY, FROM + 8 * DAY],
+      ))!;
+      if (gone) await until(rt);
+      const site = (await getSite(db, SITE))!;
+      expect(Number(site.raw_from ?? 0) > Number(visit.started_at)).toBe(gone);
+      const day = Number(visit.started_at) - (Number(visit.started_at) % DAY);
+      const send = (name: string, at: number, props?: Record<string, string>) => recordServerGoal(rt, site, { name, visitorId: visit.visitor_id, timestamp: day + at, props });
+      // Two at once, for a visit that stops being a bounce only once.
+      await Promise.all([send("renewed", 3_600_000, { plan: "pro" }), send("renewed", 3_700_000, { plan: "pro", seats: "it's 5" })]);
+      await send("renewed", 9 * 3_600_000, { plan: "free" });
+      await send("signup", 9 * 3_600_000);
+      await rollUpAll(rt, NOW);
+      const plain = (rows: Record<string, unknown>[]) => rows.map(({ created_at: _c, cleared_at: _d, redo: _r, ...row }) => JSON.stringify(Object.fromEntries(Object.entries(row).filter(([k]) => !/^g\d$/.test(k))))).sort();
+      const out = {
+        days: plain(await db.all("SELECT * FROM rollup_days")),
+        hours: plain(await db.all("SELECT * FROM rollup_hours")),
+        stats: plain(await db.all("SELECT * FROM rollup_stats")),
+      };
+      expect(await count(db, "rollup_days", "redo > 0")).toBe(0);
+      if (gone) {
+        // A day that has its most values already gets no more: a new one goes to the others.
+        const meta = "renewed\u001fcoupon";
+        await db.batch(Array.from({ length: 100 }, (_, i) => ({ sql: "INSERT INTO rollup_stats (site_id, dim, ts, value, meta, visitors, events) VALUES (?, 'prop', ?, ?, ?, 1, 1)", params: [SITE, day, `c${i}`, meta] })));
+        for (const coupon of ["new", "c7", "newer"]) await send("renewed", 9 * 3_600_000, { coupon });
+        const rows = await db.all<{ value: string; events: number }>("SELECT value, events FROM rollup_stats WHERE dim = 'prop' AND meta = ? AND (events > 1 OR value LIKE 'new%') ORDER BY value", [meta]);
+        expect(rows.map((r) => [r.value, Number(r.events)])).toEqual([["__other__", 2], ["c7", 2]]);
+      }
+      await db.close?.();
+      return out;
+    };
+    expect(await totals(true)).toEqual(await totals(false));
+  }, 60_000);
+
   it("goes on with the other websites when one can't", async () => {
     const { db, rt } = await full(3);
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -454,12 +499,12 @@ describe.each([
     const rt = await fullRuntime(db);
     const { rollUp } = await import("../src/server/services/rollups");
     await rollUp(rt, NOW, { days: 3, until: Infinity });
+    const cutoff = NOW - 45 * DAY;
     // Their totals are new: a backup being made now may only have the raw rows.
-    await deleteOldRows(db, NOW - 30 * DAY, { batches: 1000, until: Infinity }, await passDays(rt, NOW - 30 * DAY, NOW));
+    await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, NOW));
     expect(await count(db, "events", "ts < ?", [(await getSite(db, SITE))!.rolled_until])).toBeGreaterThan(0);
     await settle(db);
     const { rolled_until } = (await getSite(db, SITE))!;
-    const cutoff = NOW - 30 * DAY;
     const events = await count(db, "events", "ts >= ?", [rolled_until]);
     await deleteOldRows(db, cutoff, { batches: 1000, until: Infinity }, await passDays(rt, cutoff, NOW));
     expect(await count(db, "events", "ts < ?", [rolled_until])).toBe(0);

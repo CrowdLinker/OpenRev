@@ -47,22 +47,26 @@ These stay for ever, whatever the size of the database:
 - **CSV exports** contain the visits that are left.
 - Someone who isn't identified, never paid, and comes back after their last visit was deleted counts as a new visitor.
 - A day keeps up to 2,000 different values per report, such as pages. Rarer ones are added up together.
+- A goal that your server sends later, for a day whose visits are gone, still counts. How many visitors reached that goal
+  can then be off by one.
 
 Deleting can't be undone. Setting `RAW_MAX_GB` higher or removing it stops it, but doesn't bring anything back.
 
 ## How long visits are kept
 
-About this long with `RAW_MAX_GB=8`, for a website that sells something. It depends on how many pages people look at,
-and how many of them pay.
+It depends on how many pages people look at, how many of them pay, and how many you
+[identify](../tracking/identify.md), since what stays of those people takes room too. With `RAW_MAX_GB=8`, about:
 
-| Pageviews a month | In the first year | After 3 years |
-|---|---|---|
-| 300,000 | everything | about 2.5 years |
-| 1 million | about 10 months | about 8 months |
-| 3 million | about 3.5 months | about 1 month |
+| Pageviews a month | In the first year | After 3 years, 5% of visitors identified | After 3 years, 30% identified |
+|---|---|---|---|
+| 300,000 | everything | about 2.5 years | less than that |
+| 1 million | about 10 months | 7 to 8 months | 3 to 4 months |
+| 3 million | about 3.5 months | 35 days, and the database is bigger than 8 GB | 35 days, and the database is bigger than 8 GB |
 
-Totals and what stays of people who paid or are identified grow a little every day, so the rest gets less room over the
-years.
+This is worked out from a test over two years at a tenth of the size, and one over a year at full size. Every million
+pageviews adds about 80 MB that stays for ever: totals, people who paid, and people you identified (at 5%; about
+160 MB at 30%). So 3 million pageviews a month fill a D1 database (10 GB) after 2.5 to 3 years, or about 1.5 years with 30%
+identified. A website that big is better off on [PostgreSQL](docker.md), with a higher limit.
 
 ## When something is wrong
 
@@ -110,7 +114,7 @@ Resetting or deleting a website deletes its archive too, within about ten minute
 ## Together with RETENTION_DAYS
 
 `RETENTION_DAYS` deletes by age, `RAW_MAX_GB` by size. You can set both. `RETENTION_DAYS` deletes everything older, also of
-people who paid. With both, the days it deletes keep their daily totals.
+people who paid. With both, the days it deletes keep their daily totals: a day waits for those, but at most three days.
 
 ## Backups
 

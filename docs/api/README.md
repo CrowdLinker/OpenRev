@@ -338,7 +338,7 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 ```
 
 With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, the answer has `problems` when a day of a website can't be
-added up, archived or deleted after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "…", "since": "…", "differs": ["goal events: 11 instead of 12"] }]`.
+added up, archived or deleted after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
 That website's later days wait for it, so the database keeps growing. It also has
 `full` (`since`, and `size` and `max` in bytes) while the database is bigger than `RAW_MAX_GB` with nothing left to
 delete. Both are good to have an alert on. When all is well, neither is there.
