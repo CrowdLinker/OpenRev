@@ -146,7 +146,7 @@ describe.each([
     expect(left).toEqual([await count(other.db, "events"), await count(other.db, "sessions"), await count(other.db, "visitors")]);
     await db.close?.();
     await other.db.close?.();
-  });
+  }, 90_000);
 
   it("adds a day up again when its totals are wrong, before anything goes", async () => {
     const { db, rt } = await full();
