@@ -85,6 +85,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          # avdmanager and the emulator look for devices in different folders by default.
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd && mkdir -p "$ANDROID_AVD_HOME"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           image="system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64"
           "$tools/sdkmanager" emulator "$image" < /dev/null > /dev/null
@@ -95,8 +97,9 @@ jobs:
         run: ./gradlew :sample:assembleRelease :openrev:assembleDebugAndroidTest --stacktrace
       - name: Wait for the emulator
         run: |
-          timeout 600 adb wait-for-device
-          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          pgrep -f qemu-system > /dev/null || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 adb wait-for-device
+          timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
       - name: Tests on the device

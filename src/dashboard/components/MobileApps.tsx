@@ -8,10 +8,11 @@ import { Button, CodeBlock, ErrorBox, Field, Section, Tabs } from "./ui";
 const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/";
 
 type Step = "install" | "screens" | "links";
-type Platform = "react-native" | "swift";
+type Platform = "react-native" | "swift" | "android";
 const PLATFORMS: { value: Platform; label: string; guide: string }[] = [
   { value: "react-native", label: "React Native", guide: "mobile-apps.md" },
   { value: "swift", label: "iOS & macOS", guide: "ios-and-mac.md" },
+  { value: "android", label: "Android", guide: "android.md" },
 ];
 
 /** Settings → Tracking code: the app ids allowed to send events, and the SDKs' setup. */
@@ -41,6 +42,31 @@ export function MobileAppsSettings({ site }: { site: Site }) {
   const appId = site.settings.appIds?.[0] ?? "com.example.app";
   const trackerBase = useTrackerBase();
 
+  const android: Record<"install" | "screens", string> = {
+    install: `// app/build.gradle.kts (the guide says where the library comes from)
+implementation("io.github.crowdlinker:openrev-android:0.1.0")
+
+// Your Application class, named in AndroidManifest.xml
+import android.app.Application
+import io.github.crowdlinker.openrev.OpenRev
+
+class ExampleApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        OpenRev.start(this, "${trackerBase}", "${site.id}")
+    }
+}`,
+    screens: `// Jetpack Navigation in Compose: every screen is recorded
+val navController = rememberNavController()
+LaunchedEffect(navController) { navController.trackScreens() }
+
+// Without it, in onResume or a LaunchedEffect
+OpenRev.screen("Settings")
+
+// Goals and users, as on the website
+OpenRev.track("subscribed", mapOf("plan" to "pro"))
+OpenRev.identify(userId = "usr_123", email = "jane@example.com")`,
+  };
   const swift: Record<"install" | "screens", string> = {
     install: `// Xcode: File → Add Package Dependencies → https://github.com/CrowdLinker/OpenRev (branch main)
 import OpenRev
@@ -112,14 +138,14 @@ OpenRev.identify({ user_id: "usr_123", email: "jane@example.com" });`,
 </script>`,
   };
 
-  const code = step !== "links" && platform === "swift" ? swift[step] : reactNative[step];
+  const code = step === "links" || platform === "react-native" ? reactNative[step] : { swift, android }[platform][step];
 
   return (
     <Section
       title="Mobile apps"
       description={
         <>
-          Track an iPhone, iPad, Mac, React Native or Expo app on this website's dashboard, and follow visitors from the website into the app.{" "}
+          Track an iPhone, iPad, Mac, Android, React Native or Expo app on this website's dashboard, and follow visitors from the website into the app.{" "}
           <a className="text-brand-600 hover:underline" href={DOCS + PLATFORMS.find((p) => p.value === platform)!.guide} target="_blank" rel="noreferrer">
             App guide
           </a>

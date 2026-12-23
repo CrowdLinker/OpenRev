@@ -196,7 +196,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 
 - **MRR and churn**: MRR, ARR, new, expansion, contraction and churned MRR, churn rates and net revenue retention, with MRR by the channel that brought each subscriber in ([docs](docs/features/mrr.md)).
 - **Google Search Console** (beta): the searches that bring visitors, with clicks, position and an estimate of the revenue each keyword earns ([docs](docs/features/search-console.md)).
-- **Mobile apps** (beta): SDKs for [React Native and Expo](docs/tracking/mobile-apps.md) and for [iPhone, iPad and Mac apps in Swift](docs/tracking/ios-and-mac.md), with screens, goals and revenue on the same dashboard, and web-to-app funnels that follow a visitor from the website into the app.
+- **Mobile apps** (beta): SDKs for [React Native and Expo](docs/tracking/mobile-apps.md) and for native [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md) and [Android](docs/tracking/android.md) apps, with screens, goals and revenue on the same dashboard, and web-to-app funnels that follow a visitor from the website into the app.
 - **CLI**: `npx openrev-cli stats`, `top pages`, `live`, `mrr` and more in your terminal, with `--json` for scripts ([guide](docs/guides/cli.md)).
 - **Social**: posts on 𝕏 (beta) and Hacker News that mention or link to you, with the visitors and revenue each one brings, link-in-bio attribution for 𝕏 profiles, and link-in-bio pages like Linktree as sources ([docs](docs/features/social.md)).
 - **AI crawlers**: which AI crawlers (GPTBot, ClaudeBot, ChatGPT-User…) read which pages, reported by a few lines of server middleware, next to the visitors and revenue that AI assistants send ([docs](docs/features/ai-crawlers.md)).

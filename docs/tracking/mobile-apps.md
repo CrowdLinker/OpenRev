@@ -1,7 +1,7 @@
 # Mobile apps and web-to-app funnels
 
-> This guide is for React Native and Expo. For native iPhone, iPad and Mac apps, see
-> [iPhone, iPad and Mac apps (Swift)](ios-and-mac.md). The website's side of
+> This guide is for React Native and Expo. For native apps, see
+> [iPhone, iPad and Mac apps (Swift)](ios-and-mac.md) and [Android apps (Kotlin)](android.md). The website's side of
 > [web-to-app links](#from-the-website-to-the-app) and [funnels](#web-to-app-funnels) below is the same for every app.
 
 Track a React Native or Expo app on the same dashboard as your website, with the
