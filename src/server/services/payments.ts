@@ -433,6 +433,8 @@ export interface PaymentLink {
   planInterval?: BillingInterval | null;
   /** Set when the payment is for only part of a billing period: its total divided by its total before tax. */
   partialTax?: number | null;
+  /** From the provider's test mode (history import). A webhook says it for the whole event. */
+  test?: boolean;
 }
 
 const LINK_OF_PAYMENT = "l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id";
