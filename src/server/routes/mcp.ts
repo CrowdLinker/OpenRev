@@ -8,7 +8,7 @@ import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -94,8 +94,8 @@ const TOOLS = [
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
-      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted.",
-    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
   },
   {
     name: "get_revenue_traced",
@@ -253,9 +253,9 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_profit":
-      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
-      return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
       return { range: rangeInfo(q, "payments"), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
@@ -282,7 +282,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { name: row.name, range: rangeInfo(q, "visits"), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
     }
     case "list_costs":
-      return { range: rangeInfo(q), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
     case "add_costs": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
       if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);

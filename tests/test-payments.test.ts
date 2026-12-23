@@ -199,6 +199,21 @@ describe.each(DATABASES)("test payments (%s)", (_name, makeDb) => {
     spy.mockRestore();
   });
 
+  it("imports leave no trial or plan of an uncounted test behind", async () => {
+    const link = (id: string, test?: boolean) => ({ transactionId: id, subscriptionId: `sub-${id}`, trialEndedAt: 1, ...(test === undefined ? {} : { test }) });
+    const spy = vi.spyOn(getProvider("stripe")!, "importHistory").mockResolvedValue({ payments: [], links: [link("live", false), link("test", true), link("untold")], nextCursor: null });
+    const stored = async (from: IntegrationRow) => {
+      await rt.db.run("DELETE FROM payment_links WHERE site_id = ?", [siteId]);
+      await importPage(rt, from, null);
+      return (await rt.db.all<{ transaction_id: string }>("SELECT transaction_id FROM payment_links WHERE site_id = ? ORDER BY transaction_id", [siteId])).map((l) => l.transaction_id);
+    };
+    expect(await stored(row)).toEqual(["live", "untold"]);
+    expect(await stored({ ...row, test_mode: 1 })).toEqual([]);
+    await rt.db.run(`UPDATE sites SET settings = '{"countTestPayments":true}' WHERE id = ?`, [siteId]);
+    expect(await stored({ ...row, test_mode: 1 })).toEqual(["live", "test", "untold"]);
+    spy.mockRestore();
+  });
+
   it("are deleted after 30 days, and with the website's data", async () => {
     await deliver(checkout("7"));
     await deleteOldTestPayments(rt.db, Date.now());

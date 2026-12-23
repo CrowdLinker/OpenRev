@@ -144,6 +144,17 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
     expect((await report("channel")).rows[0]).toMatchObject({ paid_back: 0.75, payback_days: null });
   });
 
+  it("counts what customers have paid up to now, not payments dated later", async () => {
+    await cost({ amount: 15, date: "2026-06-02", channel: "Paid Search" });
+    const s = await visit("ann", "2026-06-02");
+    await pay("ann", "2026-06-02", 1000, s);
+    await pay("ann", "2026-07-02", 1000, s, "renewal");
+    const q = await buildStatsQuery(rt.db, site, { from: "2026-06-01", to: "2026-06-30" }, { revenue: true });
+    const on = async (day: string) => (await profitReport(rt.db, q, "channel", { now: at(day) })).totals;
+    expect(await on("2026-06-20")).toMatchObject({ new_customers_revenue: 1000, payback_days: null });
+    expect(await on("2026-07-03")).toMatchObject({ new_customers_revenue: 2000, payback_days: 30 });
+  });
+
   it("isn't paid back when refunds took the money away again", async () => {
     const a = await visit("a", "2026-06-02");
     await pay("a", "2026-06-02", 3000, a);
