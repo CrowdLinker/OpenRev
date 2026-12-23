@@ -8,6 +8,7 @@ import { canEdit, useSite } from "../lib/context";
 import type { Site } from "../lib/types";
 import { AiMessage } from "./AiMessage";
 import { InstallGuide } from "./InstallGuide";
+import { TestCheckout } from "./TestCheckout";
 import { CheckoutCode } from "./Traced";
 import { Button, Card, cx } from "./ui";
 
@@ -80,7 +81,7 @@ function Checklist({ site }: { site: Site }) {
               <Icon state={s.state} />
               <span className={cx("font-medium", s.state === "todo" && current !== s.id && "text-zinc-500")}>{TITLES[s.id]}</span>
             </button>
-            {(current === s.id || s.state === "problem") && <div className="mt-2 space-y-3 pl-7 text-sm text-zinc-600 dark:text-zinc-400">{help(s, steps, site)}</div>}
+            {(current === s.id || s.state === "problem") && <div className="mt-2 space-y-3 pl-7 text-sm text-zinc-600 dark:text-zinc-400">{help(s, steps, site, () => setOpen("checkout"))}</div>}
           </li>
         ))}
       </ol>
@@ -96,7 +97,7 @@ function Icon({ state }: { state: Step["state"] }) {
 }
 
 /** What a step needs, or what's wrong with it and how to fix that. */
-function help(s: Step, steps: Step[], site: { id: string; domain: string; settings: { cookieless?: boolean } }): ReactNode {
+function help(s: Step, steps: Step[], site: { id: string; domain: string; settings: { cookieless?: boolean } }, onTested: () => void): ReactNode {
   const provider = s.provider ? checkoutFor(s.provider).name : "your payment provider";
   switch (s.id) {
     case "script":
@@ -117,17 +118,27 @@ function help(s: Step, steps: Step[], site: { id: string; domain: string; settin
       if (s.state === "done") return <p>{provider} sends OpenRev your payments.</p>;
       return <Provider s={s} name={provider} />;
     case "checkout":
-      if (s.state === "done") return <p>{site.settings.cookieless ? "OpenRev finds the buyer without cookies." : `${provider} says which visitor bought.`}</p>;
-      if (s.state === "problem") return <Reason s={s} />;
       if (!s.provider) return <p>Connect your payment provider first.</p>;
       return (
         <>
-          <p>OpenRev needs to know which visitor pays. Then make a purchase in {provider}'s test mode, if it has one: it shows here whether it works, and stays out of your reports.</p>
-          <CheckoutCode provider={s.provider} />
+          <div className="space-y-3">
+            {s.state === "done" ? (
+              <p>{site.settings.cookieless ? "OpenRev finds the buyer without cookies." : `${provider} says which visitor bought.`}</p>
+            ) : s.state === "problem" ? (
+              <Reason s={s} />
+            ) : (
+              <>
+                <p>OpenRev needs to know which visitor pays.{!site.settings.cookieless && ` Once your checkout says so, test it below, or buy something in ${provider}'s test mode.`}</p>
+                <CheckoutCode provider={s.provider} />
+              </>
+            )}
+          </div>
+          {/* In the same place whatever the step's state, so that its result stays when that changes. */}
+          {!site.settings.cookieless && <TestCheckout provider={s.provider} onTested={onTested} />}
         </>
       );
     case "sale":
-      if (s.state === "done") return <p>{s.test ? "A test payment was linked to its visit. Real sales will be too." : "OpenRev knows which visit led to it."}</p>;
+      if (s.state === "done") return <p>{s.test ? "A test checkout was linked to its visit. Real sales will be too." : "OpenRev knows which visit led to it."}</p>;
       if (s.state === "problem") return <Reason s={s} />;
       return <p>{steps.find((x) => x.id === "checkout")?.state === "done" ? "Waiting for a sale." : "This follows once the steps above work."}</p>;
   }
@@ -187,7 +198,7 @@ function Reason({ s }: { s: Step }) {
     <>
       <p>
         <span className="font-medium text-zinc-900 dark:text-zinc-100">
-          Your last {s.test ? "test payment" : "sale"}: {r.label}.
+          Your last {s.test ? "test checkout" : "sale"}: {r.label}.
         </span>{" "}
         {r.why} {r.fix}
       </p>

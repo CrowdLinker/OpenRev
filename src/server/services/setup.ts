@@ -151,13 +151,15 @@ export async function setupSteps(rt: Runtime, site: Site): Promise<{ steps: Setu
   const last = sales[0];
   const about = { provider: (named ?? linked ?? last)?.provider ?? provider.provider };
   const failing = last && !linked ? { state: "problem" as const, reason: last.reason ?? "unknown", ...(last.test ? { test: true } : {}) } : null;
+  // A sale also needs the provider to tell OpenRev about it.
+  const traced = !!linked && (!linked.test || provider.state === "done");
   const checkoutWorks = !!named || (!!failing && CHECKOUT_WORKS.has(failing.reason));
   const steps: SetupStep[] = [
     { id: "script", state: visit || refusal ? "done" : "todo" },
     refusal ? { id: "visit", state: "problem", reason: refusal.reason, detail: refusal.hostname } : { id: "visit", state: visit ? "done" : "todo" },
     provider,
     { id: "checkout", ...about, ...(checkoutWorks ? { state: "done" } : (failing ?? { state: "todo" })) },
-    { id: "sale", ...about, ...(linked ? { state: "done", ...(linked.test ? { test: true } : {}) } : checkoutWorks && failing ? failing : { state: "todo" }) },
+    { id: "sale", ...about, ...(traced ? { state: "done", ...(linked.test ? { test: true } : {}) } : checkoutWorks && failing ? failing : { state: "todo" }) },
   ];
   const sellsNothing = !rows.length && !viaApi && !last;
   const settled = visit && site.created_at < Date.now() - SETTLED_MS && (sellsNothing || (!!linked && !linked.test));

@@ -10,7 +10,15 @@ The Dashboard shows a **Set up OpenRev** list to a website's owner and admins un
 | **Your checkout tells OpenRev who buys** | A payment named a visitor of your website. | [The reason](../revenue/README.md#why-a-payment-has-no-source) your last sale wasn't linked, with the code for your provider and framework. |
 | **A sale is traced to its visit** | A payment was linked to a visit. | The same. |
 
-You don't have to wait for a real sale: make a purchase in your payment provider's test mode, if it has one. It shows here whether your checkout works, and [stays out of your reports](../revenue/README.md#test-payments).
+## Test your checkout before the first sale
+
+Open the **Your checkout tells OpenRev who buys** step. None of these tests count as revenue.
+
+- **Without paying (Stripe)**: go to your checkout from your website, stop before you pay, and click **Check the last checkout**. OpenRev asks Stripe for the checkout opened last, in the last 30 minutes, and says which visit it would be linked to. It works with live and test keys, and needs a [restricted API key](../revenue/stripe.md#1-connect-stripe-in-openrev) on the connection. It doesn't check your webhook: that shows in **Payment provider connected**.
+- **In test mode**: buy something in your payment provider's test mode, if it has one. This checks the webhook too, and [stays out of your reports](../revenue/README.md#test-payments). In Stripe, test mode has its own webhook secret and API key, so add it as a second connection.
+- **Simulated (other providers)**: paste the visitor id that your checkout sent, which you find in your provider's dashboard or in your code's log. OpenRev says which visit a sale with this id would be linked to. It only checks the id, not your checkout, so no step turns green.
+
+On a busy website, the checkout opened last may be someone else's. That shows just as well whether your checkout passes the visitor.
 
 A website that has been in OpenRev for 30 days and sells nothing, or whose sales are traced, doesn't show it unless you turn it on.
 
