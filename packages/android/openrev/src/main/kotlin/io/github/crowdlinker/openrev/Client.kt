@@ -55,10 +55,16 @@ internal class ThreadLoop(private val onError: (Throwable) -> Unit) : Loop {
     }
 }
 
+/** What Google Play says about the link that led to the install. */
+internal class Referrer(val text: String, /** Milliseconds since 1970, or null without a click. */ val clickedAt: Long? = null)
+
 /** Reads Google Play's install referrer, and calls back once: the referrer or null, and whether to ask again next time. */
 internal fun interface ReferrerSource {
-    fun read(done: (referrer: String?, askAgain: Boolean) -> Unit)
+    fun read(done: (referrer: Referrer?, askAgain: Boolean) -> Unit)
 }
+
+/** When the device installed the app and last updated it, in milliseconds since 1970. */
+internal class InstallTimes(val installedAt: Long, val updatedAt: Long)
 
 /**
  * The platform-independent part of the SDK. The Swift SDK's Client.swift is the same, step by step, and both run
@@ -96,6 +102,10 @@ internal class Client(
     private var heldCampaign: Parameters = emptyMap()
     private var whenReady = mutableListOf<() -> Unit>()
 
+    /** Google Play still has to answer. The install's event waits for it, however long it takes. */
+    private var askingPlay = false
+    private var installTimes: InstallTimes? = null
+
     private var sending: String? = null
 
     /** Events the server failed on while it took others, in this round and over several. */
@@ -114,19 +124,24 @@ internal class Client(
 
     /**
      * Loads what the last launch left. On a new install, events wait for [referrer], up to [REFERRER_WAIT], so it can
-     * still say which visitor they belong to.
+     * still say which visitor they belong to. With [times], a new install is reported too.
      */
-    fun start(referrer: ReferrerSource? = null) = loop.post {
+    fun start(referrer: ReferrerSource? = null, times: InstallTimes? = null) = loop.post {
+        installTimes = times
         if (load() && referrer != null && state?.referrerRead == false) {
             holding = true
+            askingPlay = true
             loop.postDelayed(REFERRER_WAIT) { release() }
-            referrer.read { text, askAgain ->
+            referrer.read { found, askAgain ->
                 loop.post {
-                    if (text != null) applyInstallReferrer(text) else if (!askAgain) markReferrerRead()
+                    askingPlay = false
+                    if (found != null) applyInstallReferrer(found) else if (!askAgain) markReferrerRead()
                     release()
+                    reportInstall()
                 }
             }
         }
+        reportInstall()
         pump()
     }
 
@@ -169,7 +184,7 @@ internal class Client(
         if (load()) apply(parametersOf(url), "a link")
     }
 
-    fun setInstallReferrer(referrer: String) = loop.post { applyInstallReferrer(referrer) }
+    fun setInstallReferrer(referrer: String) = loop.post { applyInstallReferrer(Referrer(referrer)) }
 
     fun setOptOut(value: Boolean) {
         val time = loop.now()
@@ -186,10 +201,15 @@ internal class Client(
             state?.optedOut = value
             save()
             if (value) {
+                // An install that wasn't sent yet counts if they opt in later.
+                if (events.any { it.payload.optString("type") == "install" }) state?.install?.due = true
+                save()
                 for (event in events) store.removeEvent(event.key)
                 events.clear()
                 drafts.clear()
                 heldCampaign = emptyMap()
+            } else {
+                reportInstall()
             }
         }
     }
@@ -252,7 +272,9 @@ internal class Client(
         if (saved != null && isId(saved.visitorId)) {
             state = saved
         } else {
-            state = SavedState(newId(), loop.now())
+            state = SavedState(newId(), loop.now()).apply {
+                install = installTimes?.let { SavedInstall(newId(), JSONObject().put("installedAt", it.installedAt).put("updatedAt", it.updatedAt)) }
+            }
             save()
         }
         wantedOptOut?.let {
@@ -263,9 +285,15 @@ internal class Client(
         val left = store.loadEvents()
         lastNumber = left.lastOrNull()?.let { Store.numberOf(it.first) } ?: 0
         if (state?.optedOut == true) {
+            // An install that wasn't sent yet counts if they opt in later.
+            if (left.any { (_, payload) -> payload.optString("type") == "install" }) state?.install?.due = true
+            save()
             for ((key) in left) store.removeEvent(key)
         } else {
-            left.mapTo(events) { (key, payload) -> Event(key, payload) }
+            for ((key, payload) in left) {
+                // An update of the app moved it to another website: what's left belongs to the old one.
+                if (payload.optString("websiteId") == info.websiteId) events.add(Event(key, payload)) else store.removeEvent(key)
+            }
         }
         return true
     }
@@ -281,10 +309,26 @@ internal class Client(
         return current ?: newId().also { state.sessionId = it }
     }
 
-    private fun applyInstallReferrer(referrer: String) {
-        if (!load() || state?.referrerRead != false || referrer.isEmpty()) return
+    private fun applyInstallReferrer(referrer: Referrer) {
+        if (!load() || state?.referrerRead != false || referrer.text.isEmpty()) return
         state?.referrerRead = true
-        apply(installReferrerParameters(referrer), "the install referrer")
+        state?.install?.let {
+            it.facts.put("referrer", referrer.text.take(MAX_REFERRER)).put("clickedAt", referrer.clickedAt)
+            it.due = true
+        }
+        apply(installReferrerParameters(referrer.text), "the install referrer")
+        save()
+    }
+
+    /**
+     * Tells the server about the install, once, and again when more is known: Google Play's answer, or a link that says
+     * who the visitor is. The server counts an install's id once, whatever arrives.
+     */
+    private fun reportInstall() {
+        val install = state?.install?.takeIf { it.due } ?: return
+        if (holding || askingPlay || state?.optedOut != false) return
+        val facts = JSONObject(install.facts.toString()).put("id", install.id)
+        install.due = !record("install", JSONObject().put("install", facts), loop.now())
         save()
     }
 
@@ -300,6 +344,7 @@ internal class Client(
         if (id != null && isId(id) && id != state.visitorId && loop.now() - state.createdAt < ADOPT_WINDOW) {
             // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
             state.visitorId = id
+            state.install?.due = true
             log?.invoke("visitor id from $source: $id")
             changed = true
         }
@@ -319,6 +364,7 @@ internal class Client(
             store.saveEvent(event.key, event.payload)
         }
         save()
+        reportInstall()
     }
 
     private fun release() {
@@ -329,6 +375,7 @@ internal class Client(
         val blocks = whenReady
         whenReady = mutableListOf()
         for (block in blocks) block()
+        reportInstall()
         pump()
     }
 
@@ -344,11 +391,12 @@ internal class Client(
         loop.post { record(type, data, time) }
     }
 
-    private fun record(type: String, payload: JSONObject, time: Long) {
-        if (!load() || state?.optedOut != false) return
+    /** Whether the event is on its way. */
+    private fun record(type: String, payload: JSONObject, time: Long): Boolean {
+        if (!load() || state?.optedOut != false) return false
         if (events.size >= if (waiting) MAX_QUEUED else MAX_PENDING) {
             log?.invoke("the queue is full: $type dropped")
-            return
+            return false
         }
         val id = newId()
         payload.put("id", id)
@@ -368,6 +416,7 @@ internal class Client(
         events.add(Event(key, payload))
         save()
         pump()
+        return true
     }
 
     /** Who did it, in which session and where. The first event of a session carries the campaign. */
@@ -482,6 +531,9 @@ internal class Client(
         /** How long a new install's first events wait for Google Play's referrer. */
         const val REFERRER_WAIT = 5000L
         const val MIN_ENGAGED = 1000L
+
+        /** Google Play's referrers are shorter; Meta's encrypted ones are the longest. */
+        const val MAX_REFERRER = 8000
 
         /** Events kept while they can't be sent. */
         const val MAX_QUEUED = 50

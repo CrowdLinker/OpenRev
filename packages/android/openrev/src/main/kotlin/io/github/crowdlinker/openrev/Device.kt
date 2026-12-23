@@ -21,6 +21,9 @@ internal object Device {
         language = Locale.getDefault().toLanguageTag(),
     )
 
+    fun installTimes(app: Application): InstallTimes =
+        app.packageManager.getPackageInfo(app.packageName, 0).let { InstallTimes(it.firstInstallTime, it.lastUpdateTime) }
+
     /** Cookieless mode tells visitors apart by IP address and user agent, so the user agent names the device too. */
     fun userAgent(info: AppInfo): String {
         val agent = "openrev-android/${OpenRev.VERSION} (Android ${info.osVersion}; ${Build.MANUFACTURER} ${Build.MODEL}; ${info.language})"
