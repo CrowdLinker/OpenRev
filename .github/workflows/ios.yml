@@ -86,6 +86,9 @@ jobs:
           cat "$RUNNER_TEMP/server.log"
           # The simulator takes all the processors it can get, and OpenRev then answers very slowly.
           pgrep -f "test-server.mjs|dist/server/node.js" | xargs sudo renice -n -15 -p
+          sudo mdutil -a -i off || true
+          # What the machine was busy with, for when a test had to wait.
+          while sleep 20; do date -u +%T; top -l 1 -n 6 -o cpu -stats command,cpu,mem | sed -n '3,10p;12,30p'; done > "$RUNNER_TEMP/machine.log" 2>&1 &
       - name: Test
         timeout-minutes: 40
         run: |

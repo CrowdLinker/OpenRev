@@ -27,25 +27,25 @@ final class ConnectingUITests: AppTestCase {
         if app.menuItems["Select All"].waitForExistence(timeout: 3) { app.menuItems["Select All"].tap() }
         field.typeText(token)
         element("continue").tap()
-        wait(element("headline"), 40)
+        wait(element("headline"), 70)
     }
 
     func testExplainsAWrongAddress() throws {
         try open()
         enter("http://localhost:9")
-        wait(element("connection-problem"), 30)
+        wait(element("connection-problem"), 70)
         shot("connect-problem")
     }
 
     func testDemoWorksWithoutAServer() throws {
         try open()
         wait(element("demo")).tap()
-        wait(element("headline"), 40)
+        wait(element("headline"), 70)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch.waitForExistence(timeout: 40))
         go(to: "reports")
-        wait(element("chart"), 30)
+        wait(element("chart"), 70)
         go(to: "visitors")
-        wait(element("map"), 30)
+        wait(element("map"), 70)
     }
 
     func testAsksBeforePairing() throws {

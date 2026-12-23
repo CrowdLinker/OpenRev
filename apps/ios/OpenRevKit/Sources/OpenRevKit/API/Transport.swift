@@ -11,7 +11,9 @@ public protocol Transport: Sendable {
 public struct NetworkTransport: Transport {
     private let session: URLSession
 
-    public init(timeout: TimeInterval = 30) {
+    /// OpenRev lets one database query run for 30 seconds, and a report can need a few: giving up earlier would throw
+    /// away answers that are about to come.
+    public init(timeout: TimeInterval = 60) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 2
