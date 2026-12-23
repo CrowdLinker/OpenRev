@@ -636,6 +636,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS costs_key ON costs (site_id, cost_key);
 CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
 `,
   },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

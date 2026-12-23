@@ -122,6 +122,15 @@ export function openApiSpec(base: string) {
           responses: ok("MRR by acquisition source"),
         },
       },
+      "/analytics/traced": {
+        get: {
+          summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
+          description:
+            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider. Filters don't apply.",
+          parameters: rangeParams,
+          responses: ok("Revenue traced"),
+        },
+      },
       "/analytics/search-keywords": {
         get: {
           summary: "Google Search Console keywords: clicks, impressions, CTR, position, top landing page and estimated revenue",
