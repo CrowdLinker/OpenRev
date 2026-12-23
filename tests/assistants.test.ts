@@ -396,17 +396,15 @@ describe("attacks on connecting an assistant", () => {
     expect((await signedIn("/api/assistants")).json).toMatchObject({ secure: true, address: "http://localhost:3000/mcp" });
   });
 
-  it("leaves other people's connections alone, and ends all of one's own", async () => {
+  it("leaves other people's connections alone", async () => {
     const { access } = await connect();
-    await connect();
     const other = await createUser(rt.db, { email: "other@example.com", password: "supersecret" });
     const theirs = { cookie: `openrev_auth=${await createSession(rt.db, other.id)}` };
     const [{ id }] = (await signedIn("/api/assistants")).json.assistants;
     expect((await call(`/api/assistants/${id}`, { method: "DELETE", headers: theirs })).status).toBe(404);
     expect((await call("/api/assistants", { headers: theirs })).json.assistants).toEqual([]);
-    expect((await call("/api/assistants", { method: "DELETE", headers: theirs })).status).toBe(200);
     expect((await rpc(access, "tools/list")).status).toBe(200);
-    expect((await signedIn("/api/assistants", { method: "DELETE" })).status).toBe(200);
+    expect((await signedIn(`/api/assistants/${id}`, { method: "DELETE" })).status).toBe(200);
     expect((await rpc(access, "tools/list")).status).toBe(401);
     expect((await signedIn("/api/assistants")).json.assistants).toEqual([]);
   });

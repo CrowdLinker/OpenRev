@@ -6,7 +6,6 @@ import { RateLimiter } from "../lib/rate-limit";
 import {
   ACCESS_TTL,
   allowApp,
-  disconnectAll,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -239,11 +238,6 @@ export function assistantRoutes() {
   app.get("/", async (c) => {
     const user = requireUser(c);
     return c.json({ address: mcpAddress(c), secure: secureBase(publicUrl(c)), assistants: await listAssistants(c.get("rt"), user.id) });
-  });
-
-  app.delete("/", async (c) => {
-    await disconnectAll(c.get("rt").db, requireUser(c).id);
-    return c.json({ ok: true });
   });
 
   app.delete("/:id", async (c) => {
