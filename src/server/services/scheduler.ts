@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
@@ -63,6 +64,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   ];
   if (Math.floor(now / 600_000) % 2) syncs.reverse();
   for (const sync of syncs) await sync();
+
+  // Payments stored before OpenRev kept how they were traced, a few hundred per run until none are left.
+  await run("explain-payments", 10 * 60_000, () => explainOldPayments(rt));
 
   await run("cleanup", 24 * 3_600_000, async () => {
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.

@@ -3,6 +3,7 @@ import { unlimitedReads, type Database, type Statement } from "../db/types";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
+import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
 export type PaymentType = "new" | "renewal" | "refund";
@@ -30,6 +31,8 @@ export interface NormalizedPayment {
   /** How often a subscription payment recurs, when the provider reports it (used for MRR). */
   interval?: BillingInterval | null;
   description?: string | null;
+  /** Where the sale was made, when the provider tells: it explains sales that no visit led to. */
+  origin?: PaymentOrigin | null;
   /**
    * When true, a later event for the same transaction replaces the amount instead of being ignored
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
@@ -72,6 +75,10 @@ export interface PaymentRow {
   billing_interval_count: number | null;
   description: string | null;
   created_at: number;
+  /** How it found its visitor, and why it has no source: services/match.ts. Both null: stored before they were kept. */
+  match_method: MatchMethod | null;
+  match_reason: MatchReason | null;
+  origin: PaymentOrigin | null;
 }
 
 interface AttributionSessions {
@@ -116,37 +123,43 @@ export async function isKnownVisitor(db: Database, siteId: string, visitorId: st
   return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
 }
 
-async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<string | null> {
+/** The visitor a payment belongs to and what told; without a method, the id is only what the provider sent. */
+interface Match {
+  visitorId: string | null;
+  method: MatchMethod | null;
+}
+
+async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
   // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
   const given = isValidClientId(p.visitorId) ? p.visitorId : null;
-  if (given && (await isKnownVisitor(db, site.id, given))) return given;
+  if (given && (await isKnownVisitor(db, site.id, given))) return { visitorId: given, method: "checkout" };
   if (p.ref) {
     const hint = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [
       site.id,
       p.ref,
     ]);
-    if (hint) return hint.visitor_id;
+    if (hint) return { visitorId: hint.visitor_id, method: "success_page" };
   }
   if (p.relatedTransactionId) {
     const original = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${knownVisitorSql("payments")} LIMIT 1`,
       [site.id, p.provider, p.relatedTransactionId, p.relatedTransactionId],
     );
-    if (original?.visitor_id) return original.visitor_id;
+    if (original?.visitor_id) return { visitorId: original.visitor_id, method: "refund" };
   }
   if (p.customerId) {
     const c = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ? AND ${knownVisitorSql("customers")}`,
       [site.id, p.provider, p.customerId],
     );
-    if (c?.visitor_id) return c.visitor_id;
+    if (c?.visitor_id) return { visitorId: c.visitor_id, method: "customer" };
     const prev = await db.first<{ visitor_id: string | null }>(
       `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.customerId],
     );
-    if (prev?.visitor_id) return prev.visitor_id;
+    if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "customer" };
   }
   if (p.email) {
     // Anyone can claim an email from the tracker, so prefer a link an earlier payment already made, and
@@ -156,16 +169,16 @@ async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): P
       `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, email],
     );
-    if (prev?.visitor_id) return prev.visitor_id;
+    if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "earlier_sale" };
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND (LOWER(email) = ? OR LOWER(user_id) = ?) LIMIT 2", [
       site.id,
       email,
       email,
     ]);
-    if (vs.length === 1) return vs[0].id;
+    if (vs.length === 1) return { visitorId: vs[0].id, method: "email" };
   }
   // Nothing identifies a visitor this website has seen: keep the id the provider sent, as before.
-  return given;
+  return { visitorId: given, method: null };
 }
 
 export interface RecordResult {
@@ -190,9 +203,12 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   );
 
   let visitorId = existing?.visitor_id ?? null;
+  let method: MatchMethod | null = null;
   // A redelivered payment that is still unattributed gets another chance: a success-page hint may have arrived since.
   if (!existing?.last_session_id && !(await isKnownVisitor(db, site.id, visitorId))) {
-    visitorId = (await resolveVisitor(db, site, input)) ?? visitorId;
+    const found = await resolveVisitor(db, site, input);
+    visitorId = found.visitorId ?? visitorId;
+    method = found.method;
   }
   // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
   // (below). Sessions are credited from it, not from when the webhook was replayed.
@@ -229,8 +245,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, excluded.first_session_id),
@@ -243,7 +259,10 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               subscription_id = COALESCE(payments.subscription_id, excluded.subscription_id),
               description = COALESCE(payments.description, excluded.description),
               billing_interval = COALESCE(payments.billing_interval, excluded.billing_interval),
-              billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count)`,
+              billing_interval_count = COALESCE(payments.billing_interval_count, excluded.billing_interval_count),
+              match_method = COALESCE(payments.match_method, excluded.match_method),
+              match_reason = CASE WHEN COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
+              origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END`,
       params: [
         id,
         site.id,
@@ -269,6 +288,8 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
         now,
         interval?.unit ?? null,
         interval?.count ?? null,
+        newVisitor ? null : method,
+        input.origin ?? null,
       ],
     },
   ];
@@ -278,9 +299,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     // unless the stored one changed since it was read (the daily re-link may have attributed it meanwhile) or the
     // website has seen it since (as the claims and the re-link check too).
     statements.unshift({
-      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+      sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?
              WHERE id = ? AND last_session_id IS NULL AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
-      params: [visitorId, sessions.first, sessions.last, sessions.touch, existing.id, existing.visitor_id ?? ""],
+      params: [visitorId, sessions.first, sessions.last, sessions.touch, method, existing.id, existing.visitor_id ?? ""],
     });
   }
   if (input.customerId) {
@@ -322,6 +343,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     input.provider,
     txId,
   ])) as PaymentRow;
+  if (!payment.last_session_id) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
   return { payment, created: !existing && payment.id === id };
 }
 
@@ -439,17 +461,21 @@ export async function attachVisitorToPayments(
   );
   for (const p of rows) {
     const s = await attributionSessions(db, site.id, link.visitorId, Number(p.ts), link.sessionId);
-    const bindCustomer = p.customer_id && (link.trusted || (link.ref && p.ref === link.ref));
+    const byRef = !!link.ref && p.ref === link.ref;
+    const bindCustomer = p.customer_id && (link.trusted || byRef);
+    const method: MatchMethod = byRef ? "success_page" : link.email && p.email?.toLowerCase() === link.email.toLowerCase() ? "email" : "customer";
     await db.batch([
       {
         // Checked again at write time: the stored visitor is unchanged since it was read (so concurrent claims can't
         // overwrite each other), and is still none or one the website hasn't seen.
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = ?, match_reason = NULL
                WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
-        params: [link.visitorId, s.first, s.last, s.touch, p.id, p.visitor_id ?? ""],
+        params: [link.visitorId, s.first, s.last, s.touch, method, p.id, p.visitor_id ?? ""],
       },
       ...(bindCustomer ? [bindCustomerStatement(site.id, p.provider, p.customer_id as string, link.visitorId)] : []),
     ]);
+    // Identified from the server without a visit: still no source, for another reason.
+    if (!s.last) await keepReason(rt, site, { ...p, visitor_id: link.visitorId });
   }
   return rows.length;
 }
@@ -486,7 +512,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
     await db.batch([
       {
         // Checked again at write time: the stored visitor is unchanged, and still none or one the website hasn't seen.
-        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?
+        sql: `UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?, match_method = 'success_page', match_reason = NULL
                WHERE id = ? AND COALESCE(visitor_id, '') = ? AND NOT ${knownVisitorSql("payments")}`,
         params: [p.visitor_id, s.first, s.last, s.touch, p.id, p.old ?? ""],
       },
