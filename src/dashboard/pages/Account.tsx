@@ -370,6 +370,7 @@ interface UsageReport {
   months: UsageMonth[];
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
   problems?: { site: string; day: string; since: string; differs: string[] }[];
+  waitingDays?: number;
 }
 
 /** "2026-12" → "Dec 2026" */
@@ -424,11 +425,16 @@ function UsageSection() {
             <div key={p.site} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
               <p>
                 The visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on {p.day} can't be added up since {p.since.slice(0, 10)}. Until that's
-                solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, still deletes them, at most three days late.
+                solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, deletes a day that keeps failing for three days, without keeping its totals.
               </p>
               <p className="mt-1 break-words text-xs">{p.differs.join("; ")}</p>
             </div>
           ))}
+          {!!data?.waitingDays && (
+            <p className="text-sm text-zinc-500">
+              {num(data.waitingDays, false)} {data.waitingDays === 1 ? "day is" : "days are"} older than RETENTION_DAYS, and will be deleted once {data.waitingDays === 1 ? "it's" : "they're"} added up.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <UsageTile label="This month so far" month={current} />
             <UsageTile label="Last month" month={previous} />

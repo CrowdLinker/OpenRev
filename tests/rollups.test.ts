@@ -425,7 +425,7 @@ describe.each([
     const left = async (id: string, age: number) => {
       const draft = `~${SITE}~${id}`;
       await db.run("INSERT INTO rollup_hours (site_id, ts, visits) VALUES (?, ?, 1)", [draft, END]);
-      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-draft:${draft}`, String(Date.now() - age)]);
+      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-draft:${draft}`, JSON.stringify({ at: Date.now() - age, day: END })]);
     };
     await left("old", 2 * 3_600_000);
     await left("busy", 60_000);

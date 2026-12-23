@@ -676,6 +676,32 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
 `,
   },
   {
+    id: 21,
+    name: "test payments",
+    // See services/test-payments.ts. test_mode: the owner says that this connection is to a test or sandbox account.
+    sql: `
+ALTER TABLE integrations ADD COLUMN test_mode INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS test_payments (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  integration_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  received_at BIGINT NOT NULL,
+  ref TEXT,
+  customer_id TEXT,
+  visitor_id TEXT,
+  session_id TEXT,
+  match_method TEXT,
+  match_reason TEXT,
+  PRIMARY KEY (site_id, provider, transaction_id)
+);
+CREATE INDEX IF NOT EXISTS test_payments_last ON test_payments (site_id, integration_id, received_at);
+CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
+`,
+  },
+  {
     id: 27,
     name: "how payments came in",
     // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.

@@ -1,5 +1,6 @@
 import { formatLocalDate } from "../lib/time";
 import type { Database } from "../db/types";
+import { retentionWaiting } from "./retention";
 import { rollupProblems } from "./rollups";
 
 /**
@@ -37,6 +38,8 @@ export interface UsageReport {
    * database keeps growing. Left out when there are none.
    */
   problems?: { site: string; day: string; since: string; differs: string[] }[];
+  /** With RAW_MAX_GB and RETENTION_DAYS: how many days are old enough to be deleted, but wait to be added up first. */
+  waitingDays?: number;
 }
 
 /** A day is only worth telling about when it failed this many times: a goal for an old visit can get in the way once. */
@@ -95,10 +98,11 @@ const withProblems = (problems: NonNullable<UsageReport["problems"]>) => (proble
 export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
-  const [sites, counts, problems] = await Promise.all([
+  const [sites, counts, problems, waiting] = await Promise.all([
     db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
+    retentionWaiting(db, now),
   ]);
 
   const perSite = new Map(sites.map((s) => [s.id, labels.map(() => 0)]));
@@ -125,6 +129,7 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     to: new Date(now).toISOString(),
     months: series(total),
     sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
+    ...(waiting && { waitingDays: waiting.days }),
     ...withProblems(sites.flatMap((s) => {
       const p = problems.get(s.id);
       return p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: formatLocalDate(s.timezone, p.day), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
