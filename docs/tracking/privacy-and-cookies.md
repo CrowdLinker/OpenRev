@@ -151,10 +151,40 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 - **Where data lives:** on your OpenRev server and database. For the tracking data OpenRev collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.
 - **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention OpenRev in your privacy policy and have a legal basis for it.
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
-- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)).
+- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
 - **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
-- **Deletion:** **Settings → Data** can reset or delete a whole website's data. There's no per-visitor delete button yet; handle individual erasure requests in the database (rows with that visitor id in `visitors` (column `id`), and with that `visitor_id` in `sessions`, `events`, `payments`, `customers` and `checkout_refs`).
+- **Deletion:** **Settings → Data** can reset or delete a whole website's data. There's no per-visitor delete button yet: see [Deleting one person](#deleting-one-person).
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+
+### Deleting one person
+
+Find their visitor id in **Visitors**, by name, email or user id. One person can have several, one for each browser.
+Then, for each id, on the database:
+
+```sql
+DELETE FROM events WHERE visitor_id = '<visitor id>';
+DELETE FROM sessions WHERE visitor_id = '<visitor id>';
+DELETE FROM payments WHERE visitor_id = '<visitor id>';
+DELETE FROM customers WHERE visitor_id = '<visitor id>';
+DELETE FROM checkout_refs WHERE visitor_id = '<visitor id>';
+DELETE FROM visitors WHERE id = '<visitor id>';
+```
+
+With [`RAW_MAX_GB`](../self-hosting/busy-websites.md), there are two more places:
+
+- **Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. They stay as they
+  are. If you put personal data in paths or goal properties, look for it in `rollup_stats` (columns `value` and `meta`).
+- **The archive** has visitor ids, but no names or emails. If you keep one, take the person out of it as well:
+
+  ```bash
+  node scripts/forget-visitor.mjs /data/archive <visitor id>
+  ```
+
+  For an R2 bucket, copy it to a folder first and back afterwards, for example with
+  [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
+
+Do the archive last: a day that is archived before you delete the rows still has them. Backups keep them until you
+delete the backup.
 
 ## Choosing a mode
 

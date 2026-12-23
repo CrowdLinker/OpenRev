@@ -101,11 +101,13 @@ except posts that link to your website or that visits were credited to, and does
 | PostgreSQL | `pg_dump "$DATABASE_URL" > openrev.sql` |
 | Cloudflare D1 | `npx wrangler d1 export openrev --remote --output openrev.sql` (and D1 Time Travel). |
 
+With an [archive](busy-websites.md#archive) of deleted visits, back up its folder too.
+
 Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored payment-provider credentials (you can always re-enter them).
 
 ## Exporting data
 
-Every website can export raw sessions, events, payments and visitors as CSV from **Settings → Data**, or programmatically with the [API](../api/README.md). Text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas.
+Every website can export raw sessions, events, payments and visitors as CSV from **Settings → Data**, or programmatically with the [API](../api/README.md). Text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left; the archive has the rest.
 
 ## Moving between databases
 
