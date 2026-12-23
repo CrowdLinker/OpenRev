@@ -45,7 +45,7 @@ function sitesWithOldRows(db: Database, table: "events" | "sessions", time: stri
        UNION ALL
        SELECT (SELECT MIN(t.site_id) FROM ${table} t WHERE t.site_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
      )
-     SELECT id FROM ids WHERE id IS NOT NULL AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)
+     SELECT id FROM ids WHERE id IS NOT NULL AND id NOT LIKE 'by-hand:%' AND EXISTS (SELECT 1 FROM ${table} o WHERE o.site_id = ids.id AND o.${time} < ?)
      ORDER BY id`,
     [cutoff],
   );
@@ -149,9 +149,11 @@ export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): P
   if (!(await haveBegun(rt))) return null;
   if (rt.config.rawMaxGb) await giveUp(db, cutoff, now);
   // Everything before a website's first day whose totals are new, or are to be made again.
-  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND (y.created_at > ? OR y.redo BETWEEN 1 AND ${MAX_REDO}) AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
+  // Without RAW_MAX_GB nothing waits, so the days that are deleted are passed at once: a day that was to be added up again
+  // must not be, from what's left of it, when RAW_MAX_GB comes back.
+  const settled = !rt.config.rawMaxGb ? "sites.rolled_until" : `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND (y.created_at > ? OR y.redo BETWEEN 1 AND ${MAX_REDO}) AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
   const passed = `(SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ? AND d.ts_end <= ${settled})`;
-  const params = [cutoff, now - BACKUP_GAP];
+  const params = rt.config.rawMaxGb ? [cutoff, now - BACKUP_GAP] : [cutoff];
   await db.run(`UPDATE sites SET raw_from = ${passed} WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < ${passed}`, [...params, ...params]);
   if (!rt.config.rawMaxGb) return null;
   const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP]);

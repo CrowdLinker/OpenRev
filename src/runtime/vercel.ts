@@ -25,7 +25,7 @@ import { smtpConfigFromEnv } from "../server/services/email";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
-import { postPublic } from "./public-post";
+import { getPublic, postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
 
@@ -102,6 +102,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
+        getPublic,
         smtpConnect: connectNodeSocket,
       }),
       (err) => {
@@ -138,7 +139,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   async function dashboard(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
-    if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
+    if (/^\/((api|mcp)(\/|$)|\.well-known\/(oauth|openid)-)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
     // With proxy sign-in, OpenRev's own sign-in pages go to the proxy's login page: the app answers them.
     if (proxyAuthEnabled({ proxyAuth }) && isProxyOffPage(path)) return null;
     const basePath = requestBasePath(request.headers.get("x-forwarded-prefix"), prefixConfig);

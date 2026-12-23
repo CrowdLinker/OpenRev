@@ -1,16 +1,21 @@
 import { Hono, type Context } from "hono";
 import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
+import { WRITE } from "../lib/assistants";
 import { uuid } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
+import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { mcpAddress, signInHint } from "./assistants";
+import { COST_TOOLS, onConflictOf } from "./costs";
 import { buildStatsQuery, rangeInfo } from "./helpers";
 import { resolveDimension } from "./v1";
 
@@ -20,7 +25,7 @@ const MAX_BATCH = 20;
 /**
  * Minimal Model Context Protocol server (Streamable HTTP transport, JSON responses).
  * Connect Claude, Cursor or any MCP client to https://your-openrev/mcp with
- * `Authorization: Bearer <OpenRev API key>`.
+ * `Authorization: Bearer <OpenRev API key>`. Assistants connected by signing in send their access token there.
  */
 
 type Args = Record<string, unknown>;
@@ -112,6 +117,7 @@ const TOOLS = [
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
+  ...COST_TOOLS(websiteProp, rangeProps),
   {
     name: "add_note",
     description: "Add an annotation to the website chart (e.g. 'Launched on Product Hunt').",
@@ -119,11 +125,35 @@ const TOOLS = [
   },
 ];
 
+/**
+ * The tools that only read. Any other tool changes something: assistants connected by signing in neither see it nor can
+ * call it without the WRITE permission. A new tool that only reads goes in here too.
+ */
+const READ_ONLY = new Set([
+  ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
+  ...["get_mrr", "get_mrr_breakdown", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+]);
+
+/** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
+const mayUse = (key: ApiKeyAuth, tool: string) => READ_ONLY.has(tool) || !key.connection || key.connection.scopes.includes(WRITE);
+
+/** Tools that can replace or delete what's there. */
+const DESTRUCTIVE = new Set(["add_costs", "delete_costs"]);
+
+const toolsFor = (key: ApiKeyAuth) =>
+  TOOLS.filter((tool) => mayUse(key, tool.name)).map((tool) => ({
+    ...tool,
+    annotations: { readOnlyHint: READ_ONLY.has(tool.name), destructiveHint: DESTRUCTIVE.has(tool.name), openWorldHint: false },
+  }));
+
 /** The website a call is about, with the key's role there and whether it sees revenue (keys act as their creator). */
 async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ site: Site; role: Role; canSeeRevenue: boolean }> {
-  const id = key.siteId ?? (typeof args.websiteId === "string" ? args.websiteId : null);
+  const allowed = key.connection?.sites;
+  const only = key.siteId ?? (allowed?.size === 1 && args.websiteId === undefined ? [...allowed.keys()][0] : null);
+  const id = only ?? (typeof args.websiteId === "string" ? args.websiteId : null);
   if (!id) throw new Error("websiteId is required with account tokens. Call list_websites first.");
   if (key.siteId && key.siteId !== id) throw new Error("This API key belongs to another website");
+  if (allowed && !allowed.has(id)) throw new Error("Website not found, or not allowed for this assistant. Call list_websites to see the ones that are.");
   const site = await getSite(rt.db, id);
   if (!site) throw new Error("Website not found");
   let member: Access | null;
@@ -136,11 +166,12 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
     member = await getMembership(rt.db, id, key.userId);
   }
   if (!member) throw new Error("Website not found");
-  return { site, ...member };
+  // A connected assistant sees revenue where the person sees it now, and saw it when they allowed the assistant.
+  return { site, role: member.role, canSeeRevenue: member.canSeeRevenue && allowed?.get(id) !== false };
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -153,7 +184,12 @@ function queryArgs(args: Args): Record<string, string | undefined> {
 }
 
 async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args): Promise<unknown> {
+  if (!mayUse(key, name)) throw new Error(TOOLS.some((tool) => tool.name === name) ? `This assistant can only read, so it can't use ${name}` : `Unknown tool ${name}`);
   if (name === "list_websites") {
+    if (key.connection) {
+      const all = (await callTool(rt, { ...key, connection: undefined }, name, args)) as { id: string }[];
+      return all.filter((site) => key.connection!.sites.has(site.id));
+    }
     if (key.siteId) return rt.db.all("SELECT id, domain, name, timezone, currency FROM sites WHERE id = ?", [key.siteId]);
     if (proxyAuthEnabled(rt.config)) return (await proxySitesFor(rt.db, key.userId, "s.id, s.domain, s.name, s.timezone, s.currency")).map((s) => s.row);
     return rt.db.all("SELECT s.id, s.domain, s.name, s.timezone, s.currency FROM sites s JOIN site_members m ON m.site_id = s.id WHERE m.user_id = ?", [key.userId]);
@@ -171,7 +207,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
   const q = await buildStatsQuery(rt.db, site, queryArgs(args), { revenue: canSeeRevenue });
   const money = canSeeRevenue
     ? { currency: site.currency, note: "Monetary values are in minor units (cents) of `currency`." }
-    : { currency: site.currency, note: "Revenue is left out: the member this key belongs to can't see revenue on this website." };
+    : { currency: site.currency, note: `Revenue is left out: the member this ${key.connection ? "assistant" : "key"} belongs to can't see revenue on this website.` };
   switch (name) {
     case "get_overview":
       return { range: rangeInfo(q), ...money, ...(await stats.overview(rt.db, q)) };
@@ -223,6 +259,18 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       if (!row) throw new Error("Funnel not found");
       return { name: row.name, range: rangeInfo(q, "visits"), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
     }
+    case "list_costs":
+      return { range: rangeInfo(q), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
+    case "add_costs": {
+      if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
+      if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);
+      return { ...money, results: await saveCosts(rt, site, args.costs, { origin: "assistant", userId: key.userId, onConflict: onConflictOf(args.on_conflict), dryRun: args.dry_run === true }) };
+    }
+    case "delete_costs": {
+      if (!roleAtLeast(role, "admin")) throw new Error("Deleting costs requires the admin role");
+      if (!Array.isArray(args.ids) || !args.ids.length || args.ids.length > MAX_COSTS_PER_REQUEST) throw new Error("ids is required");
+      return { deleted: await deleteCosts(rt.db, site.id, args.ids.map(String)) };
+    }
     case "add_note": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding notes requires the admin role");
       const text = String(args.text ?? "").trim();
@@ -264,7 +312,7 @@ async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools: TOOLS });
+      return reply({ tools: toolsFor(key) });
     case "tools/call": {
       const name = String(req.params?.name ?? "");
       const args = (req.params?.arguments as Args) ?? {};
@@ -314,8 +362,15 @@ export function mcpRoutes() {
     // Only when no Authorization header is sent at all: an empty one isn't a cue to look in the URL.
     const queryKey = authorization === undefined ? (c.req.query("key") ?? "").trim() : "";
     const token = bearer || queryKey;
-    const key = token ? await verifyApiKey(rt.db, token) : null;
-    if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
+    // An assistant's access token only counts in the header, and only for this server's own address.
+    const connected = bearer.startsWith("ora_") ? await verifyAccessToken(rt.db, bearer, mcpAddress(c)) : null;
+    const key = connected ?? (token ? await verifyApiKey(rt.db, token) : null);
+    if (!key) {
+      const hint = signInHint(c, !!token);
+      if (hint) c.header("WWW-Authenticate", hint);
+      c.header("Cache-Control", "no-store");
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: pass an OpenRev API key as a Bearer token" } }, 401);
+    }
     if (queryKey) deprecatedQueryKey(c, key.id);
     let body: RpcRequest | RpcRequest[];
     try {

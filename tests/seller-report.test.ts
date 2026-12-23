@@ -159,7 +159,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(data.sources!.map((c) => [c.channel, c.name, c.revenue])).toEqual([["Email", "Newsletter", 18_000], ["Organic Search", "Google", 16_000]]);
     expect(data.campaigns!.map((c) => [c.name, c.revenue])).toEqual([["spring", 18_000], ["No campaign", 16_000]]);
     expect(data.customers).toMatchObject({ refunds: 2000, refund_payments: 5, refund_share: 6, biggest_channel: { name: "Email", share: 53 }, biggest: 9 });
-    expect(data.traced).toEqual({ linked: 100, deleted: 0, unlinked: 0, before: 0, elsewhere: 0, not_checked: 0, of_traceable: 100, at_provider: null });
+    expect(data.traced).toEqual({ linked: 100, deleted: 0, unlinked: 0, before: 0, elsewhere: 0, by_hand: 0, not_checked: 0, of_traceable: 100, at_provider: null });
     expect(data.mrr!.months.map((m) => [m.mrr, m.subscribers])).toEqual([[12_000, 12], [12_000, 12], [12_000, 12]]);
     expect(data.traffic!.months[0]).toMatchObject({ month: "2026-01", visits: 12, pageviews: 24 });
     expect(data.openrev).toMatch(/^\d+\.\d+/);
@@ -691,6 +691,28 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect(data).not.toHaveProperty("customers");
     expect(data.evidence.length).toBeGreaterThan(0);
     for (const body of [{ from: "2026-03", to: "2026-01" }, { from: "2026-13", to: "2026-13" }, { from: "2026-01", to: "2999-01" }, { from: "2001-01", to: "2026-01" }, {}]) expect((await s.owner(s.reports, body)).status, JSON.stringify(body)).toBe(400);
+  });
+
+  it("never says that a source set by hand was linked by OpenRev", async () => {
+    const s = await setup(make);
+    await shop(s);
+    // Half of the money: a visit the owner picked, a source they named, and what follows them.
+    await s.rt.db.run("UPDATE payments SET match_set_by = 'row-t0-01', match_method = 'chosen', checked_at = 1, checked_as = 'link' WHERE first_session_id IN ('s0','s1','s2')");
+    await s.rt.db.run("UPDATE payments SET match_set_by = 'row-t3-01', match_method = 'by_hand' WHERE first_session_id IN ('s3','s4','s5')");
+    expect((await s.make()).data.traced).toEqual({ linked: 50, deleted: 0, unlinked: 0, before: 0, elsewhere: 0, by_hand: 50, not_checked: 0, of_traceable: 100, at_provider: null });
+    // A row of its own in every table, not the channel, source or campaign the owner chose.
+    await s.rt.db.run("UPDATE sessions SET channel = 'Email', source = 'Newsletter', utm_campaign = 'spring' WHERE id IN ('s0','s1','s2')");
+    const { data } = await s.make();
+    const HAND = "Set by the seller";
+    expect(data.channels!.map((c) => [c.name, c.revenue]).sort()).toEqual([["Email", 18_000], [HAND, 18_000]]);
+    expect(data.sources!.map((c) => [c.channel, c.name, c.revenue]).sort()).toEqual([["Email", "Newsletter", 18_000], [HAND, HAND, 18_000]]);
+    expect(data.campaigns!.map((c) => [c.name, c.revenue]).sort()).toEqual([[HAND, 18_000], ["spring", 18_000]].sort());
+    for (const m of data.months) expect(m.channels!.map((c) => [c.name, c.share]).sort()).toEqual([["Email", 50], [HAND, 50]]);
+    expect(data.customers!.biggest_channel).toEqual({ name: "Email", share: 50 });
+    expect((await s.make({ from: "2026-01", to: "2026-08" })).data.retention!.map((r) => r.name).sort()).toEqual(["All subscriptions", "Email", HAND]);
+    // Also once the visit they picked is deleted.
+    await s.rt.db.run("DELETE FROM sessions WHERE id IN ('s0','s1','s2')");
+    expect((await s.make()).data.traced).toMatchObject({ linked: 50, deleted: 0, by_hand: 50 });
   });
 
   it("tells a deleted visit from a payment without one", async () => {

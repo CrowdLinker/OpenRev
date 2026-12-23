@@ -30,7 +30,7 @@ import { runScheduled } from "../server/services/scheduler";
 import { folderArchive } from "./archive-node";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
-import { postPublic } from "./public-post";
+import { getPublic, postPublic } from "./public-post";
 
 const env = process.env;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -180,6 +180,7 @@ async function main() {
       p.catch((err) => console.error("[openrev] background task failed:", err));
     },
     postPublic: (url, body, headers) => postPublic(url, body, headers),
+    getPublic,
     remoteAddress: (c) => {
       const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } })?.incoming;
       return incoming?.socket?.remoteAddress ?? null;
