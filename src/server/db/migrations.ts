@@ -586,6 +586,20 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
 `,
   },
   {
+    id: 19,
+    name: "why a payment has no source",
+    // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
+    // provider says it was sold. Their values are in services/match.ts. The index holds the payments stored before
+    // this, until explainOldPayments has filled them in, so it's empty most of the time.
+    sql: `
+ALTER TABLE payments ADD COLUMN match_method TEXT;
+ALTER TABLE payments ADD COLUMN match_reason TEXT;
+ALTER TABLE payments ADD COLUMN origin TEXT;
+CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
+  WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
+`,
+  },
+  {
     id: 22,
     name: "connected assistants",
     // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
@@ -593,8 +607,8 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
     // or the address of the app's own description (`fetched_at` says when it was read). `used_at`: someone allowed it.
     // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
     // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
-    // or refresh token was used twice; the row stays a while to tell the person. assistant_sites: the websites the person picked, and
-    // whether they allowed (and had) revenue there.
+    // or refresh token was used twice; the row stays a while to tell the person.
+    // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
     // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
     // when a code or refresh token was exchanged: a second try with it means that someone copied it.
     sql: `
