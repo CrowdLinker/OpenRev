@@ -20,6 +20,8 @@ interface CheckInfo {
   read: number;
   missing: number;
   different: number;
+  missingBefore: number;
+  notFound: number | null;
 }
 interface ReportInfo {
   id: string;
@@ -146,7 +148,7 @@ function NewReport({ site }: { site: Site }) {
       }
       setDraft({ id, checks: [...now], errors });
     }
-    if (here.current && now.length && now.every((c) => c.done && c.mode === "live" && !c.missing && !c.different)) await freeze(id);
+    if (here.current && now.length && now.every((c) => c.done && c.mode === "live" && !c.missing && !c.different && !c.missingBefore && !c.notFound)) await freeze(id);
   };
   const start = () =>
     run(async () => {
@@ -203,7 +205,7 @@ function NewReport({ site }: { site: Site }) {
             {!draft.checks.length && <li>No payment provider is connected, so nothing can be looked up again. The report will say so.</li>}
             {draft.checks.map((c) => {
               const failed = draft.errors[c.id];
-              const attention = !!failed || !!c.blocked || c.mode !== "live" || c.missing > 0 || c.different > 0;
+              const attention = !!failed || !!c.blocked || c.mode !== "live" || c.missing > 0 || c.different > 0 || c.missingBefore > 0 || !!c.notFound;
               return (
                 <li key={c.id} className="flex gap-2">
                   {attention ? <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> : c.done ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-money-600" /> : <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-zinc-400" />}
@@ -213,6 +215,8 @@ function NewReport({ site }: { site: Site }) {
                     {c.mode === "test" && " It's in test mode: its payments aren't real money, and the report will say so."}
                     {c.mode === "unknown" && !c.blocked && " Its key doesn't tell whether its payments are real or tests, and the report will say so."}
                     {c.missing > 0 && ` ${num(c.missing, false)} from your period aren't in OpenRev. Import past payments in Settings → Revenue to add them.`}
+                    {c.missingBefore > 0 && ` ${num(c.missingBefore, false)} from before your period aren't in OpenRev, so old customers look new. Import past payments first, or the report will say so.`}
+                    {!!c.notFound && ` ${num(c.notFound, false)} in OpenRev weren't in what it listed.`}
                     {c.different > 0 && ` ${num(c.different, false)} aren't the same there as in OpenRev: another amount, date, customer or subscription.`}
                   </div>
                 </li>

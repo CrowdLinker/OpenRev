@@ -22,7 +22,7 @@ const EVIDENCE_TEXT: Record<Evidence, { label: string; text: string }> = {
     text: "When the report was made, OpenRev asked the payment provider and got the same payment: the same amount in the provider's currency, a date within 3 days, and the same customer and subscription where both have them.",
   },
   imported: { label: "Read from the provider", text: "OpenRev read it from the provider's list earlier. Not found again for this report." },
-  signed: { label: "Came with the provider's signature", text: "The provider's message was signed when it came in. Not found again for this report. The seller has the secret for that signature." },
+  signed: { label: "Came with the provider's signature", text: "The provider's message was signed when it came in. Not found again for this report. The seller has the secret for that signature, and it doesn't show whether the payment was a test." },
   address: { label: "Sent to a secret address", text: "It came to an address only the provider should know, without a signature. Whoever has the address can send one too." },
   owner: { label: "Sent by the seller's own systems", text: "The seller's own shop or server reported it. No payment provider stands behind it here." },
   unknown: { label: "Not known", text: "OpenRev can't tell how it came in, or whether it's from the provider's test mode." },
@@ -44,7 +44,7 @@ const CHANGES: Record<MrrSection["changes"][number]["kind"], string> = {
 };
 
 const STATES: Record<ProviderCheck["state"], string> = {
-  done: "all its payments were read",
+  done: "the payments OpenRev can import were read",
   unfinished: "its payments weren't read to the end",
   unsupported: "it can't list its payments, so it wasn't asked",
   no_key: "there was no API key, so it wasn't asked",
@@ -53,6 +53,8 @@ const STATES: Record<ProviderCheck["state"], string> = {
 const names = (list: ProviderCheck[]) => [...new Set(list.map((x) => x.name))].join(", ");
 const when = (iso: string) => `${new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
 
+/** A share rounded down to tens. */
+const tensOf = (v: number | null) => (v === null ? "–" : v === 100 ? "100%" : v === 0 ? "under 10%" : `${v}%+`);
 /** `some`: there is something there, so 0 means less than 1. */
 const pc = (v: number | null, some = false) => (v === null ? "–" : v === 0 && some ? "<1%" : `${v}%`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -180,25 +182,25 @@ function Points({ items }: { items: ReactNode[] }) {
   );
 }
 
+const ROUND_NOTE = (amount: string) => `Rounded to ${amount}, and customers down to fives. Exact numbers side by side could give one payment away.`;
 const SMALL_NOTE = `Rows with fewer than ${MIN_CUSTOMERS} customers are put together, so that no number points at one customer.`;
 
-function RevenueTable({ first, rows, currency, checked }: { first: string; rows: (RevenueRow & { channel?: string })[]; currency: string; checked: boolean }) {
+function RevenueTable({ first, rows, currency, checked, step }: { first: string; rows: (RevenueRow & { channel?: string })[]; currency: string; checked: boolean; step: number }) {
   const small = rows.some((r) => r.small);
   return (
     <Table
-      head={[first, "Revenue", "Share", "Customers", "Payments", ...(checked ? ["Found again"] : [])]}
+      head={[first, "Revenue", "Share", "Customers", ...(checked ? ["Found again"] : [])]}
       rows={rows.map((r) => [
         <>
           {r.name}
           {r.channel && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{r.channel}</span>}
         </>,
-        money(r.revenue, currency),
-        <Bar value={r.share} few={r.revenue > 0} />,
-        num(r.customers, false),
-        num(r.payments, false),
-        ...(checked ? [pc(r.checked)] : []),
+        r.revenue === 0 ? `under ${money(step, currency)}` : money(r.revenue, currency),
+        <Bar value={r.share} few />,
+        `${num(r.customers, false)}+`,
+        ...(checked ? [tensOf(r.checked)] : []),
       ])}
-      foot={small ? SMALL_NOTE : undefined}
+      foot={`${ROUND_NOTE(money(step, currency))}${small ? ` ${SMALL_NOTE}` : ""}`}
     />
   );
 }
@@ -238,6 +240,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
   const has = (s: ReportSection) => r.sections.includes(s);
   const anyChecked = r.checks.some((x) => x.state === "done");
   const incomplete = r.checks.filter((x) => x.state !== "done");
+  const gap = r.checks.some((x) => x.missing_before > 0);
   const modeUnknown = r.checks.filter((x) => x.mode === "unknown");
   const checkedShare = r.evidence.find((e) => e.kind === "checked")?.share ?? 0;
   const test = r.evidence.find((e) => e.kind === "test");
@@ -272,6 +275,12 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         </div>
       )}
 
+      {gap && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <strong>Older payments are missing.</strong> A provider lists payments from before this period that OpenRev doesn't have. Customers and subscriptions that look new may be old ones, and growth may look faster than it was.
+        </div>
+      )}
+
       <header className="card p-5 sm:p-7 print:border-0 print:p-0 print:shadow-none">
         <p className="text-sm text-zinc-500 dark:text-zinc-400">Revenue report</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight break-words sm:text-3xl">{r.site.name}</h1>
@@ -285,26 +294,25 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         </p>
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
           <Tile label="Revenue after refunds" value={money(r.total.revenue, c)} />
-          <Tile label="Paying customers" value={num(r.total.customers, false)} help={`${num(r.total.new_customers, false)} paid for the first time`} />
+          <Tile label="Paying customers" value={num(r.total.customers, false)} help={gap ? "Which ones are new isn't known" : `${num(r.total.new_customers, false)} new, as far as OpenRev knows`} />
           <Tile label="Found again at the provider" value={anyChecked ? `${checkedShare}%` : "Not checked"} help={anyChecked ? "of the money paid" : undefined} />
           <Tile label="Linked to a visit" value={pc(r.traced.linked)} help="of the money paid" />
         </div>
         <p className="mt-4 max-w-3xl text-xs text-zinc-500 dark:text-zinc-400">
           Revenue is what customers paid, with taxes and the provider's fees still in it, minus refunds. Payments in other currencies are converted to {c} at a rate from the day OpenRev stored them, which can be later
-          than the payment, and only roughly checked. Months follow the time zone {r.timezone}.{r.total.unknown_payments > 0 && ` ${num(r.total.unknown_payments, false)} payments don't say who paid, so they aren't in any number of customers.`}
+          than the payment, and only roughly checked. OpenRev's payments start in {monthName(r.stored_since)}. Months follow the time zone {r.timezone}.{r.total.unknown_payments > 0 && ` ${num(r.total.unknown_payments, false)} payments don't say who paid, so they aren't in any number of customers.`}
         </p>
       </header>
 
       <Block title="What stands behind these numbers" intro="Shares of the money paid in the period, before refunds. From the strongest evidence to the weakest.">
         <Table
-          head={["", "Share", "Payments"]}
+          head={["", "Share"]}
           rows={r.evidence.map((e) => [
             <>
               <span className="font-medium">{EVIDENCE_TEXT[e.kind].label}</span>
               <span className="block max-w-xl text-xs text-zinc-500 dark:text-zinc-400">{EVIDENCE_TEXT[e.kind].text}</span>
             </>,
             <Bar value={e.share} few />,
-            num(e.payments, false),
           ])}
         />
         <div>
@@ -322,6 +330,10 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
                   : {STATES[x.state]}
                   {x.state === "done" && x.at && ` on ${when(x.at)}`}.{x.mode === "test" && " It's in test mode, so its payments aren't real money."}
                   {x.mode === "unknown" && " OpenRev can't tell whether its payments are real or tests."}
+                  {x.state === "done" && x.filtered && " The seller's settings leave some of its products or stores out."}
+                  {x.state === "done" && x.provider === "stripe" && " Those are payments made with Stripe Checkout, subscription invoices and refunds. Others can't be found again this way."}
+                  {!!x.not_found && ` ${num(x.not_found, false)} payments and refunds in OpenRev weren't in what it listed. Ask the seller why.`}
+                  {x.missing_before > 0 && ` ${num(x.missing_before, false)} payments from before the period are there but not in OpenRev.`}
                   {x.missing > 0 && ` ${num(x.missing, false)} payments and refunds from the period are there but not in OpenRev, so this report leaves them out${x.missing_refunds ? `. ${num(x.missing_refunds, false)} of them are refunds, so revenue may be lower than shown` : ""}.`}
                   {x.different > 0 && ` ${num(x.different, false)} aren't the same there as in OpenRev.`}
                 </li>
@@ -335,9 +347,9 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
             A payment provider knows who paid, not where they came from. OpenRev's own script saw that on the website, and credits {ATTRIBUTION[r.attribution] ?? "one visit"}. {pc(r.traced.linked)} of the money is linked to a
             visit
             {!!r.traced.deleted && <>, {r.traced.deleted}% to a visit that was deleted since</>}
-            {!!r.traced.before && <>, {r.traced.before}% is from customers who first paid before the website was in OpenRev, so nothing could have traced it</>}
+            {!!r.traced.before && <>, {r.traced.before}% is from customers who first paid before the website was in OpenRev, before its script could see them</>}
             {!!r.traced.unlinked && <>, and {r.traced.unlinked}% has no visit</>}.{!!r.traced.before && <> Without that older money, {pc(r.traced.of_traceable)} is linked.</>}
-            {r.traced.at_provider !== null && <> Of the linked money that was found again, {r.traced.at_provider}% also has the same visitor id stored at the provider, from the moment of the payment.</>}
+            {r.traced.at_provider !== null && <> Of the linked money that was found again, {r.traced.at_provider}% also has the same visitor id stored at the provider now.</>}
           </p>
         </div>
       </Block>
@@ -346,14 +358,14 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         <Columns label={merged ? "Revenue after refunds, a month on average where months are together" : "Revenue after refunds"} data={r.months.map((m) => ({ label: span(m.from, m.to), value: Math.round(m.revenue / monthCount(m.from, m.to)) }))} format={(v) => money(v, c)} />
         <Table
           head={["Month", "Revenue", "Customers", "Payments", ...(anyChecked ? ["Found again"] : [])]}
-          rows={r.months.map((m) => [span(m.from, m.to), money(m.revenue, c), num(m.customers, false), num(m.payments, false), ...(anyChecked ? [pc(m.checked)] : [])])}
+          rows={r.months.map((m) => [span(m.from, m.to), money(m.revenue, c), num(m.customers, false), num(m.payments, false), ...(anyChecked ? [tensOf(m.checked)] : [])])}
           foot={merged ? `Months with fewer than ${MIN_CUSTOMERS} customers are put together with the ones next to them.` : undefined}
         />
       </Block>
 
       {r.channels && (
         <Block title="Revenue by channel">
-          <RevenueTable first="Channel" rows={r.channels} currency={c} checked={anyChecked} />
+          <RevenueTable first="Channel" rows={r.channels} currency={c} checked={anyChecked} step={r.rounded_to} />
           {monthChannels.length > 1 && (
             <div>
               <h3 className="mb-2 text-sm font-semibold">Share of each month</h3>
@@ -373,13 +385,13 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
 
       {r.sources && r.sources.length > 0 && (
         <Block title="Revenue by source" intro="Inside each channel: the website, app or campaign source that sent the customer.">
-          <RevenueTable first="Source" rows={r.sources} currency={c} checked={anyChecked} />
+          <RevenueTable first="Source" rows={r.sources} currency={c} checked={anyChecked} step={r.rounded_to} />
         </Block>
       )}
 
       {r.campaigns && (
         <Block title="Revenue by campaign" intro="From the campaign name (utm_campaign) in the links people followed.">
-          <RevenueTable first="Campaign" rows={r.campaigns} currency={c} checked={anyChecked} />
+          <RevenueTable first="Campaign" rows={r.campaigns} currency={c} checked={anyChecked} step={r.rounded_to} />
         </Block>
       )}
 
@@ -391,12 +403,16 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
             <>
               <Columns label="MRR at the end of the month" data={r.mrr.months.map((m) => ({ label: monthName(m.month), value: m.mrr }))} format={(v) => money(v, c)} />
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
-                <Tile label="New subscriptions" value={num(r.mrr.new_subscribers, false)} />
+                <Tile label="New subscriptions" value={num(r.mrr.new_subscribers, false)} help={gap ? "Some may be older: see the top" : undefined} />
                 <Tile label="Stopped paying" value={num(r.mrr.lost_subscribers, false)} />
                 <Tile label="Lost in an average month" value={r.mrr.monthly_churn === null ? "–" : `${r.mrr.monthly_churn}%`} help="of the subscriptions at its start" />
                 <Tile label="Still paying at the end" value={pc(r.mrr.still_paying)} help="of the subscriptions at the start of the period" />
               </div>
-              <Table foot={r.mrr.changes_left_out ? `Other changes came from fewer than ${MIN_CUSTOMERS} customers and aren't shown.` : undefined} head={["How MRR moved over the period", "Change in MRR"]} rows={r.mrr.changes.map((x) => [CHANGES[x.kind], `${x.amount > 0 ? "+" : ""}${money(x.amount, c)}`])} />
+              {r.mrr.changes.length > 0 ? (
+                <Table foot={r.mrr.changes_left_out ? `Other changes came from fewer than ${MIN_CUSTOMERS} customers and aren't shown.` : undefined} head={["How MRR moved over the period", "Change in MRR"]} rows={r.mrr.changes.map((x) => [CHANGES[x.kind], `${x.amount > 0 ? "+" : ""}${money(x.amount, c)}`])} />
+              ) : (
+                r.mrr.changes_left_out && <p className="text-sm text-zinc-500">How MRR moved isn't shown: it would point at fewer than {MIN_CUSTOMERS} customers.</p>
+              )}
               <Table
                 head={["End of month", "MRR", "Subscriptions"]}
                 rows={r.mrr.months.map((m) => [monthName(m.month), m.mrr === null ? "Too few to show" : money(m.mrr, c), num(m.subscribers, false)])}
@@ -431,7 +447,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
                   );
                 }),
               ])}
-              foot={`Channels with fewer than ${MIN_CUSTOMERS} subscriptions that are old enough aren't shown.`}
+              foot={`Counts subscriptions. Channels where fewer than ${MIN_CUSTOMERS} customers have one that is old enough aren't shown.`}
             />
           )}
         </Block>
@@ -442,8 +458,8 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 print:grid-cols-3">
             <Tile
               label="Refunds"
-              value={pc(r.customers.refund_share, r.customers.refund_payments > 0)}
-              help={r.customers.refunds === null ? "of the money paid. The amount is from too few customers to show." : `of the money paid: ${money(r.customers.refunds, c)} in ${num(r.customers.refund_payments, false)} refunds`}
+              value={pc(r.customers.refund_share, !!r.customers.refund_payments)}
+              help={r.customers.refunds === null ? `Some, from fewer than ${MIN_CUSTOMERS} customers: too few to show.` : `of the money paid: ${money(r.customers.refunds, c)} in ${num(r.customers.refund_payments ?? 0, false)} refunds`}
             />
             <Tile label="Biggest channel" value={pc(r.customers.biggest_channel?.share ?? null)} help={r.customers.biggest_channel ? `of revenue: ${r.customers.biggest_channel.name ?? `one with fewer than ${MIN_CUSTOMERS} customers, so not named`}` : undefined} />
             <Tile label="Biggest customer" value={pc(r.customers.biggest, true)} help="of revenue" />
@@ -456,6 +472,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
 
       {r.traffic && (
         <Block title="Traffic" intro={`${r.traffic.imported === 100 ? "Imported from another analytics tool." : r.traffic.imported !== 0 ? "Counted by OpenRev's script on the website, and partly imported from another analytics tool." : "Counted by OpenRev's script on the website."} No outside service confirms it. Without cookies, and in imported data, the same person counts again on another day, so visitors can be too high.`}>
+          {r.traffic.since && <p className="text-sm text-zinc-600 dark:text-zinc-400">OpenRev has no visits from before {monthName(r.traffic.since)}: its script wasn't there yet, or old visits were deleted. That month may not be complete.</p>}
           <Columns label="Visitors" data={r.traffic.months.map((m) => ({ label: monthName(m.month), value: m.visitors }))} format={(v) => num(v, false)} />
           <Table head={["Month", "Visitors", "Visits", "Pageviews"]} rows={r.traffic.months.map((m) => [monthName(m.month), num(m.visitors, false), num(m.visits, false), num(m.pageviews, false)])} />
           <Table
@@ -490,8 +507,11 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         )}
         {r.left_out_providers.length > 0 && (
           <p className="text-sm text-zinc-700 dark:text-zinc-300">
-            <strong>Not in this report: {r.left_out_providers.join(", ")}.</strong> Fewer than {MIN_CUSTOMERS} customers paid this way, and the numbers would point at them. Their money is left out of every number here. Ask the seller
-            how much it is.
+            <strong>Not in this report: {r.left_out_providers.map((x) => x.name).join(", ")}.</strong>{" "}
+            {r.left_out_providers.some((x) => x.reason === "anonymous")
+              ? `Payments that don't say who paid came this way, so OpenRev can't tell whether it was at least ${MIN_CUSTOMERS} customers.`
+              : `Fewer than ${MIN_CUSTOMERS} customers paid this way, and the numbers would point at them.`}{" "}
+            Their money is left out of every number here, and it can be a lot. Ask the seller how much it is.
           </p>
         )}
         {r.providers.some((p) => p.months.some((m) => m.from !== m.to)) && (

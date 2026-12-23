@@ -28,14 +28,15 @@ deletes its reports.
 |---|---|
 | **Found again at the provider** | When the report was made, OpenRev asked the provider and got the same payment: the same amount in the provider's currency, a date within 3 days, and the same customer and subscription where both have them |
 | **Read from the provider** | **Import past payments** brought it. Not found again |
-| **Came with the provider's signature** | A signed webhook brought it. Not found again. You have the secret for that signature, so a buyer can't rely on it alone |
+| **Came with the provider's signature** | A signed webhook brought it. Not found again. You have the secret for that signature, and it doesn't show whether the payment was a test, so a buyer can't rely on it alone |
 | **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
 | **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
 | **Not known** | OpenRev can't tell how it came in, or whether it's from the provider's test mode |
 | **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top |
 
 The report also lists what was asked at each provider: when, which account (Stripe tells its name), and how many payments
-are there but not in OpenRev or aren't the same. Amounts converted from another currency are only roughly checked.
+are there but not in OpenRev, aren't the same, or are in OpenRev but weren't in the list. It can only find payments that
+**Import past payments** reads: for Stripe, that is Checkout, subscription invoices and refunds. Amounts converted from another currency are only roughly checked.
 
 To get the strongest evidence, connect your provider with an API key and import past payments before you make the report.
 
@@ -72,14 +73,17 @@ A report has no names, emails, ids or single payments. No amount rests on fewer 
 
 - Channels, sources, campaigns and months with fewer are put together.
 - Providers and currencies with fewer are put together too. If that is still too few, their money is left out of the
-  whole report, and the report names them.
+  whole report, and the report names them. The same goes for a provider whose payments don't say who paid, when too few
+  of them do.
 - Payments that don't say who paid (no customer id, email or visit) count as no customer.
+- Revenue by channel, source and campaign is rounded, by at most 1% of all revenue, and customers there are counted in
+  fives. Two exact numbers side by side, like a channel and a campaign, could give one payment away.
 - MRR is rounded, by at most 2% of its highest month.
 - The shares of your biggest customers are whole percents, without names.
 - Sources and campaigns whose name looks like an email address, a phone number or an id are never shown by name.
 
-A buyer who compares two months can still guess roughly what one customer who came or left paid, or how much one very big
-customer pays. They can't see who it is.
+A buyer who compares numbers can still guess roughly what one customer who came or left paid, or how much one very big
+customer or a payment without evidence comes to. They can't see who it is.
 
 Other campaign names are shown as they are, so check them before you share. A period with fewer than 5 paying customers
 gets no report.
@@ -92,6 +96,9 @@ gets no report.
 - The link isn't in search engines and isn't cached. Whoever has it can open it, so use a password when it matters, and
   send it another way than the link.
 - To get a PDF, print the page. A PDF can be edited by anyone, so send the link with it.
-- Traffic from days whose raw visits were replaced by daily totals is in the report as well.
+- Traffic starts with the first month that has visits. If you delete old visits (`RETENTION_DAYS`), the months before
+  that aren't in the report, and their payments count as linked to a deleted visit.
+- When a provider lists payments from before the period that OpenRev doesn't have, old customers look new. The report
+  warns about it. Import past payments first.
 - Behind a [sign-in proxy](../self-hosting/proxy-sign-in.md), let `/report/*`, `/api/report/*`, `/assets/*` and
   `/favicon.svg` through.
