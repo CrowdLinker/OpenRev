@@ -40,5 +40,8 @@ final class WidgetUITests: AppTestCase {
         let widget = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Revenue today'")).firstMatch
         wait(widget, 70)
         shot("home")
+        // The website that was open in the app, not the first in the list.
+        let name = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Lumen'")).firstMatch
+        XCTAssertTrue(name.exists, "The widget shows another website")
     }
 }

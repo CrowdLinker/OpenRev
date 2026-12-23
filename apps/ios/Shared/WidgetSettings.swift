@@ -35,7 +35,10 @@ nonisolated struct SiteQuery: EntityStringQuery {
     }
     func entities(matching text: String) async throws -> [SiteEntity] { all().filter { $0.name.localizedStandardContains(text) || $0.server.localizedStandardContains(text) } }
     func suggestedEntities() async throws -> [SiteEntity] { all() }
-    func defaultResult() async -> SiteEntity? { all().first }
+    func defaultResult() async -> SiteEntity? {
+        let store = AccountStore.live()
+        return store.usual(of: store.sites()).map(SiteEntity.init)
+    }
 }
 
 nonisolated enum GlanceFigure: String, AppEnum {
