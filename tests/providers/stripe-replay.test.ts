@@ -123,7 +123,8 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     const buyers = ["ann", "bob", "cat", "dan", "eve", "fay"];
     for (const b of buyers) await r.visit((start - 600) * 1000, `visitor-${b}`, `session-${b}`, `src-${b}`);
     let now = start;
-    for (const e of realEvents) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
+    // Delivered as live events: this is about how real revenue is read.
+    for (const e of realEvents) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
 
     const paid = (await r.payments()).filter((p) => p.type !== "refund");
     expect(paid.map((p) => [p.visitor_id, p.source, Number(p.amount), p.billing_interval, p.billing_interval_count])).toEqual([
