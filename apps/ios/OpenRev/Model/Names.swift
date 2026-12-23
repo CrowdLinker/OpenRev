@@ -20,6 +20,18 @@ extension Period {
     }
 }
 
+extension Payment {
+    /// What happened, in words. They say that money went back, so the amount has no minus.
+    func title(_ formats: Formats, currency: String) -> String {
+        let amount = formats.money(abs(revenue), revenueCurrency ?? currency, .regular)
+        return switch kind {
+        case .new: String(localized: "Paid \(amount)")
+        case .renewal: String(localized: "Renewed for \(amount)")
+        case .refund: String(localized: "Refunded \(amount)")
+        }
+    }
+}
+
 extension Granularity {
     var title: LocalizedStringResource {
         switch self {

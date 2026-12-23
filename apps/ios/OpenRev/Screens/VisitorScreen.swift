@@ -150,16 +150,9 @@ struct VisitorScreen: View {
     }
 
     private func moment(_ payment: Payment) -> Moment {
-        let amount = formats.money(abs(payment.revenue), payment.revenueCurrency ?? reading.currency ?? site.currency, .regular)
-        let title =
-            switch payment.kind {
-            case .new: String(localized: "Paid \(amount)")
-            case .renewal: String(localized: "Renewed for \(amount)")
-            case .refund: String(localized: "Refunded \(amount)")
-            }
-        return Moment(
+        Moment(
             id: payment.id, date: payment.date, symbol: payment.kind == .refund ? "arrow.uturn.backward" : "banknote.fill",
-            color: payment.kind == .refund ? .red : .money, title: title,
+            color: payment.kind == .refund ? .red : .money, title: payment.title(formats, currency: reading.currency ?? site.currency),
             detail: [payment.summary, payment.provider.map(ProviderName.of)].compactMap { $0 }.joined(separator: " · "), isMain: true)
     }
 

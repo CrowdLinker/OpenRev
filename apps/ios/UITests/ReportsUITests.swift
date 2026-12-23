@@ -151,6 +151,82 @@ final class ReportsUITests: AppTestCase {
         shot("breakdown-conversion")
     }
 
+    /// The server may answer in larger steps than asked for. The chart's labels and the menu say which.
+    func testFollowsTheServersSteps() throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["WEEKS": "1"])
+        go(to: "reports")
+        wait(element("chart"), 70)
+        // A week says its first and last day.
+        let week = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@ AND value != ''", ".*[0-9].*\u{2013}.*20[0-9][0-9].*")).firstMatch
+        if !week.waitForExistence(timeout: 20) { XCTFail("No week in the chart: \(element("chart").debugDescription.prefix(3000))") }
+        wait(element("period")).tap()
+        wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Detail'")).firstMatch).tap()
+        let steps = wait(app.buttons["By week"])
+        shot("period-weeks")
+        XCTAssertTrue(steps.isSelected, steps.debugDescription)
+        XCTAssertFalse(app.buttons["By day"].isSelected)
+    }
+
+    /// The server takes ten filters: with ten on, rows lead nowhere and there's nothing to add, until one goes.
+    func testStopsAtTenFilters() throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["FILTERS": "1"])
+        go(to: "reports")
+        wait(app.buttons["Filters: 10"], 70)
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Organic Search'")).firstMatch
+        let link = app.buttons.matching(NSPredicate(format: "label == 'Organic Search'")).firstMatch
+        scroll(to: element("all-channel"))
+        wait(row, 70)
+        XCTAssertFalse(link.exists, "This row would add an eleventh filter")
+        element("filter").tap()
+        wait(app.navigationBars["Filters"])
+        shot("filters-ten")
+        for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertFalse(app.buttons["Channel"].exists)
+        app.buttons["Remove"].firstMatch.tap()
+        scroll(to: app.buttons["Channel"])
+        app.navigationBars["Filters"].buttons["Done"].tap()
+        wait(app.buttons["Filters: 9"])
+        wait(link, 70)
+    }
+
+    /// Twenty values are the most one filter can have. The others can't be chosen then, but any can be given back.
+    func testStopsAtTwentyValues() throws {
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        element("filter").tap()
+        scroll(to: app.buttons["City"]).tap()
+        wait(app.navigationBars["Cities"])
+        let values = app.buttons.matching(NSPredicate(format: "identifier == 'value'"))
+        wait(values.firstMatch, 70)
+        // The sheet is half a screen at first.
+        app.navigationBars["Cities"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
+        let list = app.collectionViews.containing(NSPredicate(format: "identifier == 'value'")).firstMatch
+        var chosen: Set<String> = []
+        for _ in 0..<12 where chosen.count < 20 {
+            for value in values.allElementsBoundByIndex where chosen.count < 20 {
+                guard value.exists, value.isHittable, !value.isSelected, !chosen.contains(value.label) else { continue }
+                chosen.insert(value.label)
+                value.tap()
+            }
+            if chosen.count < 20 { list.swipeUp(velocity: .slow) }
+        }
+        XCTAssertEqual(chosen.count, 20)
+        let on = values.matching(NSPredicate(format: "selected == true")).firstMatch, off = values.matching(NSPredicate(format: "selected == false")).firstMatch
+        if !off.exists { list.swipeUp(velocity: .slow) }
+        XCTAssertFalse(wait(off).isEnabled, "This would be the 21st")
+        shot("filter-twenty")
+        for _ in 0..<5 where !on.isHittable { list.swipeDown(velocity: .slow) }
+        XCTAssertTrue(on.isEnabled)
+        on.tap()
+        XCTAssertTrue(wait(off).isEnabled)
+        app.navigationBars["Cities"].buttons["Use"].tap()
+        wait(app.buttons["Filters: 1"], 15)
+        // The server takes them.
+        wait(element("chart"), 70)
+        XCTAssertFalse(element("problem").exists)
+    }
+
     func testSwitchesWebsites() throws {
         try open(as: key("OWNER_TOKEN"))
         wait(element("headline"), 70)

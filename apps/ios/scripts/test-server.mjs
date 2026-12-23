@@ -235,11 +235,18 @@ function addVisits() {
 const invite = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "viewer@example.com", role: "viewer" } });
 const inviteToken = new URL(invite.json.url).pathname.split("/").pop();
 const viewer = await call("/api/auth/signup", { body: { email: "viewer@example.com", password: "test-password", name: "Vic Viewer", invite: inviteToken } });
+// Someone who was taken out of their only website.
+const left = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "former@example.com", role: "viewer" } });
+const former = await call("/api/auth/signup", {
+  body: { email: "former@example.com", password: "test-password", name: "Fay Former", invite: new URL(left.json.url).pathname.split("/").pop() },
+});
+db.prepare("DELETE FROM site_members WHERE user_id = (SELECT id FROM users WHERE email = 'former@example.com')").run();
 const token = async (cookie, name) => (await call("/api/account/tokens", { cookie, body: { name } })).json.key;
 const info = {
   url: base,
   ownerToken: await token(owner.cookie, "tests"),
   viewerToken: await token(viewer.cookie, "tests"),
+  formerToken: await token(former.cookie, "tests"),
   websiteKey: (await call("/api/sites/demo-lumen/keys", { cookie: owner.cookie, body: { name: "tests" } })).json.key,
   ownerCookie: owner.cookie,
   // The same visits come out only for the same day: `ServerTests` compares with the demo as it was then.

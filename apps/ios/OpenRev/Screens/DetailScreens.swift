@@ -206,18 +206,23 @@ struct PaymentsScreen: View {
 
     var body: some View {
         List {
-            if !list.items.isEmpty {
-                Text(period.title).font(.headline).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("payments-period")
-            }
             ForEach(days) { day in
-                Section(day.title) {
+                Section {
                     ForEach(day.payments) { payment in
                         if let id = payment.visitorID {
                             NavigationLink(value: Route.visitor(id: id, name: payment.customer ?? "")) { PaymentRow(payment: payment) }
                         } else {
                             PaymentRow(payment: payment)
                         }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Above the first day, so it scrolls away with it.
+                        if day.id == days.first?.id {
+                            Text(period.title).font(.headline).foregroundStyle(.primary).textCase(nil).accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("payments-period")
+                        }
+                        Text(day.title)
                     }
                 }
             }

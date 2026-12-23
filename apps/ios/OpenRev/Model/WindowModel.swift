@@ -52,6 +52,13 @@ enum Route: Hashable {
         granularity = nil
     }
 
+    /// The steps to choose from, and the one the charts have.
+    func steps(in timeZone: TimeZone) -> (offered: [Granularity], shown: Granularity) {
+        let offered = period.granularities(timeZone: timeZone)
+        let shown = shown ?? granularity ?? offered[0]
+        return (offered.contains(shown) ? offered : offered + [shown], shown)
+    }
+
     /// The filters that apply everywhere, and those that led to a screen. None twice: the server counts them.
     func filters(with route: [Filter]) -> [Filter] { filters + route.filter { !filters.contains($0) } }
 }

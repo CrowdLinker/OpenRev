@@ -38,6 +38,34 @@ final class PadWindowUITests: AppTestCase {
         shot("wide-again")
     }
 
+    /// About half the screen, with another app's window next to it.
+    func testBesideAnotherApp() throws {
+        try XCTSkipUnless(isPad, "Only iPad shows two apps")
+        try open(as: key("OWNER_TOKEN"))
+        go(to: "reports")
+        wait(element("chart"), 70)
+        let screen = app.frame.width
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.996))
+            .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.98)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        shot("split-half")
+        XCTAssertLessThan(app.frame.width, screen * 0.8, "The window is still as wide as the screen")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        shot("split-settings")
+        // Both are on the screen, and this one still shows its report.
+        XCTAssertEqual(app.state, .runningForeground, "The other app took the whole screen")
+        XCTAssertTrue(element("chart").exists)
+        app.activate()
+        go(to: "today")
+        wait(element("headline"), 70)
+        shot("split-today")
+        settings.terminate()
+        fillScreen(screen)
+        XCTAssertTrue(isFull, "The window didn't fill the screen again: \(app.frame)")
+    }
+
     private var isFull: Bool { app.frame.width > 1200 }
 
     /// The ways iPadOS has for it, until one worked.

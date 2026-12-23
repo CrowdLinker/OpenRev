@@ -175,7 +175,7 @@ struct LiveRow: View {
                 HStack(spacing: 6) {
                     Text(session.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
                     // The same mark as in the dashboard, for people who behave like past buyers.
-                    if session.buyerScore >= 0.1 {
+                    if session.buyerScore >= 0.15 {
                         Image(systemName: "flame.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel(Text("Likely to buy"))
                     }
                 }

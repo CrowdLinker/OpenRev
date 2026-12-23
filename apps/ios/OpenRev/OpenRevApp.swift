@@ -7,7 +7,7 @@ struct OpenRevApp: App {
 
     init() {
         #if DEBUG
-        let app = Testing.model() ?? .live()
+        let app = UITesting.model() ?? .live()
         #else
         let app = AppModel.live()
         #endif
@@ -17,7 +17,7 @@ struct OpenRevApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if Testing.showsWidgets { WidgetGallery().environment(app) } else { RootView().environment(app) }
+            if UITesting.showsWidgets { WidgetGallery().environment(app) } else { RootView().environment(app) }
             #else
             RootView().environment(app)
             #endif

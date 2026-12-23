@@ -62,10 +62,10 @@ The app needs OpenRev 0.2.0 or later.
 Words of the name and subtitle count already, so they aren't repeated.
 
 ```
-website,visitors,traffic,stats,sales,mrr,saas,stripe,conversion,attribution,funnel,dashboard,widget
+website,visitors,traffic,stats,sales,mrr,saas,startup,conversion,attribution,funnel,dashboard,widget
 ```
 
-`stripe` is a trademark of a service OpenRev connects to. If the review objects, replace it with `startup`.
+No names of other companies: Apple's guideline 5.2.1 is about trademarks.
 
 ## What's new, version 1.0
 

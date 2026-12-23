@@ -31,6 +31,7 @@ To reach an OpenRev on your computer from a phone on the same network, enter `ht
 | `OpenRev/` | the app, in SwiftUI and Swift Charts |
 | `Widgets/` | the home and lock screen widgets |
 | `Shared/` | what the app and its widgets both use |
+| `Tests/` | tests that run inside the app: the actions for Shortcuts, what widgets hide on a locked phone, what the app forgets |
 | `UITests/` | goes through the app against a real OpenRev, and takes pictures |
 | `Config/` | build settings, Info.plist, entitlements |
 | `AppStore/` | texts and steps for the App Store |
@@ -65,6 +66,7 @@ node apps/ios/scripts/test-server.mjs
 
 export TEST_RUNNER_OWNER_TOKEN=…   # ownerToken
 export TEST_RUNNER_VIEWER_TOKEN=…  # viewerToken
+export TEST_RUNNER_FORMER_TOKEN=…  # formerToken
 xcodebuild test -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,name=iPhone 17"
 ```
 

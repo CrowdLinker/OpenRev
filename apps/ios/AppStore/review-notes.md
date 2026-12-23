@@ -14,6 +14,9 @@ Add the "Today" widget from the home or lock screen. In the demo, open the app o
 SIGNING IN
 Users enter the address of their OpenRev and a token they create there, or scan a code it shows (that's what the camera is for). The app creates no accounts, so there's no account to delete in it. Removing an OpenRev in Settings deletes its key and saved reports from the device.
 
+PERSONAL DATA
+The app shows people the analytics of their own websites, as their OpenRev recorded them. It collects nothing about anyone itself. All people in the demo are made up.
+
 LOCAL NETWORK
 Some people run OpenRev on their own network. iOS asks for the permission only when someone enters such an address. Plain HTTP works for local addresses only.
 

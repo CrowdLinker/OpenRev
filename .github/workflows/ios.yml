@@ -98,12 +98,12 @@ jobs:
           # A full battery and signal, as in Apple's own pictures.
           xcrun simctl status_bar "$SIMULATOR" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
           key() { python3 -c "import json; print(json.load(open('apps/ios/.test-server/server.json'))['$1'])"; }
-          export TEST_RUNNER_OPENREV_URL=$(key url) TEST_RUNNER_OWNER_TOKEN=$(key ownerToken) TEST_RUNNER_VIEWER_TOKEN=$(key viewerToken)
+          export TEST_RUNNER_OPENREV_URL=$(key url) TEST_RUNNER_OWNER_TOKEN=$(key ownerToken) TEST_RUNNER_VIEWER_TOKEN=$(key viewerToken) TEST_RUNNER_FORMER_TOKEN=$(key formerToken)
           export TEST_RUNNER_SCREENSHOTS="$RUNNER_TEMP/screens"
           xcodebuild test-without-building -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/results.xcresult" -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/test.log" 2>&1 && status=0 || status=$?
-          grep -E "error:|Test Case.*(passed|failed)|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -80
+          grep -E "error:|Test Case.*(passed|failed)|[✔✘] |Test run with|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -80
           # Why the app stopped, if it did.
           cp ~/Library/Logs/DiagnosticReports/OpenRev*.ips "$RUNNER_TEMP/screens/" 2>/dev/null || true
           exit $status

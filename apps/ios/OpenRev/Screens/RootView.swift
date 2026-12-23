@@ -28,7 +28,7 @@ struct RootView: View {
         .environment(window)
         .environment(\.formats, Formats(locale: locale))
         #if DEBUG
-        .preferredColorScheme(Testing.look)
+        .preferredColorScheme(UITesting.look)
         #endif
         .focusedSceneValue(\.window, window)
         .sheet(item: $window.sheet) { sheet in
@@ -48,6 +48,9 @@ struct RootView: View {
             if let link = PairingLink(url) { window.sheet = .pair(link) } else if url.host() == "site", let site = app.site(String(url.path().dropFirst())) { window.open(site) }
         }
         .onAppear {
+            #if DEBUG
+            UITesting.prepare(window)
+            #endif
             if window.siteID == nil { window.siteID = (app.site(savedSite) ?? app.site(app.lastSite) ?? app.sites.first)?.id }
             if let section = savedSection.flatMap(AppSection.init) { window.section = section }
         }

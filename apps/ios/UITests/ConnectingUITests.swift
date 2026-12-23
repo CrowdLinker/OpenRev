@@ -48,6 +48,50 @@ final class ConnectingUITests: AppTestCase {
         wait(element("map"), 70)
     }
 
+    /// Without the camera there's another way, and the one to allow it.
+    func testScannerWithoutPermission() throws {
+        try open(environment: ["CAMERA": "refused"])
+        wait(element("connect")).tap()
+        wait(element("scan")).tap()
+        wait(text(containing: "No access to the camera"))
+        XCTAssertTrue(text(containing: "type the address").exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Open Settings'")).firstMatch.isHittable)
+        shot("scanner-refused")
+        app.navigationBars["Scan the code"].buttons["Cancel"].tap()
+        wait(element("address"))
+    }
+
+    /// Simulators have no camera, which is a case of its own.
+    func testScannerWithoutCamera() throws {
+        try open()
+        wait(element("connect")).tap()
+        wait(element("scan")).tap()
+        wait(text(containing: "No camera"))
+    }
+
+    /// Any other code changes nothing. The right one asks before it connects.
+    func testScannerReadsCodes() throws {
+        try open(environment: ["CAMERA": "ready"])
+        wait(element("connect")).tap()
+        wait(element("scan")).tap()
+        wait(text(containing: "Point the camera"))
+        app.buttons["Another code"].tap()
+        wait(text(containing: "That's another code"))
+        shot("scanner-other-code")
+        app.buttons["The right code"].tap()
+        wait(element("pair"))
+        XCTAssertFalse(element("headline").exists)
+    }
+
+    /// Someone was taken out of their only website: the app still knows it, asks, and says what happened.
+    func testSaysWhenNoWebsiteIsLeft() throws {
+        try open(as: key("FORMER_TOKEN"))
+        wait(text(containing: "has no websites that you can see"), 70)
+        shot("no-websites")
+        app.buttons["Settings"].firstMatch.tap()
+        wait(app.buttons["Disconnect"])
+    }
+
     func testAsksBeforePairing() throws {
         let code = String(repeating: "ab", count: 20)
         try open()

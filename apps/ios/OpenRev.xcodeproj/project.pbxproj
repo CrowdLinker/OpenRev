@@ -16,6 +16,13 @@
 			remoteGlobalIDString = 0E5E0000000000000000000A;
 			remoteInfo = OpenRev;
 		};
+		0E5E00000000000000000071 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0E5E00000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E5E0000000000000000000A;
+			remoteInfo = OpenRev;
+		};
 		0E5E00000000000000000053 = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0E5E00000000000000000001 /* Project object */;
@@ -24,6 +31,7 @@
 			remoteInfo = OpenRevWidgets;
 		};
 		0E5E00000000000000000014 /* OpenRev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenRev.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E5E00000000000000000072 /* OpenRevTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenRevTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0E5E00000000000000000015 /* OpenRevUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenRevUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0E5E00000000000000000016 /* OpenRevWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OpenRevWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		0E5E00000000000000000028 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "App.xcconfig"; sourceTree = "<group>"; };
@@ -31,6 +39,7 @@
 		0E5E0000000000000000002A = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "App.entitlements"; sourceTree = "<group>"; };
 		0E5E0000000000000000002B = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Widgets-Info.plist"; sourceTree = "<group>"; };
 		0E5E0000000000000000001E /* OpenRev */ = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenRev; sourceTree = "<group>"; };
+		0E5E00000000000000000073 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tests; sourceTree = "<group>"; };
 		0E5E0000000000000000001F /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
 		0E5E00000000000000000020 /* Widgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Widgets; sourceTree = "<group>"; };
 		0E5E00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
@@ -43,6 +52,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0E5E00000000000000000042 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E5E00000000000000000074 = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -63,6 +79,7 @@
 				0E5E0000000000000000001E,
 				0E5E00000000000000000020,
 				0E5E00000000000000000021,
+				0E5E00000000000000000073,
 				0E5E0000000000000000001F,
 				0E5E00000000000000000004,
 				0E5E00000000000000000003,
@@ -73,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				0E5E00000000000000000014,
+				0E5E00000000000000000072,
 				0E5E00000000000000000015,
 				0E5E00000000000000000016,
 			);
@@ -115,6 +133,29 @@
 			productName = OpenRev;
 			productReference = 0E5E00000000000000000014 /* OpenRev.app */;
 			productType = "com.apple.product-type.application";
+		};
+		0E5E00000000000000000070 /* OpenRevTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E5E0000000000000000007A;
+			buildPhases = (
+				0E5E00000000000000000075,
+				0E5E00000000000000000074,
+				0E5E00000000000000000076,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0E5E00000000000000000077,
+			);
+			fileSystemSynchronizedGroups = (
+				0E5E00000000000000000073,
+			);
+			name = OpenRevTests;
+			packageProductDependencies = (
+			);
+			productName = OpenRevTests;
+			productReference = 0E5E00000000000000000072 /* OpenRevTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 		0E5E0000000000000000000B /* OpenRevUITests */ = {
 			isa = PBXNativeTarget;
@@ -170,6 +211,7 @@
 				LastSwiftUpdateCheck = 2600;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
+					0E5E00000000000000000070 = {TestTargetID = 0E5E0000000000000000000A; };
 					0E5E0000000000000000000B = {TestTargetID = 0E5E0000000000000000000A; };
 				};
 			};
@@ -192,6 +234,7 @@
 			targets = (
 				0E5E0000000000000000000A /* OpenRev */,
 				0E5E0000000000000000000C /* OpenRevWidgets */,
+				0E5E00000000000000000070 /* OpenRevTests */,
 				0E5E0000000000000000000B /* OpenRevUITests */,
 			);
 		};
@@ -203,6 +246,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0E5E00000000000000000043 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E5E00000000000000000076 = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -224,6 +274,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0E5E00000000000000000041 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E5E00000000000000000075 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -252,6 +309,11 @@
 			isa = PBXTargetDependency;
 			target = 0E5E0000000000000000000A /* OpenRev */;
 			targetProxy = 0E5E00000000000000000051;
+		};
+		0E5E00000000000000000077 = {
+			isa = PBXTargetDependency;
+			target = 0E5E0000000000000000000A /* OpenRev */;
+			targetProxy = 0E5E00000000000000000071;
 		};
 		0E5E00000000000000000052 = {
 			isa = PBXTargetDependency;
@@ -341,6 +403,26 @@
 			};
 			name = Release;
 		};
+		0E5E00000000000000000078 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenRev.app/OpenRev";
+			};
+			name = Debug;
+		};
+		0E5E00000000000000000079 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenRev.app/OpenRev";
+			};
+			name = Release;
+		};
 		0E5E00000000000000000061 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -405,6 +487,15 @@
 			buildConfigurations = (
 				0E5E0000000000000000005E /* Debug */,
 				0E5E0000000000000000005F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E5E0000000000000000007A /* Build configuration list for OpenRevTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E5E00000000000000000078 /* Debug */,
+				0E5E00000000000000000079 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

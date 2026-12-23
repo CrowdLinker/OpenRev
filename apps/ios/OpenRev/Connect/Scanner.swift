@@ -6,31 +6,56 @@ import SwiftUI
 struct ScannerScreen: View {
     let found: (PairingLink) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var access: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var camera = Self.camera()
     @State private var sawSomethingElse = false
+
+    enum Camera { case missing, notAsked, refused, ready }
+
+    private static func camera() -> Camera {
+        #if DEBUG
+        if let camera = UITesting.camera { return camera }
+        #endif
+        guard AVCaptureDevice.default(for: .video) != nil else { return .missing }
+        return switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: .ready
+        case .notDetermined: .notAsked
+        default: .refused
+        }
+    }
+
+    private func read(_ text: String) {
+        if let link = PairingLink(text: text) { found(link) } else { sawSomethingElse = true }
+    }
+
+    @ViewBuilder private var picture: some View {
+        #if DEBUG
+        if UITesting.camera != nil { TestCamera(read: read) } else { CameraView(read: read) }
+        #else
+        CameraView(read: read)
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if AVCaptureDevice.default(for: .video) == nil {
+                switch camera {
+                case .missing:
                     ContentUnavailableView("No camera", systemImage: "camera", description: Text("Type the address of your OpenRev instead."))
-                } else if access == .authorized {
-                    CameraView { text in
-                        if let link = PairingLink(text: text) { found(link) } else { sawSomethingElse = true }
-                    }
-                    .ignoresSafeArea()
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.9), lineWidth: 3).frame(width: 240, height: 240)
-                            .accessibilityHidden(true)
-                    }
-                    .overlay(alignment: .bottom) {
-                        Text(sawSomethingElse ? "That's another code. Scan the one from your OpenRev." : "Point the camera at the code in your dashboard.")
-                            .font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
-                            .padding(14).background(.thickMaterial, in: .rect(cornerRadius: 14, style: .continuous)).padding(28)
-                    }
-                } else if access == .notDetermined {
-                    ProgressView().task { access = await AVCaptureDevice.requestAccess(for: .video) ? .authorized : .denied }
-                } else {
+                case .ready:
+                    picture
+                        .ignoresSafeArea()
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.9), lineWidth: 3).frame(width: 240, height: 240)
+                                .accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                        .overlay(alignment: .bottom) {
+                            Text(sawSomethingElse ? "That's another code. Scan the one from your OpenRev." : "Point the camera at the code in your dashboard.")
+                                .font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+                                .padding(14).background(.thickMaterial, in: .rect(cornerRadius: 14, style: .continuous)).padding(28)
+                        }
+                case .notAsked:
+                    ProgressView().task { camera = await AVCaptureDevice.requestAccess(for: .video) ? .ready : .refused }
+                case .refused:
                     ContentUnavailableView {
                         Label("No access to the camera", systemImage: "camera")
                     } description: {

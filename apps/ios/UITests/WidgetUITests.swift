@@ -3,9 +3,11 @@ import XCTest
 final class WidgetUITests: AppTestCase {
     func testEverySizeLight() throws { try gallery("light") }
     func testEverySizeDark() throws { try gallery("dark") }
+    /// No amount can be read on a locked phone.
+    func testEverySizeLocked() throws { try gallery("locked", ["LOCKED": "1"]) }
 
-    private func gallery(_ look: String) throws {
-        try open(as: key("OWNER_TOKEN"), environment: ["WIDGETS": "1", "LOOK": look])
+    private func gallery(_ look: String, _ more: [String: String] = [:]) throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["WIDGETS": "1", "LOOK": look].merging(more) { $1 })
         wait(element("widgets"), 70)
         shot("widgets-\(look)-1")
         app.swipeUp()

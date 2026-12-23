@@ -5,7 +5,7 @@ import SwiftUI
 import WidgetKit
 
 /// How UI tests start the app: with nothing saved, and already connected when they aren't about connecting.
-enum Testing {
+enum UITesting {
     static var look: ColorScheme? { ProcessInfo.processInfo.environment["LOOK"].map { $0 == "dark" ? .dark : .light } }
 
     static func model() -> AppModel? {
@@ -17,7 +17,7 @@ enum Testing {
         let defaults = UserDefaults(suiteName: "ui-testing")!
         if environment["KEEP"] == nil { defaults.removePersistentDomain(forName: "ui-testing") }
         let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: Keychain(group: AccountStore.group),
-            transport: environment["BROKEN"] == nil ? NetworkTransport() : Broken())
+            transport: environment["BROKEN"] != nil ? Broken() : environment["WEEKS"] != nil ? Weeks() : NetworkTransport())
         return connected(AppModel(store: store, defaults: defaults), environment)
     }
 
@@ -32,9 +32,48 @@ enum Testing {
 
     static var showsWidgets: Bool { ProcessInfo.processInfo.environment["WIDGETS"] != nil }
 
+    /// As many filters as the server takes. They leave out pages that don't exist, so the reports stay the same.
+    static func prepare(_ window: WindowModel) {
+        guard ProcessInfo.processInfo.environment["FILTERS"] != nil, window.reports.filters.isEmpty else { return }
+        window.reports.filters = (0..<Scope.maximumFilters).map { Filter(.page, .isNot, ["/not-there-\($0)"]) }
+    }
+
+    /// What the scanner finds: simulators have no camera.
+    static var camera: ScannerScreen.Camera? {
+        switch ProcessInfo.processInfo.environment["CAMERA"] {
+        case "refused": .refused
+        case "ready": .ready
+        default: nil
+        }
+    }
+
+    /// A server that answers charts in larger steps than asked for, as it does for long periods.
+    nonisolated private struct Weeks: Transport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            var request = request
+            if let url = request.url, url.path().hasSuffix("analytics/timeseries"), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "interval" } + [URLQueryItem(name: "interval", value: "week")]
+                request.url = parts.url
+            }
+            return try await NetworkTransport().send(request)
+        }
+    }
+
     /// A network without a connection.
     nonisolated private struct Broken: Transport {
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(.notConnectedToInternet) }
+    }
+}
+
+/// A camera that sees what a test holds in front of it.
+struct TestCamera: View {
+    let read: (String) -> Void
+    var body: some View {
+        VStack(spacing: 40) {
+            Button("Another code") { read("https://example.com/menu") }
+            Button("The right code") { read("openrev://connect?url=http://localhost:4100&code=\(String(repeating: "ab", count: 20))") }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray)
     }
 }
 
@@ -68,8 +107,10 @@ struct WidgetGallery: View {
             }
             .padding(.vertical, 20).frame(maxWidth: .infinity)
         }
+        // As on a locked phone, where amounts must not show.
+        .redacted(reason: ProcessInfo.processInfo.environment["LOCKED"] != nil ? .privacy : [])
         .background(Color(.systemGray4))
-        .preferredColorScheme(Testing.look)
+        .preferredColorScheme(UITesting.look)
         .accessibilityIdentifier(glance == nil ? "loading" : "widgets")
         .task { if let site = app.sites.first { glance = try? await Glance.load(site.client, websiteID: site.websiteID) } }
     }

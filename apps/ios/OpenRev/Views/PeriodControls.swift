@@ -78,9 +78,7 @@ private struct PeriodMenu: View {
     private var isCustom: Bool { if case .custom = settings.period { true } else { false } }
 
     var body: some View {
-        let offered = settings.period.granularities(timeZone: site.timeZone)
-        let shown = settings.shown ?? settings.granularity ?? offered[0]
-        let granularities = offered.contains(shown) ? offered : offered + [shown]
+        let (granularities, shown) = settings.steps(in: site.timeZone)
         Menu {
             Picker("Period", selection: Binding { settings.period } set: { settings.choose($0) }) {
                 ForEach(Period.presets, id: \.self) { Text($0.title).tag($0) }
@@ -270,6 +268,7 @@ private struct FilterValues: View {
                     .disabled(isFull)
                     .opacity(isFull ? 0.4 : 1)
                     .accessibilityAddTraits(chosen.contains(row.value) ? .isSelected : [])
+                    .accessibilityIdentifier("value")
                 }
             } footer: {
                 if chosen.count >= Scope.maximumValues { Text("A filter can have \(Scope.maximumValues) values.") }
