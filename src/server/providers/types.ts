@@ -59,6 +59,8 @@ export interface PaymentProvider {
   events: string[];
   /** Metadata key(s) the developer should attach at checkout (shown in setup instructions). */
   metadataHint?: string;
+  /** False when webhooks prove themselves with a secret address (`?token=`) instead of a signature. Signed when absent. */
+  signsWebhooks?(config: ProviderConfig): boolean;
   /** Returns true when the request is authentic. */
   verify(req: WebhookRequest, config: ProviderConfig): Promise<boolean>;
   /** Converts a webhook payload into normalized payments / goals. */

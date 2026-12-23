@@ -585,6 +585,13 @@ CREATE TABLE IF NOT EXISTS payment_links (
 CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until the provider confirms them (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN via TEXT;",
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

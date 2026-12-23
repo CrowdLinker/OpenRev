@@ -345,6 +345,8 @@ export const custom: PaymentProvider = {
   events: [],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id } (or the path you configure)",
 
+  signsWebhooks: (config) => (config.signatureAlgorithm || "sha256").trim().toLowerCase() !== "none",
+
   async verify(req: WebhookRequest, config) {
     const algorithm = (config.signatureAlgorithm || "sha256").trim().toLowerCase();
     const tokenSet = !!config.token?.trim();
