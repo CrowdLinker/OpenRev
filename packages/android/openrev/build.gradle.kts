@@ -24,6 +24,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
+    // Otherwise the test app targets minSdk, and new Android versions ask the user about an app that old.
+    testOptions.targetSdk = 36
     lint {
         warningsAsErrors = true
         // Newer versions of the build tools and libraries aren't this library's problem, nor its users'.

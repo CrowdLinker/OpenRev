@@ -136,9 +136,9 @@ Use the same `userId` as on your website: see [identify](identify.md). Leave out
   Android stops the app, and sent when it's used again. They're recorded with the time they arrive.
 - Locations come from the IP address. With **cookieless mode** on, app visitors are counted with the daily hash too.
 - An app with several processes is tracked in its main one.
-- Android only allows `https://` addresses unless your app says otherwise. For an OpenRev on your computer, allow the
-  address in a [network security configuration](https://developer.android.com/privacy-and-security/security-config), as
-  the [sample app](../../packages/android/sample) does; the emulator reaches your computer at `10.0.2.2`. Use the final
+- Android only allows `https://` addresses unless your app says otherwise. For an OpenRev on your computer, set
+  `android:usesCleartextTraffic="true"` in your debug build's manifest, as the
+  [sample app](../../packages/android/sample) does; the emulator reaches your computer at `10.0.2.2`. Use the final
   address, without redirects.
 
 ## From the website to the app
