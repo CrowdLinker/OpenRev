@@ -38,6 +38,8 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
 | `unknown` | What's stored doesn't tell. | |
 
+A customer's payments follow each other. Once one of them is linked to a visit, the others at the same provider are too, if the customer had visited before they paid: a renewal that arrived before its first sale, or earlier sales from before your checkout passed the id. Only a visitor that the checkout or its success page named decides over the others, never an email alone. A refund goes to the visit of the sale it gives back. When it isn't clear which sale that was, it stays without a source.
+
 Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
 
 ## Revenue traced
