@@ -146,7 +146,7 @@ struct VisitorScreen: View {
             let end = session.startedAt.addingTimeInterval(session.duration + 30 * 60)
             let paid = payments.filter { $0.kind == .new && $0.date >= session.startedAt && $0.date <= end }
             payments.removeAll { payment in paid.contains { $0.id == payment.id } }
-            let moments = (events[session.id] ?? []).map(moment) + paid.map(moment)
+            let moments = (events[session.id] ?? []).compactMap(moment) + paid.map(moment)
             return Visit(id: session.id, date: session.startedAt, origin: session.origin, duration: session.duration, moments: moments.sorted { $0.date < $1.date })
         }
         // Renewals and refunds happen without a visit.
@@ -154,7 +154,7 @@ struct VisitorScreen: View {
         return visits.sorted { $0.date > $1.date }
     }
 
-    private func moment(_ event: VisitorEvent) -> Moment {
+    private func moment(_ event: VisitorEvent) -> Moment? {
         switch event.kind {
         case .goal:
             Moment(
@@ -162,7 +162,9 @@ struct VisitorScreen: View {
                 detail: event.properties.isEmpty ? event.path : event.properties.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "), isMain: true)
         case .outbound:
             Moment(id: event.id, date: event.date, symbol: "arrow.up.right", color: .secondary, title: event.name ?? "", detail: String(localized: "Left through this link"))
-        default: Moment(id: event.id, date: event.date, symbol: "doc.text", color: .secondary, title: event.path ?? "/")
+        case .pageview: Moment(id: event.id, date: event.date, symbol: "doc.text", color: .secondary, title: event.path ?? "/")
+        // From a newer server: better left out than shown as something else.
+        case .other: nil
         }
     }
 

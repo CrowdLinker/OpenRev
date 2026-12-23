@@ -192,8 +192,9 @@ public struct Payment: Decodable, Sendable, Hashable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         date = c.date(.ts) ?? .distantPast
-        kind = c.text(.type).flatMap(Kind.init) ?? .new
         revenue = c.number(.revenue) ?? 0
+        // A kind from a newer server: money that came in, or went back.
+        kind = c.text(.type).flatMap(Kind.init) ?? (revenue < 0 ? .refund : .new)
         revenueCurrency = c.text(.revenueCurrency)
         amount = c.number(.amount) ?? abs(revenue)
         currency = c.text(.currency)
