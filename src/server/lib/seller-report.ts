@@ -94,7 +94,7 @@ export interface SellerReport {
     before: Share;
     elsewhere: Share;
     not_checked: Share;
-    /** Linked, as a share of everything but those three. */
+    /** Linked, as a share of everything but those. Null while some wasn't looked at: it would say more than is known. */
     of_traceable: Share;
     /** Of the linked revenue: where the provider holds the same visitor id. Null when nothing was checked. */
     at_provider: Share;
