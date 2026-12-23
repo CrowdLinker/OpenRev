@@ -49,6 +49,7 @@ import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { importRoutes } from "./imports";
+import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
 import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
@@ -353,6 +354,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/imports", importRoutes());
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
+  app.route("/sites/:siteId/reports", sellerReportRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -1053,7 +1055,7 @@ export function siteRoutes() {
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
+  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
