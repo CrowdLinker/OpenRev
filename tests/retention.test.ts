@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { deleteOldRows, passDays, startOf } from "../src/server/services/retention";
 import { rollUp } from "../src/server/services/rollups";
+import { getSite } from "../src/server/services/sites";
 import { runScheduled } from "../src/server/services/scheduler";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -70,34 +72,80 @@ describe.each([
     await db.close?.();
   });
 
-  it("waits for a day's totals, but only for three days", async () => {
-    const db = await makeDb();
+  describe("with daily totals", () => {
     const end = Date.UTC(2026, 10, 1);
-    await fillSite(db, { end, days: 6, perDay: 6 });
-    const rt = await fullRuntime(db);
-    rt.config.retentionDays = 30;
-    const oldest = async () => Number((await db.first<{ t: number }>("SELECT MIN(ts) AS t FROM events"))?.t);
-    const retain = async (now: number) => {
+    const oldest = async (db: Database) => Number((await db.first<{ t: number }>("SELECT MIN(ts) AS t FROM events"))?.t);
+    const retain = async (rt: Runtime, now: number, batches = 100) => {
       const cutoff = now - 30 * DAY;
-      await deleteOldRows(db, cutoff, { batches: 100, until: Infinity }, await passDays(rt, cutoff, now));
-      return cutoff;
+      return deleteOldRows(rt.db, cutoff, { batches, until: Infinity, rows: 10 }, await passDays(rt, cutoff, now));
     };
-    // Five of the six days are older than 30 days. Three have totals, and those are new.
-    const now = end + 29 * DAY;
-    await rollUp(rt, now, { days: 3, until: Infinity });
-    expect(await oldest()).toBeLessThan(end - 4 * DAY);
-    await retain(now);
-    expect(await oldest()).toBeGreaterThanOrEqual(end - 4 * DAY);
-    expect(await oldest()).toBeLessThan(end - 3 * DAY);
-    // Two days later those totals have settled, and their rows go. A day without waits, but not longer than three days.
-    await retain(now + 2 * DAY);
-    expect(await oldest()).toBeGreaterThanOrEqual(end - 2 * DAY);
-    expect(await oldest()).toBeLessThan(end - DAY);
-    // Reports read the totals of the days whose rows are gone.
-    expect(Number((await db.first<{ t: number }>("SELECT raw_from AS t FROM sites WHERE id = ?", [SITE]))?.t)).toBe(end - 3 * DAY);
-    await retain(now + 4 * DAY);
-    expect(await count(db, "events")).toBe(0);
-    await db.close?.();
+    const days = async (db: Database) => (await db.all<{ ts: number }>("SELECT ts FROM rollup_days ORDER BY ts")).map((d) => Number(d.ts));
+    const site = async (db: Database) => (await getSite(db, SITE))!;
+
+    it("waits for a day's totals, and until they've been there for two days", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 6, perDay: 6 });
+      const rt = await fullRuntime(db);
+      // Two of the six days are older than 30 days, and all have totals, but those are new.
+      const now = end + 26 * DAY;
+      await rollUp(rt, now, { days: 100, until: Infinity });
+      const before = await oldest(db);
+      await retain(rt, now);
+      expect(await oldest(db)).toBe(before);
+      expect((await site(db)).raw_from).toBeUndefined();
+      await retain(rt, now + 2 * DAY);
+      expect(await oldest(db)).toBeGreaterThanOrEqual(end - 2 * DAY);
+      // Reports read the totals of the days whose rows are gone.
+      expect((await site(db)).raw_from).toBe(end - 2 * DAY);
+      await db.close?.();
+    });
+
+    it("waits three days at most, also when no day could ever be added up", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 6, perDay: 12 });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const failing: Database = { ...db, first: async <T>(sql: string, params?: never[]) => (sql.includes("COUNT(*) AS visits") ? Promise.reject(new Error("timed out")) : db.first<T>(sql, params)) };
+      // Until noon of the fourth day, rows are older than 30 days.
+      const now = end + 27.5 * DAY;
+      await expect(rollUp(await fullRuntime(failing), now)).rejects.toThrow("timed out");
+      const rt = await fullRuntime(db);
+      // The first day has waited long enough. The run stops in the middle of it.
+      expect(await retain(rt, now, 2)).toBe(false);
+      expect(await oldest(db)).toBeLessThan(end - 5 * DAY);
+      // It isn't added up from what's left. The next one is, and all of it is still there.
+      const left = Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE ts >= ?", [end - 5 * DAY]))?.n);
+      await rollUp(rt, now, { days: 100, until: Infinity });
+      expect(await days(db)).toEqual([5, 4, 3, 2, 1].map((d) => end - d * DAY));
+      expect(await site(db)).toMatchObject({ raw_from: end - 5 * DAY });
+      while (!(await retain(rt, now)));
+      expect(await oldest(db)).toBeGreaterThanOrEqual(end - 5 * DAY);
+      expect(await count(db, "events")).toBe(left);
+      await db.close?.();
+    });
+
+    it("doesn't keep the totals of a day it gave up on meanwhile", async () => {
+      const db = await makeDb();
+      await fillSite(db, { end, days: 6, perDay: 6 });
+      const now = end + 28 * DAY;
+      let gaveUp = false;
+      const racing: Database = {
+        ...db,
+        batch: async (list) => {
+          if (!gaveUp && list[0]?.sql.startsWith("UPDATE sites SET rollup_version = ?, rolled_until")) {
+            gaveUp = true;
+            await retain(await fullRuntime(db), now, 2);
+          }
+          return db.batch(list);
+        },
+      };
+      await db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`rollup-problem:${SITE}`, JSON.stringify({ day: end - 6 * DAY, since: now, tries: 1, differs: [] })]);
+      expect(await rollUp(await fullRuntime(racing), now, { days: 1, until: Infinity })).toBe(0);
+      expect(await days(db)).toEqual([]);
+      await rollUp(await fullRuntime(db), now, { days: 100, until: Infinity });
+      // The limit is midnight four days before the end, so the day that starts there is the first with totals.
+      expect((await days(db))[0]).toBe(end - 4 * DAY);
+      await db.close?.();
+    });
   });
 
   it("deletes more rows with one timestamp than fit a batch", async () => {

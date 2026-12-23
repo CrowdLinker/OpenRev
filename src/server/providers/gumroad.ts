@@ -104,6 +104,8 @@ export const gumroad: PaymentProvider = {
   events: ["sale", "refund"],
   metadataHint: "URL parameter on the product link: ?openrev_visitor_id=…",
 
+  signsWebhooks: () => false,
+
   async verify(req: WebhookRequest, config) {
     return urlTokenMatches(req.url, config.token);
   },

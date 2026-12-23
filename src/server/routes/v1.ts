@@ -13,6 +13,7 @@ import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/va
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -88,6 +89,7 @@ export async function createPaymentFromApi(c: Context<AppEnv>, site: Site, body:
   const provider = clampString(body.provider, 40)?.toLowerCase().replace(/[^a-z0-9_-]/g, "") || "api";
   const { payment, created } = await recordPayment(rt, site, {
     provider,
+    receivedVia: "api",
     transactionId,
     type: refunded ? "refund" : renewal ? "renewal" : "new",
     amount: toMinor(amount, currency),
@@ -285,6 +287,13 @@ export function v1Routes() {
     const q = await query(c, s);
     const group = mrrGroup(c.req.query("group"));
     return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/traced", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) });
   });
 
   app.get("/analytics/breakdowns/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));

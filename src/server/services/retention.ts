@@ -1,5 +1,7 @@
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
+import { randomId } from "../lib/ids";
+import { startOfLocalDay } from "../lib/time";
 import { getInstanceValue, setInstanceValue } from "./instance";
 
 /** Rows deleted per statement. Cloudflare advises about 1,000: D1 stops a statement after 30 seconds, and other requests wait for it. */
@@ -108,26 +110,46 @@ const TURN = "retention-turn";
  * other can take hours: this way it always has a day's raw rows, its totals, or both.
  */
 export const BACKUP_GAP = 2 * 86_400_000;
-/** How much longer than RETENTION_DAYS rows stay when their day can't be added up. */
-const MAX_WAIT = 3 * 86_400_000;
+/** How much longer than RETENTION_DAYS rows stay when their day can't be added up. Then to the start of that day, so three days in all. */
+const MAX_WAIT = 2 * 86_400_000;
 
 /**
  * For websites with daily totals (rollups.ts): moves `raw_from` past the days that RETENTION_DAYS deletes, so reports
  * read their totals. Returns until when each website's rows may go: not before their day has been added up for a while.
- * Null when there are no daily totals. A day that can't be added up only waits three days: RETENTION_DAYS is a promise to delete.
+ * Null when there are no daily totals.
+ *
+ * A day that can't be added up only waits three days: RETENTION_DAYS is a promise to delete. It then goes without totals.
+ * `rolled_until` moves past it first, so it's never added up from what's left of it.
  */
 export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): Promise<((siteId: string) => number) | null> {
   const db = rt.db;
-  if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1"))) return null;
-  // Everything before a website's first day whose totals are new.
-  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND y.created_at > ? AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
+  // Also when the very first day fails: then there's only a note about it.
+  if (!(await db.first("SELECT 1 AS begun WHERE EXISTS (SELECT 1 FROM sites WHERE rolled_until IS NOT NULL) OR EXISTS (SELECT 1 FROM instance WHERE key LIKE 'rollup-problem:%')"))) return null;
+  const limit = cutoff - MAX_WAIT;
+  if (rt.config.rawMaxGb) {
+    const waiting = await db.all<{ id: string; timezone: string; rolled_until: number | null }>(
+      `SELECT s.id, s.timezone, s.rolled_until FROM sites s WHERE COALESCE(s.rolled_until, 0) < ?
+         AND (EXISTS (SELECT 1 FROM sessions o WHERE o.site_id = s.id AND o.started_at >= COALESCE(s.rolled_until, 0) AND o.started_at < ?)
+           OR EXISTS (SELECT 1 FROM events o WHERE o.site_id = s.id AND o.ts >= COALESCE(s.rolled_until, 0) AND o.ts < ?))`,
+      [limit, limit, limit],
+    );
+    for (const site of waiting) {
+      const day = startOfLocalDay(site.timezone, limit);
+      if (day <= Number(site.rolled_until ?? 0)) continue;
+      // Another version, so a run that's adding up one of these days right now can't keep it.
+      await db.run("UPDATE sites SET rolled_until = ?, raw_from = ?, rollup_version = ? WHERE id = ? AND COALESCE(rolled_until, 0) < ?", [day, day, randomId(), site.id, day]);
+    }
+  }
+  // Everything before a website's first day whose totals are new, unless that day has waited long enough.
+  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND y.created_at > ? AND y.ts_end > ? AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
   const passed = `(SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ? AND d.ts_end <= ${settled})`;
-  const params = [cutoff, now - BACKUP_GAP];
+  const params = [cutoff, now - BACKUP_GAP, limit];
   await db.run(`UPDATE sites SET raw_from = ${passed} WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < ${passed}`, [...params, ...params]);
   if (!rt.config.rawMaxGb) return null;
-  const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP]);
+  const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP, limit]);
   const until = new Map(rows.map((s) => [s.id, Number(s.settled)]));
-  return (siteId) => Math.max(until.get(siteId) ?? Infinity, cutoff - MAX_WAIT);
+  // A website without a finished day waits too: the days before the limit are past rolled_until by now.
+  return (siteId) => until.get(siteId) ?? Infinity;
 }
 
 /**
