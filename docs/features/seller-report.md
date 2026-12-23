@@ -32,7 +32,7 @@ deletes its reports.
 | **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
 | **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
 | **Not known** | OpenRev can't tell how it came in, or whether it's from the provider's test mode |
-| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top. When the website is set to count test payments as revenue, it also says "Includes test payments" next to the total |
+| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top. When the website is set to count test payments as revenue, it also says "Includes test payments" next to the total. Tests counted before you turned that off stay in your revenue, and OpenRev can't tell them from payments you sent under that provider's name, so it then says "May include test payments" |
 
 The report also lists what was asked at each provider: when, which account (Stripe tells its name), and how many payments
 are there but not in OpenRev, aren't the same, or are in OpenRev but weren't in the list. It can only find payments that
@@ -83,7 +83,8 @@ A report has no names, emails, ids or single payments. No amount rests on fewer 
 - Sources and campaigns whose name looks like an email address, a phone number or an id are never shown by name.
 
 A buyer who compares numbers can still guess roughly what one customer who came or left paid, or how much one very big
-customer or a payment without evidence comes to. They can't see who it is. Two reports for almost the
+customer or a payment without evidence comes to. If they know what everyone else pays, for example because you have one
+public price, they can work out that customer's payment exactly. They can't see who it is. Two reports for almost the
 same period have two exact totals, and the difference can be a single payment: don't give a buyer both.
 
 Other campaign names are shown as they are, so check them before you share. A period with fewer than 5 paying customers

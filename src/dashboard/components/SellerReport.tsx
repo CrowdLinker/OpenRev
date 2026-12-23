@@ -144,13 +144,16 @@ function Columns({ data, format, label }: { data: { label: string; value: number
   );
 }
 
+/** A month's rounded amount. 0 can be a small one, or nearly all given back. */
+const monthly = (v: number, payments: number, currency: string) => (v === 0 && payments ? `about ${money(0, currency)}` : money(v, currency));
+
 function ProviderTable({ of, currency }: { of: ProviderMonths; currency: string }) {
   return (
     <Table
       head={["Month", "Payments minus refunds", "Payments"]}
       rows={[
         [<strong>Whole period, exact</strong>, <strong>{money(of.total, currency, { cents: true })}</strong>, <strong>{num(of.months.reduce((a, m) => a + m.payments, 0), false)}</strong>],
-        ...of.months.map((m) => [span(m.from, m.to), money(m.amount, currency), num(m.payments, false)]),
+        ...of.months.map((m) => [span(m.from, m.to), monthly(m.amount, m.payments, currency), num(m.payments, false)]),
       ]}
       foot={`Months are rounded to ${money(of.rounded_to, currency)}.`}
     />
@@ -281,6 +284,11 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
           <strong>This OpenRev counts test payments as revenue.</strong> The seller turned that on. Tests that were found again are listed as test payments below. Others can be among “{EVIDENCE_TEXT.owner.label}”.
         </div>
       )}
+      {!r.counts_tests && r.maybe_tests && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <strong>This report may include test payments.</strong> Some payments carry a payment provider's name, but only the seller's word stands behind them. The seller's own systems sent them, or they are tests that OpenRev was set to count at the time. See “{EVIDENCE_TEXT.owner.label}” below.
+        </div>
+      )}
       {(modeUnknown.length > 0 || incomplete.length > 0) && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <strong>Not everything could be compared with the providers.</strong>
@@ -307,7 +315,7 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
           Made on {madeText} with OpenRev {r.openrev}. Frozen: later changes don't change it.
         </p>
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
-          <Tile label="Revenue after refunds" value={money(r.total.revenue, c)} help={r.counts_tests ? "Includes test payments" : undefined} />
+          <Tile label="Revenue after refunds" value={money(r.total.revenue, c)} help={r.counts_tests ? "Includes test payments" : r.maybe_tests ? "May include test payments" : undefined} />
           <Tile label="Paying customers" value={num(r.total.customers, false)} help={gap ? "Which ones are new isn't known" : `${num(r.total.new_customers, false)} new, as far as OpenRev knows`} />
           <Tile label="Found again at the provider" value={anyChecked ? `${checkedShare}%` : "Not checked"} help={anyChecked ? "of the money paid" : undefined} />
           <Tile label="Linked to a visit" value={pc(r.traced.linked)} help="of the money paid" />
@@ -374,8 +382,8 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         <Columns label={merged ? "Revenue after refunds, a month on average where months are together" : "Revenue after refunds"} data={r.months.map((m) => ({ label: span(m.from, m.to), value: Math.round(m.revenue / monthCount(m.from, m.to)) }))} format={(v) => money(v, c)} />
         <Table
           head={["Month", "Revenue", "Customers", "Payments", ...(anyChecked ? ["Found again"] : [])]}
-          rows={r.months.map((m) => [span(m.from, m.to), money(m.revenue, c), num(m.customers, false), num(m.payments, false), ...(anyChecked ? [tensOf(m.checked)] : [])])}
-          foot={`Rounded to ${money(r.months_rounded_to, c)}, so that two months don't give away what one customer paid. The total at the top is exact.${merged ? ` Months with fewer than ${MIN_CUSTOMERS} customers are put together with the ones next to them.` : ""}`}
+          rows={r.months.map((m) => [span(m.from, m.to), monthly(m.revenue, m.payments, c), num(m.customers, false), num(m.payments, false), ...(anyChecked ? [tensOf(m.checked)] : [])])}
+          foot={`Rounded to ${money(r.months_rounded_to, c)}, so that two months don't simply give away what one customer paid. The whole period is exactly ${money(r.total.revenue, c, { cents: true })}.${merged ? ` Months with fewer than ${MIN_CUSTOMERS} customers are put together with the ones next to them.` : ""}`}
         />
       </Block>
 
