@@ -838,6 +838,29 @@ CREATE TABLE IF NOT EXISTS cost_versions (
     sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
   },
   {
+    id: 28,
+    name: "page speed",
+    // How fast pages load for visitors (services/speed.ts), when a website measures it. speed_stats has a row per day
+    // (`ts` is its start in the website's timezone), page, country or browser (`dim` and `value`) and device, with twelve
+    // counters per metric: l0 to l11 count the largest contentful paint by how long it took, i the interaction to next
+    // paint, c the layout shift, f the first contentful paint and t the time to first byte (limits in lib/speed.ts).
+    // events.lcp is a pageview's own largest contentful paint in ms, to compare fast and slow visits.
+    // sites.speed_rate: the share of visits measured on a busy website (NULL: all).
+    sql: `
+ALTER TABLE events ADD COLUMN lcp INTEGER;
+ALTER TABLE sites ADD COLUMN speed_rate DOUBLE PRECISION;
+CREATE TABLE IF NOT EXISTS speed_stats (
+  site_id TEXT NOT NULL,
+  dim TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  value TEXT NOT NULL,
+  device TEXT NOT NULL,
+${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => `  ${m}${i} INTEGER NOT NULL DEFAULT 0,`)).join("\n")}
+  PRIMARY KEY (site_id, dim, ts, value, device)
+) WITHOUT ROWID;
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
