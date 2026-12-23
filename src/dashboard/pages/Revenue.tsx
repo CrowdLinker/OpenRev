@@ -5,6 +5,7 @@ import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
+import { Profit } from "../components/Profit";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { change, dateTime, money, num, pct, visitorName } from "../lib/format";
@@ -22,7 +23,8 @@ function Tile({ label, value, delta, invert, tone }: { label: string; value: str
 }
 
 export function RevenuePage() {
-  const { statsBase, meta, site, role, isPublic } = useSite();
+  const { statsBase, meta, site, role, isPublic, reloadMeta } = useSite();
+  const [costsVersion, setCostsVersion] = useState(0);
   const [q] = useDashQuery();
   const [group, setGroup] = useState<"source" | "channel" | "country" | "utm_campaign">("source");
   const [page, setPage] = useState(0);
@@ -53,6 +55,8 @@ export function RevenuePage() {
         <Tile label="Avg. order value" value={money(aov, cur)} delta={d(aov, prevAov)} />
         <Tile label="Customers" value={num(c?.customers ?? 0, false)} delta={d(c?.customers, p?.customers)} />
       </div>
+
+      <Profit version={costsVersion} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownPanel
@@ -122,7 +126,12 @@ export function RevenuePage() {
         </Card>
       </div>
 
-      <Costs />
+      <Costs
+        onChange={() => {
+          setCostsVersion((v) => v + 1);
+          reloadMeta();
+        }}
+      />
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">

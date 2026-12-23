@@ -503,6 +503,10 @@ export function publicCost(r: CostRow) {
 /** The first day a cost can have. "All time" starts at the first visit or payment, but costs may come before them. */
 const FIRST_DAY = "2000-01-01";
 
+export async function hasCosts(db: Database, siteId: string): Promise<boolean> {
+  return !!(await db.first("SELECT 1 AS found FROM costs WHERE site_id = ? LIMIT 1", [siteId]));
+}
+
 /** A range as positions, up to the end of today: days that haven't come yet have no costs. */
 export function costSpan(tz: string, range: Pick<ResolvedRange, "from" | "to" | "period">, now = Date.now()): { from: number; to: number } {
   const tomorrow = dayNumber(formatLocalDate(tz, now)) + 1;

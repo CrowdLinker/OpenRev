@@ -6,6 +6,7 @@ import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
+import { profitGroup, profitReport } from "../services/profit";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -85,6 +86,13 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "country"] } } },
   },
   {
+    name: "get_profit",
+    description:
+      "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and first_roas with first payments only), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
+      "Subscriptions pay back over time, so a low return on first payments isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false).",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
+  },
+  {
     name: "get_search_keywords",
     description:
       "Google Search Console keywords for a period (when connected): clicks, impressions, CTR, average position, the top landing page and estimated revenue (the revenue of Google organic visits to each landing page, shared between its keywords by clicks).",
@@ -136,7 +144,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -196,6 +204,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const group = mrrGroup(args.group_by);
       return { range: rangeInfo(q), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
+    case "get_profit":
+      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
       return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };

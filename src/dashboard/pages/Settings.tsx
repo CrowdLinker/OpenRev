@@ -116,6 +116,7 @@ function ShareSectionsSettings({ site }: { site: Site }) {
   const instance = useApi<Instance>("/api/instance");
   const saved = site.settings.shareSections ?? SHARE_SECTIONS;
   const [picked, setPicked] = useState<ShareSection[]>([...saved]);
+  const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
   const demo = !!instance.data?.demoMode;
   const options = SHARE_SECTIONS.filter((s) => s !== "visitors" || demo);
@@ -154,12 +155,24 @@ function ShareSectionsSettings({ site }: { site: Site }) {
           links” above.
         </p>
       )}
+      {!site.settings.hideRevenue && (
+        <div className="mt-4">
+          <Toggle
+            checked={costs}
+            onChange={setCosts}
+            // Taking costs off the link is always allowed.
+            disabled={!canSeeRevenue && !costs}
+            label="Show costs and profit"
+            help="What you spend, your profit and your return, on the Dashboard and Revenue tabs. Off unless you turn it on."
+          />
+        </div>
+      )}
       <SaveRow
         busy={busy}
         saved={done}
         error={error}
         // Visitors only exists on demo instances: elsewhere it's left out rather than kept as an invisible pick.
-        onSave={() => save({ settings: { shareSections: instance.data && !demo ? picked.filter((s) => s !== "visitors") : picked } })}
+        onSave={() => save({ settings: { shareSections: instance.data && !demo ? picked.filter((s) => s !== "visitors") : picked, shareCosts: costs } })}
       />
     </div>
   );

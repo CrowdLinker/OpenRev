@@ -63,14 +63,14 @@ gets the same answers as everyone else, without the revenue data:
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue` and `ai_revenue`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
-- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown` and `GET /visitors?customers=1`
+- `GET /payments`, `/costs`, `GET /analytics/profit`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown` and `GET /visitors?customers=1`
   answer `403`.
 - Nothing is sorted by revenue: `sort=revenue` sorts by visitors (by clicks for keywords), and breakdowns have no rows
   that only payments brought in, such as `__unattributed__`. With `period=all`, payments don't move the start.
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
-- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown` and `list_visitors` with `customers_only`
+- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit` and `list_visitors` with `customers_only`
   return an error, and the other tools leave out the same fields.
 
 Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
@@ -155,6 +155,24 @@ Monthly recurring revenue for the range, from subscription payments ([how it's c
 ### `GET /analytics/mrr/breakdown`
 
 Current MRR, `subscribers`, `new_mrr`, `new_subscribers` and `churned_mrr` in the range, grouped by what brought each subscription in. `group` is `channel` (the default), `source`, `utm_campaign` or `country`.
+
+### `GET /analytics/profit`
+
+[Costs next to the revenue they brought in](../revenue/costs.md#profit-and-return). Params: date range, filters, `attribution`, `group` (`channel`, `source` or `utm_campaign`, default `channel`), `limit` (1–1000, default 50).
+
+Each row has a `value` (with `group=source` also its `channel`) and these numbers, amounts in minor units. `totals` has the same for everything together.
+
+| Field | |
+|---|---|
+| `cost`, `revenue`, `profit` | In the range. `revenue` is net: `first_revenue` + `renewal_revenue` − `refunds`. |
+| `roas`, `first_roas` | `revenue` ÷ `cost`, and `first_revenue` ÷ `cost`. `null` without costs. |
+| `new_customers`, `cost_per_customer` | People who paid for the first time in the range, and `cost` divided by them. |
+| `new_customers_revenue`, `paid_back` | What those customers have paid up to today, and its share of `cost` (1 = all of it). |
+| `payback_days` | Days after their first payment by which they had paid the costs back; `null` if they haven't. |
+| `visitors` | With `group=source`: of the source in all its channels. |
+| `note` | `costs_without_visits`, `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
+
+`attribution` is the model in use. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them.
 
 ### `GET /analytics/search-keywords`
 
@@ -409,6 +427,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

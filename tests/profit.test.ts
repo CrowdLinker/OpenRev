@@ -1,0 +1,228 @@
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
+import { buildStatsQuery } from "../src/server/routes/helpers";
+import { saveCosts } from "../src/server/services/costs";
+import { profitReport, type ProfitGroup } from "../src/server/services/profit";
+import { getSite, type Site } from "../src/server/services/sites";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+const BASE = "http://openrev.test";
+const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
+
+describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
+  let rt: Runtime;
+  let app: ReturnType<typeof createApp>;
+  let site: Site;
+  let key = "";
+  let blindKey = "";
+  let share = "";
+  let nth = 0;
+
+  function client(token?: string) {
+    let cookie = "";
+    return async (path: string, body?: unknown, method?: string) => {
+      const res = await app.request(BASE + path, {
+        method: method ?? (body === undefined ? "GET" : "POST"),
+        headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const setCookie = res.headers.get("set-cookie");
+      if (setCookie?.startsWith("openrev_auth=")) cookie = setCookie.split(";")[0];
+      return { status: res.status, json: (await res.json().catch(() => null)) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    };
+  }
+  const owner = client();
+  const blind = client();
+
+  const visit = async (visitor: string, day: string, v: { channel?: string; source?: string; campaign?: string; country?: string } = {}) => {
+    const id = `s${nth++}`;
+    await rt.db.run(
+      "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, source, utm_campaign, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, site.id, visitor, at(day) - 1000, at(day), v.channel ?? "Paid Search", v.source ?? "Google", v.campaign ?? null, v.country ?? "US"],
+    );
+    return id;
+  };
+  const pay = (visitor: string, day: string, amount: number, session: string | null, type = "new", first = session) =>
+    rt.db.run(
+      `INSERT INTO payments (id, site_id, provider, transaction_id, visitor_id, ts, type, amount, currency, revenue, revenue_currency, first_session_id, last_session_id, touch_session_id, created_at)
+       VALUES (?, ?, 'api', ?, ?, ?, ?, ?, 'USD', ?, 'USD', ?, ?, ?, ?)`,
+      [`p${nth}`, site.id, `t${nth++}`, visitor, at(day), type, amount, amount, first, session, session, at(day)],
+    );
+  const cost = (c: object) => saveCosts(rt, site, [c], { origin: "api" });
+  const report = async (group: ProfitGroup, query: Record<string, string> = {}) =>
+    profitReport(rt.db, await buildStatsQuery(rt.db, site, { from: "2026-06-01", to: "2026-06-30", ...query }, { revenue: true }), group);
+
+  beforeAll(async () => {
+    rt = await testRuntime(await makeDb());
+    app = createApp(() => rt);
+    await owner("/api/auth/signup", { email: "owner@example.com", password: "supersecret", name: "Owner" });
+    const id = (await owner("/api/sites", { domain: "example.com" })).json.site.id;
+    key = (await owner(`/api/sites/${id}/keys`, { name: "app" })).json.key;
+    share = (await owner(`/api/sites/${id}/share`, { enabled: true })).json.share_token ?? (await getSite(rt.db, id))!.share_token;
+    await owner("/api/admin/settings", { signupEnabled: true }, "PATCH");
+    await blind("/api/auth/signup", { email: "blind@example.com", password: "supersecret", name: "Blind" });
+    const blindId = (await rt.db.first<{ id: string }>("SELECT id FROM users WHERE email = 'blind@example.com'"))!.id;
+    await rt.db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'admin', 0, 1)", [id, blindId]);
+    blindKey = (await blind(`/api/sites/${id}/keys`, { name: "blind" })).json.key;
+    site = (await getSite(rt.db, id))!;
+  });
+  beforeEach(async () => {
+    for (const t of ["costs", "payments", "sessions"]) await rt.db.run(`DELETE FROM ${t}`);
+  });
+
+  it("puts costs next to revenue, first payments and renewals apart", async () => {
+    const a = await visit("a", "2026-06-02");
+    await pay("a", "2026-06-02", 3000, a);
+    await pay("a", "2026-06-20", 1000, a, "renewal");
+    await pay("a", "2026-06-21", -500, a, "refund");
+    await cost({ amount: 10, from: "2026-06-01", to: "2026-06-30", channel: "Paid Search", source: "Google" });
+    const { rows, totals } = await report("channel");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      value: "Paid Search", visitors: 1, cost: 1000, revenue: 3500, first_revenue: 3000, renewal_revenue: 1000, refunds: 500, profit: 2500, roas: 3.5, first_roas: 3,
+      new_customers: 1, cost_per_customer: 1000, note: null,
+    });
+    expect(totals).toMatchObject({ cost: 1000, revenue: 3500, profit: 2500 });
+  });
+
+  it("says when a subscription has paid its cost back, also after the period", async () => {
+    const a = await visit("a", "2026-06-02");
+    await pay("a", "2026-06-02", 1000, a);
+    await pay("a", "2026-07-02", 1000, a, "renewal");
+    await pay("a", "2026-08-01", 1000, a, "renewal");
+    // Won before the period: their renewal is revenue in June, but doesn't pay June's costs back.
+    const old = await visit("old", "2026-05-01");
+    await pay("old", "2026-05-01", 9000, old);
+    await pay("old", "2026-06-01", 9000, old, "renewal");
+    await cost({ amount: 25, date: "2026-06-02", channel: "Paid Search", source: "Google" });
+    const [r] = (await report("channel")).rows;
+    expect(r).toMatchObject({ revenue: 10000, new_customers: 1, new_customers_revenue: 3000, paid_back: 1.2, payback_days: 60 });
+    await cost({ amount: 15, date: "2026-06-03", channel: "Paid Search", source: "Google" });
+    expect((await report("channel")).rows[0]).toMatchObject({ paid_back: 0.75, payback_days: null });
+  });
+
+  it("isn't paid back when refunds took the money away again", async () => {
+    const a = await visit("a", "2026-06-02");
+    await pay("a", "2026-06-02", 3000, a);
+    await pay("a", "2026-06-10", -3000, a, "refund");
+    await cost({ amount: 25, date: "2026-06-02", channel: "Paid Search", source: "Google" });
+    expect((await report("channel")).totals).toMatchObject({ paid_back: 0, payback_days: null, new_customers: 1 });
+  });
+
+  it("keeps a source's ads apart from its free visits", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02"));
+    await pay("b", "2026-06-02", 7000, await visit("b", "2026-06-02", { channel: "Organic Search" }));
+    await cost({ amount: 5, date: "2026-06-02", source: "Google", channel: "Paid Search" });
+    const { rows } = await report("source");
+    expect(rows.map((r) => [r.value, r.channel, r.cost, r.revenue, r.note])).toEqual([
+      ["Google", "Paid Search", 500, 1000, null],
+      ["Google", "Organic Search", 0, 7000, "revenue_without_costs"],
+    ]);
+  });
+
+  it("compares a source as a whole when its cost names no channel", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02", { source: "Flyers", channel: "Referral" }));
+    await pay("b", "2026-06-02", 2000, await visit("b", "2026-06-02", { source: "Flyers", channel: "Other" }));
+    await cost({ amount: 5, date: "2026-06-02", source: "flyers" });
+    expect((await rt.db.first<{ channel: string | null }>("SELECT channel FROM costs"))!.channel).toBeNull();
+    expect((await report("source")).rows.map((r) => [r.value, r.channel, r.cost, r.revenue])).toEqual([["Flyers", null, 500, 3000]]);
+  });
+
+  it("matches campaigns whatever their case, and says what doesn't match", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02", { campaign: "Spring_Sale" }));
+    await visit("b", "2026-06-02", { campaign: "awareness" });
+    await pay("c", "2026-06-02", 400, null);
+    for (const [campaign, amount] of [["spring_sale", 3], ["awareness", 2], ["typo", 1]] as const) await cost({ amount, date: "2026-06-02", source: "Google", campaign });
+    expect((await report("utm_campaign")).rows.map((r) => [r.value.toLowerCase(), r.cost, r.revenue, r.note])).toEqual([
+      ["spring_sale", 300, 1000, null],
+      ["awareness", 200, 0, "costs_without_revenue"],
+      ["typo", 100, 0, "costs_without_visits"],
+      ["__unattributed__", 0, 400, "revenue_without_costs"],
+    ]);
+  });
+
+  it("doesn't compare costs and revenue that only share having no campaign", async () => {
+    await pay("a", "2026-06-02", 9000, await visit("a", "2026-06-02", { channel: "Organic Search" }));
+    await cost({ amount: 5, date: "2026-06-02", source: "Newsletter", channel: "Email" });
+    const { rows, totals } = await report("utm_campaign");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ value: "", cost: 500, revenue: 9000, roas: null, cost_per_customer: null, paid_back: null, note: "not_comparable" });
+    expect(totals.roas).toBe(18);
+  });
+
+  it("follows the attribution model", async () => {
+    const first = await visit("a", "2026-06-01", { channel: "Paid Social", source: "Facebook" });
+    const last = await visit("a", "2026-06-05");
+    await pay("a", "2026-06-05", 1000, last, "new", first);
+    await cost({ amount: 5, date: "2026-06-01", source: "Facebook", channel: "Paid Social" });
+    const byModel = async (attribution: string) => (await report("channel", { attribution })).rows.find((r) => r.value === "Paid Social")!;
+    expect(await byModel("last_touch")).toMatchObject({ revenue: 0, new_customers: 0 });
+    expect(await byModel("first_touch")).toMatchObject({ revenue: 1000, new_customers: 1, cost_per_customer: 500 });
+    expect((await report("channel", { attribution: "first_touch" })).attribution).toBe("first_touch");
+  });
+
+  it("filters costs by what they know, and leaves them out otherwise", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02"));
+    await cost({ amount: 5, date: "2026-06-02", source: "Google", channel: "Paid Search" });
+    await cost({ amount: 7, date: "2026-06-02", source: "Facebook", channel: "Paid Social" });
+    const filters = (dim: string, op: string, value: string) => ({ filters: JSON.stringify([{ dim, op, values: [value] }]) });
+    expect((await report("channel", filters("channel", "is", "Paid Social"))).totals).toMatchObject({ cost: 700, revenue: 0 });
+    expect((await report("channel", filters("source", "is_not", "Google"))).totals.cost).toBe(700);
+    expect((await report("channel", filters("source", "contains", "goo"))).totals).toMatchObject({ cost: 500, revenue: 1000 });
+    const country = await report("channel", filters("country", "is", "US"));
+    expect(country).toMatchObject({ costs_included: false, unmatched_filters: ["country"], totals: { cost: 0, revenue: 1000, roas: null } });
+    expect(country.rows[0].note).toBeNull();
+  });
+
+  it("has totals that don't depend on the grouping", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02", { campaign: "x" }));
+    await pay("b", "2026-06-03", 333, null);
+    await cost({ amount: 9.99, from: "2026-05-20", to: "2026-06-11", source: "Google", channel: "Paid Search" });
+    await cost({ amount: 3, date: "2026-06-11", channel: "Paid Other" });
+    const all = await Promise.all((["channel", "source", "utm_campaign"] as const).map((g) => report(g)));
+    for (const r of all) {
+      expect(r.totals).toEqual(all[0].totals);
+      for (const k of ["cost", "revenue", "new_customers", "new_customers_revenue"] as const) expect(r.rows.reduce((s, x) => s + x[k], 0), k).toBe(r.totals[k]);
+    }
+  });
+
+  it("is only for who sees revenue, and on share links only when costs are shared", async () => {
+    await cost({ amount: 5, date: "2026-06-02", source: "Google" });
+    const range = "from=2026-06-01&to=2026-06-30";
+    const url = `/api/sites/${site.id}/stats`;
+    expect((await owner(`${url}/profit?${range}`)).json.totals.cost).toBe(500);
+    expect((await owner(`${url}/meta`)).json.showCosts).toBe(true);
+    expect((await blind(`${url}/profit?${range}`)).status).toBe(403);
+    expect((await blind(`${url}/meta`)).json.showCosts).toBe(false);
+    expect((await client(blindKey)(`/api/v1/analytics/profit?${range}`)).status).toBe(403);
+    const v1 = (await client(key)(`/api/v1/analytics/profit?${range}&group=source`)).json;
+    expect(v1).toMatchObject({ status: "success", group: "source", totals: { cost: 500 }, data: [{ value: "Google" }] });
+
+    const visitor = client();
+    const shared = async () => [(await visitor(`/api/share/${share}/stats/profit?${range}`)).status, (await visitor(`/api/share/${share}/stats/meta`)).json.showCosts];
+    const set = (settings: object, who = owner) => who(`/api/sites/${site.id}`, { settings }, "PATCH");
+    expect(await shared()).toEqual([403, false]);
+    expect((await set({ shareCosts: true }, blind)).status).toBe(403);
+    expect((await set({ shareCosts: true })).status).toBe(200);
+    expect(await shared()).toEqual([200, true]);
+    // Without revenue there are no costs either, and tabs that show neither don't open them.
+    await set({ hideRevenue: true });
+    expect(await shared()).toEqual([403, false]);
+    await set({ hideRevenue: false, shareSections: ["funnels"] });
+    expect((await shared())[0]).toBe(403);
+    await set({ shareSections: ["revenue"] });
+    expect((await shared())[0]).toBe(200);
+    // The list of single costs isn't part of what's shared.
+    expect([401, 403, 404]).toContain((await visitor(`/api/share/${share}/costs`)).status);
+    await set({ shareCosts: false });
+    expect(await shared()).toEqual([403, false]);
+  });
+});

@@ -16,6 +16,7 @@ import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { profitGroup, profitReport } from "../services/profit";
 import { deletePayment, recordPayment } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
@@ -253,6 +254,14 @@ export function v1Routes() {
     requireRevenue(c);
     const q = await query(c, s);
     return ok(c, await mrrReport(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/profit", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q) });
   });
 
   app.get("/analytics/search-keywords", async (c) => {

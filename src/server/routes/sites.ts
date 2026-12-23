@@ -231,6 +231,11 @@ export function siteRoutes() {
         if (!s.hideRevenue && current.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
         next.hideRevenue = !!s.hideRevenue;
       }
+      if (s.shareCosts !== undefined) {
+        // Like revenue: only members who see costs may publish them.
+        if (s.shareCosts && !current.shareCosts && !canSeeRevenue) fail(403, REVENUE_SHARE);
+        next.shareCosts = !!s.shareCosts;
+      }
       if (s.shareSections !== undefined) {
         const picked = stringList(s.shareSections, 20);
         const unknown = picked.find((x) => !(SHARE_SECTIONS as readonly string[]).includes(x));

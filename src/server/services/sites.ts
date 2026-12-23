@@ -35,6 +35,8 @@ export interface SiteSettings {
   attribution?: AttributionModel;
   /** "Hide revenue on share links": public share links leave revenue out. Members follow their own "Can see revenue". */
   hideRevenue?: boolean;
+  /** "Show costs on share links": off unless someone who sees revenue turns it on. Never without revenue. */
+  shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];
   /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
