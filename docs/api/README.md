@@ -125,7 +125,7 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 
 By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
-With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two more things. `"estimated": true`: visitors are an estimate, counted from daily totals (other numbers are exact). `"limitedFrom": "2026-08-01"`: the report only covers visits from that date on, because of the days before only daily totals are kept. That goes for filters, funnels, visitors and social posts. `previous` is then `null` when it would start before that date.
+With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two more things. `"estimated": true`: visitors are an estimate, counted from daily totals (other numbers are exact). `"limitedFrom": "2026-08-01"`: the report only covers visits from that date on, because of the days before only daily totals are kept. That goes for filters, funnels, visitors and social posts. In `/analytics/profit` by `ad_group` or `ad` it's only about `visitors`: costs and revenue cover the whole range. `previous` is then `null` when it would start before that date.
 
 ### `GET /analytics/timeseries`
 
