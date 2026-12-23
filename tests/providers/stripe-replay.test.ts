@@ -212,6 +212,22 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     expect(await r.mrr((now + DAY) * 1000)).toMatchObject({ mrr: 2260, subscribers: 1, new_subscribers: 1 });
   });
 
+  it.each([
+    ["the visit of the sale, with invoice_payment.paid", managed, "newsletter"],
+    ["the customer's latest visit, without it", managed.filter((e) => e.type !== "invoice_payment.paid"), "google"],
+  ])("credits a subscription's refund to %s", async (_label, events, source) => {
+    const at = managed[0].created;
+    const r = await replay("stripe", makeDb, { start: (at - 3600) * 1000 });
+    await r.visit((at - 600) * 1000, "visitor-gus", "session-gus", "newsletter");
+    let now = at;
+    for (const e of events) {
+      if (e.type === "charge.refunded") await r.visit((now - 60) * 1000, "visitor-gus", "session-gus-2", "google");
+      await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
+    }
+    const refunds = (await r.payments()).filter((p) => p.type === "refund");
+    expect(refunds.map((p) => [p.amount, p.visitor_id, p.source])).toEqual([[-500, "visitor-gus", source]]);
+  });
+
   // Events a Stripe test account really sent (API version 2026-12-16.endive), with ids and links replaced. The
   // renewals follow the first payments by minutes: those subscriptions were started a month back.
   it.each([

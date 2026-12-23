@@ -648,6 +648,21 @@ ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
 `,
   },
   {
+    id: 31,
+    name: "other ids of payments",
+    // Another id that a provider's refunds use for a payment: a Stripe invoice's PaymentIntent.
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_refs (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, ref)
+);
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as

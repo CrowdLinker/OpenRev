@@ -212,6 +212,13 @@ export function parseStripeEvent(event: Obj): ProviderResult {
       if (link) links.push(link);
       break;
     }
+    case "invoice_payment.paid": {
+      // Since API version 2025-03-31 a refund names only the PaymentIntent, and nothing else ties that to the invoice.
+      const invoice = str(obj.invoice);
+      const intent = str(obj.payment?.payment_intent);
+      if (!invoice || !intent) return { payments, ignored: "invoice not paid with a payment intent" };
+      return { payments, refs: [{ ref: intent, transactionId: invoice }] };
+    }
     case "payment_intent.succeeded": {
       // Custom flows (Elements / PaymentIntent API): only when the developer attached a visitor id.
       const visitor = pickVisitorId(obj.metadata);
@@ -316,6 +323,7 @@ export const stripe: PaymentProvider = {
     "checkout.session.completed",
     "checkout.session.async_payment_succeeded",
     "invoice.paid",
+    "invoice_payment.paid",
     "payment_intent.succeeded",
     "charge.refunded",
     "customer.subscription.created",
