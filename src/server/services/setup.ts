@@ -76,13 +76,15 @@ interface Evidence {
 
 /** Sales looked at. Invoices and the like say nothing about the checkout, and there may be many of them. */
 const SALES = 300;
-const NAMED = new Set<string>(["checkout", "success_page"] satisfies MatchMethod[]);
+/** Among this many payments: a website may have far more renewals. */
+const PAYMENTS = 3000;
+const NAMED = new Set<string>(["checkout", "success_page", "unknown"] satisfies MatchMethod[]);
 
 /** What the last sales, real and test, say about the checkout. Newest first. */
 async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationRow[]) {
   const rows = await rt.db.all<Pick<PaymentRow, "provider" | "ts" | "received_via" | "last_session_id" | "match_method" | "match_reason" | "match_set_by">>(
     `SELECT provider, ts, received_via, last_session_id, match_method, match_reason, match_set_by
-       FROM payments WHERE site_id = ? AND type = 'new' ORDER BY ts DESC LIMIT ${SALES}`,
+       FROM (SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT ${PAYMENTS}) p WHERE type = 'new' ORDER BY ts DESC LIMIT ${SALES}`,
     [site.id],
   );
   const connected = new Set(integrations.map((i) => i.provider));
@@ -96,24 +98,28 @@ async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationR
   const tests = await lastTestPayments(rt, site.id);
   for (const i of integrations) {
     const t = tests.get(i.id);
-    if (t) sales.push({ provider: i.provider, linked: t.source !== null, named: t.source !== null && named(t.match_method), reason: t.match_reason, at: t.received_at, test: true });
+    if (t && !NO_EVIDENCE.has(t.match_reason ?? "")) sales.push({ provider: i.provider, linked: t.source !== null, named: t.source !== null && named(t.match_method), reason: t.match_reason, at: t.received_at, test: true });
   }
-  // A payment that no connection brought: the website sends them to the API.
-  const viaApi = rows.find((r) => !connected.has(r.provider));
-  return { sales: sales.sort((a, b) => b.at - a.at), viaApi: viaApi ? providerOf(viaApi) : null };
+  // The website sends payments to the API itself, also since the last connection was added.
+  const since = Math.max(0, ...integrations.map((i) => Number(i.created_at)));
+  const viaApi = rows.some((r) => r.received_via === "api" && !connected.has(r.provider) && Number(r.ts) >= since);
+  // A test that worked says nothing any more once a real sale after it wasn't linked: the test keys may be set up
+  // right, and the live ones not.
+  const missed = Math.max(0, ...sales.filter((s) => !s.test && !s.linked).map((s) => s.at));
+  return { sales: sales.filter((s) => !s.test || s.at > missed).sort((a, b) => b.at - a.at), viaApi };
 }
 
-function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], viaApi: string | null): SetupStep {
+function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], viaApi: boolean): SetupStep {
   const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error);
   if (working) return { id: "provider", state: "done", provider: working.provider };
-  if (viaApi) return { id: "provider", state: "done", provider: viaApi };
   const i = integrations.at(-1);
-  if (!i) return { id: "provider", state: "todo" };
+  const api: SetupStep = { id: "provider", state: "done", provider: "api" };
+  if (!i) return viaApi ? api : { id: "provider", state: "todo" };
   const step = { id: "provider" as const, provider: i.provider };
   if (!i.enabled) return { ...step, state: "problem", reason: "paused" };
   if (i.missing.length) return { ...step, state: "problem", reason: "missing", detail: i.missing.join(", ") };
   if (i.last_error) return { ...step, state: "problem", reason: "error", detail: i.last_error };
-  return { ...step, state: "waiting" };
+  return viaApi ? api : { ...step, state: "waiting" };
 }
 
 /** After this long, a website that sells nothing, or whose sales are traced, isn't being set up any more. */
