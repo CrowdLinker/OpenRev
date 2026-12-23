@@ -45,6 +45,7 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { updateSpeedRates } from "../services/speed";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { importRoutes } from "./imports";
@@ -222,6 +223,7 @@ export function siteRoutes() {
       if (s.excludedCountries !== undefined) next.excludedCountries = stringList(s.excludedCountries).map((x) => x.toUpperCase().slice(0, 2));
       if (s.excludedHostnames !== undefined) next.excludedHostnames = stringList(s.excludedHostnames).map((h) => h.toLowerCase().replace(/^www\./, ""));
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
+      if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
@@ -281,6 +283,8 @@ export function siteRoutes() {
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
     const updated = (await getSite(rt.db, site.id))!;
+    // How many visits to measure, so a busy website doesn't start with all of them.
+    if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if (currencyChanged) rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
     return c.json({ site: memberSite(updated, canSeeRevenue) });
   });
@@ -1046,7 +1050,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links"];
+  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "speed_stats", "social_posts", "social_links"];
   const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

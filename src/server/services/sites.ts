@@ -26,6 +26,8 @@ export interface SiteSettings {
   excludedHostnames?: string[];
   /** Cookieless mode: visitors are identified by a daily-rotating hash instead of a cookie. */
   cookieless?: boolean;
+  /** Measure how fast pages load for visitors (services/speed.ts). Off unless turned on. */
+  speed?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Reject events whose hostname isn't the site's domain, a subdomain, or an allowed hostname. */
@@ -51,6 +53,8 @@ export interface Site {
   share_token: string | null;
   created_by: string | null;
   created_at: number;
+  /** The share of visits whose page speed is measured (services/speed.ts). Null: all. */
+  speed_rate?: number | null;
 }
 
 interface SiteRow extends Omit<Site, "settings"> {

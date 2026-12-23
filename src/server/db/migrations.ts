@@ -585,7 +585,35 @@ CREATE TABLE IF NOT EXISTS payment_links (
 CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
+  {
+    id: 28,
+    name: "page speed",
+    // How fast pages load for visitors (services/speed.ts), when a website measures it. speed_stats has a row per day
+    // (`ts` is its start in the website's timezone), page, country or browser (`dim` and `value`) and device, with twelve
+    // counters per metric: l0 to l11 count the largest contentful paint by how long it took, i the interaction to next
+    // paint, c the layout shift, f the first contentful paint and t the time to first byte (limits in lib/speed.ts).
+    // events.lcp is a pageview's own largest contentful paint in ms, to compare fast and slow visits.
+    // sites.speed_rate: the share of visits measured on a busy website (NULL: all).
+    sql: `
+ALTER TABLE events ADD COLUMN lcp INTEGER;
+ALTER TABLE sites ADD COLUMN speed_rate DOUBLE PRECISION;
+CREATE TABLE IF NOT EXISTS speed_stats (
+  site_id TEXT NOT NULL,
+  dim TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  value TEXT NOT NULL,
+  device TEXT NOT NULL,
+${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => `  ${m}${i} INTEGER NOT NULL DEFAULT 0,`)).join("\n")}
+  PRIMARY KEY (site_id, dim, ts, value, device)
+) WITHOUT ROWID;
+`,
+  },
 ];
+
+/** A migration's SQL for the database it runs on. */
+export function migrationSql(migration: { sql: string }, dialect: Database["dialect"]): string {
+  return dialect === "postgres" ? migration.sql.replaceAll(") WITHOUT ROWID;", ");") : migration.sql;
+}
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
 
@@ -637,7 +665,7 @@ export async function migrate(db: Database): Promise<void> {
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;
-      await tx.exec(m.sql);
+      await tx.exec(migrationSql(m, db.dialect));
       await tx.run("INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING", [
         m.id,
         m.name,

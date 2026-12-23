@@ -234,22 +234,52 @@ interface Payload {
         return;
       }
       const req = fetch(api, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } });
+      req.then((r) => r.json()).then((answer: { load?: string[] }) => answer.load!.forEach(loadFile)).catch(() => {});
       // The consent build needs to know whether it got through; the others don't wait.
       if (__CONSENT__) {
         const done = req.then((r) => r.status < 500, () => false);
         inflight = Promise.all([inflight, done]);
         return done;
       }
-      req.catch(() => {});
     } catch {
       /* ignore */
     }
+  }
+
+  // Optional parts (page speed...) are files of their own next to this one, script.<name>.js. The server names the ones
+  // this visit needs in its answer to a pageview, and they load once the page is done.
+  const files: Record<string, unknown> = {};
+  function loadFile(name: string) {
+    if (!src || files[name]) return;
+    files[name] = 1;
+    const later = () =>
+      (w.requestIdleCallback || setTimeout)(() => {
+        try {
+          const el = d.createElement("script");
+          const url = new URL("script." + name + ".js", src).href;
+          // For pages with a strict Content Security Policy: this script's nonce, and Trusted Types.
+          const types = w.trustedTypes as { createPolicy: (name: string, rules: object) => { createScriptURL: (url: string) => string } } | undefined;
+          el.src = types ? types.createPolicy("openrev-" + name, { createScriptURL: () => url }).createScriptURL("") : url;
+          el.nonce = script!.nonce;
+          d.head.appendChild(el);
+        } catch {
+          /* the page's policy doesn't allow it */
+        }
+      });
+    if (d.readyState === "complete") later();
+    else w.addEventListener("load", later);
+  }
+  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent", value }. */
+  function tell(type: string, value: unknown) {
+    w.dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
   }
 
   // ---------------------------------------------------------------------------
   // Pageviews + engagement
   // ---------------------------------------------------------------------------
   let lastPage: string | null = null;
+  /** Every page viewed: its address, and when. For the optional files. */
+  const pages: [string, number][] = [];
   let visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
   let engaged = 0;
 
@@ -273,9 +303,11 @@ interface Payload {
     lastPage = page;
     visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
     fired.clear();
+    pages.push([loc.href, performance.now()]);
     send("pageview");
     scanScrollTargets();
     if (!disablePayments) detectPaymentReturn();
+    tell("pageview", loc.href);
   }
 
   const hist = history;
@@ -508,6 +540,7 @@ interface Payload {
           cookieless = true;
           log("Consent withdrawn: cookies removed, cookieless from now on");
         }
+        tell("consent", granted);
       }
     : null;
 
@@ -538,6 +571,7 @@ interface Payload {
   // ---------------------------------------------------------------------------
   function track(name: string, props?: Props, beacon = false) {
     send("goal", { name, props }, beacon);
+    tell("goal", name);
   }
 
   function call(...args: unknown[]) {
@@ -565,9 +599,16 @@ interface Payload {
     sessionId?: () => string;
     getVisitorId?: () => string | null;
     getSessionId?: () => string;
+    send?: typeof send;
+    pages?: typeof pages;
+    api?: string;
   };
   api$.visitorId = api$.getVisitorId = visitorId;
   api$.sessionId = api$.getSessionId = sessionId;
+  // For the optional files only.
+  api$.send = send;
+  api$.pages = pages;
+  api$.api = api;
 
   const queued: unknown[][] = [];
   ["openrev", "datafast"].forEach((k) => {

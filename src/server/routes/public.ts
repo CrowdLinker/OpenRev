@@ -6,6 +6,7 @@ import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
+import { optionalFiles } from "../services/optional-files";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
 import { statsRoutes } from "./stats";
@@ -40,7 +41,7 @@ export function publicRoutes() {
     const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
     const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
     const result = await ingestEvent(rt, body, { ip, userAgent: c.req.header("user-agent") ?? "", geo });
-    return c.json(result.ok ? { ok: true } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
