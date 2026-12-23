@@ -95,6 +95,16 @@ describe.each(DATABASES)("payments follow their customer (%s)", (_name, makeDb) 
     expect((await get("old")).last_session_id).toBeNull();
   });
 
+  it("a refund doesn't guess between sales with different answers", async () => {
+    await pay("before", 50);
+    await visit("visitor-gues", 20);
+    await pay("refund", 5, { type: "refund", amount: 1000, relatedTransactionId: "before" });
+    await pay("smaller", 12, { amount: 300 });
+    await pay("with id", 10, { visitorId: "visitor-gues" });
+    expect(await how("smaller")).toEqual(by("visitor-gues", 20));
+    expect((await get("refund")).last_session_id).toBeNull();
+  });
+
   it("a refund goes to the visit of its sale, not to a later one", async () => {
     await visit("visitor-iiii", 40);
     await pay("sale", 30);

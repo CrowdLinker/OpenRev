@@ -4,6 +4,7 @@ import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { handSiteId, setByHand, undoByHand } from "../src/server/services/by-hand";
 import { paymentMessage } from "../src/server/services/alerts";
+import { linkCustomer } from "../src/server/services/link";
 import { deleteOldRows } from "../src/server/services/retention";
 import { searchKeywords } from "../src/server/services/search-console";
 import { mrrBreakdown } from "../src/server/services/mrr";
@@ -77,6 +78,8 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     expect((await link("t2")).session).toBe((await link("t1")).session);
     expect(await link("r1")).toMatchObject({ method: "by_hand", by: p.id });
     // A known source gets its usual name.
+    await expect(setByHand(rt, site, p.id, { source: "google" })).rejects.toThrow("Undo that first");
+    expect(await undoByHand(rt, site, p.id)).toBe(3);
     await setByHand(rt, site, p.id, { source: "google" });
     expect((await listPayments(rt.db, q())).filter((r) => r.source === "Google" && r.channel === "Organic Search")).toHaveLength(2);
     expect(await undoByHand(rt, site, (await get("t2")).id)).toBe(2);
@@ -153,6 +156,27 @@ describe.each(DATABASES)("a source set by hand (%s)", (_name, makeDb) => {
     const both = await Promise.allSettled([setByHand(rt, site, other.id, { source: "One" }), setByHand(rt, site, other.id, { source: "Two" })]);
     expect(both.some((r) => r.status === "fulfilled")).toBe(true);
     expect(await rt.db.all("SELECT id FROM sessions WHERE site_id = ?", [handSiteId(site.id)])).toHaveLength(1);
+  });
+
+  it("undo gives a renewal, a refund and their sale the visit they named meanwhile", async () => {
+    const p = await pay("t1", 3 * DAY, { customerId: "c1", subscriptionId: "s1" });
+    await setByHand(rt, site, p.id, { outside: true });
+    await pay("t2", DAY, { type: "renewal", customerId: "c1", subscriptionId: "s1", visitorId: "visitor-first" });
+    await pay("r1", 0, { type: "refund", customerId: "c1", subscriptionId: "s1", visitorId: "visitor-first", relatedTransactionId: "t1", amount: 100 });
+    for (const tx of ["t2", "r1"]) expect(await link(tx), tx).toMatchObject({ session: null, reason: "outside_website", by: p.id });
+    expect(await undoByHand(rt, site, p.id)).toBe(3);
+    for (const tx of ["t1", "t2", "r1"]) expect(await link(tx), tx).toMatchObject({ visitor: "visitor-first", session: expect.any(String), reason: null, by: null });
+  });
+
+  it("nothing follows what was undone at the same moment", async () => {
+    const p = await pay("t1", 3 * DAY, { customerId: "c1" });
+    await setByHand(rt, site, p.id, { source: "Podcast" });
+    const said = await get("t1");
+    await undoByHand(rt, site, p.id);
+    const late = await pay("t2", DAY, { type: "renewal", customerId: "c1" });
+    await linkCustomer(rt.db, site.id, said);
+    expect(await link("t2")).toMatchObject({ session: null, by: null });
+    expect(late.match_set_by).toBeNull();
   });
 
   it("a named source outlives old visits, brings no search keyword revenue, and has no place in alerts", async () => {
