@@ -28,6 +28,10 @@ export interface AppConfig extends BasePathConfig {
    */
   googleClientId?: string;
   googleClientSecret?: string;
+  /** Offers Connect with Google for Google Ads too: its project needs access to the Google Ads API first. */
+  googleAds?: boolean;
+  /** Offers to connect Meta Ads. Accounts that are connected already keep working without it. */
+  metaAds?: boolean;
   /**
    * Or an OAuth proxy for "Connect with Google": a service with Google's authorize, token and revoke endpoints that
    * holds the Google client, and the ID and secret this instance has there. Used only without a Google client.
