@@ -1,0 +1,124 @@
+import type { Runtime } from "../context";
+import type { Statement } from "../db/types";
+import { convertMinor, getRates } from "../lib/currency";
+import type { ProviderMode } from "../lib/seller-report";
+import { getProvider } from "../providers";
+import type { ProviderConfig } from "../providers/types";
+import { decryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
+import type { NormalizedPayment, PaymentRow } from "./payments";
+import type { Site } from "./sites";
+
+/**
+ * Looks up a website's payments at their provider again, with the key the owner saved for importing, and marks the
+ * ones both have. It only reads at the provider, and never adds or corrects a payment here: that's what an import is for.
+ */
+
+const DAY = 86_400_000;
+/** D1 accepts at most 100 bound parameters per query. */
+const CHUNK = 90;
+/** A webhook without a date of its own is dated on arrival, and providers retry for up to three days. */
+const DATE_TOLERANCE = 3 * DAY;
+
+/** The setting each provider's importHistory reads its key from. */
+const KEY_FIELDS: Record<string, string> = { stripe: "apiKey", lemonsqueezy: "apiKey", paddle: "apiKey", dodo: "apiKey", polar: "accessToken", paystack: "secretKey" };
+
+export interface CheckState {
+  provider: string;
+  name: string;
+  mode: ProviderMode;
+  /** Why it can't be checked: the provider can't list payments, or there's no key. */
+  blocked?: "unsupported" | "no_key" | "unreadable";
+  started: number | null;
+  cursor: string | null;
+  done: boolean;
+  read: number;
+  missing: number;
+  different: number;
+}
+
+/** Whether an integration's settings are for real payments, where they tell. */
+export function providerMode(provider: string, config: ProviderConfig): ProviderMode {
+  const key = config[KEY_FIELDS[provider] ?? ""] ?? "";
+  if (provider === "polar") return config.environment === "sandbox" ? "test" : "live";
+  if (provider === "dodo") return config.environment === "test" ? "test" : "live";
+  if (provider === "paddle" && key) return /_sdbx_/.test(key) ? "test" : "live";
+  if (/^[a-z]+_test_/.test(key)) return "test";
+  if (/^[a-z]+_live_/.test(key)) return "live";
+  return "unknown";
+}
+
+export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckState> {
+  const provider = getProvider(row.provider);
+  const config = await decryptConfig(rt, row);
+  const blocked = !provider?.importHistory ? "unsupported" : !config ? "unreadable" : !config[KEY_FIELDS[row.provider]] ? "no_key" : undefined;
+  return {
+    provider: row.provider,
+    name: provider?.name ?? row.provider,
+    mode: config ? providerMode(row.provider, config) : "unknown",
+    ...(blocked ? { blocked } : {}),
+    started: null,
+    cursor: null,
+    done: false,
+    read: 0,
+    missing: 0,
+    different: 0,
+  };
+}
+
+/** Whether the stored payment is the one the provider lists: type, amount, currency, date, and the converted amount. */
+function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<string, number>): boolean {
+  const amount = p.type === "refund" ? -Math.abs(Math.round(p.amount)) : Math.abs(Math.round(p.amount));
+  if (row.type !== p.type || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
+  // Refunds are dated differently by webhooks and lists, so only payments must be from the same days.
+  if (p.type !== "refund" && p.timestamp && Math.abs(Number(row.ts) - p.timestamp) > DATE_TOLERANCE) return false;
+  const revenue = Number(row.revenue);
+  if (row.currency === site.currency) return revenue === amount;
+  // Converted at the rate of its day, which isn't kept: far from today's rate means that it was changed.
+  const today = convertMinor(amount, row.currency, site.currency, rates);
+  return Math.abs(today) < 100 || (revenue / today > 1 / 3 && revenue / today < 3);
+}
+
+/** Reads the provider's next page of payments and marks the ones that match. `from` and `to` are the report's period. */
+export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, state: CheckState, from: number, to: number): Promise<CheckState> {
+  const provider = getProvider(row.provider);
+  if (!provider?.importHistory || state.blocked) throw new Error("This provider's payments can't be looked up.");
+  const config = await decryptConfig(rt, row);
+  if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
+  const now = Date.now();
+  const page = await provider.importHistory(config, state.cursor);
+  const listed = new Map(page.payments.map((p) => [p.transactionId.slice(0, 200), p]));
+  const ids = [...listed.keys()];
+  const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + ids.length };
+
+  const stored = new Map<string, PaymentRow>();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const rows = await rt.db.all<PaymentRow>(
+      `SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id IN (${chunk.map(() => "?").join(",")})`,
+      [site.id, row.provider, ...chunk],
+    );
+    for (const r of rows) stored.set(r.transaction_id, r);
+  }
+  const foreign = [...stored.values()].some((r) => r.currency !== site.currency);
+  const rates = foreign ? await getRates(rt.db) : {};
+
+  const marks: Record<"test" | "link" | "plain", string[]> = { test: [], link: [], plain: [] };
+  const inPeriod = (ts: number) => ts >= from && ts < to;
+  for (const [id, p] of listed) {
+    const r = stored.get(id);
+    if (!r) {
+      if (inPeriod(p.timestamp ?? now)) next.missing++;
+    } else if (!same(p, r, site, rates)) {
+      if (inPeriod(Number(r.ts)) || inPeriod(p.timestamp ?? now)) next.different++;
+    } else marks[state.mode === "test" ? "test" : p.visitorId && p.visitorId === r.visitor_id ? "link" : "plain"].push(r.id);
+  }
+  const updates: Statement[] = [];
+  for (const [as, rowIds] of Object.entries(marks)) {
+    for (let i = 0; i < rowIds.length; i += CHUNK) {
+      const chunk = rowIds.slice(i, i + CHUNK);
+      updates.push({ sql: `UPDATE payments SET checked_at = ?, checked_as = ? WHERE id IN (${chunk.map(() => "?").join(",")})`, params: [now, as, ...chunk] });
+    }
+  }
+  if (updates.length) await rt.db.batch(updates);
+  return next;
+}

@@ -1,0 +1,498 @@
+import { VERSION, type Runtime } from "../context";
+import { unlimitedReads } from "../db/types";
+import { formatLocalDate, planBuckets, zonedTime, type ResolvedRange } from "../lib/time";
+import {
+  EVIDENCE,
+  mergeMonths,
+  mergeSmall,
+  MIN_CUSTOMERS,
+  namesSomeone,
+  REPORT_SECTIONS,
+  share,
+  type Evidence,
+  type Group,
+  type MonthRow,
+  type MrrChange,
+  type MrrSection,
+  type ProviderRow,
+  type ReportSection,
+  type RevenueRow,
+  type SellerReport,
+} from "../lib/seller-report";
+import { getProvider } from "../providers";
+import { loadSubscriptions, mrrAt, type Subscription } from "./mrr";
+import type { CheckState } from "./seller-report-check";
+import type { Site } from "./sites";
+import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
+
+/**
+ * Builds the data of a seller's report. It reads every payment up to the period's end, so it needs nothing kept aside:
+ * payments are never deleted by retention, and paying customers keep their visits when raw visits become daily totals.
+ */
+
+const PAGE = 5000;
+/** The average length of a month, as MRR counts it. */
+const MONTH_MS = (365.25 / 12) * 86_400_000;
+const MAX_SOURCES = 25;
+const MAX_CAMPAIGNS = 15;
+
+export const UNLINKED = "Not linked to a visit";
+const SMALL = "Smaller ones together";
+
+/** Too few customers to show anything without pointing at one of them, and other reasons the owner can act on. */
+export class ReportError extends Error {}
+
+export interface ReportPeriod {
+  /** YYYY-MM */
+  from: string;
+  to: string;
+}
+
+const month = (ym: string) => ym.split("-").map(Number) as [number, number];
+
+/** The period in time, cut at `now` when its last month isn't over. */
+export function periodRange(tz: string, period: ReportPeriod, now: number): { from: number; to: number; partial: boolean } {
+  const [y1, m1] = month(period.from);
+  const [y2, m2] = month(period.to);
+  const end = zonedTime(tz, y2, m2 + 1, 1);
+  return { from: zonedTime(tz, y1, m1, 1), to: Math.min(end, now), partial: end > now };
+}
+
+interface PaymentLine {
+  id: string;
+  ts: number;
+  type: string;
+  provider: string;
+  currency: string;
+  amount: number;
+  revenue: number;
+  customer_id: string | null;
+  email: string | null;
+  visitor_id: string | null;
+  received_via: string | null;
+  checked_at: number | null;
+  checked_as: string | null;
+  sid: string | null;
+  channel: string | null;
+  source: string | null;
+  campaign: string | null;
+}
+
+/** Payments and refunds that belong together, and the customers behind them. */
+interface Sum extends Group {
+  payments: number;
+  /** Money paid, before refunds, and how much of it was found again at the provider. */
+  paid: number;
+  checked: number;
+}
+interface MonthSum extends Sum {
+  from: string;
+  to: string;
+  channels: Map<string, Sum>;
+}
+
+const sum = (name: string): Sum => ({ name, revenue: 0, payments: 0, paid: 0, checked: 0, who: new Set() });
+function join<T extends Sum>(into: T, s: Sum): T {
+  into.revenue += s.revenue;
+  into.payments += s.payments;
+  into.paid += s.paid;
+  into.checked += s.checked;
+  for (const w of s.who) into.who.add(w);
+  return into;
+}
+const joinSmall = (into: Sum | null, s: Sum) => join(into ?? sum(SMALL), s);
+function joinMonths(into: MonthSum, m: MonthSum): MonthSum {
+  join(into, m);
+  into.to = m.to;
+  for (const [name, s] of m.channels) into.channels.set(name, join(into.channels.get(name) ?? sum(name), s));
+  return into;
+}
+function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+  let v = map.get(key);
+  if (v === undefined) map.set(key, (v = make()));
+  return v;
+}
+
+/**
+ * Who paid: payments with the same customer id or the same email are one customer, also when only a third payment ties
+ * the two together. Splitting one customer in two would make the business look less dependent on them than it is.
+ */
+class Customers {
+  private readonly ids = new Map<string, number>();
+  private readonly parent: number[] = [];
+  root(i: number): number {
+    while (this.parent[i] !== i) i = this.parent[i] = this.parent[this.parent[i]];
+    return i;
+  }
+  private index(key: string): number {
+    return entry(this.ids, key, () => this.parent.push(this.parent.length) - 1);
+  }
+  of(p: PaymentLine): number {
+    const keys: string[] = [];
+    if (p.customer_id) keys.push(`c:${p.provider}:${p.customer_id}`);
+    if (p.email) keys.push(`e:${p.email.toLowerCase()}`);
+    if (!keys.length) keys.push(p.visitor_id ? `v:${p.visitor_id}` : `p:${p.id}`);
+    const first = this.root(this.index(keys[0]));
+    if (keys[1]) this.parent[this.root(this.index(keys[1]))] = first;
+    return first;
+  }
+  /** Replaces indices taken along the way by each customer's final one. */
+  settle(who: Set<number>) {
+    const roots = [...who].map((i) => this.root(i));
+    who.clear();
+    for (const r of roots) who.add(r);
+  }
+}
+
+/** Providers whose webhooks are signed with a key of the owner's own shop or server, so the signature proves nothing to others. */
+const OWN_SYSTEMS = new Set(["custom", "woocommerce"]);
+
+export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod, sections: ReportSection[], checks: CheckState[], now = Date.now()): Promise<SellerReport> {
+  const db = unlimitedReads(rt.db);
+  const tz = site.timezone;
+  const { from, to, partial } = periodRange(tz, period, now);
+  const has = (s: ReportSection) => sections.includes(s);
+
+  // ---- evidence -------------------------------------------------------------------------------------------------
+
+  /** When each provider's finished look-up started. Payments marked before that belong to an earlier one. */
+  const checkedSince = new Map<string, number>();
+  const modes = new Map<string, Set<string>>();
+  for (const c of checks) {
+    entry(modes, c.provider, () => new Set()).add(c.mode);
+    if (c.done && c.started) checkedSince.set(c.provider, Math.min(c.started, checkedSince.get(c.provider) ?? Infinity));
+  }
+  const testOnly = (provider: string) => modes.get(provider)?.size === 1 && modes.get(provider)!.has("test");
+  const evidenceOf = (p: PaymentLine): Evidence => {
+    const checked = p.checked_at !== null && Number(p.checked_at) >= (checkedSince.get(p.provider) ?? Infinity);
+    if (checked) return p.checked_as === "test" ? "test" : "checked";
+    if (testOnly(p.provider) && p.received_via !== "api") return "test";
+    if (p.received_via === null) return "unknown";
+    if (p.received_via === "api" || OWN_SYSTEMS.has(p.provider)) return "owner";
+    return p.received_via === "webhook" ? "signed" : p.received_via === "import" ? "imported" : "address";
+  };
+
+  // ---- one pass over the payments --------------------------------------------------------------------------------
+
+  const plan = planBuckets(tz, from, to, "month");
+  const starts = plan.buckets.map((b) => b.start);
+  const labels = plan.buckets.map((b) => b.label.slice(0, 7));
+  const monthOf = (ts: number) => {
+    let i = starts.length - 1;
+    while (i > 0 && starts[i] > ts) i--;
+    return i;
+  };
+  const newMonth = (label: string): MonthSum => ({ ...sum(label), from: label, to: label, channels: new Map() });
+
+  const customers = new Customers();
+  const firstPaid = new Map<number, number>();
+  const spent = new Map<number, number>();
+  const channelOf = new Map<string, string>();
+  /** Money that isn't linked to a visit, by who paid it. */
+  const untraced = new Map<number, number>();
+  const total = sum("");
+  const refunds = sum("");
+  const months = labels.map(newMonth);
+  const channels = new Map<string, Sum>();
+  const sources = new Map<string, Map<string, Sum>>();
+  const campaigns = new Map<string, Sum>();
+  const evidence = new Map<Evidence, Sum>();
+  const providers = new Map<string, { provider: string; currency: string; found: number; months: MonthSum[] }>();
+  const traced = { linked: 0, deleted: 0, unlinked: 0, at: 0, ofChecked: 0 };
+
+  const attr = attributionColumn(site);
+  let last = { ts: -1, id: "" };
+  for (;;) {
+    const rows = await db.all<PaymentLine>(
+      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.visitor_id, p.received_via, p.checked_at, p.checked_as,
+              p.${attr} AS sid, s.channel, s.source, s.utm_campaign AS campaign
+       FROM payments p LEFT JOIN sessions s ON s.id = p.${attr}
+       WHERE p.site_id = ? AND p.ts < ? AND (p.ts > ? OR (p.ts = ? AND p.id > ?))
+       ORDER BY p.ts, p.id LIMIT ${PAGE}`,
+      [site.id, to, last.ts, last.ts, last.id],
+    );
+    for (const p of rows) {
+      const ts = Number(p.ts);
+      const revenue = Number(p.revenue);
+      const refund = p.type === "refund";
+      const who = customers.of(p);
+      if (p.sid && p.channel) channelOf.set(p.sid, p.channel);
+      if (!refund && !firstPaid.has(who)) firstPaid.set(who, ts);
+      if (ts < from) continue;
+      const kind = evidenceOf(p);
+      const line: Sum = {
+        name: "",
+        revenue,
+        payments: refund ? 0 : 1,
+        paid: refund ? 0 : revenue,
+        checked: !refund && kind === "checked" ? revenue : 0,
+        who: new Set([who]),
+      };
+      const channel = p.channel ?? UNLINKED;
+      join(total, line);
+      const m = months[monthOf(ts)];
+      join(m, line);
+      join(entry(m.channels, channel, () => sum(channel)), line);
+      join(entry(channels, channel, () => sum(channel)), line);
+      spent.set(who, (spent.get(who) ?? 0) + revenue);
+      if (p.channel) {
+        const source = p.source || "Direct or unknown";
+        join(entry(entry(sources, channel, () => new Map()), source, () => sum(source)), line);
+      }
+      const campaign = p.campaign || "No campaign";
+      join(entry(campaigns, campaign, () => sum(campaign)), line);
+
+      const pr = entry(providers, `${p.provider} ${p.currency}`, () => ({ provider: p.provider, currency: p.currency, found: 0, months: labels.map(newMonth) }));
+      join(pr.months[monthOf(ts)], { ...line, revenue: Number(p.amount) });
+      if (kind === "checked" || (kind === "test" && p.checked_as === "test")) pr.found++;
+      if (refund) {
+        join(refunds, { ...line, revenue: -revenue, payments: 1 });
+        continue;
+      }
+      join(entry(evidence, kind, () => sum(kind)), line);
+      traced[p.channel ? "linked" : p.sid ? "deleted" : "unlinked"] += revenue;
+      if (!p.sid) untraced.set(who, (untraced.get(who) ?? 0) + revenue);
+      if (p.channel && kind === "checked") {
+        traced.ofChecked += revenue;
+        if (p.checked_as === "link") traced.at += revenue;
+      }
+    }
+    if (rows.length < PAGE) break;
+    last = { ts: Number(rows[rows.length - 1].ts), id: rows[rows.length - 1].id };
+  }
+
+  const settle = (s: Sum) => customers.settle(s.who);
+  [total, refunds, ...channels.values(), ...campaigns.values()].forEach(settle);
+  for (const bySource of sources.values()) bySource.forEach(settle);
+  for (const m of [...months, ...[...providers.values()].flatMap((p) => p.months)]) {
+    settle(m);
+    m.channels.forEach(settle);
+  }
+  if (total.who.size < MIN_CUSTOMERS)
+    throw new ReportError(`A report needs at least ${MIN_CUSTOMERS} paying customers in its period, so that its numbers don't point at one of them. This period has ${total.who.size}.`);
+
+  // ---- rows ------------------------------------------------------------------------------------------------------
+
+  const row = (s: Sum, small = false): RevenueRow => ({
+    name: s.name,
+    ...(small ? { small: true as const } : {}),
+    revenue: s.revenue,
+    share: share(s.revenue, total.revenue),
+    customers: s.who.size,
+    payments: s.payments,
+    checked: share(s.checked, s.paid),
+  });
+  const rowsOf = (groups: Iterable<Sum>, opts: Parameters<typeof mergeSmall<Sum>>[2] = {}) => {
+    const { shown, small } = mergeSmall([...groups], joinSmall, opts);
+    return [...shown.map((s) => row(s)), ...(small ? [row(small, true)] : [])];
+  };
+  const channelRows = rowsOf(channels.values());
+  const shownChannels = channelRows.filter((r) => !r.small && r.name !== UNLINKED).map((r) => r.name);
+
+  const monthRows = mergeMonths(months, joinMonths).map((m): MonthRow => {
+    const out: MonthRow = { from: m.from, to: m.to, revenue: m.revenue, customers: m.who.size, payments: m.payments, checked: share(m.checked, m.paid) };
+    if (!has("channels") || !m.who.size) return out;
+    // Only whole percents, so that a month's small channels can't be worked out from the channels' totals.
+    const { shown, small } = mergeSmall([...m.channels.values()], joinSmall);
+    const parts = [...shown, ...(small ? [small] : [])].filter((s) => s.revenue > 0);
+    const base = parts.reduce((a, s) => a + s.revenue, 0);
+    return { ...out, channels: parts.map((s) => ({ name: s.name, share: share(s.revenue, base) ?? 0 })) };
+  });
+
+  const providerRows = [...providers.values()].map((p): ProviderRow => {
+    const who = new Set(p.months.flatMap((m) => [...m.who]));
+    const done = checks.filter((c) => c.provider === p.provider && c.done);
+    const mode = done.some((c) => c.mode === "test") ? "test" : done.some((c) => c.mode === "unknown") ? "unknown" : "live";
+    return {
+      provider: p.provider,
+      name: getProvider(p.provider)?.name ?? (p.provider === "api" ? "Payments API" : p.provider),
+      currency: p.currency,
+      months: who.size < MIN_CUSTOMERS ? null : mergeMonths(p.months, joinMonths).map((m) => ({ from: m.from, to: m.to, amount: m.revenue, payments: m.payments })),
+      check: done.length
+        ? {
+            at: new Date(Math.min(...done.map((c) => c.started ?? now))).toISOString(),
+            mode,
+            found: p.found,
+            missing: done.reduce((n, c) => n + c.missing, 0),
+            different: done.reduce((n, c) => n + c.different, 0),
+          }
+        : null,
+    };
+  });
+  providerRows.sort((a, b) => (a.name + a.currency < b.name + b.currency ? -1 : 1));
+
+  // Under every index a customer had before their payments turned out to belong together.
+  const firstPaidBy = new Map<number, number>();
+  for (const [i, ts] of firstPaid) firstPaidBy.set(customers.root(i), Math.min(ts, firstPaidBy.get(customers.root(i)) ?? Infinity));
+  const spentBy = new Map<number, number>();
+  for (const [i, v] of spent) spentBy.set(customers.root(i), (spentBy.get(customers.root(i)) ?? 0) + v);
+
+  let before = 0;
+  for (const [i, v] of untraced) if ((firstPaidBy.get(customers.root(i)) ?? Infinity) < Number(site.created_at)) before += v;
+
+  const report: SellerReport = {
+    format: 1,
+    site: { name: site.name, domain: site.domain },
+    currency: site.currency,
+    timezone: tz,
+    period: { ...period, partial },
+    made_at: new Date(now).toISOString(),
+    openrev: VERSION,
+    sections: REPORT_SECTIONS.filter(has),
+    left_out: REPORT_SECTIONS.filter((s) => !has(s)),
+    attribution: site.settings.attribution ?? "last_non_direct",
+    total: {
+      revenue: total.revenue,
+      payments: total.payments,
+      customers: total.who.size,
+      new_customers: [...total.who].filter((w) => (firstPaidBy.get(w) ?? 0) >= from).length,
+    },
+    months: monthRows,
+    evidence: EVIDENCE.filter((k) => evidence.has(k)).map((kind) => ({ kind, share: share(evidence.get(kind)!.paid, total.paid) ?? 0, payments: evidence.get(kind)!.payments })),
+    providers: providerRows,
+    traced: {
+      linked: share(traced.linked, total.paid),
+      deleted: share(traced.deleted, total.paid),
+      unlinked: share(traced.unlinked - before, total.paid),
+      before: share(before, total.paid),
+      of_traceable: share(traced.linked, total.paid - before),
+      at_provider: share(traced.at, traced.ofChecked),
+    },
+  };
+
+  // ---- the parts the owner picked ----------------------------------------------------------------------------------
+
+  if (has("channels")) report.channels = channelRows;
+  if (has("sources")) {
+    // Within each channel, so that a channel's total and its sources never leave a few customers over.
+    const all = shownChannels.flatMap((channel) => {
+      const { shown, small } = mergeSmall([...sources.get(channel)!.values()], joinSmall, { limit: MAX_SOURCES, hide: (s) => namesSomeone(s.name) });
+      return [...shown.map((s) => ({ ...row(s), channel })), ...(small ? [{ ...row(small, true), channel }] : [])];
+    });
+    report.sources = all;
+  }
+  if (has("campaigns")) report.campaigns = rowsOf(campaigns.values(), { limit: MAX_CAMPAIGNS, hide: (s) => namesSomeone(s.name) });
+
+  if (has("customers")) {
+    const biggest = channelRows.filter((r) => !r.small && r.name !== UNLINKED)[0];
+    const amounts = [...spentBy.values()].sort((a, b) => b - a);
+    const top = (n: number) => share(amounts.slice(0, n).reduce((a, v) => a + v, 0), total.revenue);
+    report.customers = {
+      refunds: refunds.payments === 0 ? 0 : refunds.who.size < MIN_CUSTOMERS ? null : refunds.revenue,
+      refund_share: share(refunds.revenue, total.paid),
+      refund_payments: refunds.payments,
+      biggest_channel: biggest ? { name: biggest.name, share: biggest.share } : null,
+      biggest: top(1),
+      top5: top(5),
+      top10: top(10),
+    };
+  }
+
+  const range: ResolvedRange = {
+    period: "custom",
+    from,
+    to,
+    interval: "month",
+    previous: { from, to: from },
+    fromDate: formatLocalDate(tz, from),
+    toDate: formatLocalDate(tz, to - 1),
+  };
+  const q: StatsQuery = { site, range, filters: [], revenue: false };
+
+  if (has("mrr") || has("retention")) {
+    const subs = await loadSubscriptions(db, q, now);
+    if (has("mrr")) report.mrr = mrrSection(subs, starts, labels, from, to);
+    if (has("retention")) report.retention = retention(subs, channelOf, to);
+  }
+
+  if (has("traffic")) {
+    const [series, own, byChannel] = await Promise.all([
+      timeseries(db, q, "month"),
+      timeseries(db, { ...q, imported: false }, "month"),
+      breakdown(db, q, "channel", { limit: 50 }),
+    ]);
+    const visits = (rows: { sessions: number }[]) => rows.reduce((n, r) => n + r.sessions, 0);
+    report.traffic = {
+      months: series.map((p) => ({ month: p.date.slice(0, 7), visitors: p.visitors, visits: p.sessions, pageviews: p.pageviews })),
+      channels: byChannel.filter((r) => r.visitors > 0).map((r) => ({ name: r.value || "Direct", visitors: r.visitors })),
+      imported: share(visits(series) - visits(own), visits(series)),
+    };
+  }
+  return report;
+}
+
+/** MRR at each month's end, and its changes added up month by month: a subscriber won and lost again counts as both. */
+export function mrrSection(subs: Subscription[], starts: number[], labels: string[], from: number, to: number): MrrSection | null {
+  if (!subs.length) return null;
+  const changes = new Map<MrrChange, Group>();
+  const months: MrrSection["months"] = [];
+  let newSubscribers = 0;
+  let lost = 0;
+  let atRisk = 0;
+  let left = 0;
+  starts.forEach((start, i) => {
+    const a = Math.max(start, from) - 1;
+    const b = (starts[i + 1] ?? to) - 1;
+    let mrr = 0;
+    let count = 0;
+    subs.forEach((s, who) => {
+      const before = mrrAt(s, a);
+      const after = mrrAt(s, b);
+      mrr += after;
+      if (after) count++;
+      if (before) atRisk++;
+      // Won and lost within the month: neither of its ends shows it.
+      const passing = !before && !after && s.firstTs > a && s.firstTs <= b;
+      if (passing) {
+        newSubscribers++;
+        lost++;
+      }
+      if (before === after) return;
+      const kind: MrrChange = !before ? (s.firstTs > a ? "new" : "returned") : !after ? "lost" : after > before ? "upgrades" : "downgrades";
+      if (kind === "new") newSubscribers++;
+      if (kind === "lost") {
+        lost++;
+        left++;
+      }
+      const g = entry<MrrChange, Group>(changes, kind, () => ({ name: kind, revenue: 0, who: new Set() }));
+      g.revenue += after - before;
+      g.who.add(who);
+    });
+    months.push({ month: labels[i], mrr: count === 0 ? 0 : count < MIN_CUSTOMERS ? null : mrr, subscribers: count });
+  });
+  const { shown, small } = mergeSmall([...changes.values()], (into, g) => {
+    const out = into ?? { name: "small", revenue: 0, who: new Set<number>() };
+    out.revenue += g.revenue;
+    for (const w of g.who) out.who.add(w);
+    return out;
+  });
+  const all = [...shown, ...(small && small.who.size >= MIN_CUSTOMERS ? [small] : [])];
+  const atStart = subs.filter((s) => mrrAt(s, from - 1) > 0);
+  return {
+    months,
+    changes: all.map((g) => ({ kind: g.name as MrrChange | "small", amount: g.revenue })),
+    new_subscribers: newSubscribers,
+    lost_subscribers: lost,
+    monthly_churn: atRisk ? Math.round((1000 * left) / atRisk) / 10 : null,
+    still_paying: share(atStart.filter((s) => mrrAt(s, to - 1) > 0).length, atStart.length),
+    assumed_monthly: subs.filter((s) => s.assumedInterval && s.firstTs < to).length,
+  };
+}
+
+/**
+ * How many subscriptions still paid 3, 6 and 12 months after they started, by the channel that brought them. Only the
+ * ones that started long enough ago count, from the whole history. Groups under MIN_CUSTOMERS are left out.
+ */
+export function retention(subs: Subscription[], channelOf: Map<string, string>, to: number): NonNullable<SellerReport["retention"]> {
+  const groups = new Map<string, Subscription[]>([["All subscriptions", subs.filter((s) => s.firstTs < to)]]);
+  for (const s of groups.get("All subscriptions")!) entry(groups, (s.session && channelOf.get(s.session)) || UNLINKED, () => []).push(s);
+  const after = (list: Subscription[], months: number) => {
+    const old = list.filter((s) => s.firstTs + months * MONTH_MS < to);
+    if (old.length < MIN_CUSTOMERS) return null;
+    return { of: old.length, share: share(old.filter((s) => mrrAt(s, s.firstTs + months * MONTH_MS) > 0).length, old.length) ?? 0 };
+  };
+  return [...groups]
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([name, list]) => ({ name, after: { "3": after(list, 3), "6": after(list, 6), "12": after(list, 12) } }))
+    .filter((r) => r.after["3"]);
+}

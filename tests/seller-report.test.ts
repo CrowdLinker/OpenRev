@@ -1,0 +1,379 @@
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
+import { mergeMonths, mergeSmall, MIN_CUSTOMERS, namesSomeone, type SellerReport } from "../src/server/lib/seller-report";
+import { createUser } from "../src/server/services/auth";
+import { encryptConfig } from "../src/server/services/integrations";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+
+afterEach(() => vi.unstubAllGlobals());
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
+const BASE = "http://openrev.test";
+let ips = 0;
+
+function client(app: ReturnType<typeof createApp>) {
+  let cookie = "";
+  const n = ++ips;
+  const ip = `10.9.${n >> 8}.${n & 255}`;
+  return async (path: string, body?: unknown, method?: string) => {
+    const res = await app.request(BASE + path, {
+      method: method ?? (body === undefined ? "GET" : "POST"),
+      headers: { "X-Forwarded-For": ip, ...(cookie ? { Cookie: cookie } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set?.startsWith("openrev_auth=")) cookie = set.split(";")[0];
+    return { status: res.status, headers: res.headers, json: (await res.json().catch(() => null)) as Json };
+  };
+}
+
+interface Pay {
+  id: string;
+  day: string;
+  who: string;
+  amount?: number;
+  type?: string;
+  via?: string | null;
+  provider?: string;
+  session?: string | null;
+  visitor?: string | null;
+  email?: string;
+  customer?: string | null;
+  sub?: string;
+}
+
+async function setup(make: () => Promise<Database>) {
+  const rt: Runtime = await testRuntime(await make());
+  const app = createApp(() => rt);
+  const owner = client(app);
+  expect((await owner("/api/auth/signup", { email: "owner@example.com", password: "password123", name: "Owner" })).status).toBeLessThan(300);
+  const site = (await owner("/api/sites", { domain: "shop.example", name: "Shop", timezone: "UTC", currency: "USD" })).json.site.id as string;
+  await rt.db.run("UPDATE sites SET created_at = ?", [at("2026-01-01")]);
+  const visit = (id: string, day: string, channel: string, source: string, campaign: string | null = null) =>
+    rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, pageviews, channel, source, utm_campaign) VALUES (?, ?, ?, ?, ?, 2, ?, ?, ?)", [
+      id, site, `v-${id}`, at(day), at(day), channel, source, campaign,
+    ]);
+  const pay = (p: Pay) => {
+    const amount = p.amount ?? 1000;
+    return rt.db.run(
+      `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, first_session_id, last_session_id, touch_session_id,
+        customer_id, email, name, subscription_id, received_via, created_at) VALUES (?, ?, ?, ?, ?, ?, 'USD', ?, 'USD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [
+        `row-${p.id}`, site, p.provider ?? "stripe", p.id, p.type ?? "new", amount, amount, at(p.day), p.visitor ?? null, p.session ?? null, p.session ?? null, p.session ?? null,
+        p.customer === undefined ? `cus_${p.who}` : p.customer, p.email ?? `${p.who}@buyers.example`, `Name ${p.who}`, p.sub ?? null, p.via === undefined ? "webhook" : p.via,
+      ],
+    );
+  };
+  const connect = async (id: string, provider: string, config: Record<string, string>) =>
+    rt.db.run("INSERT INTO integrations (id, site_id, provider, config, created_at) VALUES (?, ?, ?, ?, 1)", [id, site, provider, await encryptConfig(rt, config)]);
+  const reports = `/api/sites/${site}/reports`;
+  const start = async (body: Record<string, unknown> = {}) => (await owner(reports, { from: "2026-01", to: "2026-03", ...body })).json.report;
+  const freeze = async (id: string) => {
+    const made = await owner(`${reports}/${id}/freeze`, {});
+    if (made.status !== 200) return { made, text: "", data: null as unknown as SellerReport };
+    const text = (await owner(`${reports}/${id}`)).json.data as string;
+    return { made, text, data: JSON.parse(text) as SellerReport };
+  };
+  const make1 = async (body: Record<string, unknown> = {}) => {
+    const r = await start(body);
+    return { id: r.id as string, ...(await freeze(r.id)) };
+  };
+  return { rt, app, owner, site, visit, pay, connect, reports, start, freeze, make: make1 };
+}
+
+/** Six customers from search and six from a newsletter, paying in each of the three months. */
+async function shop(s: Awaited<ReturnType<typeof setup>>) {
+  for (let i = 0; i < 12; i++) {
+    await s.visit(`s${i}`, "2026-01-05", i < 6 ? "Organic Search" : "Email", i < 6 ? "Google" : "Newsletter", i < 6 ? null : "spring");
+    for (const m of ["01", "02", "03"]) await s.pay({ id: `t${i}-${m}`, day: `2026-${m}-10`, who: `c${i}`, session: `s${i}`, visitor: `v-s${i}`, type: m === "01" ? "new" : "renewal", sub: `sub${i}` });
+  }
+}
+
+describe("rules that keep single customers out", () => {
+  const group = (name: string, revenue: number, ...who: number[]) => ({ name, revenue, who: new Set(who) });
+  const join = (into: ReturnType<typeof group> | null, g: ReturnType<typeof group>) => {
+    const out = into ?? group("small", 0);
+    out.revenue += g.revenue;
+    g.who.forEach((w) => out.who.add(w));
+    return out;
+  };
+
+  it("never leaves a rest that belongs to a few customers", () => {
+    const { shown, small } = mergeSmall([group("a", 90, 1, 2, 3, 4, 5, 6, 7), group("b", 50, 8, 9, 10, 11, 12), group("c", 10, 13)], join);
+    // c alone could be worked out from the total, so the smallest of the others goes with it.
+    expect(shown.map((g) => g.name)).toEqual(["a"]);
+    expect(small!.who.size).toBe(6);
+    expect(small!.revenue).toBe(60);
+  });
+
+  it("counts a customer in two small groups once", () => {
+    const { shown, small } = mergeSmall([group("a", 90, 1, 2, 3, 4, 5), group("b", 5, 6, 7, 8), group("c", 5, 6, 7, 8)], join);
+    expect(shown).toEqual([]);
+    expect(small!.who.size).toBe(8);
+  });
+
+  it("joins months until they have enough customers, the end with the months before", () => {
+    const m = (label: string, ...who: number[]) => ({ from: label, to: label, who: new Set(who) });
+    const out = mergeMonths([m("1"), m("2", 1, 2), m("3", 3, 4, 5), m("4", 1, 2, 3, 4, 5), m("5"), m("6", 1)], (a, b) => ({ from: a.from, to: b.to, who: new Set([...a.who, ...b.who]) }));
+    expect(out.map((x) => [x.from, x.to])).toEqual([["1", "1"], ["2", "3"], ["4", "6"]]);
+    expect(out.filter((x) => x.who.size).every((x) => x.who.size >= MIN_CUSTOMERS)).toBe(true);
+  });
+
+  it("knows names that point at a person", () => {
+    for (const bad of ["jane@example.com", "jane%40example.com", "+1 (415) 555-0100", "a1b2c3d4e5f60718293a4b5c"]) expect(namesSomeone(bad), bad).toBe(true);
+    for (const fine of ["Google", "spring-sale-2026", "black_friday_20261127", "news.ycombinator.com"]) expect(namesSomeone(fine), fine).toBe(false);
+  });
+});
+
+describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
+  it("adds up revenue by month, channel, source and campaign, net of refunds", async () => {
+    const s = await setup(make);
+    await shop(s);
+    for (let i = 0; i < 5; i++) await s.pay({ id: `r${i}`, day: "2026-03-20", who: `c${i}`, session: `s${i}`, type: "refund", amount: -400 });
+    await s.pay({ id: "late", day: "2026-04-02", who: "c1", amount: 99_999 });
+    const { data } = await s.make();
+    expect(data.total).toEqual({ revenue: 34_000, payments: 36, customers: 12, new_customers: 12 });
+    expect(data.months.map((m) => [m.from, m.revenue, m.customers])).toEqual([["2026-01", 12_000, 12], ["2026-02", 12_000, 12], ["2026-03", 10_000, 12]]);
+    expect(data.channels!.map((c) => [c.name, c.revenue, c.customers])).toEqual([["Email", 18_000, 6], ["Organic Search", 16_000, 6]]);
+    expect(data.sources!.map((c) => [c.channel, c.name, c.revenue])).toEqual([["Email", "Newsletter", 18_000], ["Organic Search", "Google", 16_000]]);
+    expect(data.campaigns!.map((c) => [c.name, c.revenue])).toEqual([["spring", 18_000], ["No campaign", 16_000]]);
+    expect(data.customers).toMatchObject({ refunds: 2000, refund_payments: 5, refund_share: 6, biggest_channel: { name: "Email", share: 53 }, biggest: 9 });
+    expect(data.traced).toEqual({ linked: 100, deleted: 0, unlinked: 0, before: 0, of_traceable: 100, at_provider: null });
+    expect(data.mrr!.months.map((m) => [m.mrr, m.subscribers])).toEqual([[12_000, 12], [12_000, 12], [12_000, 12]]);
+    expect(data.traffic!.months[0]).toMatchObject({ month: "2026-01", visits: 12, pageviews: 24 });
+    expect(data.openrev).toMatch(/^\d+\.\d+/);
+    expect(data.left_out).toEqual([]);
+  });
+
+  it("has no personal data and no money of fewer than five customers", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.visit("sx", "2026-02-01", "Referral", "jane.doe@corp.example", "for-jane@corp.example");
+    await s.pay({ id: "tx-secret", day: "2026-02-15", who: "whale", amount: 777_700, session: "sx", visitor: "v-sx" });
+    await s.pay({ id: "rx", day: "2026-03-15", who: "whale", amount: -1234, type: "refund", session: "sx" });
+    const { text, data } = await s.make();
+    for (const secret of ["@", "cus_", "whale", "Name ", "v-s", "row-", "tx-secret", "sub1", "7777", "1234"]) expect(text, secret).not.toContain(secret);
+    for (const r of [...data.channels!, ...data.sources!, ...data.campaigns!]) expect(r.customers).toBeGreaterThanOrEqual(MIN_CUSTOMERS);
+    // The one customer's channel took a second one with it, or the total would give them away.
+    expect(data.channels!.filter((c) => c.small)).toHaveLength(1);
+    expect(data.customers!.refunds).toBeNull();
+    expect(data.customers!.biggest).toBeGreaterThan(90);
+  });
+
+  it("makes no report for a handful of customers, counting one who paid under two ids once", async () => {
+    const s = await setup(make);
+    for (let i = 0; i < 4; i++) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `c${i}` });
+    await s.pay({ id: "t9", day: "2026-02-11", who: "other", customer: "cus_new", email: "C0@buyers.example" });
+    const { made } = await s.make();
+    expect(made.status).toBe(422);
+    expect(made.json.error).toContain("This period has 4");
+  });
+
+  it("says what stands behind the payments", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x" });
+    await s.connect("i2", "polar", { accessToken: "polar_x", environment: "sandbox" });
+    const vias: [string, string | null][] = [["stripe", "webhook"], ["stripe", "import"], ["gumroad", "webhook_token"], ["stripe", "api"], ["custom", "webhook"], ["woocommerce", "webhook"], ["stripe", null], ["polar", "webhook"], ["paddle", "webhook"], ["paddle", "webhook"]];
+    for (const [i, [provider, via]] of vias.entries()) await s.pay({ id: `t${i}`, day: "2026-02-10", who: `c${i}`, provider, via });
+    const { data } = await s.make();
+    expect(Object.fromEntries(data.evidence.map((e) => [e.kind, e.share]))).toEqual({ signed: 30, imported: 10, address: 10, owner: 30, unknown: 10, test: 10 });
+    expect(data.providers.every((p) => p.check === null)).toBe(true);
+  });
+
+  const invoice = (id: string, who: string, day: string, extra: Record<string, unknown> = {}) => ({
+    id, subscription: `s_${id}`, billing_reason: "subscription_create", amount_paid: 1000, currency: "usd", customer: `cus_${who}`, created: at(day) / 1000, ...extra,
+  });
+  async function stripeShop(s: Awaited<ReturnType<typeof setup>>, key: string) {
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: key });
+    for (let i = 0; i < 8; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}` });
+    const list = [
+      ...[0, 1, 2, 3, 4].map((i) => invoice(`in_${i}`, `c${i}`, "2026-02-10")),
+      invoice("in_5", "c5", "2026-02-10", { amount_paid: 900 }), // another amount
+      invoice("in_6", "c6", "2026-01-10"), // another month
+      invoice("in_90", "c90", "2026-02-11"), // not in OpenRev
+      invoice("in_91", "c91", "2025-02-11"), // not in OpenRev, before the period
+      // in_7 isn't at the provider at all
+    ];
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      calls.push(`${init?.method ?? "GET"} ${u}`);
+      return Response.json({ data: u.includes("/invoices") ? list : [], has_more: false });
+    });
+    const r = await s.start();
+    let done = false;
+    for (let n = 0; n < 5 && !done; n++) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    expect(done).toBe(true);
+    return { id: r.id as string, calls };
+  }
+
+  it("looks payments up at the provider and tells found, changed and missing ones apart", async () => {
+    const s = await setup(make);
+    const { id, calls } = await stripeShop(s, "rk_live_x");
+    expect(calls.length).toBe(3);
+    expect(calls.every((c) => c.startsWith("GET https://api.stripe.com/"))).toBe(true);
+    const { data } = await s.freeze(id);
+    expect(data.providers[0].check).toMatchObject({ mode: "live", found: 5, missing: 1, different: 2 });
+    expect(data.evidence).toEqual([{ kind: "checked", share: 63, payments: 5 }, { kind: "signed", share: 38, payments: 3 }]);
+    expect(data.total.payments).toBe(8); // nothing added or corrected
+    // Marks of this check don't count for a report made without one.
+    const again = await s.make();
+    expect(again.data.evidence).toEqual([{ kind: "signed", share: 100, payments: 8 }]);
+  });
+
+  it("never calls test payments real ones", async () => {
+    const s = await setup(make);
+    const { id } = await stripeShop(s, "rk_test_x");
+    const { data } = await s.freeze(id);
+    expect(data.providers[0].check!.mode).toBe("test");
+    expect(data.evidence).toEqual([{ kind: "test", share: 100, payments: 8 }]);
+    expect(data.months.every((m) => !m.checked)).toBe(true);
+  });
+
+  it("shows the provider's error, and checks nothing twice", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    await s.connect("i2", "gumroad", { token: "tok_1234567890" });
+    const r = await s.start();
+    expect(r.checks.map((c: Json) => [c.id, c.mode, c.blocked])).toEqual(expect.arrayContaining([["i1", "live", undefined], ["i2", "unknown", "unsupported"]]));
+    vi.stubGlobal("fetch", async () => Response.json({ error: { message: "No such key" } }, { status: 401 }));
+    expect((await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).status).toBe(400);
+    expect((await s.owner(`${s.reports}/${r.id}/checks/i2`, {})).status).toBe(400);
+    vi.stubGlobal("fetch", async () => Response.json({ data: [], has_more: false }));
+    const both = await Promise.all([1, 2].map(() => s.owner(`${s.reports}/${r.id}/checks/i1`, {})));
+    const saved = JSON.parse((await s.rt.db.first<{ checks: string }>("SELECT checks FROM seller_reports WHERE id = ?", [r.id]))!.checks).i1;
+    // Each accepted answer moved the check on by exactly one page.
+    expect(["sessions:", "invoices:", "charges:"].indexOf(saved.cursor)).toBe(both.filter((b) => b.status === 200).length);
+  });
+
+  it("is frozen, and its fingerprint is the one of the data and of the link", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const { id, text, made } = await s.make();
+    const hash = createHash("sha256").update(text).digest("hex");
+    expect(made.json.report.fingerprint).toBe(hash);
+    expect(made.json.report.url).toMatch(new RegExp(`/report/[a-z0-9]{32}#${hash}$`));
+    expect(made.json.report.shared).toBe(false);
+    await s.rt.db.run("UPDATE payments SET revenue = 5");
+    expect((await s.owner(`${s.reports}/${id}`)).json.data).toBe(text);
+    expect((await s.owner(`${s.reports}/${id}/freeze`, {})).status).toBe(409);
+    expect((await s.owner(`${s.reports}/${id}/checks/i1`, {})).status).toBe(409);
+    const list = (await s.owner(s.reports)).json.reports;
+    expect(list).toHaveLength(1);
+    expect(list[0]).not.toHaveProperty("data");
+  });
+
+  it("opens for a buyer only while it's shared, and counts it", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const { id, text, made } = await s.make();
+    const path = `/api${new URL(made.json.report.url).pathname}`;
+    const buyer = client(s.app);
+    expect((await buyer(path, {})).status).toBe(404);
+    const change = (body: unknown) => s.owner(`${s.reports}/${id}`, body, "PATCH");
+    await change({ shared: true });
+    const open = await buyer(path, {});
+    expect(open.json).toEqual({ data: text, fingerprint: made.json.report.fingerprint });
+    expect(open.headers.get("x-robots-tag")).toContain("noindex");
+    expect(open.headers.get("cache-control")).toBe("no-store");
+    expect(open.headers.get("set-cookie")).toBeNull();
+    expect((await buyer(path)).status).toBe(404); // a preview's GET opens nothing
+    expect((await s.owner(`${s.reports}/${id}`)).json.report.opens).toBe(1);
+
+    expect((await change({ expires_at: Date.now() - 1 })).status).toBe(400);
+    await change({ expires_at: Date.now() + 60_000 });
+    expect((await buyer(path, {})).status).toBe(200);
+    await s.rt.db.run("UPDATE seller_reports SET expires_at = 5");
+    const ended = await buyer(path, {});
+    await change({ shared: false, expires_at: null });
+    const off = await buyer(path, {});
+    const never = await buyer(`/api/report/${"x".repeat(32)}`, {});
+    expect([ended.status, off.status, never.status]).toEqual([404, 404, 404]);
+    expect(off.json).toEqual(ended.json);
+    expect(never.json).toEqual(ended.json);
+    await change({ shared: true });
+    expect((await buyer(path, {})).json.data).toBe(text);
+    await s.owner(`${s.reports}/${id}`, undefined, "DELETE");
+    expect((await buyer(path, {})).status).toBe(404);
+  });
+
+  it("asks for the password, and stops guessing", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const { id, made } = await s.make();
+    const path = `/api${new URL(made.json.report.url).pathname}`;
+    expect((await s.owner(`${s.reports}/${id}`, { password: "short" }, "PATCH")).status).toBe(400);
+    const set = await s.owner(`${s.reports}/${id}`, { shared: true, password: "open sesame" }, "PATCH");
+    expect(set.json.report.has_password).toBe(true);
+    expect(JSON.stringify(set.json)).not.toMatch(/password_hash|pbkdf2/i);
+    const buyer = client(s.app);
+    expect((await buyer(path, {})).json).toMatchObject({ password: true });
+    expect((await buyer(path, { password: "wrong" })).status).toBe(403);
+    expect((await buyer(path, { password: "open sesame" })).status).toBe(200);
+    for (let i = 0; i < 9; i++) await buyer(path, { password: `wrong${i}` });
+    expect((await buyer(path, { password: "open sesame" })).status).toBe(429);
+    expect((await client(s.app)(path, { password: "open sesame" })).status).toBe(200);
+    expect((await s.owner(`${s.reports}/${id}`)).json.report.opens).toBe(2);
+  });
+
+  it("is only for admins who see revenue, on their own website", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const { id } = await s.make();
+    const other = client(s.app);
+    const user = (await createUser(s.rt.db, { email: "viewer@example.com", password: "password123" })).id;
+    expect((await other("/api/auth/login", { email: "viewer@example.com", password: "password123" })).status).toBe(200);
+    expect((await other(s.reports)).status).toBeGreaterThanOrEqual(403);
+    await s.rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'viewer', 1)", [s.site, user]);
+    expect((await other(`${s.reports}/${id}`)).status).toBe(403);
+    expect((await other(s.reports, { from: "2026-01", to: "2026-02" })).status).toBe(403);
+    expect((await client(s.app)(s.reports)).status).toBe(401);
+  });
+
+  it("says what was left out, and refuses a period that makes no sense", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const { data } = await s.make({ sections: ["channels", "traffic", "nonsense"] });
+    expect(data.sections).toEqual(["channels", "traffic"]);
+    expect(data.left_out).toEqual(["sources", "campaigns", "mrr", "retention", "customers"]);
+    expect(data).not.toHaveProperty("customers");
+    expect(data.evidence.length).toBeGreaterThan(0);
+    for (const body of [{ from: "2026-03", to: "2026-01" }, { from: "2026-13", to: "2026-13" }, { from: "2026-01", to: "2999-01" }, { from: "2001-01", to: "2026-01" }, {}]) expect((await s.owner(s.reports, body)).status, JSON.stringify(body)).toBe(400);
+  });
+
+  it("tells a deleted visit from a payment without one", async () => {
+    const s = await setup(make);
+    await shop(s);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `u${i}`, day: "2026-02-10", who: `u${i}`, session: null });
+    // Paid before the website was in OpenRev, and again since.
+    await s.pay({ id: "old", day: "2025-12-10", who: "u0", session: null });
+    await s.pay({ id: "old2", day: "2026-03-10", who: "u0", session: null, amount: 6000 });
+    await s.rt.db.run("DELETE FROM sessions WHERE channel = 'Email'");
+    const { data } = await s.make();
+    expect(data.traced).toMatchObject({ linked: 38, deleted: 38, unlinked: 10, before: 15, of_traceable: 44 });
+    expect(data.channels!.map((c) => c.name).sort()).toEqual(["Not linked to a visit", "Organic Search"]);
+  });
+
+  it("goes with its website, and stays when only the data is reset", async () => {
+    const s = await setup(make);
+    await shop(s);
+    await s.make();
+    const count = async () => Number((await s.rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM seller_reports"))!.n);
+    const { deleteSiteStatements } = await import("../src/server/routes/sites");
+    await s.rt.db.batch(deleteSiteStatements(s.site, false));
+    expect(await count()).toBe(1);
+    await s.rt.db.batch(deleteSiteStatements(s.site, true));
+    expect(await count()).toBe(0);
+  });
+});
