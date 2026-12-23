@@ -32,7 +32,7 @@ deletes its reports.
 | **Sent to a secret address** | It came to an address only the provider should know, without a signature (Gumroad) |
 | **Sent by the seller's own systems** | The Payments API, a custom webhook or your own WooCommerce shop. No payment provider confirms it |
 | **Not known** | OpenRev can't tell how it came in, or whether it's from the provider's test mode |
-| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top |
+| **Test payments** | The provider was in test mode. No real money moved. The report warns about it at the top, and also when the website is set to count test payments as revenue |
 
 The report also lists what was asked at each provider: when, which account (Stripe tells its name), and how many payments
 are there but not in OpenRev, aren't the same, or are in OpenRev but weren't in the list. It can only find payments that
@@ -47,8 +47,8 @@ The report says this to the buyer too:
 - **That nobody changed the data first.** You run OpenRev, so you could change its database or its code. Nothing on the
   page can rule that out.
 - **That the channels are right.** A provider knows who paid, not where they came from. Only the script on your website
-  saw that. The report shows how much of the money is linked to a visit, how much is from customers who paid before the
-  website was in OpenRev, and for how much of it the provider holds the same visitor id.
+  saw that. The report shows how much of the money is linked to a visit, how much could never have been (from
+  before the first visit, or sold elsewhere), as **Revenue traced** on the dashboard has it, and for how much of it the provider holds the same visitor id.
 - **That customers are independent of you**, and anything about profit.
 
 So a buyer should still look at the provider's own dashboard with you, and ask for bank statements, tax returns and a

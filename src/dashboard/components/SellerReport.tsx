@@ -24,7 +24,7 @@ const EVIDENCE_TEXT: Record<Evidence, { label: string; text: string }> = {
   imported: { label: "Read from the provider", text: "OpenRev read it from the provider's list earlier. Not found again for this report." },
   signed: { label: "Came with the provider's signature", text: "The provider's message was signed when it came in. Not found again for this report. The seller has the secret for that signature, and it doesn't show whether the payment was a test." },
   address: { label: "Sent to a secret address", text: "It came to an address only the provider should know, without a signature. Whoever has the address can send one too." },
-  owner: { label: "Sent by the seller's own systems", text: "The seller's own shop or server reported it. No payment provider stands behind it here." },
+  owner: { label: "Sent by the seller's own systems", text: "The seller's own shop or server reported it, or it's a test payment that OpenRev was set to count. No payment provider stands behind it here." },
   unknown: { label: "Not known", text: "OpenRev can't tell how it came in, or whether it's from the provider's test mode." },
   test: { label: "Test payments", text: "The provider was in test mode: no real money moved." },
 };
@@ -267,6 +267,11 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
         </div>
       )}
 
+      {r.counts_tests && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <strong>This OpenRev counts test payments as revenue.</strong> The seller turned that on. Tests that were found again are listed as test payments below. Others can be among “{EVIDENCE_TEXT.owner.label}”.
+        </div>
+      )}
       {(modeUnknown.length > 0 || incomplete.length > 0) && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <strong>Not everything could be compared with the providers.</strong>
@@ -347,8 +352,10 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
             A payment provider knows who paid, not where they came from. OpenRev's own script saw that on the website, and credits {ATTRIBUTION[r.attribution] ?? "one visit"}. {pc(r.traced.linked)} of the money is linked to a
             visit
             {!!r.traced.deleted && <>, {r.traced.deleted}% to a visit that was deleted since</>}
-            {!!r.traced.before && <>, {r.traced.before}% is from customers who first paid before the website was in OpenRev, before its script could see them</>}
-            {!!r.traced.unlinked && <>, and {r.traced.unlinked}% has no visit</>}.{!!r.traced.before && <> Without that older money, {pc(r.traced.of_traceable)} is linked.</>}
+            {!!r.traced.before && <>, {r.traced.before}% is from before OpenRev saw its first visit, or renews a subscription from then</>}
+            {!!r.traced.elsewhere && <>, {r.traced.elsewhere}% was sold elsewhere, like by invoice</>}
+            {!!r.traced.not_checked && <>, for {r.traced.not_checked}% OpenRev hasn't looked for a reason yet</>}
+            {!!r.traced.unlinked && <>, and {r.traced.unlinked}% has no visit</>}.{!!(r.traced.before || r.traced.elsewhere) && r.traced.of_traceable !== null && <> Without {r.traced.before && r.traced.elsewhere ? "those" : "that"}, {r.traced.of_traceable}% is linked.</>}
             {r.traced.at_provider !== null && <> Of the linked money that was found again, {r.traced.at_provider}% also has the same visitor id stored at the provider now.</>}
           </p>
         </div>
