@@ -33,7 +33,7 @@ interface ProfitRow extends Numbers {
   ad_group_id?: string;
   clicks?: number;
   visitors: number;
-  note: "costs_without_visits" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
+  note: "costs_without_visits" | "ad_groups_not_tagged" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
 }
 interface Report {
   currency: string;
@@ -50,6 +50,7 @@ interface Report {
 
 const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/costs.md#profit-and-return";
 const NOTES: Record<NonNullable<ProfitRow["note"]>, string> = {
+  ad_groups_not_tagged: "The ads' links don't say which ad group. Settings → Data → Google Ads has what to add.",
   costs_without_visits: "No visits like this. Check that the links are tagged like the cost.",
   costs_without_revenue: "Visits, but no payments in this period",
   revenue_without_costs: "No costs with this name",

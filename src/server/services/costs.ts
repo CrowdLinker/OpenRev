@@ -4,7 +4,7 @@ import { convertMinor, currencyDigits, getRates, isValidCurrency, toMinor } from
 import { costBetween, dayNumber, daysOverlap, isDay, positionOf } from "../lib/cost-days";
 import { sha256Hex } from "../lib/crypto";
 import { ratesOn } from "../lib/fx-history";
-import { adAccounts, adCostsBetween, adNames, coveringAccount, uncoveredCost } from "./ads";
+import { adAccounts, adCostsBetween, adNames, adTags, coveringAccount, uncoveredCost } from "./ads";
 import { uuid } from "../lib/ids";
 import { CHANNELS, classify, type Channel } from "../lib/referrers";
 import { formatLocalDate, type ResolvedRange } from "../lib/time";
@@ -531,9 +531,10 @@ export async function listCosts(db: Database, site: Site, range: ResolvedRange, 
   let total = 0;
   const accounts = await adAccounts(db, site.id);
   const names = accounts.length ? await adNames(db, site.id) : new Map<string, string>();
+  const tags = accounts.length ? await adTags(db, site.id) : new Map<string, Set<string>>();
   const all = (await costsInRange(db, site, range)).map((r) => {
     // A connected ad account's own numbers count instead, on the days it has.
-    const account = coveringAccount(r, accounts, names);
+    const account = coveringAccount(r, accounts, names, tags);
     const in_range = uncoveredCost(r, span.from, span.to, account);
     total += in_range;
     return { r, in_range, replaced_by: account && in_range !== costBetween(r, r.cost, span.from, span.to) ? account.ad_platform : null };

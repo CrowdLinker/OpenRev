@@ -42,6 +42,10 @@ export interface AdAccountRow {
   recent_synced_at: number | null;
   settled_at: number | null;
   last_error: string | null;
+  /** After a failed sync: when the scheduler tries again. */
+  retry_at: number | null;
+  /** Another one after every write. */
+  version: string;
   created_at: number;
 }
 
@@ -97,6 +101,9 @@ const DAY = 86_400_000;
 const RECENT_DAYS = 3;
 const SETTLE_DAYS = 30;
 const RECENT_EVERY = 6 * HOUR;
+/** Refused requests count towards the platform's daily limit too, so what needs a person is tried less often. */
+const RETRY_SOON = HOUR;
+const RETRY_LATER = 6 * HOUR;
 /** The oldest days read. Google keeps hours for 37 months. */
 const HISTORY_DAYS = 1095;
 const addDays = (day: string, n: number) => dayOf(dayNumber(day) + n);
@@ -108,6 +115,7 @@ const plain = (r: AdAccountRow): AdAccountRow => ({
   auto_tagging: r.auto_tagging === null ? null : Number(r.auto_tagging),
   recent_synced_at: r.recent_synced_at === null ? null : Number(r.recent_synced_at),
   settled_at: r.settled_at === null ? null : Number(r.settled_at),
+  retry_at: r.retry_at === null ? null : Number(r.retry_at),
   created_at: Number(r.created_at),
 });
 
@@ -138,17 +146,17 @@ export async function saveAdAccount(rt: Runtime, site: Site, platform: AdPlatfor
   await rt.db.batch([
     ...(clear ? disconnectAdStatements(site.id, platform) : []),
     {
-      sql: `INSERT INTO ad_accounts (site_id, ad_platform, account_id, account_name, login_id, currency, timezone, config, auto_tagging, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO ad_accounts (site_id, ad_platform, account_id, account_name, login_id, currency, timezone, config, auto_tagging, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, ad_platform) DO UPDATE SET account_name = excluded.account_name, login_id = excluded.login_id, config = excluded.config,
-              auto_tagging = excluded.auto_tagging, last_error = NULL`,
-      params: [site.id, platform, account.id, account.name.slice(0, 200), account.login_id, account.currency, account.timezone, config, account.auto_tagging === null ? null : Number(account.auto_tagging), now],
+              auto_tagging = excluded.auto_tagging, last_error = NULL, retry_at = NULL, version = excluded.version`,
+      params: [site.id, platform, account.id, account.name.slice(0, 200), account.login_id, account.currency, account.timezone, config, account.auto_tagging === null ? null : Number(account.auto_tagging), crypto.randomUUID(), now],
     },
   ]);
   return (await adAccount(rt.db, site.id, platform))!;
 }
 
 export function disconnectAdStatements(siteId: string, platform: AdPlatform): Statement[] {
-  return ["ad_accounts", "ad_costs", "ad_names"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ? AND ad_platform = ?`, params: [siteId, platform] }));
+  return ["ad_accounts", "ad_costs", "ad_names", "ad_tags"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ? AND ad_platform = ?`, params: [siteId, platform] }));
 }
 
 /** After the website's timezone or currency changed: days and amounts are stored in those, so they're read again. */
@@ -157,7 +165,10 @@ export function resyncAdStatements(siteId: string, when?: Statement): Statement[
   const params = [siteId, ...(when?.params ?? [])];
   return [
     { sql: `DELETE FROM ad_costs WHERE site_id = ?${and}`, params },
-    { sql: `UPDATE ad_accounts SET oldest = NULL, newest = NULL, recent_synced_at = NULL, settled_at = NULL WHERE site_id = ?${and}`, params },
+    {
+      sql: `UPDATE ad_accounts SET oldest = NULL, newest = NULL, recent_synced_at = NULL, settled_at = NULL, version = ? WHERE site_id = ?${and}`,
+      params: [crypto.randomUUID(), ...params],
+    },
   ];
 }
 
@@ -207,24 +218,46 @@ export function onSiteDays(rows: AdNumbers[], accountTz: string, siteTz: string,
 
 const ROWS_PER_INSERT = 200;
 const NAMES_PER_INSERT = 45;
+interface Progress {
+  oldest: string;
+  newest: string;
+  recent: number | null;
+  settled: number | null;
+  tagging: number | null;
+}
 const whole = (v: number) => (Number.isFinite(v) ? Math.round(v) : 0);
 
 /**
  * Replaces the days `from` to `to`. Days and ids are checked digits, so they're written into the statement: D1 allows
- * 100 parameters. Nothing is written if the account was disconnected, or the website's days or currency changed, while
- * the numbers were on their way.
+ * 100 parameters. The first statement takes the account from the version it was read at to a new one, along with how far
+ * it is read now, and the others only write to that new one. So nothing is written if, while the numbers were on their
+ * way, the account was disconnected or connected again, the website changed or was reset, or another sync was faster.
  */
-async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, report: AdReport, from: string, to: string, now: number): Promise<Statement[]> {
-  const cells = onSiteDays(report.rows, row.timezone, site.timezone, from, to);
-  const still = "EXISTS (SELECT 1 FROM ad_accounts a JOIN sites s ON s.id = a.site_id WHERE a.site_id = ? AND a.ad_platform = ? AND a.account_id = ? AND s.timezone = ? AND s.currency = ?)";
-  const guard: SqlValue[] = [site.id, row.ad_platform, row.account_id, site.timezone, site.currency];
-  const out: Statement[] = [{ sql: `DELETE FROM ad_costs WHERE site_id = ? AND ad_platform = ? AND day >= ? AND day <= ? AND ${still}`, params: [site.id, row.ad_platform, from, to, ...guard] }];
+async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, report: AdReport, from: string, to: string, progress: Progress, now: number): Promise<Statement[]> {
+  const order = (c: Cell) => `${c.day}|${c.campaign_id}|${c.ad_group_id}|${c.ad_id}`;
+  const cells = onSiteDays(report.rows, row.timezone, site.timezone, from, to).sort((a, b) => (order(a) < order(b) ? -1 : 1));
+  const version = crypto.randomUUID();
+  const still = "EXISTS (SELECT 1 FROM ad_accounts a WHERE a.site_id = ? AND a.ad_platform = ? AND a.version = ?)";
+  const guard: SqlValue[] = [site.id, row.ad_platform, version];
+  const out: Statement[] = [
+    {
+      sql: `UPDATE ad_accounts SET oldest = ?, newest = ?, recent_synced_at = ?, settled_at = ?, auto_tagging = ?, last_error = NULL, retry_at = NULL, version = ?
+            WHERE site_id = ? AND ad_platform = ? AND version = ? AND EXISTS (SELECT 1 FROM sites s WHERE s.id = ad_accounts.site_id AND s.timezone = ? AND s.currency = ?)`,
+      params: [progress.oldest, progress.newest, progress.recent, progress.settled, progress.tagging, version, site.id, row.ad_platform, row.version, site.timezone, site.currency],
+    },
+    { sql: `DELETE FROM ad_costs WHERE site_id = ? AND ad_platform = ? AND day >= ? AND day <= ? AND ${still}`, params: [site.id, row.ad_platform, from, to, ...guard] },
+  ];
   const rates = row.currency === site.currency ? null : await ratesOn(rt.db, [...new Set(cells.map((c) => c.day))], fetch, now);
   const minor = 10 ** currencyDigits(row.currency);
+  // Rounded so that a day adds up: many ad groups can each cost less than a cent.
+  let sum = { day: "", exact: 0, amount: 0, cost: 0 };
   for (let i = 0; i < cells.length; i += ROWS_PER_INSERT) {
     const values = cells.slice(i, i + ROWS_PER_INSERT).map((c) => {
-      const amount = whole(c.amount * minor);
-      const cost = rates ? convertMinor(amount, row.currency, site.currency, rates(c.day)) : amount;
+      const before = c.day === sum.day ? sum : { day: c.day, exact: 0, amount: 0, cost: 0 };
+      const exact = before.exact + c.amount * minor;
+      sum = { day: c.day, exact, amount: whole(exact), cost: whole(rates ? convertMinor(exact, row.currency, site.currency, rates(c.day)) : exact) };
+      const amount = sum.amount - before.amount;
+      const cost = sum.cost - before.cost;
       return `('${c.day}', '${c.campaign_id}', '${c.ad_group_id}', '${c.ad_id}', ${amount}, ${whole(cost)}, ${whole(c.clicks)}, ${whole(c.impressions)})`;
     });
     out.push({
@@ -245,6 +278,19 @@ async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, repor
       params: [site.id, row.ad_platform, ...part.map((n) => n.name.slice(0, 300)), ...guard],
     });
   }
+  // What the campaigns' links are tagged with, as costs added by hand and filters go by that
+  const at = (day: string) => {
+    const [y, m, d] = day.split("-").map(Number);
+    return zonedTime(site.timezone, y, m, d);
+  };
+  out.push({
+    sql: `INSERT INTO ad_tags (site_id, ad_platform, campaign_id, tag)
+          SELECT DISTINCT site_id, ad_platform, campaign_id, utm_campaign FROM sessions
+          WHERE site_id = ? AND started_at >= ? AND started_at < ? AND ad_platform = ? AND utm_campaign IS NOT NULL
+            AND campaign_id IN (SELECT id FROM ad_names WHERE site_id = ? AND ad_platform = ? AND level = 'campaign') AND ${still}
+          LIMIT 1000 ON CONFLICT DO NOTHING`,
+    params: [site.id, at(from), at(addDays(to, 1)), row.ad_platform, site.id, row.ad_platform, ...guard],
+  });
   return out;
 }
 
@@ -262,29 +308,24 @@ export interface AdSyncResult {
   stopped: boolean;
 }
 
-/** One round: recent days that are due, else the next 30 older ones. One round is one or two requests to the platform. */
+/** One round: recent days that are due (or asked for), else the next 30 older ones. One round is one or two requests to the platform. */
 export async function syncAds(
   rt: Runtime,
   site: Site,
   row: AdAccountRow,
-  opts: { now?: number; fetchFn?: FetchFn; budget?: SyncBudget; reader?: AdReader } = {},
+  opts: { now?: number; fetchFn?: FetchFn; budget?: SyncBudget; reader?: AdReader; recent?: boolean } = {},
 ): Promise<AdSyncResult> {
   const now = opts.now ?? Date.now();
   const budget = opts.budget ?? { left: 600, wrote: false };
   const today = formatLocalDate(site.timezone, now);
-  let { oldest, newest, recent_synced_at: recent, settled_at: settled, auto_tagging: tagging } = row;
-  const guard = "site_id = ? AND ad_platform = ? AND account_id = ? AND EXISTS (SELECT 1 FROM sites s WHERE s.id = ad_accounts.site_id AND s.timezone = ? AND s.currency = ?)";
-  const save = (error: string | null) =>
-    rt.db.run(`UPDATE ad_accounts SET oldest = ?, newest = ?, recent_synced_at = ?, settled_at = ?, auto_tagging = ?, last_error = ? WHERE ${guard}`, [
-      oldest, newest, recent, settled, tagging, error, site.id, row.ad_platform, row.account_id, site.timezone, site.currency,
-    ]);
+  const { oldest, newest, recent_synced_at: recent, settled_at: settled } = row;
   try {
     const start = await historyStart(rt.db, site, today);
     const settle = !settled || now - settled >= DAY;
     let from: string;
     let to: string;
     let isRecent = true;
-    if (settle || !recent || now - recent >= RECENT_EVERY || newest === null) {
+    if (opts.recent || settle || !recent || now - recent >= RECENT_EVERY || newest === null) {
       from = addDays(today, 1 - (settle ? SETTLE_DAYS : RECENT_DAYS));
       // After a break, the days in between come first, so that no gap is left.
       if (newest && newest < today) from = earliest(from, addDays(newest, 1 - RECENT_DAYS));
@@ -299,31 +340,35 @@ export async function syncAds(
     const hourly = !sameClock(row.timezone, site.timezone, from, to);
     const reader = opts.reader ?? READERS[row.ad_platform];
     if (!reader) throw new AdError(`${AD_PLATFORM_NAMES[row.ad_platform]} can't be read yet`);
-    // A day of the website can lie on two days of the account.
-    const report = await reader(rt, row, hourly ? { from: addDays(from, -1), to: addDays(to, 1), hourly } : { from, to, hourly }, opts.fetchFn ?? fetch);
-    const statements = await storeStatements(rt, site, row, report, from, to, now);
+    // A day of the website can lie on two days of the account. None of them is asked for before it has begun there.
+    const accountDays = { from: addDays(from, -1), to: earliest(addDays(to, 1), formatLocalDate(row.timezone, now)), hourly };
+    const report = await reader(rt, row, hourly ? accountDays : { from, to, hourly }, opts.fetchFn ?? fetch);
+    const upToNow = isRecent && to === today;
+    const progress: Progress = {
+      oldest: oldest === null ? from : earliest(oldest, from),
+      newest: newest === null ? to : latest(newest, to),
+      recent: upToNow ? now : recent,
+      settled: upToNow && settle ? now : settled,
+      tagging: typeof report.auto_tagging === "boolean" ? Number(report.auto_tagging) : row.auto_tagging,
+    };
+    const statements = await storeStatements(rt, site, row, report, from, to, progress, now);
     if (budget.wrote && statements.length > budget.left) return { days: 0, done: false, stopped: true };
     await rt.db.batch(statements);
     budget.left -= statements.length;
     budget.wrote = true;
-    if (report.auto_tagging !== undefined && report.auto_tagging !== null) tagging = Number(report.auto_tagging);
-    oldest = oldest === null ? from : earliest(oldest, from);
-    newest = newest === null ? to : latest(newest, to);
-    if (isRecent && to === today) {
-      recent = now;
-      if (settle) settled = now;
-    }
-    await save(null);
-    return { days: dayNumber(to) - dayNumber(from) + 1, done: to === today ? oldest <= start : !isRecent && from <= start, stopped: false };
+    return { days: dayNumber(to) - dayNumber(from) + 1, done: to === today ? progress.oldest <= start : !isRecent && from <= start, stopped: false };
   } catch (err) {
-    await save((err instanceof Error ? err.message : String(err)).slice(0, 500));
+    const passing = !(err instanceof GoogleError) || err.status === 429 || err.status >= 500;
+    await rt.db.run("UPDATE ad_accounts SET last_error = ?, retry_at = ? WHERE site_id = ? AND ad_platform = ? AND version = ?", [
+      (err instanceof Error ? err.message : String(err)).slice(0, 500), now + (passing ? RETRY_SOON : RETRY_LATER), site.id, row.ad_platform, row.version,
+    ]);
     throw err;
   }
 }
 
 /** Called by the scheduler: a round or two for each account, starting from another one each time. */
 export async function syncAllAds(rt: Runtime, now = Date.now(), budget: SyncBudget = { left: 600, wrote: false }): Promise<void> {
-  const rows = (await rt.db.all<AdAccountRow>("SELECT * FROM ad_accounts ORDER BY site_id, ad_platform")).map(plain);
+  const rows = (await rt.db.all<AdAccountRow>("SELECT * FROM ad_accounts WHERE retry_at IS NULL OR retry_at <= ? ORDER BY site_id, ad_platform", [now])).map(plain);
   const start = rows.length ? Math.floor(now / 600_000) % rows.length : 0;
   for (let i = 0; i < rows.length && budget.left > 0; i++) {
     const row = rows[(start + i) % rows.length];
@@ -415,11 +460,23 @@ export async function adNames(db: Database, siteId: string): Promise<Map<string,
   return new Map(rows.map((r) => [`${r.ad_platform}|${r.level}|${r.id}`, r.name]));
 }
 
+/** What the visits of each campaign were tagged with, by `platform|id`. */
+export async function adTags(db: Database, siteId: string): Promise<Map<string, Set<string>>> {
+  const rows = await db.all<{ ad_platform: string; campaign_id: string; tag: string }>("SELECT ad_platform, campaign_id, tag FROM ad_tags WHERE site_id = ? LIMIT 10000", [siteId]);
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const key = `${r.ad_platform}|${r.campaign_id}`;
+    out.set(key, (out.get(key) ?? new Set()).add(r.tag.toLowerCase()));
+  }
+  return out;
+}
+
 /**
  * The account whose numbers count instead of a cost added by hand, on the days it covers. A cost with a name of its own
  * ("Agency fee") is something else than the ads, and one for a campaign the account doesn't have is another account's.
+ * A campaign goes by its name, its id or the tag of its links.
  */
-export function coveringAccount(c: CostRow, accounts: AdAccountRow[], names: Map<string, string>): AdAccountRow | null {
+export function coveringAccount(c: CostRow, accounts: AdAccountRow[], names: Map<string, string>, tags: Map<string, Set<string>>): AdAccountRow | null {
   if (c.name !== null) return null;
   for (const a of accounts) {
     if (!a.oldest || !a.newest) continue;
@@ -428,7 +485,9 @@ export function coveringAccount(c: CostRow, accounts: AdAccountRow[], names: Map
     if (c.source !== null && !visits.names.includes(c.source.toLowerCase())) continue;
     if (c.campaign !== null) {
       const wanted = c.campaign.toLowerCase();
-      const known = [...names].some(([k, name]) => k.startsWith(`${a.ad_platform}|campaign|`) && (name.toLowerCase() === wanted || k.endsWith(`|${wanted}`)));
+      const known =
+        [...names].some(([k, name]) => k.startsWith(`${a.ad_platform}|campaign|`) && (name.toLowerCase() === wanted || k.endsWith(`|${wanted}`))) ||
+        [...tags].some(([k, set]) => k.startsWith(`${a.ad_platform}|`) && set.has(wanted));
       if (!known) continue;
     } else if (c.source === null) continue; // A whole channel can hold other platforms' ads too.
     return a;

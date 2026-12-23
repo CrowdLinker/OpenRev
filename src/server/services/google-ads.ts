@@ -20,7 +20,7 @@ const SCOPE = GOOGLE_SCOPES["google-ads"];
 /** Pages have 10,000 rows. */
 const MAX_PAGES = 20;
 /** Accounts looked into when choosing one: each takes a request or two. */
-const MAX_ACCOUNTS = 20;
+const MAX_ACCOUNTS = 40;
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -126,7 +126,7 @@ export async function newGoogleAdsCredentials(rt: Runtime, siteId: string, key: 
 async function savedCredentials(rt: Runtime, row: { site_id: string; config: string }): Promise<GoogleCredentials> {
   if (row.config === GOOGLE_ADS_OAUTH) {
     const creds = await googleOAuthCredentials(rt, row.site_id, "google-ads");
-    if (!creds) throw new GoogleError("Google was disconnected. Connect with Google again in Settings → Data → Ad accounts.", 0, "invalid_grant");
+    if (!creds) throw new GoogleError("Google was disconnected. Connect with Google again in Settings → Data → Google Ads.", 0, "invalid_grant");
     return creds;
   }
   try {

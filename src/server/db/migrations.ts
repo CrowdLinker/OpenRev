@@ -641,8 +641,9 @@ CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
     name: "ad accounts",
     // ad_accounts: the ad account a website reads, one per platform (services/ads.ts). ad_costs: what each campaign and
     // ad group or ad cost per day of the website; '' where the platform has none. `amount` is in the account's
-    // currency, `cost` in the website's. ad_names: their latest names. On visits: which ad they came from, by the
-    // platform's own ids (lib/ad-ids.ts).
+    // currency, `cost` in the website's. ad_names: their latest names. ad_tags: the utm_campaign visits of a campaign
+    // carried. ad_accounts.version changes with every write, so that a slow sync can't undo a later one. On visits:
+    // which ad they came from, by the platform's own ids (lib/ad-ids.ts).
     sql: `
 CREATE TABLE IF NOT EXISTS ad_accounts (
   site_id TEXT NOT NULL,
@@ -659,6 +660,8 @@ CREATE TABLE IF NOT EXISTS ad_accounts (
   recent_synced_at BIGINT,
   settled_at BIGINT,
   last_error TEXT,
+  retry_at BIGINT,
+  version TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   PRIMARY KEY (site_id, ad_platform)
 );
@@ -683,6 +686,13 @@ CREATE TABLE IF NOT EXISTS ad_names (
   id TEXT NOT NULL,
   name TEXT NOT NULL,
   PRIMARY KEY (site_id, ad_platform, level, id)
+);
+CREATE TABLE IF NOT EXISTS ad_tags (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform, campaign_id, tag)
 );
 ALTER TABLE sessions ADD COLUMN ad_platform TEXT;
 ALTER TABLE sessions ADD COLUMN campaign_id TEXT;

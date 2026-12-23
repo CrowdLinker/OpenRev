@@ -63,13 +63,14 @@ export function adRoutes() {
     });
   });
 
-  /** Reads some more days. The settings page calls it until `done`. */
+  /** Reads some more days, the last ones first with `recent`. The settings page calls it until `done`. */
   app.post("/:platform/sync", async (c) => {
     const site = await load(c);
     const rt = c.get("rt");
     const row = await adAccount(rt.db, site.id, platformOf(c));
     if (!row) fail(404, "That ad account isn't connected");
-    return told(async () => c.json(await syncAds(rt, site, row)));
+    const { recent } = await readJson<{ recent?: unknown }>(c);
+    return told(async () => c.json(await syncAds(rt, site, row, { recent: recent === true })));
   });
 
   /** Deletes the account with its numbers. Costs added by hand for the same days count again. */

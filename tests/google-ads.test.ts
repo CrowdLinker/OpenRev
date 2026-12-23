@@ -5,7 +5,7 @@ import type { Database } from "../src/server/db/types";
 import { adIds } from "../src/server/lib/ad-ids";
 import { clearGoogleTokens } from "../src/server/lib/google";
 import { buildStatsQuery } from "../src/server/routes/helpers";
-import { adAccount, onSiteDays, syncAds, syncAllAds } from "../src/server/services/ads";
+import { adAccount, onSiteDays, resyncAdStatements, syncAds, syncAllAds } from "../src/server/services/ads";
 import { listCosts, saveCosts } from "../src/server/services/costs";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { getSite, type Site } from "../src/server/services/sites";
@@ -171,7 +171,7 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     clearGoogleTokens();
     google = fakeAds();
     vi.stubGlobal("fetch", google.fetchFn);
-    for (const t of ["costs", "payments", "sessions", "ad_accounts", "ad_costs", "ad_names", "jobs"]) await rt.db.run(`DELETE FROM ${t}`);
+    for (const t of ["costs", "payments", "sessions", "ad_accounts", "ad_costs", "ad_names", "ad_tags", "jobs"]) await rt.db.run(`DELETE FROM ${t}`);
     await setSite({ timezone: "UTC", currency: "USD", created_at: Date.parse("2026-05-01T00:00:00Z") });
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -294,7 +294,7 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     expect(await by("utm_campaign")).toEqual([["Everything Max", 200, 400, null], ["Brand", 100, 300, null], ["", 0, 800, "revenue_without_costs"]]);
     expect(await by("source")).toEqual([["Google", 300, 700, null], ["Newsletter", 0, 800, "revenue_without_costs"]]);
     expect(await by("ad_group")).toEqual([["", 200, 400, null], ["Shoes", 100, 100, null]]);
-    const totals = await Promise.all((["channel", "source", "utm_campaign", "ad_group", "ad"] as const).map(async (g) => (await report(g)).totals));
+    const totals = await Promise.all((["channel", "source", "utm_campaign", "ad_group"] as const).map(async (g) => (await report(g)).totals));
     for (const t of totals) expect(t).toEqual(totals[0]);
     for (const tag of ["summer", "Brand"]) {
       const r = await report("utm_campaign", { filters: JSON.stringify([{ dim: "utm_campaign", op: "is", values: [tag] }]) });
@@ -372,6 +372,84 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     await rt.db.run("UPDATE sites SET timezone = 'UTC' WHERE id = ?", [site.id]);
     await during(() => rt.db.run("DELETE FROM ad_accounts"));
     expect(await stored()).toEqual([]);
+  });
+
+  it("loses no days when the website is reset, the account connected again, or another sync is faster", async () => {
+    google.state.spend = [{ at: "2026-05-03T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }, { at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    const finish = async () => {
+      for (let i = 0; i < 5 && !(await sync()).done; i++);
+      expect((await stored()).map((r) => r[0])).toEqual(["2026-05-03", "2026-06-18"]);
+      expect(await adAccount(rt.db, site.id, "google_ads")).toMatchObject({ oldest: "2026-05-01", newest: "2026-06-20" });
+    };
+    await connect();
+    await finish();
+    const changes: (() => Promise<unknown>)[] = [
+      () => rt.db.batch(resyncAdStatements(site.id)),
+      async () => { await owner(`/api/sites/${site.id}/ads/google_ads`, undefined, "DELETE"); await connect(); },
+    ];
+    for (const change of changes) {
+      const row = (await adAccount(rt.db, site.id, "google_ads"))!;
+      let changed = false;
+      await syncAds(rt, site, row, { now: NOW, recent: true, fetchFn: async (u, i) => { if (!changed) { changed = true; await change(); } return google.fetchFn(u, i); } });
+      expect((await adAccount(rt.db, site.id, "google_ads"))!.oldest).toBeNull();
+      await finish();
+    }
+    // Two at once from the same start: the slower one changes nothing.
+    await rt.db.batch(resyncAdStatements(site.id));
+    const row = (await adAccount(rt.db, site.id, "google_ads"))!;
+    await Promise.all([syncAds(rt, site, row, { now: NOW }), syncAds(rt, site, row, { now: NOW })]);
+    await finish();
+  });
+
+  it("knows a hand-added cost by the tag of the campaign's links, and keeps it for filters", async () => {
+    google.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    await visit("a", "2026-06-18", { campaign: "9001", tag: "summer", source: "YouTube" });
+    await saveCosts(rt, site, [{ amount: 1, date: "2026-06-18", source: "Google", campaign: "Summer" }], { origin: "manual", now: NOW });
+    await connect();
+    await sync();
+    expect((await report("channel")).totals.cost).toBe(100);
+    expect((await report("source")).rows.map((r) => [r.value, r.note])).toEqual([["Google", "costs_without_revenue"]]);
+    expect((await report("utm_campaign", { filters: JSON.stringify([{ dim: "utm_campaign", op: "is", values: ["summer"] }]) })).totals.cost).toBe(100);
+    const groups = async () => (await report("ad_group")).rows.map((r) => [r.value, r.cost, r.revenue, r.note]);
+    expect(await groups()).toEqual([["Shoes", 100, 0, "ad_groups_not_tagged"]]);
+    await pay("a", "2026-06-19", 700, await visit("a", "2026-06-19", { campaign: "9001" }));
+    expect(await groups()).toEqual([["Shoes", 100, 0, "ad_groups_not_tagged"], ["", 0, 700, "revenue_without_costs"]]);
+  });
+
+  it("counts visits tagged with the campaign's id", async () => {
+    google.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    await visit("a", "2026-06-18", { tag: "9001" });
+    await connect();
+    await sync();
+    expect((await report("utm_campaign")).rows.map((r) => [r.value, r.visitors, r.note])).toEqual([["Brand", 1, "costs_without_revenue"]]);
+  });
+
+  it("adds up what each ad group spent below a cent", async () => {
+    google.state.spend = Array.from({ length: 30 }, (_, i) => ({ at: "2026-06-18T10:00:00Z", campaign: "9001", group: String(600 + i), micros: 4_000 }));
+    await connect();
+    await sync();
+    expect((await stored()).reduce((sum, r) => sum + Number(r[3]), 0)).toBe(12);
+  });
+
+  it("reads the last days again when asked, and leaves a refusing Google alone for a while", async () => {
+    google.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    await connect();
+    for (let i = 0; i < 5 && !(await sync()).done; i++);
+    google.state.spend[0].micros = 2_000_000;
+    await sync(NOW + 3_600_000);
+    expect((await stored())[0][3]).toBe(100);
+    await syncAds(rt, site, (await adAccount(rt.db, site.id, "google_ads"))!, { now: NOW + 3_600_000, recent: true });
+    expect((await stored())[0][3]).toBe(200);
+    google.state.error = { status: 403, code: "USER_PERMISSION_DENIED" };
+    google.state.queries = [];
+    await syncAllAds(rt, NOW + DAY);
+    const asked = google.state.queries.length;
+    expect(asked).toBeGreaterThan(0);
+    await syncAllAds(rt, NOW + DAY + 5 * 3_600_000);
+    expect(google.state.queries.length).toBe(asked);
+    google.state.error = null;
+    await syncAllAds(rt, NOW + DAY + 6 * 3_600_000);
+    expect(await adAccount(rt.db, site.id, "google_ads")).toMatchObject({ last_error: null, retry_at: null });
   });
 
   it("starts again after the website's timezone or currency changed", async () => {

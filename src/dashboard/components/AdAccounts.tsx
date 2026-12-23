@@ -51,12 +51,12 @@ export function AdAccounts() {
   const account = status.data?.accounts.find((a) => a.ad_platform === "google_ads");
   const signedIn = !!google.data?.connections["google-ads"];
 
-  const sync = async () => {
+  const sync = async (recent = false) => {
     setBusy("sync");
     setError(null);
     try {
       for (let i = 0; i < 60; i++) {
-        const { done } = await api<{ done: boolean }>(`${base}/sync`, { body: {} });
+        const { done } = await api<{ done: boolean }>(`${base}/sync`, { body: { recent: recent && i === 0 } });
         status.reload();
         if (done) break;
       }
@@ -97,11 +97,12 @@ export function AdAccounts() {
   // Back from Google: with one account there's nothing to choose.
   const asked = useRef(false);
   useEffect(() => {
-    if (!signedIn || account || !status.data || asked.current) return;
+    // Signed in again for a connected account: it's read with the new sign-in from now on.
+    if (!signedIn || !status.data || asked.current || (account && !returned?.connected)) return;
     asked.current = true;
-    void connect();
+    void connect(account?.account_id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signedIn, account, status.data]);
+  }, [signedIn, account, status.data, returned]);
 
   if (!allowed) return null;
   const picker = choices.length > 0 && (
@@ -123,7 +124,7 @@ export function AdAccounts() {
         <Button
           variant="ghost"
           onClick={async () => {
-            await disconnectGoogle(site!.id, "google-ads", { revoke: false }).catch(setError);
+            if (!account) await disconnectGoogle(site!.id, "google-ads", { revoke: false }).catch(setError);
             setChoices([]);
             google.reload();
           }}
@@ -185,9 +186,10 @@ export function AdAccounts() {
               </span>
             </div>
             {account.last_error && <ErrorBox error={`Last read failed: ${account.last_error}`} />}
+            {picker}
             <Matching status={status.data!} account={account} />
             <div className="flex flex-wrap gap-2">
-              <Button loading={busy === "sync"} disabled={!!busy} onClick={sync}>
+              <Button loading={busy === "sync"} disabled={!!busy} onClick={() => sync(true)}>
                 Read now
               </Button>
               {oauth && account.last_error && (
@@ -201,7 +203,9 @@ export function AdAccounts() {
                 onClick={async () => {
                   if (!confirm("Disconnect Google Ads and delete the costs read from it? Costs you added by hand count again.")) return;
                   await api(base, { method: "DELETE" }).catch(setError);
-                  asked.current = false;
+                  // Choosing an account again takes a new sign-in, which opens this page anew.
+                  asked.current = true;
+                  setChoices([]);
                   status.reload();
                   google.reload();
                   reloadMeta();
@@ -260,15 +264,15 @@ function Matching({ status, account }: { status: Status; account: Account }) {
           <p className="mt-2 text-zinc-600 dark:text-zinc-400">
             {off
               ? "Turn on auto-tagging in Google Ads (Admin → Account settings → Auto-tagging). Google then adds the campaign to every link."
-              : "Open one of their ads. If the address you end up on has no gad_campaignid, a redirect on your website drops it. If it does, check that the page has the OpenRev script."}
+              : "Open the page their ads lead to with ?gad_campaignid=1 behind its address. If that disappears while the page loads, a redirect drops it. If it stays, check that the page has the OpenRev script."}
           </p>
         </div>
       )}
       {!status.ad_groups.google_ads && (
         <details className="rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <summary className="cursor-pointer font-medium text-zinc-600 select-none dark:text-zinc-400">See revenue by ad group and ad too</summary>
+          <summary className="cursor-pointer font-medium text-zinc-600 select-none dark:text-zinc-400">See revenue by ad group too</summary>
           <p className="mt-2 text-zinc-600 dark:text-zinc-400">
-            Google only adds the campaign by itself. For ad groups and ads, paste this as the <b>final URL suffix</b> in Google Ads (Admin → Account settings → Tracking Template):
+            Google only adds the campaign by itself. For ad groups, paste this as the <b>final URL suffix</b> in Google Ads (Admin → Account settings → Tracking Template):
           </p>
           <code className="mt-2 block rounded bg-zinc-100 p-2 text-xs break-all select-all dark:bg-zinc-900">{GOOGLE_SUFFIX}</code>
         </details>

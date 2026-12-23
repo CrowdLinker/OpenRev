@@ -54,7 +54,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
-        {tab === "data" && <DataSettings site={site} />}
+        {tab === "data" && <DataSettings key={site.id} site={site} />}
       </div>
     </div>
   );

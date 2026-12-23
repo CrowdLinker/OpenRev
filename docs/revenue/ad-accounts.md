@@ -31,13 +31,13 @@ If you use a manager account, you can pick any account under it. A website reads
 OpenRev has to recognise the visits an ad brought.
 
 - **Campaigns:** turn on **auto-tagging** in Google Ads (**Admin → Account settings → Auto-tagging**). Google then adds the campaign's id to every link, as `gad_campaignid`. A `utm_campaign` with the campaign's name or id works too.
-- **Ad groups and ads:** auto-tagging doesn't add these. Under **Admin → Account settings → Tracking Template**, paste this as the **Final URL suffix**:
+- **Ad groups:** auto-tagging doesn't add these. Under **Admin → Account settings → Tracking Template**, paste this as the **Final URL suffix**:
 
   ```
   campaign_id={campaignid}&ad_group_id={adgroupid}&ad_id={creative}
   ```
 
-  Performance Max campaigns have no ad groups, so their costs stand on a row of their own.
+  It also keeps which ad each visit came from. Performance Max campaigns have no ad groups, so their costs stand on a row of their own.
 
 Settings lists campaigns that got clicks in the last 30 days but have no visits, with what to check. Visits from before you tagged your links, or before this version of OpenRev, can only be matched by their `utm_campaign`.
 
@@ -45,11 +45,11 @@ OpenRev leaves out Google's click id (`gclid`) on purpose. It points to one clic
 
 ## What to know about the numbers
 
-- **Corrections.** Google changes its numbers for a while, for example when it takes invalid clicks off. OpenRev reads the last 3 days again every 6 hours, and the last 30 days once a day. Changes to older days aren't picked up.
+- **Corrections.** Google changes its numbers for a while, for example when it takes invalid clicks off. OpenRev reads the last 3 days again every 6 hours, and the last 30 days once a day. Changes to older days aren't picked up. **Read now** in Settings reads the last days right away.
 - **Days** are your website's. If your ad account keeps another time, OpenRev reads it by the hour and puts each hour on the right day.
 - **Currency.** Costs in another currency are converted at each day's rate.
 - **History** goes back to when your website, its visits or its payments start, up to three years.
-- **Costs you added by hand** for the same source or campaign don't count on the days the account covers. They stay in the list, marked **Replaced by Google Ads**, and count again when you disconnect. A cost with a name of its own, such as "Agency fee", always counts. So does one for a campaign the account doesn't have.
+- **Costs you added by hand** for the same source or campaign (its name, its id or the `utm_campaign` of its links) don't count on the days the account covers. They stay in the list, marked **Replaced by Google Ads**, and count again when you disconnect. A cost with a name of its own, such as "Agency fee", always counts. So does one for a campaign the account doesn't have.
 - **Taxes, fees and credits** that aren't part of a campaign's cost aren't included.
 
 ## If something doesn't work
@@ -59,4 +59,5 @@ OpenRev leaves out Google's click id (`gclid`) on purpose. It points to one clic
 | "Google only lets … read test accounts so far" | The project still has Test access: apply for Explorer (step 1). |
 | "The API isn't enabled" | Enable the Google Ads API in the project of the key or the OAuth client. |
 | "… can't open any Google Ads account" | Add the service account, or the Google account you signed in with, under **Admin → Access and security** in Google Ads. |
+| Your account isn't in the list | OpenRev looks at the first 40 accounts your sign-in opens directly. Use a service account that only this account has added. |
 | "Google's daily limit … is used up" | Many websites share the project. OpenRev goes on the next day; Basic access allows more. |
