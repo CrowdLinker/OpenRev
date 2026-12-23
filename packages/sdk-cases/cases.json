@@ -1,0 +1,341 @@
+[
+  {
+    "name": "screens and goals share the visitor and the session",
+    "steps": [
+      ["track", "app_opened"],
+      ["screen", "Home"],
+      ["screen", "Settings/Billing"],
+      ["screen", " /pricing "],
+      ["track", "trial_started", { "plan": "pro", "seats": 3, "annual": true, "price": 9.99 }]
+    ],
+    "expect": [
+      ["v1 s1 goal /", { "name": "app_opened" }],
+      "v1 s1 pageview /Home",
+      "v1 s1 pageview /Settings/Billing",
+      "v1 s1 pageview /pricing",
+      ["v1 s1 goal /pricing", { "name": "trial_started", "props": { "plan": "pro", "seats": 3, "annual": true, "price": 9.99 } }]
+    ]
+  },
+  {
+    "name": "sends the app version, the device and the language",
+    "steps": [["screen", "Home"]],
+    "expect": [
+      [
+        "v1 s1 pageview /Home",
+        {
+          "websiteId": "site1234",
+          "referrer": null,
+          "language": "en-CA",
+          "app": { "version": "2.3.1", "os": "ios", "osVersion": "17.4", "device": "phone" }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "an empty screen name is the root",
+    "steps": [["screen", ""]],
+    "expect": ["v1 s1 pageview /"]
+  },
+  {
+    "name": "identify sends the user, with the other fields as properties",
+    "steps": [["identify", { "user_id": "usr_1", "email": "ada@example.com", "name": "Ada", "plan": "pro" }]],
+    "expect": [
+      ["v1 s1 identify /", { "userId": "usr_1", "email": "ada@example.com", "name": "Ada", "props": { "plan": "pro", "name": "Ada" } }]
+    ]
+  },
+  {
+    "name": "payment sends the hint",
+    "steps": [["payment", { "email": "ada@example.com" }], ["payment", { "ref": "cs_123", "provider": "stripe" }]],
+    "expect": [
+      ["v1 s1 payment /", { "email": "ada@example.com" }],
+      ["v1 s1 payment /", { "ref": "cs_123", "provider": "stripe" }]
+    ]
+  },
+  {
+    "name": "a relaunch within 30 minutes continues the session, and the current screen starts over",
+    "steps": [["screen", "Home"], ["wait", 600000], ["restart"], ["track", "resumed"], ["screen", "Feed"]],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 goal /", "v1 s1 pageview /Feed"]
+  },
+  {
+    "name": "a session ends after 30 minutes without events",
+    "steps": [
+      ["screen", "Home"],
+      ["wait", 1800000],
+      ["screen", "Feed"],
+      ["wait", 1800001],
+      ["screen", "Feed"],
+      ["restart"],
+      ["wait", 1800001],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Feed", "v1 s2 pageview /Feed", "v1 s3 pageview /Home"]
+  },
+  {
+    "name": "engaged time is sent when the app goes to the background, once",
+    "steps": [
+      ["screen", "Home"],
+      ["wait", 20000],
+      ["background"],
+      ["background"],
+      ["wait", 5000],
+      ["foreground"],
+      ["wait", 900],
+      ["background"]
+    ],
+    "expect": ["v1 s1 pageview /Home", ["v1 s1 engagement /Home", { "engagedMs": 20000 }]]
+  },
+  {
+    "name": "engaged time after the session ended doesn't start another one",
+    "steps": [["screen", "Home"], ["wait", 2400000], ["background"], ["foreground"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home", "v1 s2 pageview /Home"]
+  },
+  {
+    "name": "the link that launches a new install brings the website's visitor and the campaign",
+    "steps": [
+      ["launchURL", "example://welcome?_or_vid=visitor-web-0001&_or_sid=session-web-0001&utm_source=website&utm_campaign=download%20page"],
+      ["screen", "Onboarding"],
+      ["track", "subscribed"]
+    ],
+    "expect": [
+      "visitor-web-0001 s1 pageview /Onboarding?utm_source=website&utm_campaign=download+page",
+      "visitor-web-0001 s1 goal /Onboarding"
+    ]
+  },
+  {
+    "name": "the campaign goes on the session's first event, whatever it is",
+    "steps": [
+      ["launchURL", "https://example.com/open?utm_source=newsletter&page=2"],
+      ["identify", { "user_id": "usr_1" }],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 identify /?utm_source=newsletter", "v1 s1 pageview /Home"]
+  },
+  {
+    "name": "a link with a campaign starts a new session, and one without doesn't",
+    "steps": [
+      ["screen", "Home"],
+      ["link", "https://example.com/open?item=4"],
+      ["screen", "Item"],
+      ["link", "https://example.com/open?ref=partner#utm_source=no"],
+      ["screen", "Item"],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Item", "v1 s2 pageview /Item?ref=partner", "v1 s2 pageview /Home"]
+  },
+  {
+    "name": "campaign values survive encoding",
+    "steps": [
+      ["link", "example://open?utm_source=a%26b+c&utm_medium=100%&utm_term=caf%C3%A9&gclid=x%2By&utm_source=last&UTM_CONTENT=no&fbclid"],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home?utm_source=last&utm_medium=100%25&utm_term=caf%C3%A9&gclid=x%2By&fbclid="]
+  },
+  {
+    "name": "a link can't move an install older than a day to another visitor",
+    "steps": [
+      ["screen", "Home"],
+      ["wait", 86400000],
+      ["restart"],
+      ["launchURL", "https://example.com/open?_or_vid=visitor-web-0002"],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s2 pageview /Home"]
+  },
+  {
+    "name": "a link brings the visitor to an install younger than a day",
+    "steps": [
+      ["screen", "Home"],
+      ["wait", 86399000],
+      ["link", "https://example.com/open?_or_vid=visitor-web-0003"],
+      ["screen", "Home"],
+      ["restart"],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "visitor-web-0003 s2 pageview /Home", "visitor-web-0003 s2 pageview /Home"]
+  },
+  {
+    "name": "ignores a visitor id that isn't one",
+    "steps": [["launchURL", "https://example.com/open?_or_vid=short"], ["screen", "Home"], ["link", "https://example.com/open?_or_vid=no%20spaces%20here"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Home"]
+  },
+  {
+    "name": "reads the install referrer once",
+    "steps": [
+      ["installReferrer", "utm_source=google-play&utm_medium=banner&_or_vid=visitor-web-0004"],
+      ["screen", "Home"],
+      ["restart"],
+      ["installReferrer", "utm_source=again&_or_vid=visitor-web-0005"],
+      ["screen", "Home"]
+    ],
+    "expect": ["visitor-web-0004 s1 pageview /Home?utm_source=google-play&utm_medium=banner", "visitor-web-0004 s1 pageview /Home"]
+  },
+  {
+    "name": "reads an install referrer that was encoded twice, and one with a value that needs encoding",
+    "steps": [["installReferrer", "utm_source%3Dgoogle-play%26utm_campaign%3Da%2526b"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home?utm_source=google-play&utm_campaign=a%26b"]
+  },
+  {
+    "name": "keeps an encoded ampersand in an install referrer",
+    "steps": [["installReferrer", "utm_source=google-play&utm_campaign=a%26b"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home?utm_source=google-play&utm_campaign=a%26b"]
+  },
+  {
+    "name": "sends events queued while offline once, in order, with the next one",
+    "steps": [
+      ["network", "offline"],
+      ["screen", "Home"],
+      ["track", "a"],
+      ["track", "b"],
+      ["network", "ok"],
+      ["track", "c"]
+    ],
+    "expect": [
+      "v1 s1 pageview /Home",
+      ["v1 s1 goal /Home", { "name": "a" }],
+      ["v1 s1 goal /Home", { "name": "b" }],
+      ["v1 s1 goal /Home", { "name": "c" }]
+    ]
+  },
+  {
+    "name": "keeps events the server has no time for",
+    "steps": [
+      ["network", "503"],
+      ["track", "a"],
+      ["network", "429"],
+      ["track", "b"],
+      ["network", "html"],
+      ["track", "c"],
+      ["network", "ok"],
+      ["track", "d"]
+    ],
+    "expect": [
+      ["v1 s1 goal /", { "name": "a" }],
+      ["v1 s1 goal /", { "name": "b" }],
+      ["v1 s1 goal /", { "name": "c" }],
+      ["v1 s1 goal /", { "name": "d" }]
+    ]
+  },
+  {
+    "name": "drops events the server refuses",
+    "steps": [["network", "400"], ["track", "a"], ["network", "ok"], ["track", "b"]],
+    "expect": [["v1 s1 goal /", { "name": "b" }]]
+  },
+  {
+    "name": "counts an event once when the answer gets lost",
+    "steps": [["network", "lost"], ["screen", "Home"], ["track", "a"], ["network", "ok"], ["track", "b"]],
+    "expect": ["v1 s1 pageview /Home", ["v1 s1 goal /Home", { "name": "a" }], ["v1 s1 goal /Home", { "name": "b" }]]
+  },
+  {
+    "name": "keeps at most 50 events while offline: the first ones",
+    "steps": [["network", "offline"], ["track", "queued", null, 60], ["network", "ok"], ["track", "online"]],
+    "expectCounts": { "queued": 50, "online": 1 }
+  },
+  {
+    "name": "opting out drops what wasn't sent and stops tracking, also after a relaunch",
+    "steps": [
+      ["screen", "Home"],
+      ["network", "offline"],
+      ["track", "queued"],
+      ["optOut", true],
+      ["network", "ok"],
+      ["screen", "Secret"],
+      ["restart"],
+      ["screen", "Secret"],
+      ["optOut", false],
+      ["screen", "Back"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Back"]
+  },
+  {
+    "name": "events queued while offline survive the app being killed",
+    "skip": { "react-native": "keeps its queue in memory" },
+    "steps": [
+      ["network", "offline"],
+      ["launchURL", "https://example.com/open?utm_source=newsletter"],
+      ["screen", "Home"],
+      ["track", "a"],
+      ["restart"],
+      ["track", "b"],
+      ["restart"],
+      ["network", "ok"],
+      ["screen", "Later"]
+    ],
+    "expect": [
+      "v1 s1 pageview /Home?utm_source=newsletter",
+      ["v1 s1 goal /Home", { "name": "a" }],
+      ["v1 s1 goal /", { "name": "b" }],
+      "v1 s1 pageview /Later"
+    ]
+  },
+  {
+    "name": "an app killed before the answer arrives doesn't count the event twice",
+    "skip": { "react-native": "keeps its queue in memory" },
+    "steps": [["network", "lost"], ["track", "a"], ["restart"], ["network", "ok"], ["track", "b"]],
+    "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }]]
+  },
+  {
+    "name": "sends queued events again by itself once the network is back",
+    "skip": { "react-native": "sends them with the next event" },
+    "steps": [["network", "offline"], ["track", "a"], ["wait", 30000], ["network", "ok"], ["wait", 60000]],
+    "expect": [["v1 s1 goal /", { "name": "a" }]]
+  },
+  {
+    "name": "sends queued events when the app comes back to the foreground",
+    "skip": { "react-native": "sends them with the next event" },
+    "steps": [["network", "offline"], ["track", "a"], ["background"], ["network", "ok"], ["foreground"]],
+    "expect": [["v1 s1 goal /", { "name": "a" }]]
+  },
+  {
+    "name": "engaged time isn't counted twice when the answer gets lost",
+    "steps": [["screen", "Home"], ["wait", 20000], ["network", "lost"], ["background"], ["network", "ok"], ["foreground"], ["track", "a"]],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 engagement /Home", ["v1 s1 goal /Home", { "name": "a" }]]
+  },
+  {
+    "name": "an event a firewall blocks doesn't hold back the others",
+    "skip": { "react-native": "holds back only what it couldn't send" },
+    "steps": [["poison", "bad", 403], ["track", "bad"], ["track", "a"], ["track", "b"], ["track", "c"]],
+    "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }], ["v1 s1 goal /", { "name": "c" }]]
+  },
+  {
+    "name": "a screen's name can have the signs of an address, and keeps the campaign",
+    "steps": [["link", "https://example.com/open?utm_source=email"], ["screen", "What's new?"], ["screen", "C# at 50% off"]],
+    "expect": ["v1 s1 pageview /What's new%3F?utm_source=email", "v1 s1 pageview /C%23 at 50%25 off"]
+  },
+  {
+    "name": "a question mark after the # isn't a query",
+    "steps": [["link", "https://example.com/books#details?utm_source=no&_or_vid=visitor-web-0001"], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home"]
+  },
+  {
+    "name": "an install referrer isn't an address: ? and # belong to its values",
+    "steps": [["installReferrer", "utm_source=google-play&utm_term=why?&utm_campaign=#1&_or_vid=visitor-web-0001"], ["screen", "Home"]],
+    "expect": ["visitor-web-0001 s1 pageview /Home?utm_source=google-play&utm_term=why%3F&utm_campaign=%231"]
+  },
+  {
+    "name": "identify without a user is ignored, and leaves the campaign for the next event",
+    "steps": [["link", "https://example.com/open?utm_source=email"], ["identify", { "user_id": " ", "name": "Ada" }], ["screen", "Home"]],
+    "expect": ["v1 s1 pageview /Home?utm_source=email"]
+  },
+  {
+    "name": "links are ignored while opted out",
+    "steps": [
+      ["screen", "Home"],
+      ["optOut", true],
+      ["link", "https://example.com/open?_or_vid=visitor-web-0001&utm_source=email"],
+      ["optOut", false],
+      ["screen", "Home"]
+    ],
+    "expect": ["v1 s1 pageview /Home", "v1 s1 pageview /Home"]
+  },
+  {
+    "name": "time spent opted out isn't engaged time",
+    "steps": [["screen", "Home"], ["optOut", true], ["wait", 600000], ["optOut", false], ["wait", 5000], ["background"]],
+    "expect": ["v1 s1 pageview /Home", ["v1 s1 engagement /Home", { "engagedMs": 5000 }]]
+  },
+  {
+    "name": "an event the server always fails on doesn't hold back the others",
+    "skip": { "react-native": "holds back only what it couldn't send" },
+    "steps": [["poison", "bad"], ["track", "bad"], ["track", "a"], ["track", "b"], ["track", "c"]],
+    "expect": [["v1 s1 goal /", { "name": "a" }], ["v1 s1 goal /", { "name": "b" }], ["v1 s1 goal /", { "name": "c" }]]
+  }
+]

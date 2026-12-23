@@ -1,0 +1,512 @@
+package io.github.crowdlinker.openrev
+
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+internal class AppInfo(
+    val websiteId: String,
+    val appId: String,
+    val version: String?,
+    val os: String,
+    val osVersion: String?,
+    /** "phone" or "tablet". */
+    val device: String,
+    val language: String?,
+)
+
+/** The thread the client works on, and its clock, so tests can move time. */
+internal interface Loop {
+    /** Milliseconds since 1970. */
+    fun now(): Long
+
+    /** Runs blocks one after the other, in order. */
+    fun post(block: () -> Unit)
+
+    fun postDelayed(ms: Long, block: () -> Unit)
+}
+
+internal class ThreadLoop(private val onError: (Throwable) -> Unit) : Loop {
+    private val executor = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "OpenRev").apply {
+            isDaemon = true
+            priority = 3
+        }
+    }
+
+    override fun now(): Long = System.currentTimeMillis()
+
+    override fun post(block: () -> Unit) = executor.execute(guarded(block))
+
+    override fun postDelayed(ms: Long, block: () -> Unit) {
+        executor.schedule(guarded(block), ms, TimeUnit.MILLISECONDS)
+    }
+
+    /** Analytics must never crash the app, whatever goes wrong in here. */
+    private fun guarded(block: () -> Unit) = Runnable {
+        try {
+            block()
+        } catch (e: Throwable) {
+            onError(e)
+        }
+    }
+}
+
+/** Reads Google Play's install referrer, and calls back once: the referrer or null, and whether to ask again next time. */
+internal fun interface ReferrerSource {
+    fun read(done: (referrer: String?, askAgain: Boolean) -> Unit)
+}
+
+/**
+ * The platform-independent part of the SDK. The Swift SDK's Client.swift is the same, step by step, and both run
+ * packages/sdk-cases/cases.json.
+ *
+ * The public methods can be called on any thread: they note the time and return, and the work happens on [loop], in the
+ * order of the calls. Every property is used there only.
+ */
+internal class Client(
+    private val info: AppInfo,
+    private val store: Store,
+    private val transport: Transport,
+    private val loop: Loop,
+    private val log: ((String) -> Unit)? = null,
+) {
+    private class Event(val key: String, val payload: JSONObject) {
+        val isEngagement get() = payload.optString("type") == "engagement"
+    }
+
+    /** An event made while a link may still arrive, with what's needed to make it again. */
+    private class Draft(val key: String, val type: String, val path: String, val time: Long)
+
+    private var state: SavedState? = null
+
+    /** Opted out or in while the storage couldn't be read. */
+    private var wantedOptOut: Boolean? = null
+    private var events = mutableListOf<Event>()
+    private var lastNumber = 0L
+    private var path = "/"
+
+    private var holding = false
+    private var drafts = mutableListOf<Draft>()
+
+    /** The campaign one of the drafts carries, for when they're addressed again. */
+    private var heldCampaign: Parameters = emptyMap()
+    private var whenReady = mutableListOf<() -> Unit>()
+
+    private var sending: String? = null
+
+    /** Events the server failed on while it took others, in this round and over several. */
+    private val skipped = mutableSetOf<String>()
+    private val failedRounds = mutableMapOf<String, Int>()
+    private val countedRound = mutableSetOf<String>()
+    private var failures = 0
+    private var notBefore = 0L
+    private var timer = 0
+
+    private var foregroundAt: Long? = null
+    private var seenForeground = false
+    private var engaged = 0L
+
+    // Calls, from any thread
+
+    /**
+     * Loads what the last launch left. On a new install, events wait for [referrer], up to [REFERRER_WAIT], so it can
+     * still say which visitor they belong to.
+     */
+    fun start(referrer: ReferrerSource? = null) = loop.post {
+        if (load() && referrer != null && state?.referrerRead == false) {
+            holding = true
+            loop.postDelayed(REFERRER_WAIT) { release() }
+            referrer.read { text, askAgain ->
+                loop.post {
+                    if (text != null) applyInstallReferrer(text) else if (!askAgain) markReferrerRead()
+                    release()
+                }
+            }
+        }
+        pump()
+    }
+
+    fun screen(name: String) {
+        val time = loop.now()
+        loop.post {
+            val trimmed = name.trim()
+            path = encodedPath((if (trimmed.startsWith("/")) trimmed else "/$trimmed").take(300))
+            // The SDK was started after the app came to the foreground.
+            if (!seenForeground) enterForeground(time)
+            record("pageview", JSONObject(), time)
+        }
+    }
+
+    fun track(name: String, props: JSONObject?) = send("goal", JSONObject().put("name", text(name)).put("props", props))
+
+    fun identify(userId: String?, email: String?, name: String?, image: String?, props: JSONObject?) {
+        if (userId.isNullOrBlank() && email.isNullOrEmpty()) {
+            log?.invoke("identify needs a userId or an email: ignored")
+            return
+        }
+        val all = props ?: JSONObject()
+        if (name != null) all.put("name", text(name))
+        if (image != null) all.put("image", text(image))
+        val user = JSONObject()
+            .put("userId", userId?.let(::text))
+            .put("email", email?.let(::text))
+            .put("name", name?.let(::text))
+            .put("image", image?.let(::text))
+            .put("props", all)
+        send("identify", user)
+    }
+
+    fun payment(email: String?, ref: String?, provider: String?) = send(
+        "payment",
+        JSONObject().put("email", email?.let(::text)).put("ref", ref?.let(::text)).put("provider", provider?.let(::text)),
+    )
+
+    fun handleUrl(url: String) = loop.post {
+        if (load()) apply(parametersOf(url), "a link")
+    }
+
+    fun setInstallReferrer(referrer: String) = loop.post { applyInstallReferrer(referrer) }
+
+    fun setOptOut(value: Boolean) {
+        val time = loop.now()
+        loop.post {
+            if (!load()) {
+                wantedOptOut = value
+                return@post
+            }
+            if (state?.optedOut != value) {
+                // Time from before the choice doesn't count after it.
+                engaged = 0
+                if (foregroundAt != null) foregroundAt = time
+            }
+            state?.optedOut = value
+            save()
+            if (value) {
+                for (event in events) store.removeEvent(event.key)
+                events.clear()
+                drafts.clear()
+                heldCampaign = emptyMap()
+            }
+        }
+    }
+
+    /** The visitor id, once the install referrer can't change it any more. Null while the storage can't be read. */
+    fun visitorId(done: (String?) -> Unit) = ready { done(if (load()) state?.visitorId else null) }
+
+    fun sessionId(done: (String?) -> Unit) {
+        val time = loop.now()
+        ready {
+            if (load()) {
+                done(session(time))
+                save()
+            } else {
+                done(null)
+            }
+        }
+    }
+
+    fun foreground() {
+        val time = loop.now()
+        loop.post {
+            enterForeground(time)
+            pump()
+        }
+    }
+
+    fun background() {
+        val time = loop.now()
+        loop.post {
+            foregroundAt?.let { engaged += maxOf(0, time - it) }
+            foregroundAt = null
+            seenForeground = true
+            val current = state?.takeIf { load() && it.sessionId != null && time - it.sessionLast <= SESSION_TIMEOUT }
+            if (current == null) {
+                // The server ignores engaged time for a session that is over.
+                engaged = 0
+            } else if (engaged > MIN_ENGAGED) {
+                record("engagement", JSONObject().put("engagedMs", minOf(engaged, SESSION_TIMEOUT)), time)
+                engaged = 0
+            }
+        }
+    }
+
+    // State, on the loop
+
+    private fun ready(block: () -> Unit) = loop.post {
+        if (holding) whenReady.add(block) else block()
+    }
+
+    private fun load(): Boolean {
+        if (state != null) return true
+        val saved = try {
+            store.loadState()
+        } catch (_: IOException) {
+            log?.invoke("the storage can't be read: not tracking yet")
+            return false
+        }
+        store.prepare()
+        if (saved != null && isId(saved.visitorId)) {
+            state = saved
+        } else {
+            state = SavedState(newId(), loop.now())
+            save()
+        }
+        wantedOptOut?.let {
+            wantedOptOut = null
+            state?.optedOut = it
+            save()
+        }
+        val left = store.loadEvents()
+        lastNumber = left.lastOrNull()?.let { Store.numberOf(it.first) } ?: 0
+        if (state?.optedOut == true) {
+            for ((key) in left) store.removeEvent(key)
+        } else {
+            left.mapTo(events) { (key, payload) -> Event(key, payload) }
+        }
+        return true
+    }
+
+    private fun save() {
+        state?.let(store::save)
+    }
+
+    private fun session(time: Long): String {
+        val state = state!!
+        val current = state.sessionId?.takeIf { isId(it) && time - state.sessionLast <= SESSION_TIMEOUT }
+        state.sessionLast = time
+        return current ?: newId().also { state.sessionId = it }
+    }
+
+    private fun applyInstallReferrer(referrer: String) {
+        if (!load() || state?.referrerRead != false || referrer.isEmpty()) return
+        state?.referrerRead = true
+        apply(installReferrerParameters(referrer), "the install referrer")
+        save()
+    }
+
+    private fun markReferrerRead() {
+        state?.referrerRead = true
+        save()
+    }
+
+    private fun apply(link: Parameters, source: String) {
+        val state = state?.takeIf { !it.optedOut } ?: return
+        var changed = false
+        val id = link["_or_vid"] ?: link["_df_vid"]
+        if (id != null && isId(id) && id != state.visitorId && loop.now() - state.createdAt < ADOPT_WINDOW) {
+            // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
+            state.visitorId = id
+            log?.invoke("visitor id from $source: $id")
+            changed = true
+        }
+        val campaign = campaignOf(link)
+        if (campaign.isNotEmpty()) {
+            state.campaign = campaign
+            changed = true
+        }
+        if (!changed) return
+        // A campaign starts a new visit, as landing on a website from one does.
+        state.sessionId = null
+        if (drafts.isNotEmpty() && campaign.isEmpty()) state.campaign = heldCampaign
+        // What was recorded while the link was on its way belongs after it.
+        for (draft in drafts) {
+            val event = events.find { it.key == draft.key } ?: continue
+            address(event.payload, draft.type, draft.path, draft.time)
+            store.saveEvent(event.key, event.payload)
+        }
+        save()
+    }
+
+    private fun release() {
+        if (!holding) return
+        holding = false
+        drafts.clear()
+        heldCampaign = emptyMap()
+        val blocks = whenReady
+        whenReady = mutableListOf()
+        for (block in blocks) block()
+        pump()
+    }
+
+    private fun enterForeground(time: Long) {
+        seenForeground = true
+        if (foregroundAt == null) foregroundAt = time
+    }
+
+    // Events, on the loop
+
+    private fun send(type: String, data: JSONObject) {
+        val time = loop.now()
+        loop.post { record(type, data, time) }
+    }
+
+    private fun record(type: String, payload: JSONObject, time: Long) {
+        if (!load() || state?.optedOut != false) return
+        if (events.size >= if (waiting) MAX_QUEUED else MAX_PENDING) {
+            log?.invoke("the queue is full: $type dropped")
+            return
+        }
+        val id = newId()
+        payload.put("id", id)
+            .put("type", type)
+            .put("websiteId", info.websiteId)
+            .put("referrer", JSONObject.NULL)
+            .put("language", info.language)
+            .put(
+                "app",
+                JSONObject().put("version", info.version).put("os", info.os).put("osVersion", info.osVersion).put("device", info.device),
+            )
+        address(payload, type, path, time)
+        lastNumber += 1
+        val key = Store.key(lastNumber, id)
+        if (holding) drafts.add(Draft(key, type, path, time))
+        store.saveEvent(key, payload)
+        events.add(Event(key, payload))
+        save()
+        pump()
+    }
+
+    /** Who did it, in which session and where. The first event of a session carries the campaign. */
+    private fun address(payload: JSONObject, type: String, path: String, time: Long) {
+        val state = state!!
+        payload.put("sessionId", session(time)).put("visitorId", state.visitorId)
+        var query = ""
+        if (type != "engagement") {
+            query = queryString(state.campaign)
+            if (holding && state.campaign.isNotEmpty()) heldCampaign = state.campaign
+            state.campaign = emptyMap()
+        }
+        payload.put("href", "app://${info.appId}$path$query")
+    }
+
+    // Sending, on the loop: one event at a time, in order
+
+    /** The server said when to come back. A longer wait than it can ask for means the device's clock was moved. */
+    private val waiting: Boolean get() = (notBefore - loop.now()) in 1..MAX_RETRY_AFTER
+
+    private fun pump() {
+        if (sending != null || holding || waiting) return
+        val event = events.find { it.key !in skipped } ?: return endRound()
+        sending = event.key
+        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
+        if (event.isEngagement) store.removeEvent(event.key)
+        log?.invoke("sending ${event.payload.optString("type")} ${event.payload.optString("href")} ${event.payload.optString("name")}")
+        transport.send(event.payload.toString()) { answer -> loop.post { received(answer, event) } }
+    }
+
+    private fun received(answer: Answer, event: Event) {
+        if (sending != event.key) return
+        sending = null
+        var delay = 0L
+        when {
+            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped } -> {
+                // One event the server fails on must not hold back the others. See `endRound`.
+                log?.invoke("the server answered ${answer.status} to an event, trying the next one")
+                keep(event)
+                skipped.add(event.key)
+                return pump()
+            }
+            answer is Answer.Response && answer.status < 500 && answer.status != 429 && answer.status != 408 && jsonOf(answer.body) != null -> {
+                val body = jsonOf(answer.body)!!
+                if (!body.optBoolean("ok", true)) log?.invoke("ignored by the server: ${body.optString("reason")}")
+                remove(event)
+                failures = 0
+                for (other in skipped.toList()) {
+                    if (!countedRound.add(other)) continue
+                    val rounds = (failedRounds[other] ?: 0) + 1
+                    failedRounds[other] = rounds
+                    // Three rounds in which the server took other events, but not this one.
+                    if (rounds >= 3) events.find { it.key == other }?.let(::remove)
+                }
+                return pump()
+            }
+            answer is Answer.Response -> {
+                log?.invoke("the server answered ${answer.status}, will retry")
+                delay = ((answer.retryAfterSeconds ?: 0.0) * 1000).toLong().coerceIn(0, MAX_RETRY_AFTER)
+                keep(event)
+            }
+            answer is Answer.Offline -> {
+                log?.invoke("offline, will retry")
+                keep(event)
+            }
+            else -> {
+                log?.invoke("no answer, will retry")
+                if (event.isEngagement) remove(event)
+            }
+        }
+        failures += 1
+        // An idle connection the server had closed looks the same: worth another try right away.
+        val soon = failures == 1 && answer is Answer.Lost
+        for (extra in events.drop(MAX_QUEUED)) store.removeEvent(extra.key)
+        events = events.take(MAX_QUEUED).toMutableList()
+        if (delay > 0) notBefore = loop.now() + delay
+        retry(if (soon) 1000 else maxOf(delay, RETRY_DELAYS[minOf(failures, RETRY_DELAYS.size) - 1]))
+        endRound()
+    }
+
+    private fun endRound() {
+        // Only events the server failed on are left.
+        if (skipped.isNotEmpty() && failures == 0) retry(RETRY_DELAYS[0])
+        skipped.clear()
+        countedRound.clear()
+    }
+
+    private fun retry(delay: Long) {
+        if (events.isEmpty()) return
+        timer += 1
+        val id = timer
+        loop.postDelayed(delay) { if (timer == id) pump() }
+    }
+
+    private fun keep(event: Event) {
+        if (event.isEngagement && event in events) store.saveEvent(event.key, event.payload)
+    }
+
+    private fun remove(event: Event) {
+        events.remove(event)
+        skipped.remove(event.key)
+        failedRounds.remove(event.key)
+        store.removeEvent(event.key)
+    }
+
+    companion object {
+        const val SESSION_TIMEOUT = 30 * 60_000L
+
+        /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
+        const val ADOPT_WINDOW = 24 * 3_600_000L
+
+        /** How long a new install's first events wait for Google Play's referrer. */
+        const val REFERRER_WAIT = 5000L
+        const val MIN_ENGAGED = 1000L
+
+        /** Events kept while they can't be sent. */
+        const val MAX_QUEUED = 50
+
+        /** Events kept while they're being sent: only a runaway loop gets here. */
+        const val MAX_PENDING = 1000
+        const val MAX_RETRY_AFTER = 600_000L
+        val RETRY_DELAYS = longArrayOf(10_000, 20_000, 40_000, 60_000, 120_000, 300_000)
+
+        private val ID = Regex("[A-Za-z0-9_-]{8,64}")
+
+        /** The same as the server accepts. */
+        fun isId(id: String): Boolean = ID.matches(id)
+
+        /** The server failed on this event, or something in front of it (a firewall) blocks it. */
+        private fun failsAlone(answer: Answer.Response): Boolean =
+            answer.status == 500 || (answer.status in 400..499 && answer.status != 408 && answer.status != 429 && jsonOf(answer.body) == null)
+
+        private fun newId(): String = UUID.randomUUID().toString()
+
+        /** OpenRev answers with a JSON object. A Wi-Fi sign-in page answers 200 too, but with HTML. */
+        private fun jsonOf(body: String): JSONObject? = try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            null
+        }
+    }
+}
