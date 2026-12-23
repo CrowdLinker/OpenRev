@@ -449,6 +449,7 @@ describe("attacks on connecting an assistant", () => {
     const tools = (await rpc(key, "tools/list")).json.result.tools as Json[];
     expect(tools.find((t) => t.name === "add_note").annotations.readOnlyHint).toBe(false);
     expect(await tool(key, "add_note", { websiteId: "shop", text: "Launch" })).toMatchObject({ created: true });
+    expect((await signedIn("/api/assistants")).json.keys).toBe(1);
     expect(await tool(key, "get_overview")).toMatch(/websiteId is required/);
     expect((await tool(key, "list_websites")).map((s: Json) => s.id).sort()).toEqual(["blog", "shop"]);
   });

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Smartphone } from "lucide-react";
 import { useLocationProperty } from "wouter/use-browser-location";
 import { encode } from "uqr";
+import { AssistantsSection, RemainingAccess } from "../components/Assistants";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { publicBase } from "../lib/base";
@@ -121,10 +122,16 @@ export function AccountPage() {
                 <ErrorBox error={pwMsg} />
               </div>
             </form>
+            {pwOk && (
+              <div className="mt-4">
+                <RemainingAccess />
+              </div>
+            )}
           </Section>
         </>
       )}
       {showsPhone && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
+      <AssistantsSection />
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
         <KeysList version={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>
