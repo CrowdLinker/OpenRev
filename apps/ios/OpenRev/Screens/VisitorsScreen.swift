@@ -1,4 +1,3 @@
-import MapKit
 import OpenRevKit
 import SwiftUI
 
@@ -6,7 +5,6 @@ import SwiftUI
 struct VisitorsScreen: View {
     @Environment(\.site) private var site
     @Environment(\.formats) private var formats
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(ReportSettings.self) private var settings
@@ -82,8 +80,8 @@ struct VisitorsScreen: View {
                     EmptyNote("Nobody is here right now.")
                 } else {
                     LiveMap(sessions: now.sessions)
-                        .frame(height: width == .regular ? 320 : 190)
-                        .listRowInsets(EdgeInsets())
+                        .frame(maxWidth: .infinity, maxHeight: 340)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 12, bottom: 14, trailing: 12))
                     ForEach(now.sessions.prefix(showsEveryone ? 200 : 4)) { session in
                         NavigationLink(value: Route.visitor(id: session.visitorID, name: session.displayName)) { LiveRow(session: session) }
                     }
@@ -101,40 +99,62 @@ struct VisitorsScreen: View {
     }
 }
 
+/// Where people are, on the same map as the dashboard's. It's drawn here: nobody else gets to know that it's looked at.
 struct LiveMap: View {
     let sessions: [LiveSession]
 
-    private struct Spot: Identifiable {
-        let id: String
-        let place: CLLocationCoordinate2D
-        var count: Int
+    /// Rings of x, y, x, y… in thousandths of the projection's units.
+    private static let land: [[Double]] = {
+        guard let url = Bundle.main.url(forResource: "World", withExtension: "json"), let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([[Double]].self, from: data)) ?? []
+    }()
+
+    private struct Spot {
+        let x: Double
+        let y: Double
+        var count = 0
     }
 
     /// One dot per place, larger where more people are.
     private var spots: [Spot] {
         var spots: [String: Spot] = [:]
         for session in sessions {
-            guard let latitude = session.latitude, let longitude = session.longitude else { continue }
-            let place = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-            guard CLLocationCoordinate2DIsValid(place) else { continue }
-            let id = "\((latitude * 2).rounded())/\((longitude * 2).rounded())"
-            spots[id, default: Spot(id: id, place: place, count: 0)].count += 1
+            guard let latitude = session.latitude, let longitude = session.longitude, let point = WorldMap.point(latitude: latitude, longitude: longitude) else { continue }
+            spots["\((point.x * 200).rounded())/\((point.y * 100).rounded())", default: Spot(x: point.x, y: point.y)].count += 1
         }
-        return spots.values.sorted { $0.id < $1.id }
+        return spots.values.sorted { $0.count > $1.count }
+    }
+
+    nonisolated private struct Land: Shape {
+        let rings: [[Double]]
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            for ring in rings where ring.count >= 6 {
+                path.addLines(stride(from: 0, to: ring.count - 1, by: 2).map { index in
+                    let point = WorldMap.unit(x: ring[index] / 1000, y: ring[index + 1] / 1000)
+                    return CGPoint(x: rect.minX + point.x * rect.width, y: rect.minY + point.y * rect.height)
+                })
+                path.closeSubpath()
+            }
+            return path
+        }
     }
 
     var body: some View {
-        Map(initialPosition: .automatic, bounds: MapCameraBounds(minimumDistance: 3_000_000), interactionModes: [.pan, .zoom]) {
-            ForEach(spots) { spot in
-                Annotation("", coordinate: spot.place) {
-                    let size = 12 + min(20, Double(spot.count) * 3)
-                    Circle().fill(Color.brand.opacity(0.85)).overlay(Circle().strokeBorder(.white, lineWidth: 2)).frame(width: size, height: size).shadow(radius: 2)
+        Land(rings: Self.land).fill(Color.secondary.opacity(0.22), style: FillStyle(eoFill: true))
+            .overlay {
+                GeometryReader { space in
+                    ForEach(Array(spots.enumerated()), id: \.offset) { _, spot in
+                        let size = 10 + min(14, Double(spot.count) * 2)
+                        Circle().fill(Color.brand.opacity(0.85)).overlay(Circle().strokeBorder(Color.card, lineWidth: 1.5)).frame(width: size, height: size)
+                            .position(x: spot.x * space.size.width, y: spot.y * space.size.height)
+                    }
                 }
             }
-        }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
-        .accessibilityLabel(Text("Map of where people are"))
-        .accessibilityIdentifier("map")
+            .aspectRatio(WorldMap.aspectRatio, contentMode: .fit)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Map of where people are"))
+            .accessibilityIdentifier("map")
     }
 }
 

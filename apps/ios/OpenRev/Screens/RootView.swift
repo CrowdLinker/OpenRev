@@ -47,10 +47,13 @@ struct RootView: View {
             if let link = PairingLink(url) { window.sheet = .pair(link) } else if url.host() == "site", let site = app.site(String(url.path().dropFirst())) { window.open(site) }
         }
         .onAppear {
-            if window.siteID == nil { window.siteID = app.site(savedSite)?.id ?? app.sites.first?.id }
+            if window.siteID == nil { window.siteID = (app.site(savedSite) ?? app.site(app.lastSite) ?? app.sites.first)?.id }
             if let section = savedSection.flatMap(AppSection.init) { window.section = section }
         }
-        .onChange(of: window.siteID) { _, id in savedSite = id }
+        .onChange(of: window.siteID) { _, id in
+            savedSite = id
+            if let id { app.lastSite = id }
+        }
         .onChange(of: window.section) { _, section in savedSection = section.rawValue }
         .onChange(of: app.sites) { _, sites in
             if !sites.contains(where: { $0.id == window.siteID }) { if let first = sites.first { window.open(first) } else { window.siteID = nil } }
@@ -144,7 +147,10 @@ struct SectionStack: View {
                 .toolbar { if width == .compact { siteMenu } }
                 .modifier(PeriodControls(isShown: section != .today))
                 .navigationDestination(for: Route.self) { route in
+                    // A split view shows these outside the stack, without what the stack was given.
                     destination(route)
+                        .environment(window.settings(for: section))
+                        .environment(\.openSection, { window.section = $0 })
                 }
         }
         .onAppear { path = window.paths[section] ?? [] }

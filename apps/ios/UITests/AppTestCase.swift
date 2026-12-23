@@ -29,7 +29,7 @@ class AppTestCase: XCTestCase {
 
     /// What the screen showed when a test failed.
     override func tearDown() async throws {
-        guard let testRun, !testRun.hasSucceeded else { return }
+        guard let testRun, testRun.totalFailureCount > 0 else { return }
         shot("failed-" + name.filter { $0.isLetter || $0 == " " }.replacingOccurrences(of: " ", with: "-"))
     }
 

@@ -39,6 +39,13 @@ struct Site: Identifiable, Hashable {
 
     private let defaults: UserDefaults
     private static let withoutRevenueKey = "withoutRevenue"
+    private static let lastSiteKey = "lastSite"
+
+    /// The website a new window starts with. iOS restores the windows it knows, but not always.
+    var lastSite: String? {
+        get { defaults.string(forKey: Self.lastSiteKey) }
+        set { defaults.set(newValue, forKey: Self.lastSiteKey) }
+    }
 
     init(store: AccountStore, defaults: UserDefaults) {
         self.store = store

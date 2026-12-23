@@ -114,7 +114,7 @@ struct TodayScreen: View {
     private var online: some View {
         HStack(spacing: 7) {
             LiveDot()
-            Text("\(formats.count(live.value?.visitors ?? 0)) online").monospacedDigit().contentTransition(.numericText())
+            Text("\(formats.count(live.value?.visitors ?? 0)) online").monospacedDigit().contentTransition(.numericText()).lineLimit(1).fixedSize()
         }
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 12).padding(.vertical, 7)

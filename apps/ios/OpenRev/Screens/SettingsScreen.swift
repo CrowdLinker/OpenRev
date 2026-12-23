@@ -28,7 +28,7 @@ struct SettingsScreen: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("The app talks only to your OpenRev. Keys are in this device's Keychain. Maps come from Apple.")
+                    Text("The app talks only to your OpenRev. Keys are in this device's Keychain.")
                 }
             }
             .navigationTitle("Settings")

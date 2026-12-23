@@ -70,7 +70,7 @@ final class ReportsUITests: AppTestCase {
         shot("period")
         wait(app.buttons["Last 7 days"]).tap()
         wait(element("filter")).tap()
-        wait(app.buttons["Country"]).tap()
+        scroll(to: app.buttons["Country"]).tap()
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'United States'")).firstMatch, 30).tap()
         shot("filter-values")
         app.buttons["Use"].tap()
