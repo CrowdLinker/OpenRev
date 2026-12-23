@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { cleanAssistants } from "./assistants";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
@@ -70,6 +71,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
+    await cleanAssistants(rt.db, now);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);

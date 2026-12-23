@@ -23,7 +23,7 @@ import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../ser
 import { smtpConfigFromEnv } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
-import { postPublic } from "./public-post";
+import { getPublic, postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
 
@@ -99,6 +99,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
+        getPublic,
         smtpConnect: connectNodeSocket,
       }),
       (err) => {

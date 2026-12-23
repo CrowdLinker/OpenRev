@@ -1,0 +1,340 @@
+import type { ApiKeyAuth, Runtime } from "../context";
+import type { Database, Statement } from "../db/types";
+import { appFromDocument, documentUrl, isLoopback, OAuthError, READ, redirectAllowed, sameResource, verifierMatches, type AppDetails } from "../lib/assistants";
+import { sha256Hex } from "../lib/crypto";
+import { randomToken, uuid } from "../lib/ids";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
+import { proxySitesFor, seesRevenue } from "./sites";
+
+/**
+ * Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in. The app sends the person to the
+ * consent page; when they allow it, it gets a one-time code, exchanges it for an access token and a refresh token, and
+ * calls /mcp with the access token. Rules without storage are in lib/assistants.ts.
+ *
+ * A connection acts as the person who made it, within what they allowed. Both are read on every call, so losing a
+ * website, revenue or the account takes effect at once. Tokens only count while their row in `assistants` is there:
+ * deleting that one row disconnects the assistant, and the daily clean-up removes what's left of it.
+ */
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+
+/** How long an app has to exchange its code. It does so right after the person comes back to it. */
+export const CODE_TTL = 2 * MINUTE;
+export const ACCESS_TTL = 60 * MINUTE;
+/** A connection nobody uses for this long ends: each refresh starts it again. */
+export const REFRESH_TTL = 90 * DAY;
+/**
+ * A refresh token works once. For this long after, it still gives new tokens: an app that lost the answer, or that
+ * refreshes from two servers at once, isn't cut off. Later, using it again ends the connection.
+ */
+export const REFRESH_SLACK = 30_000;
+/** How long a used refresh token is remembered, to notice that someone copied it. */
+const USED_REFRESH_KEPT = 30 * DAY;
+/** How long an app's description is used before it's read again. */
+const DOCUMENT_TTL = 5 * MINUTE;
+const MAX_DOCUMENT = 20_000;
+/** Apps can register without anyone signed in, so the number that nobody has allowed yet is limited. */
+export const MAX_UNUSED_APPS = 1000;
+const UNUSED_APP_KEPT = 7 * DAY;
+/** Apps keep the ID they registered with, so it stays valid long after the last connection is gone. */
+const USED_APP_KEPT = 180 * DAY;
+
+const EXPIRED = "This sign-in has expired or was already used. Connect again.";
+
+// ---------------------------------------------------------------------------
+// Apps
+// ---------------------------------------------------------------------------
+
+export interface App extends AppDetails {
+  id: string;
+  /** The site that describes the app and gets the answer, when its client ID is an address there. */
+  site: string | null;
+}
+
+/** Stores an app that registers itself, and returns its client ID. */
+export async function registerApp(db: Database, app: AppDetails, now = Date.now()): Promise<string> {
+  const unused = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_clients WHERE used_at IS NULL");
+  if (Number(unused?.n) >= MAX_UNUSED_APPS) {
+    // The oldest make room. Turning new apps away instead would let anyone block everyone's connections.
+    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL ORDER BY created_at LIMIT 100)");
+  }
+  const id = `app_${randomToken(16)}`;
+  await db.run("INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)", [id, app.name, JSON.stringify(app.redirectUris), now]);
+  return id;
+}
+
+/** Reads an app's description from its client ID, an https address the app chose. */
+async function readDocument(rt: Runtime, url: URL): Promise<string> {
+  const unreachable = new OAuthError("invalid_client", `OpenRev couldn't read the app's description at ${url.href}. Try again in a minute.`);
+  const headers = { Accept: "application/json", "User-Agent": "OpenRev" };
+  try {
+    if (rt.getPublic) {
+      const { status, body } = await rt.getPublic(url, headers, MAX_DOCUMENT);
+      if (status !== 200) throw unreachable;
+      return body;
+    }
+    // Workers can't reach private networks. Elsewhere, plain fetch could.
+    if (rt.platform !== "cloudflare") throw unreachable;
+    const res = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(5000) });
+    if (res.status !== 200 || !res.body) throw unreachable;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    for (let size = 0; ; ) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      size += value.length;
+      if (size > MAX_DOCUMENT) {
+        await reader.cancel();
+        throw unreachable;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    throw unreachable;
+  }
+}
+
+/** The app behind a client ID. Only for signed-in people: it can make OpenRev read an address the app chose. */
+export async function findApp(rt: Runtime, clientId: string, now = Date.now()): Promise<App> {
+  const row = await rt.db.first<{ name: string; redirect_uris: string; fetched_at: number | null }>("SELECT name, redirect_uris, fetched_at FROM assistant_clients WHERE id = ?", [clientId]);
+  const url = documentUrl(clientId);
+  const known = row && (!url || now - Number(row.fetched_at) < DOCUMENT_TTL);
+  if (known) return { id: clientId, name: row.name, redirectUris: JSON.parse(row.redirect_uris), site: url && url.host };
+  if (!url) throw new OAuthError("invalid_client", "OpenRev doesn't know this app any more. Remove the connection in the app and add it again.");
+  const app = appFromDocument(clientId, await readDocument(rt, url));
+  await rt.db.run(
+    `INSERT INTO assistant_clients (id, name, redirect_uris, created_at, fetched_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET name = excluded.name, redirect_uris = excluded.redirect_uris, fetched_at = excluded.fetched_at`,
+    [clientId, app.name, JSON.stringify(app.redirectUris), now, now],
+  );
+  return { id: clientId, ...app, site: url.host };
+}
+
+// ---------------------------------------------------------------------------
+// Connections
+// ---------------------------------------------------------------------------
+
+export interface GrantableSite {
+  id: string;
+  name: string;
+  domain: string;
+  /** Whether the person sees revenue there: a connection never sees more than they do. */
+  revenue: boolean;
+}
+
+/** The websites a person can let an assistant read: the ones their own account token reaches. */
+export async function grantableSites(rt: Runtime, userId: string): Promise<GrantableSite[]> {
+  if (proxyAuthEnabled(rt.config)) {
+    const sites = await proxySitesFor(rt.db, userId, "s.id, s.name, s.domain");
+    return sites.map(({ row, access }) => ({ id: String(row.id), name: String(row.name), domain: String(row.domain), revenue: access.canSeeRevenue }));
+  }
+  const rows = await rt.db.all<{ id: string; name: string; domain: string; role: string; can_see_revenue: number }>(
+    "SELECT s.id, s.name, s.domain, m.role, m.can_see_revenue FROM sites s JOIN site_members m ON m.site_id = s.id WHERE m.user_id = ? ORDER BY s.created_at",
+    [userId],
+  );
+  return rows.map(({ role, can_see_revenue, ...site }) => ({ ...site, revenue: seesRevenue(role, can_see_revenue) }));
+}
+
+/** Records that a person allowed an app, and returns the one-time code the app exchanges for its tokens. */
+export async function allowApp(
+  db: Database,
+  input: { userId: string; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[] },
+  now = Date.now(),
+): Promise<string> {
+  if (!redirectAllowed(input.redirectUri, input.app.redirectUris)) throw new OAuthError("invalid_request", "The app asked to return to an address it hasn't registered");
+  const id = uuid();
+  const code = `orc_${randomToken(32)}`;
+  const statements: Statement[] = [
+    {
+      sql: "INSERT INTO assistants (id, user_id, client_id, name, host, scope, resource, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      params: [id, input.userId, input.app.id, input.app.name, isLoopback(new URL(input.redirectUri)) ? "" : new URL(input.redirectUri).host, READ, input.resource, now],
+    },
+    {
+      sql: "INSERT INTO assistant_codes (id, assistant_id, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?)",
+      params: [await sha256Hex(code), id, input.redirectUri, input.challenge, now + CODE_TTL],
+    },
+    { sql: "UPDATE assistant_clients SET used_at = ? WHERE id = ?", params: [now, input.app.id] },
+  ];
+  // D1 takes up to 100 parameters per statement.
+  for (let i = 0; i < input.sites.length; i += 30) {
+    const some = input.sites.slice(i, i + 30);
+    statements.push({
+      sql: `INSERT INTO assistant_sites (assistant_id, site_id, revenue) VALUES ${some.map(() => "(?, ?, ?)").join(", ")}`,
+      params: some.flatMap((s) => [id, s.id, s.revenue ? 1 : 0]),
+    });
+  }
+  await db.batch(statements);
+  return code;
+}
+
+export interface ConnectedAssistant {
+  id: string;
+  name: string;
+  /** The site it answers to. Empty for an app on someone's computer. */
+  host: string;
+  connected_at: number;
+  last_used_at: number | null;
+  /** The websites it can read now. */
+  sites: GrantableSite[];
+}
+
+/** A person's connected assistants, newest first. */
+export async function listAssistants(rt: Runtime, userId: string): Promise<ConnectedAssistant[]> {
+  const rows = await rt.db.all<Omit<ConnectedAssistant, "sites">>(
+    "SELECT id, name, host, connected_at, last_used_at FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
+    [userId],
+  );
+  if (!rows.length) return [];
+  const picked = await rt.db.all<{ assistant_id: string; site_id: string; revenue: number }>(
+    "SELECT s.assistant_id, s.site_id, s.revenue FROM assistant_sites s JOIN assistants a ON a.id = s.assistant_id WHERE a.user_id = ?",
+    [userId],
+  );
+  const now = await grantableSites(rt, userId);
+  return rows.map((row) => {
+    const own = new Map(picked.filter((p) => p.assistant_id === row.id).map((p) => [p.site_id, Number(p.revenue) === 1]));
+    return { ...row, sites: now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
+  });
+}
+
+/** Ends a connection: its tokens stop working at once. */
+export async function disconnectAssistant(db: Database, id: string, userId: string): Promise<boolean> {
+  return (await db.run("DELETE FROM assistants WHERE id = ? AND user_id = ?", [id, userId])).changes > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------
+
+export interface Tokens {
+  accessToken: string;
+  refreshToken: string;
+  scope: string;
+}
+
+/** What every lookup of a code or token starts from: its connection, whose person still has an account here. */
+const LIVE = "JOIN assistants a ON a.id = t.assistant_id JOIN users u ON u.id = a.user_id AND (u.proxy_role IS NULL OR u.proxy_role <> 'removed')";
+
+interface Holder {
+  assistant_id: string;
+  client_id: string;
+  resource: string;
+  scope: string;
+  expires_at: number;
+  used_at: number | null;
+}
+
+/** The app must be the one the code or token was made for, and this server the one it's for. */
+function checkHolder(row: Holder | null, input: { clientId: string; resource: string }): asserts row is Holder {
+  if (!row || row.client_id !== input.clientId || !sameResource(row.resource, input.resource)) throw new OAuthError("invalid_grant", EXPIRED);
+}
+
+/** Someone used a code or refresh token that was used before: one of the two copied it, so neither keeps access. */
+async function endCopied(db: Database, row: Holder): Promise<never> {
+  await db.run("DELETE FROM assistants WHERE id = ?", [row.assistant_id]);
+  console.warn(`[openrev] A used code or refresh token of connected assistant ${row.assistant_id} was used again. The assistant was disconnected.`);
+  throw new OAuthError("invalid_grant", EXPIRED);
+}
+
+async function newTokens(db: Database, row: Holder, now: number, also: Statement[] = []): Promise<Tokens> {
+  const accessToken = `ora_${randomToken(32)}`;
+  const refreshToken = `orr_${randomToken(32)}`;
+  const insert = async (token: string, kind: string, ttl: number) => ({
+    sql: "INSERT INTO assistant_tokens (id, assistant_id, kind, expires_at) VALUES (?, ?, ?, ?)",
+    params: [await sha256Hex(token), row.assistant_id, kind, now + ttl],
+  });
+  await db.batch([await insert(accessToken, "access", ACCESS_TTL), await insert(refreshToken, "refresh", REFRESH_TTL), ...also]);
+  return { accessToken, refreshToken, scope: row.scope };
+}
+
+/** Exchanges the one-time code from the consent page. `resource` is this server's own address. */
+export async function exchangeCode(
+  db: Database,
+  input: { code: string; clientId: string; verifier: string; redirectUri: string | null; resource: string },
+  now = Date.now(),
+): Promise<Tokens> {
+  const id = await sha256Hex(input.code);
+  const row = await db.first<Holder & { redirect_uri: string; challenge: string }>(
+    `SELECT t.assistant_id, t.redirect_uri, t.challenge, t.expires_at, t.used_at, a.client_id, a.resource, a.scope FROM assistant_codes t ${LIVE} WHERE t.id = ?`,
+    [id],
+  );
+  checkHolder(row, input);
+  // Before the code counts as used: someone who only saw the code can't use it up, or end the connection with it.
+  if (input.redirectUri !== null && input.redirectUri !== row.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri isn't the address this sign-in returned to");
+  if (!(await verifierMatches(input.verifier, row.challenge))) throw new OAuthError("invalid_grant", "code_verifier doesn't match this sign-in");
+  if (row.used_at !== null) return endCopied(db, row);
+  if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
+  // The update is the claim: of two requests at the same moment, one finds the code unused.
+  const { changes } = await db.run("UPDATE assistant_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
+  if (!changes) return endCopied(db, row);
+  return newTokens(db, row, now, [{ sql: "UPDATE assistants SET connected_at = ? WHERE id = ?", params: [now, row.assistant_id] }]);
+}
+
+/** Exchanges a refresh token for new tokens. It works once (see REFRESH_SLACK). */
+export async function refreshTokens(db: Database, input: { refreshToken: string; clientId: string; resource: string }, now = Date.now()): Promise<Tokens> {
+  const id = await sha256Hex(input.refreshToken);
+  const read = () =>
+    db.first<Holder>(`SELECT t.assistant_id, t.expires_at, t.used_at, a.client_id, a.resource, a.scope FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'refresh'`, [id]);
+  const row = await read();
+  checkHolder(row, input);
+  if (Number(row.expires_at) <= now) throw new OAuthError("invalid_grant", EXPIRED);
+  const { changes } = await db.run("UPDATE assistant_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL", [now, id]);
+  if (!changes) {
+    const usedAt = row.used_at ?? (await read())?.used_at ?? 0;
+    if (now - Number(usedAt) > REFRESH_SLACK) return endCopied(db, row);
+  }
+  return newTokens(db, row, now);
+}
+
+/** An app gives up a token (RFC 7009). A refresh token ends the connection. Unknown tokens are ignored. */
+export async function revokeToken(db: Database, token: string, clientId: string): Promise<void> {
+  const id = await sha256Hex(token);
+  const row = await db.first<{ assistant_id: string; kind: string }>(
+    "SELECT t.assistant_id, t.kind FROM assistant_tokens t JOIN assistants a ON a.id = t.assistant_id WHERE t.id = ? AND a.client_id = ?",
+    [id, clientId],
+  );
+  if (row?.kind === "refresh") await db.run("DELETE FROM assistants WHERE id = ?", [row.assistant_id]);
+  else if (row) await db.run("DELETE FROM assistant_tokens WHERE id = ?", [id]);
+}
+
+/** Who an access token acts as, and what they allowed. Null unless it's valid now, for the server at `resource`. */
+export async function verifyAccessToken(db: Database, token: string, resource: string, now = Date.now()): Promise<ApiKeyAuth | null> {
+  if (!/^ora_[a-f0-9]{64}$/.test(token)) return null;
+  const row = await db.first<{ id: string; user_id: string; scope: string; resource: string; last_used_at: number | null }>(
+    `SELECT a.id, a.user_id, a.scope, a.resource, a.last_used_at FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'access' AND t.expires_at > ?`,
+    [await sha256Hex(token), now],
+  );
+  if (!row || !sameResource(row.resource, resource)) return null;
+  const sites = await db.all<{ site_id: string; revenue: number }>("SELECT site_id, revenue FROM assistant_sites WHERE assistant_id = ?", [row.id]);
+  if (!row.last_used_at || now - Number(row.last_used_at) > MINUTE) {
+    await db.run("UPDATE assistants SET last_used_at = ? WHERE id = ?", [now, row.id]).catch(() => {});
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    siteId: null,
+    connection: { scopes: row.scope.split(" "), sites: new Map(sites.map((s) => [s.site_id, Number(s.revenue) === 1])) },
+  };
+}
+
+/** The daily clean-up: what has expired, what's left of ended connections, and apps nobody uses. */
+export async function cleanAssistants(db: Database, now = Date.now()): Promise<void> {
+  await db.run("DELETE FROM assistant_codes WHERE expires_at < ?", [now - DAY]);
+  await db.run("DELETE FROM assistant_tokens WHERE expires_at < ? OR used_at < ?", [now, now - USED_REFRESH_KEPT]);
+  // Never exchanged, unused for as long as a refresh token lasts, or of a deleted account.
+  await db.run(
+    `DELETE FROM assistants WHERE (connected_at IS NULL AND created_at < ?)
+       OR (connected_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM assistant_tokens t WHERE t.assistant_id = assistants.id AND t.kind = 'refresh'))
+       OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = assistants.user_id)`,
+    [now - 60 * MINUTE],
+  );
+  for (const table of ["assistant_codes", "assistant_tokens", "assistant_sites"]) {
+    await db.run(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM assistants a WHERE a.id = ${table}.assistant_id)`);
+  }
+  await db.run(
+    `DELETE FROM assistant_clients WHERE ((used_at IS NULL AND created_at < ?) OR used_at < ?)
+       AND NOT EXISTS (SELECT 1 FROM assistants a WHERE a.client_id = assistant_clients.id)`,
+    [now - UNUSED_APP_KEPT, now - USED_APP_KEPT],
+  );
+}

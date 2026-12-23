@@ -345,6 +345,7 @@ export function authRoutes() {
       { sql: "DELETE FROM auth_sessions WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM password_resets WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM api_keys WHERE user_id = ?", params: [id] },
+      { sql: "DELETE FROM assistants WHERE user_id = ?", params: [id] },
       { sql: "DELETE FROM users WHERE id = ?", params: [id] },
     ]);
     if (!deleted) fail(409, "The email alerts kept changing, so the account wasn't deleted. Try again.");

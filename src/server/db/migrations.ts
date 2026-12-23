@@ -585,6 +585,66 @@ CREATE TABLE IF NOT EXISTS payment_links (
 CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id, provider, subscription_id);
 `,
   },
+  {
+    id: 22,
+    name: "connected assistants",
+    // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
+    // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
+    // or the address of the app's own description (`fetched_at` says when it was read). `used_at`: someone allowed it.
+    // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
+    // `resource` is the MCP server's address its tokens are for. assistant_sites: the websites the person picked, and
+    // whether they allowed (and had) revenue there.
+    // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
+    // when a code or refresh token was exchanged: a second try with it means that someone copied it.
+    sql: `
+CREATE TABLE IF NOT EXISTS assistant_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  fetched_at BIGINT,
+  used_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS assistants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  connected_at BIGINT,
+  last_used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
+CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);
+CREATE TABLE IF NOT EXISTS assistant_sites (
+  assistant_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  revenue INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (assistant_id, site_id)
+);
+CREATE INDEX IF NOT EXISTS assistant_sites_site ON assistant_sites (site_id);
+CREATE TABLE IF NOT EXISTS assistant_codes (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistant_codes_assistant ON assistant_codes (assistant_id);
+CREATE TABLE IF NOT EXISTS assistant_tokens (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistant_tokens_assistant ON assistant_tokens (assistant_id);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
