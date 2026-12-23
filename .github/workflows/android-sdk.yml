@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# With pipefail: a failing test must not hide behind a pipe.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: android-sdk-${{ github.ref }}
   cancel-in-progress: true
