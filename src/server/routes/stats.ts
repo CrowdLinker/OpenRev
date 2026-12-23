@@ -29,6 +29,7 @@ const PII_FIELDS = [
   "subscription_id",
   "ref",
   "description",
+  "received_via",
   // How the owner's checkout is set up, not something for the public
   "match_method",
   "match_reason",
