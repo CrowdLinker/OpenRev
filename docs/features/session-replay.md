@@ -23,6 +23,9 @@ there. You can play up to 8 times as fast, and quiet moments are skipped unless 
 - **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look
   different. Your browser asks for them without saying which page you're on. A server with fonts does see the
   address of your OpenRev, like `https://stats.example.com`: browsers always send that for fonts.
+- Those servers needn't be your website's own. Anyone can send a made-up recording for a visit that OpenRev picked, and
+  it can name any server. That server then sees that somebody watched it, and from which IP address. It can't get at your
+  OpenRev.
 
 ## What is hidden
 

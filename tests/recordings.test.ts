@@ -98,6 +98,15 @@ describe.each([
     expect(del.status).toBe(403);
   });
 
+  it("doesn't answer a picture, style or font that a recording asks for with the watcher's sign-in", async () => {
+    await recorded("a");
+    const ask = async (dest: string) => (await app.request("http://openrev.test/api/sites/site/replay/recordings", { headers: { Cookie: cookies.owner, ...(dest ? { "Sec-Fetch-Dest": dest } : {}) } })).status;
+    for (const dest of ["image", "style", "font", "iframe", "script", "video"]) expect([dest, await ask(dest)]).toEqual([dest, 403]);
+    for (const dest of ["empty", "document", ""]) expect([dest, await ask(dest)]).toEqual([dest, 200]);
+    // Icons are pictures, and public.
+    expect((await app.request("http://openrev.test/api/favicon/x", { headers: { "Sec-Fetch-Dest": "image" } })).status).toBe(204);
+  });
+
   it("never gives one website's recording to another's members", async () => {
     await recorded("theirs", { site: "other" });
     expect((await get("owner", "/theirs")).status).toBe(404);
