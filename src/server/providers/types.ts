@@ -38,6 +38,8 @@ export interface ProviderResult {
   refs?: PaymentRef[];
   /** Set when the event was valid but not relevant (shown in the integration log). */
   ignored?: string;
+  /** The provider says this event is from its test mode. Left out when it doesn't say: a real sale is never taken for a test. */
+  test?: boolean;
   /** The request was accepted without a signature (e.g. WooCommerce's setup ping), so it says nothing about the integration's health. */
   unsigned?: boolean;
 }
@@ -61,6 +63,8 @@ export interface PaymentProvider {
   events: string[];
   /** Metadata key(s) the developer should attach at checkout (shown in setup instructions). */
   metadataHint?: string;
+  /** Its events say whether they're from its test mode. For the others, the owner says so of the whole connection. */
+  marksTests?: boolean;
   /** False when webhooks prove themselves with a secret address (`?token=`) instead of a signature. Signed when absent, so a provider that uses urlTokenMatches needs it. */
   signsWebhooks?(config: ProviderConfig): boolean;
   /**

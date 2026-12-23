@@ -24,7 +24,7 @@ OpenRev records Dodo Payments one-time payments, subscription payments (first ch
 
 4. Click **Create endpoint**, then copy the **Signing secret** (`whsec_…`) from the endpoint's **Overview** tab and paste it into OpenRev (**Edit** on the integration).
 
-Test mode and live mode have separate endpoints and secrets; use one OpenRev integration for each.
+Test mode and live mode have separate endpoints and secrets; use one OpenRev integration for each. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
 **Import past payments (optional, beta):** in Dodo Payments, create an API key (**Developer → API keys**). Paste it
 into OpenRev as **API key**, choose its mode under **Environment**, then click **Import history**. OpenRev reads every

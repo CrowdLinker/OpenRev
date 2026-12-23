@@ -46,6 +46,8 @@ export interface NormalizedPayment {
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
    */
   cumulative?: boolean;
+  /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
+  test?: boolean;
   receivedVia?: ReceivedVia;
 }
 
@@ -158,7 +160,7 @@ interface Match {
   method: MatchMethod | null;
 }
 
-async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
+export async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
   // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
@@ -221,7 +223,8 @@ export interface RecordResult {
  */
 export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
-  if (input.type === "refund" && input.relatedTransactionId) {
+  // An import has the ids the payments are stored under, and few queries to spare.
+  if (input.type === "refund" && input.relatedTransactionId && opts.explain !== false) {
     input = { ...input, relatedTransactionId: await refundedPayment(db, site.id, input.provider, input.relatedTransactionId) };
   }
   const currency = (input.currency || site.currency).toUpperCase();
@@ -404,12 +407,13 @@ export async function saveRef(db: Database, siteId: string, provider: string, r:
   );
 }
 
-/** The stored payment that a refund's id stands for, or the id itself when no stored payment has it as another id. */
+/** The stored payment that a refund's id stands for: the one with that id, or else the one it's another id of. */
 async function refundedPayment(db: Database, siteId: string, provider: string, id: string): Promise<string> {
   const r = await db.first<{ transaction_id: string }>(
     `SELECT r.transaction_id FROM payment_refs r
        JOIN payments p ON p.site_id = r.site_id AND p.provider = r.provider AND p.transaction_id = r.transaction_id
-      WHERE r.site_id = ? AND r.provider = ? AND r.ref = ?`,
+      WHERE r.site_id = ? AND r.provider = ? AND r.ref = ?
+        AND NOT EXISTS (SELECT 1 FROM payments d WHERE d.site_id = r.site_id AND d.provider = r.provider AND d.transaction_id = r.ref)`,
     [siteId, provider, id.slice(0, 200)],
   );
   return r?.transaction_id ?? id;
