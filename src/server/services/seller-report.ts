@@ -413,7 +413,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       before: share(traced.before_openrev, total.paid),
       elsewhere: share(traced.outside_website, total.paid),
       not_checked: share(traced.not_checked, total.paid),
-      of_traceable: share(traced.linked, traced.linked + traced.deleted + traced.unlinked),
+      of_traceable: traced.not_checked ? null : share(traced.linked, traced.linked + traced.deleted + traced.unlinked),
       at_provider: share(traced.at, traced.ofChecked),
     },
   };
