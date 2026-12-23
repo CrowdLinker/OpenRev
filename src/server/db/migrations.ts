@@ -625,6 +625,13 @@ CREATE INDEX IF NOT EXISTS test_payments_last ON test_payments (site_id, integra
 CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
 `,
   },
+  {
+    id: 27,
+    name: "how payments came in",
+    // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
+    // NULL for payments recorded before this, until they come in again (services/payments.ts).
+    sql: "ALTER TABLE payments ADD COLUMN received_via TEXT;",
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

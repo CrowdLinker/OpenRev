@@ -109,6 +109,8 @@ describe.each(DATABASES)("test payments (%s)", (_name, makeDb) => {
   it("count when the website says so, and when they already did", async () => {
     await rt.db.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ countTestPayments: true }), siteId]);
     await deliver(checkout("5"));
+    // It isn't proof of a sale.
+    expect((await rt.db.first("SELECT received_via FROM payments WHERE site_id = ?", [siteId]))!.received_via).toBe("api");
     await rt.db.run("UPDATE sites SET settings = '{}' WHERE id = ?", [siteId]);
     const refund = (pi: string) => ({ type: "charge.refunded", livemode: false, created: Math.floor(Date.now() / 1000), data: { object: { id: `ch_${pi}`, payment_intent: pi, amount_refunded: 2900, currency: "usd" } } });
     // Its refund still undoes it, and a refund of one that never counted doesn't.

@@ -107,6 +107,7 @@ export function parseWooOrder(o: Obj, config: ProviderConfig = {}): ProviderResu
 
 export const woocommerce: PaymentProvider = {
   id: "woocommerce",
+  ownerRun: true,
   name: "WooCommerce",
   website: "https://woocommerce.com",
   description:
