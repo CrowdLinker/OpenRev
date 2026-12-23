@@ -47,6 +47,7 @@ function orderPayment(o: Obj): NormalizedPayment | null {
     email: o.email || o.contact_email || customer.email || null,
     name: fullName,
     ref: str(o.checkout_token) ?? str(o.cart_token),
+    origin: source === "pos" ? "pos" : source === "shopify_draft_order" ? "admin" : source === "web" ? "checkout" : null,
     description: o.name ? `Order ${o.name}${firstItem.title ? ` — ${firstItem.title}` : ""}` : (firstItem.title ?? null),
   };
 }

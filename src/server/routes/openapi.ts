@@ -1,4 +1,5 @@
 import { VERSION } from "../context";
+import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
 import { costPaths } from "./costs";
 
 const rangeParams = [
@@ -180,7 +181,12 @@ export function openApiSpec(base: string) {
       },
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }], responses: ok("Profile") } },
       "/payments": {
-        get: { summary: "Payments in the range with attribution", parameters: rangeParams, responses: ok("Payments") },
+        get: {
+          summary: "Payments in the range with attribution",
+          description: `\`match_method\` says how a payment found its visitor (${MATCH_METHODS.join(", ")}), and \`match_reason\` why it isn't credited to a visit (${MATCH_REASONS.join(", ")}). Both are null for a payment that hasn't been looked at yet.`,
+          parameters: rangeParams,
+          responses: ok("Payments"),
+        },
         post: {
           summary: "Record a payment (any payment provider)",
           requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/PaymentInput" } } } },
