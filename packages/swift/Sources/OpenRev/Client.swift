@@ -1,0 +1,549 @@
+import Foundation
+
+struct AppInfo: Sendable {
+    var websiteId: String
+    var appId: String
+    var version: String?
+    var os: String
+    var osVersion: String?
+    /// "phone", "tablet" or "desktop".
+    var device: String
+    var language: String?
+}
+
+/// The clock and timers, so tests can move time.
+struct Clock: Sendable {
+    /// Milliseconds since 1970.
+    var now: @Sendable () -> Double
+    /// Runs a block on the queue after some milliseconds.
+    var after: @Sendable (_ ms: Double, _ queue: DispatchQueue, _ block: @escaping @Sendable () -> Void) -> Void
+
+    static let system = Clock(
+        now: { (Date().timeIntervalSince1970 * 1000).rounded() },
+        after: { ms, queue, block in queue.asyncAfter(deadline: .now() + ms / 1000, execute: block) }
+    )
+}
+
+/// The platform-independent part of the SDK. The Kotlin SDK's Client.kt is the same, step by step, and both run
+/// packages/sdk-cases/cases.json.
+///
+/// Every property is used on `queue` only, which is what makes `@unchecked Sendable` true. The public methods can be
+/// called on any thread: they note the time and return, and the work happens on the queue, in the order of the calls.
+final class Client: @unchecked Sendable {
+    /// How long events wait for a link at most, counted from the start.
+    static let longestHold: Double = 10_000
+    static let sessionTimeout: Double = 30 * 60_000
+    /// A link can hand its visitor id to an install this young, as cross-domain links do for new browsers.
+    static let adoptWindow: Double = 24 * 3_600_000
+    /// Events kept while they can't be sent.
+    static let maxQueued = 50
+    /// Events kept while they're being sent: only a runaway loop gets here.
+    static let maxPending = 1000
+    static let maxRetryAfter: Double = 600_000
+    static let retryDelays: [Double] = [10_000, 20_000, 40_000, 60_000, 120_000, 300_000]
+
+    let queue = DispatchQueue(label: "io.github.crowdlinker.openrev", qos: .utility)
+    private let info: AppInfo
+    private let store: Store
+    private let transport: any Transport
+    private let clock: Clock
+    private let minEngaged: Double
+    /// Runs a block once the main thread is done with what it has to do now.
+    private let afterMainThread: @Sendable (@escaping @Sendable () -> Void) -> Void
+    private let log: (@Sendable (String) -> Void)?
+
+    private struct Event {
+        let key: String
+        var payload: [String: JSON]
+        var isEngagement: Bool { payload["type"] == .string("engagement") }
+    }
+    /// An event made while a link may still arrive, with what's needed to make it again.
+    private struct Draft {
+        let key: String
+        let type: String
+        let path: String
+        let time: Double
+    }
+
+    private var state: SavedState?
+    /// Opted out or in while the storage was locked.
+    private var wantedOptOut: Bool?
+    private var events: [Event] = []
+    private var lastNumber = 0
+    private var path = "/"
+
+    private var holding = false
+    private var holdTime: Double = 0
+    private var releaseTimer = 0
+    private var drafts: [Draft] = []
+    /// The campaign one of the drafts carries, for when they're addressed again.
+    private var heldCampaign: [[String]] = []
+    private var whenReady: [() -> Void] = []
+
+    private var sending: String?
+    /// Events the server failed on while it took others, in this round and over several.
+    private var skipped: Set<String> = []
+    private var failedRounds: [String: Int] = [:]
+    private var countedRound: Set<String> = []
+    private var failures = 0
+    private var notBefore: Double = 0
+    private var timer = 0
+    private var whenIdle: [() -> Void] = []
+
+    private var foregroundAt: Double?
+    private var seenForeground = false
+    private var engaged: Double = 0
+
+    init(
+        info: AppInfo, store: Store, transport: any Transport, clock: Clock = .system, minEngaged: Double = 1000,
+        afterMainThread: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
+        log: (@Sendable (String) -> Void)? = nil
+    ) {
+        self.afterMainThread = afterMainThread
+        self.info = info
+        self.store = store
+        self.transport = transport
+        self.clock = clock
+        self.minEngaged = minEngaged
+        self.log = log
+    }
+
+    // MARK: Calls, from any thread
+
+    /// Loads what the last launch left. With `hold`, events aren't sent until the app has been on its first screen, or in
+    /// front without one, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
+    /// start here: a slow launch can take longer than that.
+    func start(hold: Double) {
+        queue.async { [self] in
+            holding = hold > 0
+            holdTime = hold
+            // Launched in the background: events still go out.
+            if holding { clock.after(max(hold, Self.longestHold), queue) { [weak self] in self?.release() } }
+            _ = load()
+            pump()
+        }
+    }
+
+    func screen(_ name: String) {
+        let time = clock.now()
+        queue.async { [self] in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            path = Self.encoded(String((trimmed.hasPrefix("/") ? trimmed : "/" + trimmed).prefix(300)))
+            // The SDK was started after the app came to the foreground.
+            if !seenForeground { enterForeground(time) } else if drafts.allSatisfy({ $0.type != "pageview" }) { releaseSoon() }
+            record("pageview", [:], time)
+        }
+    }
+
+    func track(_ name: String, _ props: JSON?) {
+        send("goal", ["name": .text(name), "props": props])
+    }
+
+    func identify(userId: String?, email: String?, name: String?, image: String?, props: JSON?) {
+        let id = userId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !id.isEmpty || email?.isEmpty == false else {
+            log?("identify needs a userId or an email: ignored")
+            return
+        }
+        var all: [String: JSON] = [:]
+        if case .object(let values) = props { all = values }
+        if let name { all["name"] = .text(name) }
+        if let image { all["image"] = .text(image) }
+        send("identify", [
+            "userId": userId.map(JSON.text), "email": email.map(JSON.text), "name": name.map(JSON.text),
+            "image": image.map(JSON.text), "props": .object(all),
+        ])
+    }
+
+    func payment(email: String?, ref: String?, provider: String?) {
+        send("payment", ["email": email.map(JSON.text), "ref": ref.map(JSON.text), "provider": provider.map(JSON.text)])
+    }
+
+    func handleURL(_ url: String) {
+        queue.async { [self] in
+            guard load() else { return }
+            apply(Parameters(query: url), from: "a link")
+        }
+    }
+
+    func setInstallReferrer(_ referrer: String) {
+        queue.async { [self] in
+            guard load(), state?.referrerRead == false, !referrer.isEmpty else { return }
+            state?.referrerRead = true
+            apply(installReferrerParameters(referrer), from: "the install referrer")
+            save()
+        }
+    }
+
+    func setOptOut(_ value: Bool) {
+        let time = clock.now()
+        queue.async { [self] in
+            guard load() else {
+                wantedOptOut = value
+                return
+            }
+            if state?.optedOut != value {
+                // Time from before the choice doesn't count after it.
+                engaged = 0
+                if foregroundAt != nil { foregroundAt = time }
+            }
+            state?.optedOut = value
+            save()
+            if value {
+                for event in events { store.removeEvent(event.key) }
+                events = []
+                drafts = []
+                heldCampaign = []
+            }
+        }
+    }
+
+    /// The visitor id, once a link can't change it any more. Nil while the device's storage is locked.
+    func visitorId(_ done: @escaping @Sendable (String?) -> Void) {
+        ready { [self] in done(load() ? state?.visitor.id : nil) }
+    }
+
+    func sessionId(_ done: @escaping @Sendable (String?) -> Void) {
+        let time = clock.now()
+        ready { [self] in
+            guard load() else { return done(nil) }
+            done(session(at: time))
+            save()
+        }
+    }
+
+    func foreground() {
+        let time = clock.now()
+        queue.async { [self] in
+            enterForeground(time)
+            pump()
+        }
+    }
+
+    func background() {
+        let time = clock.now()
+        queue.async { [self] in
+            if let since = foregroundAt { engaged += max(0, time - since) }
+            foregroundAt = nil
+            seenForeground = true
+            release()
+            guard load(), let session = state?.session, time - session.last <= Self.sessionTimeout else {
+                // The server ignores engaged time for a session that is over.
+                engaged = 0
+                return
+            }
+            guard engaged > minEngaged else { return }
+            record("engagement", ["engagedMs": .int(Int(min(engaged, Self.sessionTimeout)))], time)
+            engaged = 0
+        }
+    }
+
+    /// Calls back once nothing is being sent: everything went out, or it has to wait.
+    func idle(_ done: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            if sending == nil { done() } else { whenIdle.append(done) }
+        }
+    }
+
+    /// Waits until every call so far is on disk. Takes milliseconds: nothing on the queue waits for the network.
+    func finishWriting() {
+        queue.sync {}
+    }
+
+    // MARK: State, on the queue
+
+    private func ready(_ block: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            if holding { whenReady.append(block) } else { block() }
+        }
+    }
+
+    private func load() -> Bool {
+        if state != nil { return true }
+        do {
+            let saved = try store.loadState()
+            store.prepare()
+            if let saved, Self.isId(saved.visitor.id) {
+                state = saved
+            } else {
+                state = SavedState(visitor: .init(id: Self.newId(), createdAt: clock.now()))
+                save()
+            }
+        } catch {
+            log?("the storage is locked: not tracking yet")
+            return false
+        }
+        if let wanted = wantedOptOut {
+            wantedOptOut = nil
+            state?.optedOut = wanted
+            save()
+        }
+        let saved = store.loadEvents()
+        lastNumber = saved.last.map { Store.number(of: $0.key) } ?? 0
+        if state?.optedOut == true {
+            for event in saved { store.removeEvent(event.key) }
+        } else {
+            events = saved.map { Event(key: $0.key, payload: $0.payload) }
+        }
+        return true
+    }
+
+    private func save() {
+        if let state { store.save(state) }
+    }
+
+    private func session(at time: Double) -> String {
+        if var session = state?.session, Self.isId(session.id), time - session.last <= Self.sessionTimeout {
+            session.last = time
+            state?.session = session
+            return session.id
+        }
+        let id = Self.newId()
+        state?.session = .init(id: id, last: time)
+        return id
+    }
+
+    private func apply(_ link: Parameters, from source: String) {
+        guard let visitor = state?.visitor, state?.optedOut == false else { return }
+        var changed = false
+        if let id = link["_or_vid"] ?? link["_df_vid"], Self.isId(id), id != visitor.id,
+            clock.now() - visitor.createdAt < Self.adoptWindow
+        {
+            // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
+            state?.visitor.id = id
+            log?("visitor id from \(source): \(id)")
+            changed = true
+        }
+        let campaign = link.campaign
+        if !campaign.isEmpty {
+            state?.campaign = campaign
+            changed = true
+        }
+        guard changed else { return }
+        // A campaign starts a new visit, as landing on a website from one does.
+        state?.session = nil
+        if !drafts.isEmpty, campaign.isEmpty { state?.campaign = heldCampaign }
+        // What was recorded while the link was on its way belongs after it.
+        for draft in drafts {
+            guard let i = events.firstIndex(where: { $0.key == draft.key }) else { continue }
+            address(&events[i].payload, draft.type, draft.path, draft.time)
+            store.saveEvent(draft.key, events[i].payload)
+        }
+        save()
+    }
+
+    private func release() {
+        guard holding else { return }
+        holding = false
+        drafts = []
+        heldCampaign = []
+        let blocks = whenReady
+        whenReady = []
+        for block in blocks { block() }
+        pump()
+    }
+
+    /// The app is up, so the link that opened it comes about now.
+    private func releaseSoon() {
+        guard holding else { return }
+        releaseTimer += 1
+        let id = releaseTimer
+        clock.after(holdTime, queue) { [weak self] in
+            // A busy main thread may have the link waiting: it gets its turn first.
+            guard let self, self.releaseTimer == id else { return }
+            self.afterMainThread { [self] in queue.async { [self] in if releaseTimer == id { release() } } }
+        }
+    }
+
+    private func enterForeground(_ time: Double) {
+        seenForeground = true
+        if foregroundAt == nil { foregroundAt = time }
+        releaseSoon()
+    }
+
+    // MARK: Events, on the queue
+
+    private func send(_ type: String, _ data: [String: JSON?]) {
+        let time = clock.now()
+        queue.async { [self] in record(type, data.compactMapValues { $0 }, time) }
+    }
+
+    private func record(_ type: String, _ data: [String: JSON], _ time: Double) {
+        guard load(), state?.optedOut == false else { return }
+        guard events.count < (waiting ? Self.maxQueued : Self.maxPending) else {
+            log?("the queue is full: \(type) dropped")
+            return
+        }
+        let id = Self.newId()
+        var payload = data
+        payload["id"] = .string(id)
+        payload["type"] = .string(type)
+        payload["websiteId"] = .string(info.websiteId)
+        payload["referrer"] = .null
+        payload["language"] = info.language.map(JSON.string)
+        var app: [String: JSON] = ["os": .string(info.os), "device": .string(info.device)]
+        app["version"] = info.version.map(JSON.string)
+        app["osVersion"] = info.osVersion.map(JSON.string)
+        payload["app"] = .object(app)
+        address(&payload, type, path, time)
+        lastNumber += 1
+        let key = Store.key(number: lastNumber, id: id)
+        if holding { drafts.append(Draft(key: key, type: type, path: path, time: time)) }
+        store.saveEvent(key, payload)
+        events.append(Event(key: key, payload: payload))
+        save()
+        pump()
+    }
+
+    /// Who did it, in which session and where. The first event of a session carries the campaign.
+    private func address(_ payload: inout [String: JSON], _ type: String, _ path: String, _ time: Double) {
+        payload["sessionId"] = .string(session(at: time))
+        payload["visitorId"] = state.map { .string($0.visitor.id) }
+        var query = ""
+        if type != "engagement", let campaign = state?.campaign, !campaign.isEmpty {
+            query = Parameters(pairs: campaign).queryString
+            state?.campaign = []
+            if holding { heldCampaign = campaign }
+        }
+        payload["href"] = .string("app://\(info.appId)\(path)\(query)")
+    }
+
+    // MARK: Sending, on the queue: one event at a time, in order
+
+    /// The server said when to come back. A longer wait than it can ask for means the device's clock was moved.
+    private var waiting: Bool {
+        let left = notBefore - clock.now()
+        return left > 0 && left <= Self.maxRetryAfter
+    }
+
+    private func pump() {
+        guard sending == nil, !holding, !waiting else { return }
+        guard let event = events.first(where: { !skipped.contains($0.key) }) else { return endRound() }
+        guard let body = try? JSONEncoder().encode(event.payload) else {
+            remove(event.key)
+            return pump()
+        }
+        sending = event.key
+        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
+        if event.isEngagement { store.removeEvent(event.key) }
+        log?("sending \(text(event.payload["type"])) \(text(event.payload["href"])) \(text(event.payload["name"]))")
+        // The client is kept until the answer is in, so the event is always taken off the disk.
+        transport.send(body) { [self] answer in
+            queue.async { [self] in received(answer, for: event.key) }
+        }
+    }
+
+    private func received(_ answer: Answer, for key: String) {
+        guard sending == key else { return }
+        sending = nil
+        var delay: Double = 0
+        switch answer {
+        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) }):
+            // One event the server fails on must not hold back the others. See `endRound`.
+            log?("the server answered \(status) to an event, trying the next one")
+            keep(key)
+            skipped.insert(key)
+            return pump()
+        case .response(let status, let body, _) where status < 500 && status != 429 && status != 408 && Self.isObject(body):
+            if let reason = Self.refusal(body) { log?("ignored by the server: \(reason)") }
+            remove(key)
+            failures = 0
+            for other in skipped where countedRound.insert(other).inserted {
+                failedRounds[other, default: 0] += 1
+                // Three rounds in which the server took other events, but not this one.
+                if failedRounds[other]! >= 3 { remove(other) }
+            }
+            return pump()
+        case .response(let status, _, let retryAfter):
+            log?("the server answered \(status), will retry")
+            delay = min(max(0, (retryAfter ?? 0) * 1000), Self.maxRetryAfter)
+            keep(key)
+        case .offline:
+            log?("offline, will retry")
+            keep(key)
+        case .lost:
+            log?("no answer, will retry")
+            if events.contains(where: { $0.key == key && $0.isEngagement }) { remove(key) } else { keep(key) }
+        }
+        failures += 1
+        // An idle connection the server had closed looks the same: worth another try right away.
+        let soon = failures == 1 && delay == 0 && answer.isLost
+        for event in events.dropFirst(Self.maxQueued) { store.removeEvent(event.key) }
+        events = Array(events.prefix(Self.maxQueued))
+        if delay > 0 { notBefore = clock.now() + delay }
+        retry(after: soon ? 1000 : max(delay, Self.retryDelays[min(failures, Self.retryDelays.count) - 1]))
+        endRound()
+    }
+
+    private func endRound() {
+        // Only events the server failed on are left.
+        if !skipped.isEmpty && failures == 0 { retry(after: Self.retryDelays[0]) }
+        skipped = []
+        countedRound = []
+        let blocks = whenIdle
+        whenIdle = []
+        for block in blocks { block() }
+    }
+
+    private func retry(after delay: Double) {
+        guard !events.isEmpty else { return }
+        timer += 1
+        let id = timer
+        clock.after(delay, queue) { [weak self] in
+            guard let self, self.timer == id else { return }
+            self.pump()
+        }
+    }
+
+    private func keep(_ key: String) {
+        guard let event = events.first(where: { $0.key == key }), event.isEngagement else { return }
+        store.saveEvent(key, event.payload)
+    }
+
+    private func remove(_ key: String) {
+        events.removeAll { $0.key == key }
+        skipped.remove(key)
+        failedRounds[key] = nil
+        store.removeEvent(key)
+    }
+
+    // MARK: Helpers
+
+    private static func newId() -> String { UUID().uuidString.lowercased() }
+
+    /// The same as the server accepts.
+    static func isId(_ id: String) -> Bool {
+        (8...64).contains(id.utf8.count)
+            && id.utf8.allSatisfy {
+                (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0)
+                    || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) || $0 == UInt8(ascii: "_") || $0 == UInt8(ascii: "-")
+            }
+    }
+
+    /// OpenRev answers with a JSON object. A Wi-Fi sign-in page answers 200 too, but with HTML.
+    private static func isObject(_ body: Data) -> Bool {
+        if case .object = try? JSONDecoder().decode(JSON.self, from: body) { return true }
+        return false
+    }
+
+    /// The server failed on this event, or something in front of it (a firewall) blocks it.
+    private static func failsAlone(_ status: Int, _ body: Data) -> Bool {
+        status == 500 || (400..<500).contains(status) && status != 408 && status != 429 && !isObject(body)
+    }
+
+    /// A screen's name as part of an address: "What's new?" isn't the start of a query.
+    private static func encoded(_ path: String) -> String {
+        path.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: "#", with: "%23")
+    }
+
+    private static func refusal(_ body: Data) -> String? {
+        guard case .object(let answer) = try? JSONDecoder().decode(JSON.self, from: body), answer["ok"] == .bool(false) else { return nil }
+        if case .string(let reason) = answer["reason"] { return reason }
+        return "no reason given"
+    }
+
+    private func text(_ value: JSON?) -> String {
+        if case .string(let text) = value { return text }
+        return ""
+    }
+}

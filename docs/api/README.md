@@ -266,7 +266,7 @@ Extra keys are stored as custom properties (shallow-merged). `image` is kept onl
 
 ## Lifetime value
 
-`GET /ltv?group=source|channel|country|utm_campaign` — customers acquired in the range grouped by their first-touch source, with lifetime revenue, average LTV, renewals and repeat-purchase rate.
+`GET /ltv?group=source|channel|country|utm_campaign` — customers acquired in the range grouped by their first-touch source, with lifetime revenue, average LTV, renewals and repeat-purchase rate. Filters apply to that first session.
 
 ## Websites
 

@@ -1079,9 +1079,10 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
   );
 }
 
-/** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. */
+/** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. Filters apply to that first session. */
 export async function customerLtv(db: Database, q: StatsQuery, groupBy: "source" | "channel" | "country" | "utm_campaign" = "source") {
   const col = groupBy === "channel" ? "s.channel" : groupBy === "country" ? "s.country" : groupBy === "utm_campaign" ? "s.utm_campaign" : "s.source";
+  const f = sessionFilterSql(q.filters);
   const rows = await db.all<Record<string, unknown>>(
     `WITH c AS (
        SELECT COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck,
@@ -1096,11 +1097,11 @@ export async function customerLtv(db: Database, q: StatsQuery, groupBy: "source"
             MAX(s.referrer_domain) AS meta,
             COUNT(*) AS customers, SUM(c.ltv) AS revenue, SUM(c.renewals) AS renewals,
             SUM(CASE WHEN c.orders > 1 THEN 1 ELSE 0 END) AS repeat_customers
-     FROM c LEFT JOIN sessions s ON s.id = c.fs
-     WHERE c.first_ts >= ? AND c.first_ts < ?
+     FROM c ${q.filters.length ? "JOIN" : "LEFT JOIN"} sessions s ON s.id = c.fs
+     WHERE c.first_ts >= ? AND c.first_ts < ?${f.sql}
      GROUP BY CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(${col}, '') END
      ORDER BY revenue DESC`,
-    [q.site.id, q.range.from, q.range.to],
+    [q.site.id, q.range.from, q.range.to, ...f.params],
   );
   return rows.map((r) => ({
     value: String(r.value ?? ""),

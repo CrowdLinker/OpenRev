@@ -169,6 +169,37 @@ describe.each([
     expect(t).toEqual({ os: "Android", os_version: "14", device: "tablet" });
   });
 
+  it("shows a Mac app as macOS on a desktop", async () => {
+    const event = { type: "pageview", websiteId: siteId, href: "app://com.lumen.app/Library", visitorId: "visitor-mac-0001", sessionId: "session-mac-0001" };
+    const meta = { ip: "1.2.3.4", userAgent: "openrev-swift/0.1.0", geo: null };
+    await ingestEvent(rt, { ...event, app: { version: "2.0", os: "macos", osVersion: "15.2", device: "desktop" } }, meta);
+    const s = await rt.db.first<Record<string, unknown>>("SELECT os, os_version, device, browser, browser_version FROM sessions WHERE id = ?", ["session-mac-0001"]);
+    expect(s).toEqual({ os: "macOS", os_version: "15", device: "desktop", browser: "App", browser_version: "2.0" });
+  });
+
+  it("counts an app event once when the app sends it again", async () => {
+    const meta = { ip: "1.2.3.4", userAgent: OKHTTP, geo: null };
+    const event = { websiteId: siteId, href: "app://com.lumen.app/Home", visitorId: "visitor-twice-01", sessionId: "session-twice-01" };
+    const goal = { ...event, id: "event-twice-goal-01", type: "goal", name: "upgraded" };
+    await ingestEvent(rt, { ...event, id: "event-twice-view-01", type: "pageview" }, meta);
+    await ingestEvent(rt, goal, meta);
+    expect((await ingestEvent(rt, goal, meta)).ok).toBe(true);
+    // Also when it comes back later, in another session.
+    expect((await ingestEvent(rt, { ...goal, sessionId: "session-twice-02" }, meta)).ok).toBe(true);
+    const totals = await rt.db.first<Record<string, number>>(
+      "SELECT COUNT(*) AS sessions, SUM(pageviews) AS pageviews, SUM(goals) AS goals FROM sessions WHERE visitor_id = ?",
+      ["visitor-twice-01"],
+    );
+    expect(totals).toEqual({ sessions: 1, pageviews: 1, goals: 1 });
+    expect(await rt.db.first("SELECT COUNT(*) AS n FROM events WHERE visitor_id = ?", ["visitor-twice-01"])).toEqual({ n: 2 });
+
+    // Two copies at the same time: one is recorded, and the other may fail, but never counts.
+    const copy = { ...event, id: "event-twice-race-01", type: "goal", name: "raced" };
+    await Promise.allSettled([ingestEvent(rt, copy, meta), ingestEvent(rt, copy, meta)]);
+    expect((await ingestEvent(rt, copy, meta)).ok).toBe(true);
+    expect(await rt.db.first("SELECT goals FROM sessions WHERE id = ?", ["session-twice-01"])).toEqual({ goals: 2 });
+  });
+
   it("keeps the visitor across launches and starts a new session after 30 minutes", async () => {
     const storage = new Map<string, string>();
     let t = Date.now();
@@ -224,6 +255,17 @@ describe.each([
     const later = sdk({ storage, now: () => installed + 2 * 86_400_000 });
     await later.handleURL("https://lumen.app/open?_or_vid=visitor-web-0002");
     expect(await later.visitorId()).toBe(own);
+  });
+
+  it("records a screen's whole name, and the campaign, when it has the signs of an address", async () => {
+    const client = sdk();
+    await client.handleURL("https://lumen.app/open?utm_source=email");
+    await client.screen("What's new?");
+    await client.screen("C# at 50% off");
+    const visitor = await client.visitorId();
+    const rows = await rt.db.all<{ path: string }>("SELECT path FROM events WHERE visitor_id = ? ORDER BY ts, path DESC", [visitor]);
+    expect(rows.map((r) => r.path).sort()).toEqual(["/C# at 50% off", "/What's new?"]);
+    expect(await rt.db.first("SELECT utm_source FROM sessions WHERE visitor_id = ?", [visitor])).toEqual({ utm_source: "email" });
   });
 
   it("reads the Play Store install referrer once", async () => {

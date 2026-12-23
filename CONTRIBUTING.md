@@ -74,6 +74,12 @@ Each package needs a trusted publisher on npmjs.com (package → Settings → Tr
 `CrowdLinker/OpenRev`, workflow `publish-cli.yml`). If npm doesn't offer that before a package exists, a maintainer
 publishes its first version once by hand (`npm publish` in its folder, with 2FA), then adds the trusted publisher.
 
+The Swift SDK isn't published anywhere: Swift Package Manager reads `Package.swift` at the root of this repository, and
+its versions are OpenRev's release tags. Its own version, `OpenRev.version`, is what it sends in the user agent.
+
+The Android library is made for Maven Central, as `io.github.crowdlinker:openrev-android`:
+[packages/android](packages/android/README.md#releasing) says how a maintainer releases it.
+
 The installer clones `main`, so most changes to OpenRev reach users without a new installer release. Release it only
 when `packages/create-openrev` itself changes. Release the CLI and the SDK when their folders change. Their versions
 don't follow OpenRev's: each README says which OpenRev version it needs, so update that line when a package starts
