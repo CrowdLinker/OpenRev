@@ -62,7 +62,7 @@ export function TracedLine() {
           </Link>
         </>
       )}
-      {t.left_out.set_by_hand.payments > 0 && <> · {money(t.left_out.set_by_hand.revenue, t.currency)} was set by hand and doesn't count.</>}
+      {t.left_out.set_by_hand.payments > 0 && <> · {money(t.left_out.set_by_hand.revenue, t.currency)} has a source set by hand, which doesn't count.</>}
     </p>
   );
 }
