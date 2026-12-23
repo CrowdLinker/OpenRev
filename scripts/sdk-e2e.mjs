@@ -134,7 +134,8 @@ async function screenshots(dir) {
   const { createRequire } = await import("node:module");
   const { chromium } = createRequire(import.meta.url)("playwright");
   mkdirSync(dir, { recursive: true });
-  const browser = await chromium.launch();
+  // Playwright's own browser, or the Chrome that's installed.
+  const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
   const [name, value] = cookie.split(/=(.*)/s);
   await context.addCookies([{ name, value, url: server }]);

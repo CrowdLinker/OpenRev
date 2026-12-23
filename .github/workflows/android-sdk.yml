@@ -77,7 +77,6 @@ jobs:
           npm ci
           npm run build
           npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium-headless-shell
           node scripts/sdk-e2e.mjs > "$RUNNER_TEMP/openrev.log" 2>&1 &
           for i in $(seq 1 60); do curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null && break; sleep 1; done
           curl -sf "$OPENREV_E2E_URL/e2e/site" > /dev/null
