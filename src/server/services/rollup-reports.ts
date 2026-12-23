@@ -188,6 +188,19 @@ export async function bucketTotals(db: Database, site: Site, s: Split, plan: Buc
   return addUp(rolled, tail);
 }
 
+/** Visits and page views of each channel per bucket of the chart. Days are the smallest: the totals have no hours per channel. */
+export function bucketChannels(db: Database, site: Site, s: Split, plan: BucketPlan): Promise<Record<string, unknown>[]> {
+  return db.all<Record<string, unknown>>(
+    `SELECT x.b AS b, x.value AS value, SUM(x.sessions) AS sessions, SUM(x.pageviews) AS pageviews FROM (
+       SELECT ${plan.sql(`(r.ts + ${HALF_DAY})`)} AS b, r.value AS value, r.visits AS sessions, r.pageviews AS pageviews
+       FROM rollup_stats r WHERE r.site_id = ? AND r.dim = 'channel' AND r.ts >= ? AND r.ts < ?
+       UNION ALL
+       SELECT ${plan.sql("o.started_at")}, COALESCE(o.channel, ''), 1, o.pageviews FROM sessions o WHERE o.site_id = ? AND o.started_at >= ? AND o.started_at < ?
+     ) x GROUP BY x.b, x.value`,
+    [site.id, ...daysIn(s), site.id, s.cut, s.to],
+  );
+}
+
 /** Visitors who completed a goal, per bucket of the chart. */
 export async function bucketGoals(db: Database, site: Site, s: Split, plan: BucketPlan, interval: Interval, goal: string): Promise<Record<string, number>[]> {
   const cutBucket = bucketAt(plan, s.cut);
