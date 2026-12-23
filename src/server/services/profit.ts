@@ -3,6 +3,7 @@ import type { AdPlatform } from "../lib/ad-ids";
 import { positionOf } from "../lib/cost-days";
 import { adAccounts, adCostsBetween, adNames, adTags, coveringAccount, uncoveredCost, VISITS, type AdCost } from "./ads";
 import { costSpan, costsInRange, type CostRow } from "./costs";
+import { UNLISTED } from "./meta-ads";
 import { attributionColumn, breakdown, includesRevenue, sessionFilterSql, UNATTRIBUTED, type Filter, type StatsQuery } from "./stats";
 import type { AttributionModel } from "./sites";
 
@@ -17,7 +18,7 @@ import type { AttributionModel } from "./sites";
  */
 
 export type ProfitGroup = "channel" | "source" | "utm_campaign" | "ad_group" | "ad";
-export const PROFIT_GROUPS: ProfitGroup[] = ["channel", "source", "utm_campaign", "ad_group"];
+export const PROFIT_GROUPS: ProfitGroup[] = ["channel", "source", "utm_campaign", "ad_group", "ad"];
 export const profitGroup = (v: unknown): ProfitGroup => (PROFIT_GROUPS.includes(v as ProfitGroup) ? (v as ProfitGroup) : "channel");
 
 export interface ProfitNumbers {
@@ -301,11 +302,13 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const sums = new Map<string, Sums>();
   /** Rows by ad group or ad: what they're called, by platform and ids. */
   const adOf = new Map(ads.map((a) => [[a.ad_platform, a.campaign_id, a.ad_group_id, a.ad_id].join("|"), a]));
+  /** Not every platform's costs come by ad, and an account can be too big for it. Those ads count with their ad group. */
+  const adIdOf = (r: Partial<Paid>) => (level === "ad" && r.ad_id && names.has(`${r.ad_platform}|ad|${r.ad_id}`) ? r.ad_id : "");
   type Placed = { channel: string | null; source: string | null; campaign: string | null; found?: number | null; meta?: string | null };
   const at = (r: Placed & Partial<Paid>, ad: AdCost | null = null): Sums[] => {
     if (level !== "campaign") {
       // Only connected accounts' campaigns have rows here. The rest is in the totals.
-      const [group_id, ad_id] = [r.ad_group_id ?? "", level === "ad" ? (r.ad_id ?? "") : ""];
+      const [group_id, ad_id] = [r.ad_group_id ?? "", ad ? ad.ad_id : adIdOf(r)];
       const key = [r.ad_platform, r.campaign_id, group_id, ad_id].join("|");
       let a = ad ?? adOf.get(key);
       if (!a) {
@@ -372,8 +375,9 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
       [q.site.id, q.range.from, q.range.to, ...f.params],
     );
     for (const v of counted) {
-      byId.set([v.ad_platform, v.campaign_id, v.ad_group_id ?? "", v.ad_id ?? ""].join("|"), n(v.visitors));
-      if (v.ad_group_id) grouped.add(String(v.ad_platform));
+      const key = [v.ad_platform, v.campaign_id, v.ad_group_id ?? "", adIdOf(v as Partial<Paid>)].join("|");
+      byId.set(key, (byId.get(key) ?? 0) + n(v.visitors));
+      if (level === "ad" ? v.ad_id : v.ad_group_id) grouped.add(String(v.ad_platform));
     }
   }
   const seenAds = new Set([...byId.keys()].map((k) => k.split("|")[0]));
@@ -401,7 +405,8 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     const unseen = !elsewhere && (there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000);
     const untagged = level !== "campaign" && !!s.ad?.ad_group_id && !grouped.has(s.ad.ad_platform);
     const paid = hasPaid(s);
-    const note = unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
+    const unlisted = s.ad?.campaign_id === UNLISTED && (level !== "campaign" || group === "utm_campaign");
+    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
     // The platform's own spelling, also when a link's tag came first
     const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
     return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? adFields(s.ad, level) : {}), ...numbers, note };

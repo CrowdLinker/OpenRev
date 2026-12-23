@@ -7,8 +7,10 @@ import { ratesOn } from "../lib/fx-history";
 import { GoogleError } from "../lib/google";
 import type { Channel } from "../lib/referrers";
 import { formatLocalDate, offsetAt, zonedTime } from "../lib/time";
+import { AdError, type AdAccount, type AdAccountRow, type AdNumbers, type AdReader, type AdReport, type FetchFn } from "./ad-types";
 import type { CostRow } from "./costs";
 import { googleAdsReader } from "./google-ads";
+import { metaAdsReader, UNLISTED } from "./meta-ads";
 import type { SyncBudget } from "./search-console";
 import { getSite, type Site } from "./sites";
 
@@ -23,68 +25,9 @@ import { getSite, type Site } from "./sites";
  * stored, and count again when the account is disconnected.
  */
 
-export interface AdAccountRow {
-  site_id: string;
-  ad_platform: AdPlatform;
-  account_id: string;
-  account_name: string | null;
-  /** Google: the manager account to sign in through. */
-  login_id: string | null;
-  currency: string;
-  timezone: string;
-  /** What to sign in with, sealed, or how (services/google-ads.ts). */
-  config: string;
-  /** Google: whether the account adds its campaign to links by itself. Null: not known. */
-  auto_tagging: number | null;
-  /** The website's days that are stored, without gaps. */
-  oldest: string | null;
-  newest: string | null;
-  recent_synced_at: number | null;
-  settled_at: number | null;
-  last_error: string | null;
-  /** After a failed sync: when the scheduler tries again. */
-  retry_at: number | null;
-  /** Another one after every write. */
-  version: string;
-  created_at: number;
-}
-
-export interface AdAccount {
-  id: string;
-  name: string;
-  currency: string;
-  timezone: string;
-  login_id: string | null;
-  auto_tagging: boolean | null;
-}
-
-/** What one campaign, ad group or ad cost on a day of the ad account, or in one hour of it. */
-export interface AdNumbers {
-  day: string;
-  hour: number | null;
-  campaign_id: string;
-  ad_group_id: string | null;
-  ad_id: string | null;
-  /** In the account's currency, major units. */
-  amount: number;
-  clicks: number;
-  impressions: number;
-}
-export interface AdName {
-  level: "campaign" | "ad_group" | "ad";
-  id: string;
-  name: string;
-}
-export interface AdReport {
-  rows: AdNumbers[];
-  names: AdName[];
-  auto_tagging?: boolean | null;
-}
-type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
-/** Reads the account's days `from` to `to` (inclusive, its own), by the hour if asked. */
-export type AdReader = (rt: Runtime, row: AdAccountRow, opts: { from: string; to: string; hourly: boolean }, fetchFn: FetchFn) => Promise<AdReport>;
-
-const READERS: Partial<Record<AdPlatform, AdReader>> = { google_ads: googleAdsReader };
+const READERS: Partial<Record<AdPlatform, AdReader>> = { google_ads: googleAdsReader, meta_ads: metaAdsReader };
+/** How many days back a platform still has numbers by the hour. */
+const HOURS_KEPT: Partial<Record<AdPlatform, number>> = { meta_ads: 390 };
 
 /** How visits from each platform's ads show up, so that costs stand in the same row. */
 export const VISITS: Record<AdPlatform, { channel: Channel; source: string; names: string[] }> = {
@@ -93,8 +36,6 @@ export const VISITS: Record<AdPlatform, { channel: Channel; source: string; name
   apple_ads: { channel: "Paid Search", source: "Apple", names: ["apple", "apple ads", "apple search ads"] },
   tiktok_ads: { channel: "Paid Social", source: "TikTok", names: ["tiktok", "tiktok ads"] },
 };
-
-export class AdError extends Error {}
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -337,7 +278,9 @@ export async function syncAds(
       to = addDays(oldest, -1);
       from = latest(start, addDays(oldest, -SETTLE_DAYS));
     }
-    const hourly = !sameClock(row.timezone, site.timezone, from, to);
+    // Where the hours are gone, the account's days are the closest there is.
+    const kept = addDays(from, -1) >= addDays(today, -(HOURS_KEPT[row.ad_platform] ?? HISTORY_DAYS + 31));
+    const hourly = kept && !sameClock(row.timezone, site.timezone, from, to);
     const reader = opts.reader ?? READERS[row.ad_platform];
     if (!reader) throw new AdError(`${AD_PLATFORM_NAMES[row.ad_platform]} can't be read yet`);
     // A day of the website can lie on two days of the account. None of them is asked for before it has begun there.
@@ -358,7 +301,7 @@ export async function syncAds(
     budget.wrote = true;
     return { days: dayNumber(to) - dayNumber(from) + 1, done: to === today ? progress.oldest <= start : !isRecent && from <= start, stopped: false };
   } catch (err) {
-    const passing = !(err instanceof GoogleError) || err.status === 429 || err.status >= 500;
+    const passing = err instanceof AdError ? err.passing : !(err instanceof GoogleError) || err.status === 429 || err.status >= 500;
     await rt.db.run("UPDATE ad_accounts SET last_error = ?, retry_at = ? WHERE site_id = ? AND ad_platform = ? AND version = ?", [
       (err instanceof Error ? err.message : String(err)).slice(0, 500), now + (passing ? RETRY_SOON : RETRY_LATER), site.id, row.ad_platform, row.version,
     ]);
@@ -544,7 +487,7 @@ export async function adMatching(db: Database, site: Site, now = Date.now()): Pr
   }
   const unmatched = costs.flatMap((c): UnmatchedCampaign[] => {
     const campaign = names.get(`${c.ad_platform}|campaign|${c.campaign_id}`) ?? c.campaign_id;
-    if (seen.has(`${c.ad_platform}|${c.campaign_id}`) || seen.has(campaign.toLowerCase()) || seen.has(c.campaign_id)) return [];
+    if (c.campaign_id === UNLISTED || seen.has(`${c.ad_platform}|${c.campaign_id}`) || seen.has(campaign.toLowerCase()) || seen.has(c.campaign_id)) return [];
     const off = accounts.find((a) => a.ad_platform === c.ad_platform)?.auto_tagging === 0;
     return [{ ad_platform: c.ad_platform, campaign_id: c.campaign_id, campaign, cost: Number(c.cost), clicks: Number(c.clicks), reason: off ? "auto_tagging_off" : "no_visits" }];
   });

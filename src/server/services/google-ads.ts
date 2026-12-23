@@ -1,7 +1,7 @@
 import type { Runtime } from "../context";
 import { decryptString, encryptString } from "../lib/crypto";
 import { accessToken, GOOGLE_SCOPES, GoogleError, googleJson, parseServiceAccountKey, type GoogleCredentials, type ServiceAccountKey } from "../lib/google";
-import type { AdAccount, AdName, AdNumbers, AdReader } from "./ads";
+import type { AdAccount, AdName, AdNumbers, AdReader } from "./ad-types";
 import { googleOAuthCredentials } from "./google-oauth";
 import { getSecret } from "./instance";
 

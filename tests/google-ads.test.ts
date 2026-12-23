@@ -482,7 +482,7 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     rt.config = { ...rt.config, googleAds: true };
     expect((await owner(`/api/sites/${site.id}/google/google-ads/authorize`, {})).json.url).toContain(encodeURIComponent("https://www.googleapis.com/auth/adwords"));
     expect((await owner("/api/instance")).json.googleAds).toBe(true);
-    expect((await owner(`/api/sites/${site.id}/ads/meta_ads`, {})).status).toBe(404);
+    expect((await owner(`/api/sites/${site.id}/ads/tiktok_ads`, {})).status).toBe(404);
   });
 
   it("is read by the scheduled job", async () => {
