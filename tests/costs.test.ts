@@ -5,7 +5,7 @@ import type { Database } from "../src/server/db/types";
 import { costBetween, dayNumber, isDay, monthStart, positionOf } from "../src/server/lib/cost-days";
 import { ratesOn } from "../src/server/lib/fx-history";
 import { resolveRange } from "../src/server/lib/time";
-import { listCosts, mayBeSame, parseCost, recomputeCosts, saveCosts, updateCost } from "../src/server/services/costs";
+import { convertWaitingCosts, listCosts, mayBeSame, parseCost, recomputeCosts, saveCosts, updateCost } from "../src/server/services/costs";
 import { ingestEvent, type RequestMeta } from "../src/server/services/ingest";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -327,6 +327,55 @@ describe.each(DATABASES)("costs (%s)", (_name, makeDb) => {
     expect(rates("2026-03-08").EUR).toBe(0.8);
     // Nothing known near that day: today's rate, not one of two months before.
     expect(rates("2026-05-01").EUR).not.toBe(0.8);
+  });
+
+  it("converts again when a day's rate couldn't be fetched", async () => {
+    const cost = { amount: 80, currency: "EUR", date: "2026-03-07", source: "Bing" };
+    const amount = () => rt.db.first<{ cost: number }>("SELECT cost, cost_currency FROM costs WHERE site_id = ?", [siteId]);
+    vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
+    await save([cost]);
+    expect((await amount())!.cost).not.toBe(10000);
+    // Still down: it goes on waiting
+    await convertWaitingCosts(rt);
+    expect(await amount()).toMatchObject({ cost_currency: "" });
+    vi.stubGlobal("fetch", async (url: string) => (String(url).includes("..") ? Response.json({ rates: { "2026-03-06": { EUR: 0.8 } } }) : new Response("no", { status: 503 })));
+    await convertWaitingCosts(rt);
+    expect(await amount()).toMatchObject({ cost: 10000, cost_currency: "USD" });
+    expect(await save([cost])).toMatchObject([{ status: "unchanged" }]);
+  });
+
+  it("says what's in the way in the website's currency", async () => {
+    await save([{ amount: 100, from: "2026-05-01", to: "2026-05-31", source: "Google" }]);
+    const gbp = { ...(await getSite(rt.db, siteId))!, currency: "GBP" };
+    const [r] = await saveCosts(rt, gbp, [{ amount: 1, date: "2026-05-02", source: "Google" }], { origin: "api", now: NOW });
+    expect(r.status).toBe("conflict");
+    expect(r.conflict_total).toBeLessThan(10000);
+    expect(r.conflict!.cost).toBe(r.conflict_total);
+  });
+
+  it("sees the costs someone else saves at the same moment", async () => {
+    const site = (await getSite(rt.db, siteId))!;
+    // Another request saves after this one has read what's there.
+    const during = (other: () => Promise<unknown>): Runtime => {
+      let once = true;
+      return { ...rt, db: { ...rt.db, batch: async (list) => (once && ((once = false), await other()), rt.db.batch(list)) } };
+    };
+    const month = { amount: 100, from: "2026-06-01", to: "2026-06-30", source: "Google" };
+    const part = { amount: 30, from: "2026-06-15", to: "2026-06-20", source: "Google" };
+    expect(await saveCosts(during(() => save([month])), site, [part], { origin: "api", now: NOW })).toMatchObject([{ status: "conflict", conflict_total: 10000 }]);
+    // The same new cost twice at once: both get the id it has.
+    const bing = { ...month, source: "Bing" };
+    let first: string | undefined;
+    const [second] = await saveCosts(during(async () => (first = (await save([bing]))[0].id)), site, [bing], { origin: "api", now: NOW });
+    expect(second).toMatchObject({ status: "unchanged", id: first });
+    // Changing one, too
+    const [reddit] = await save([{ ...part, source: "Reddit" }]);
+    expect(await updateCost(during(() => save([{ ...part, source: "Quora" }])), site, reddit.id!, { source: "Quora" }, { now: NOW })).toMatchObject({ status: "conflict" });
+    expect((await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM costs WHERE site_id = ?", [siteId]))!.n).toBe(4);
+    // Many at once
+    const all = await Promise.all([1, 2, 3, 4].map((amount) => save([{ ...month, amount, source: "TikTok" , name: `n${amount}` }, { ...month, amount, source: "Yahoo", from: `2026-06-0${amount}` }])));
+    expect(all.filter((r) => r[1].status === "created")).toHaveLength(1);
+    expect(all.every((r) => r[0].status === "created")).toBe(true);
   });
 
   it("is for members who see revenue, and only admins write", async () => {

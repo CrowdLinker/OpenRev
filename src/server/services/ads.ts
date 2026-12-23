@@ -247,6 +247,9 @@ async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, repor
     { sql: `DELETE FROM ad_costs WHERE site_id = ? AND ad_platform = ? AND day >= ? AND day <= ? AND ${still}`, params: [site.id, row.ad_platform, from, to, ...guard] },
   ];
   const rates = row.currency === site.currency ? null : await ratesOn(rt.db, [...new Set(cells.map((c) => c.day))], fetch, now);
+  // The last days are read again anyway. Older ones would keep today's rate for good.
+  const rereadFrom = addDays(formatLocalDate(site.timezone, now), 1 - RECENT_DAYS);
+  if (rates && cells.some((c) => c.day < rereadFrom && !rates.exact(c.day))) throw new AdError("The exchange rates of past days can't be read right now. OpenRev tries again later.");
   const minor = 10 ** currencyDigits(row.currency);
   // Rounded so that a day adds up: many ad groups can each cost less than a cent.
   let sum = { day: "", exact: 0, amount: 0, cost: 0 };
