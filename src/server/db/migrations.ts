@@ -668,7 +668,7 @@ CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
     // ad_accounts: the ad account a website reads, one per platform (services/ads.ts). ad_costs: what each campaign and
     // ad group or ad cost per day of the website; '' where the platform has none. `amount` is in the account's
     // currency, `cost` in the website's. ad_names: their latest names. ad_tags: the utm_campaign visits of a campaign
-    // carried. ad_accounts.version changes with every write, so that a slow sync can't undo a later one. On visits:
+    // carried, '' for none. ad_accounts.version changes with every write, so that a slow sync can't undo a later one. On visits:
     // which ad they came from, by the platform's own ids (lib/ad-ids.ts).
     sql: `
 CREATE TABLE IF NOT EXISTS ad_accounts (

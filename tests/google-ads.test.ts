@@ -390,7 +390,8 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     for (const change of changes) {
       const row = (await adAccount(rt.db, site.id, "google_ads"))!;
       let changed = false;
-      await syncAds(rt, site, row, { now: NOW, recent: true, fetchFn: async (u, i) => { if (!changed) { changed = true; await change(); } return google.fetchFn(u, i); } });
+      const result = await syncAds(rt, site, row, { now: NOW, recent: true, fetchFn: async (u, i) => { if (!changed) { changed = true; await change(); } return google.fetchFn(u, i); } });
+      expect(result).toEqual({ days: 0, done: false, stopped: false });
       expect((await adAccount(rt.db, site.id, "google_ads"))!.oldest).toBeNull();
       await finish();
     }
@@ -414,6 +415,17 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     expect(await groups()).toEqual([["Shoes", 100, 0, "ad_groups_not_tagged"]]);
     await pay("a", "2026-06-19", 700, await visit("a", "2026-06-19", { campaign: "9001" }));
     expect(await groups()).toEqual([["Shoes", 100, 0, "ad_groups_not_tagged"], ["", 0, 700, "revenue_without_costs"]]);
+  });
+
+  it("still knows that a campaign had visits after old ones are deleted", async () => {
+    google.state.spend = [{ at: "2026-05-10T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }, { at: "2026-05-10T10:00:00Z", campaign: "9002", micros: 500_000 }];
+    await visit("a", "2026-05-10", { campaign: "9001", group: "501" });
+    await connect();
+    for (let i = 0; i < 5 && !(await sync()).done; i++);
+    await rt.db.run("DELETE FROM sessions");
+    for (const group of ["utm_campaign", "ad_group"] as const) {
+      expect((await report(group, { from: "2026-05-01", to: "2026-05-31" })).rows.map((r) => [r.campaign_id, r.note]), group).toEqual([["9001", "costs_without_revenue"], ["9002", "costs_without_visits"]]);
+    }
   });
 
   it("counts visits tagged with the campaign's id", async () => {

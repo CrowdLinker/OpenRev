@@ -185,12 +185,20 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     meta.state.tooMuch = ["ad"];
     await sync();
     expect((await stored()).map((r) => r.slice(1, 5))).toEqual([["1", "11", "", 500], ["1", "12", "", 400]]);
-    // An ad whose costs aren't known counts with its ad set
+    // Its ads are one row then, also when some days were read by ad
     await buy("2026-06-18", 700, { campaign: "1", set: "11", ad: "111" });
     expect((await report("ad")).rows.map((r) => [r.ad_group, r.cost, r.revenue])).toEqual([["Set 11", 500, 700], ["Set 12", 400, 0]]);
     meta.state.tooMuch = ["ad", "adset"];
     await syncAds(rt, site, await row(), { now: NOW, recent: true });
     expect((await stored()).map((r) => r.slice(1, 5))).toEqual([["1", "", "", 900]]);
+    for (const group of ["ad_group", "ad"] as const) expect((await report(group)).rows.map((r) => [r.campaign, r.ad_group_id, r.cost, r.revenue]), group).toEqual([["Launch", "", 900, 700]]);
+    // The last days by ad again, the older ones still by campaign
+    meta.state.tooMuch = [];
+    meta.state.spend.push({ at: "2026-06-20T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 1 });
+    await rt.db.run("UPDATE ad_costs SET day = '2026-06-10'");
+    await syncAds(rt, site, { ...(await row()), settled_at: NOW }, { now: NOW, recent: true });
+    expect((await stored()).map((r) => r.slice(0, 5))).toEqual([["2026-06-10", "1", "", "", 900], ["2026-06-18", "1", "11", "111", 500], ["2026-06-18", "1", "12", "121", 400], ["2026-06-20", "1", "11", "111", 100]]);
+    expect((await report("ad")).rows.map((r) => [r.campaign, r.cost, r.revenue])).toEqual([["Launch", 1900, 700]]);
   });
 
   it("puts hours on the website's days, while Meta still has hours", async () => {
@@ -204,6 +212,47 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     expect((await stored()).map((r) => [r[0], r[4]])).toEqual([["2025-04-25", 300], ["2026-06-18", 500]]);
   });
 
+  it("splits each ad's days by its campaign's hours", async () => {
+    meta.state.accounts[0].timezone_name = "America/Los_Angeles";
+    // The 17th in Los Angeles: 13:00 is still the 17th in UTC, 23:00 is the 18th. Only campaign 1 spent at both.
+    meta.state.spend = [
+      ...["111", "112"].flatMap((ad) => [{ at: "2026-06-17T20:00:00Z", campaign: "1", set: "11", ad, spend: 3, clicks: 3 }, { at: "2026-06-18T06:00:00Z", campaign: "1", set: "11", ad, spend: 1, clicks: 1 }]),
+      { at: "2026-06-18T06:00:00Z", campaign: "2", set: "21", ad: "211", spend: 5, clicks: 2 },
+      { at: "2026-06-17T20:00:00Z", campaign: "3", set: "31", ad: "311", spend: 2, status: "SOMETHING_NEW" },
+    ];
+    await connect();
+    await sync();
+    const all = await stored();
+    expect(all.filter((r) => r[1] !== "0")).toEqual([
+      ["2026-06-17", "1", "11", "111", 300, 3], ["2026-06-17", "1", "11", "112", 300, 3],
+      ["2026-06-18", "1", "11", "111", 100, 1], ["2026-06-18", "1", "11", "112", 100, 1], ["2026-06-18", "2", "21", "211", 500, 2],
+    ]);
+    expect(all.filter((r) => r[1] === "0").reduce((sum, r) => sum + Number(r[4]), 0)).toBe(200);
+    // Hours are never asked for by ad
+    expect(meta.state.requests.filter((u) => u.searchParams.get("breakdowns")).map((u) => u.searchParams.get("level"))).not.toContain("ad");
+  });
+
+  it("doesn't take rounding for ads that aren't listed, nor a tag of 0 for them", async () => {
+    const get = meta.fetchFn;
+    // The total is a cent more than the three ads, as each was rounded.
+    vi.stubGlobal("fetch", async (u: string, i?: RequestInit) => {
+      const res = await get(u, i);
+      if (new URL(u).searchParams.get("level") !== "account") return res;
+      const body = (await res.json()) as { data: { spend: string }[] };
+      return Response.json({ ...body, data: body.data.map((r) => ({ ...r, spend: (Number(r.spend) + 0.01).toFixed(2) })) });
+    });
+    meta.state.spend = ["111", "112", "113"].map((ad) => ({ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad, spend: 1 }));
+    await connect();
+    await sync();
+    expect((await stored()).map((r) => r[1])).toEqual(["1", "1", "1"]);
+    vi.stubGlobal("fetch", get);
+    meta.state.spend.push({ at: "2026-06-18T10:00:00Z", campaign: "9", set: "91", ad: "911", spend: 2, status: "SOMETHING_NEW" });
+    await syncAds(rt, site, await row(), { now: NOW, recent: true });
+    await buy("2026-06-18", 500, { source: "Newsletter" });
+    await rt.db.run("UPDATE sessions SET utm_campaign = '0', channel = 'Email'");
+    expect((await report("source")).rows.map((r) => [r.value, r.cost, r.revenue])).toEqual([["Facebook", 500, 0], ["Newsletter", 0, 500]]);
+  });
+
   it("says what to do about an error, and takes a new token for the same account", async () => {
     expect((await connect({ token: "short" })).json.error).toMatch(/Paste the access token/);
     meta.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 5 }];
@@ -212,6 +261,9 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     for (const [error, says, hours] of [
       [{ status: 400, code: 190 }, /Paste a new one/, 6],
       [{ status: 403, code: 200 }, /ads_read/, 6],
+      [{ status: 400, code: 100, error_subcode: 3191001 }, /ads_read/, 6],
+      // Every read times out, also by campaign
+      [{ status: 400, code: 100, error_subcode: 1504018 }, /at once/, 6],
       [{ status: 400, code: 80000 }, /limit/, 1],
       [{ status: 500, code: 2 }, /right now/, 1],
     ] as const) {

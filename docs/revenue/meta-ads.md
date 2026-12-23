@@ -38,12 +38,12 @@ OpenRev leaves out Meta's click id (`fbclid`) on purpose. It points to one click
 ## What to know about the numbers
 
 - **Corrections.** Meta can change its numbers for 28 days. OpenRev reads the last 3 days again every 6 hours, and the last 30 days once a day. **Read now** in Settings reads the last days right away.
-- **Days** are your website's. If your ad account keeps another time, OpenRev reads it by the hour and puts each hour on the right day. Meta keeps hours for 13 months, so older days are the ad account's own.
+- **Days** are your website's. If your ad account keeps another time, OpenRev reads by the hour what each campaign cost, and splits the days of its ads the same way. Meta keeps hours for 13 months, so older days are the ad account's own.
 - **Currency.** Costs in another currency are converted at each day's rate.
 - **History** goes back to when your website, its visits or its payments start, up to three years.
 - **Facebook and Instagram** are one ad account at Meta, so their costs stand together under the source Facebook. Revenue from Instagram ads counts there too, when the ad's links have the ids.
 - **Deleted and archived ads** count. What the account spent on ads Meta doesn't list shows as "Ads Meta doesn't list".
-- **Very big accounts** are read by ad set or by campaign when there are more than about 10,000 rows in 30 days.
+- **Very big accounts** are read by ad set, or only by campaign, when their ads have more than about 12,500 rows in 30 days (400 ads that run every day). **Profit** then shows the ad set or campaign as one row.
 - **Costs you added by hand** for the same thing are [replaced on the days the account covers](costs.md#the-same-cost-never-counts-twice), as with Google Ads.
 
 ## If something doesn't work

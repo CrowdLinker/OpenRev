@@ -38,6 +38,7 @@ export const VISITS: Record<AdPlatform, { channel: Channel; source: string; name
 };
 
 const HOUR = 3_600_000;
+const MAX_REQUESTS = 25;
 const DAY = 86_400_000;
 const RECENT_DAYS = 3;
 const SETTLE_DAYS = 30;
@@ -134,16 +135,17 @@ interface Cell {
   impressions: number;
 }
 
+const siteDayOf = (accountTz: string, siteTz: string) => (day: string, hour: number) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return formatLocalDate(siteTz, zonedTime(accountTz, y, m, d, hour));
+};
+
 /** Puts an account's numbers on the website's days, `from` to `to`. */
 export function onSiteDays(rows: AdNumbers[], accountTz: string, siteTz: string, from: string, to: string): Cell[] {
   const cells = new Map<string, Cell>();
   for (const r of rows) {
     if (!isAdId(r.campaign_id)) continue;
-    let day = r.day;
-    if (r.hour !== null) {
-      const [y, m, d] = r.day.split("-").map(Number);
-      day = formatLocalDate(siteTz, zonedTime(accountTz, y, m, d, r.hour));
-    }
+    const day = r.hour === null ? r.day : siteDayOf(accountTz, siteTz)(r.day, r.hour);
     if (day < from || day > to) continue;
     const group = isAdId(r.ad_group_id) ? r.ad_group_id : "";
     const ad = isAdId(r.ad_id) ? r.ad_id : "";
@@ -174,10 +176,9 @@ const whole = (v: number) => (Number.isFinite(v) ? Math.round(v) : 0);
  * it is read now, and the others only write to that new one. So nothing is written if, while the numbers were on their
  * way, the account was disconnected or connected again, the website changed or was reset, or another sync was faster.
  */
-async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, report: AdReport, from: string, to: string, progress: Progress, now: number): Promise<Statement[]> {
+async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, report: AdReport, from: string, to: string, progress: Progress, version: string, now: number): Promise<Statement[]> {
   const order = (c: Cell) => `${c.day}|${c.campaign_id}|${c.ad_group_id}|${c.ad_id}`;
   const cells = onSiteDays(report.rows, row.timezone, site.timezone, from, to).sort((a, b) => (order(a) < order(b) ? -1 : 1));
-  const version = crypto.randomUUID();
   const still = "EXISTS (SELECT 1 FROM ad_accounts a WHERE a.site_id = ? AND a.ad_platform = ? AND a.version = ?)";
   const guard: SqlValue[] = [site.id, row.ad_platform, version];
   const out: Statement[] = [
@@ -219,16 +220,17 @@ async function storeStatements(rt: Runtime, site: Site, row: AdAccountRow, repor
       params: [site.id, row.ad_platform, ...part.map((n) => n.name.slice(0, 300)), ...guard],
     });
   }
-  // What the campaigns' links are tagged with, as costs added by hand and filters go by that
+  // Which campaigns had visits, and what those were tagged with: costs added by hand and filters go by that. It's kept
+  // apart from the visits, as old ones may be deleted.
   const at = (day: string) => {
     const [y, m, d] = day.split("-").map(Number);
     return zonedTime(site.timezone, y, m, d);
   };
   out.push({
     sql: `INSERT INTO ad_tags (site_id, ad_platform, campaign_id, tag)
-          SELECT DISTINCT site_id, ad_platform, campaign_id, utm_campaign FROM sessions
-          WHERE site_id = ? AND started_at >= ? AND started_at < ? AND ad_platform = ? AND utm_campaign IS NOT NULL
-            AND campaign_id IN (SELECT id FROM ad_names WHERE site_id = ? AND ad_platform = ? AND level = 'campaign') AND ${still}
+          SELECT DISTINCT site_id, ad_platform, campaign_id, COALESCE(utm_campaign, '') FROM sessions
+          WHERE site_id = ? AND started_at >= ? AND started_at < ? AND ad_platform = ? AND campaign_id IN (SELECT id FROM ad_names WHERE site_id = ? AND ad_platform = ? AND level = 'campaign') AND ${still}
+            AND NOT EXISTS (SELECT 1 FROM ad_tags t WHERE t.site_id = sessions.site_id AND t.ad_platform = sessions.ad_platform AND t.campaign_id = sessions.campaign_id AND t.tag = COALESCE(sessions.utm_campaign, ''))
           LIMIT 1000 ON CONFLICT DO NOTHING`,
     params: [site.id, at(from), at(addDays(to, 1)), row.ad_platform, site.id, row.ad_platform, ...guard],
   });
@@ -285,7 +287,7 @@ export async function syncAds(
     if (!reader) throw new AdError(`${AD_PLATFORM_NAMES[row.ad_platform]} can't be read yet`);
     // A day of the website can lie on two days of the account. None of them is asked for before it has begun there.
     const accountDays = { from: addDays(from, -1), to: earliest(addDays(to, 1), formatLocalDate(row.timezone, now)), hourly };
-    const report = await reader(rt, row, hourly ? accountDays : { from, to, hourly }, opts.fetchFn ?? fetch);
+    const report = await reader(rt, row, { ...(hourly ? accountDays : { from, to, hourly }), siteDay: siteDayOf(row.timezone, site.timezone) }, opts.fetchFn ?? fetch);
     const upToNow = isRecent && to === today;
     const progress: Progress = {
       oldest: oldest === null ? from : earliest(oldest, from),
@@ -294,11 +296,14 @@ export async function syncAds(
       settled: upToNow && settle ? now : settled,
       tagging: typeof report.auto_tagging === "boolean" ? Number(report.auto_tagging) : row.auto_tagging,
     };
-    const statements = await storeStatements(rt, site, row, report, from, to, progress, now);
+    const version = crypto.randomUUID();
+    const statements = await storeStatements(rt, site, row, report, from, to, progress, version, now);
     if (budget.wrote && statements.length > budget.left) return { days: 0, done: false, stopped: true };
     await rt.db.batch(statements);
     budget.left -= statements.length;
     budget.wrote = true;
+    // Something else changed the account meanwhile, so nothing was stored: this has to be read again.
+    if ((await adAccount(rt.db, site.id, row.ad_platform))?.version !== version) return { days: 0, done: false, stopped: false };
     return { days: dayNumber(to) - dayNumber(from) + 1, done: to === today ? progress.oldest <= start : !isRecent && from <= start, stopped: false };
   } catch (err) {
     const passing = err instanceof AdError ? err.passing : !(err instanceof GoogleError) || err.status === 429 || err.status >= 500;
@@ -313,14 +318,17 @@ export async function syncAds(
 export async function syncAllAds(rt: Runtime, now = Date.now(), budget: SyncBudget = { left: 600, wrote: false }): Promise<void> {
   const rows = (await rt.db.all<AdAccountRow>("SELECT * FROM ad_accounts WHERE retry_at IS NULL OR retry_at <= ? ORDER BY site_id, ad_platform", [now])).map(plain);
   const start = rows.length ? Math.floor(now / 600_000) % rows.length : 0;
-  for (let i = 0; i < rows.length && budget.left > 0; i++) {
+  // Cloudflare limits how many requests one run may send. The next run starts from another account.
+  let sent = 0;
+  const fetchFn: FetchFn = (input, init) => (sent++, fetch(input, init));
+  for (let i = 0; i < rows.length && budget.left > 0 && sent < MAX_REQUESTS; i++) {
     const row = rows[(start + i) % rows.length];
     // Reading the website and where its history starts, and saving how far it got
-    budget.left -= 4;
+    budget.left -= 5;
     const site = await getSite(rt.db, row.site_id);
     if (!site) continue;
     try {
-      if ((await syncAds(rt, site, row, { now, budget })).stopped) break;
+      if ((await syncAds(rt, site, row, { now, budget, fetchFn })).stopped) break;
     } catch (err) {
       if (!(err instanceof GoogleError || err instanceof AdError)) console.error(`[openrev] reading ${row.ad_platform} for ${site.id} failed:`, err);
     }
@@ -403,13 +411,15 @@ export async function adNames(db: Database, siteId: string): Promise<Map<string,
   return new Map(rows.map((r) => [`${r.ad_platform}|${r.level}|${r.id}`, r.name]));
 }
 
-/** What the visits of each campaign were tagged with, by `platform|id`. */
+/** What the visits of each campaign were tagged with, by `platform|id`. An empty set: it had visits, without a tag. */
 export async function adTags(db: Database, siteId: string): Promise<Map<string, Set<string>>> {
   const rows = await db.all<{ ad_platform: string; campaign_id: string; tag: string }>("SELECT ad_platform, campaign_id, tag FROM ad_tags WHERE site_id = ? LIMIT 10000", [siteId]);
   const out = new Map<string, Set<string>>();
   for (const r of rows) {
     const key = `${r.ad_platform}|${r.campaign_id}`;
-    out.set(key, (out.get(key) ?? new Set()).add(r.tag.toLowerCase()));
+    const set = out.get(key) ?? new Set();
+    if (r.tag) set.add(r.tag.toLowerCase());
+    out.set(key, set);
   }
   return out;
 }
@@ -429,7 +439,7 @@ export function coveringAccount(c: CostRow, accounts: AdAccountRow[], names: Map
     if (c.campaign !== null) {
       const wanted = c.campaign.toLowerCase();
       const known =
-        [...names].some(([k, name]) => k.startsWith(`${a.ad_platform}|campaign|`) && (name.toLowerCase() === wanted || k.endsWith(`|${wanted}`))) ||
+        [...names].some(([k, name]) => k.startsWith(`${a.ad_platform}|campaign|`) && !k.endsWith(`|${UNLISTED}`) && (name.toLowerCase() === wanted || k.endsWith(`|${wanted}`))) ||
         [...tags].some(([k, set]) => k.startsWith(`${a.ad_platform}|`) && set.has(wanted));
       if (!known) continue;
     } else if (c.source === null) continue; // A whole channel can hold other platforms' ads too.

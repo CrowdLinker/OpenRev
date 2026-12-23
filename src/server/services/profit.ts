@@ -107,6 +107,9 @@ const n = (v: unknown) => Number(v ?? 0) || 0;
 /** Names are compared without case: links are tagged by hand. */
 const fold = (v: string | null | undefined) => (v ?? "").toLowerCase();
 
+/** Visits are kept at least this long, unless RETENTION_DAYS is shorter. */
+const RAW_DAYS = 35 * 86_400_000;
+
 interface Sums {
   value: string;
   channel: string | null;
@@ -203,7 +206,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const names = accounts.length ? await adNames(db, q.site.id) : new Map<string, string>();
   const stored = accounts.length ? await adTags(db, q.site.id) : new Map<string, Set<string>>();
   const level = group === "ad_group" || group === "ad" ? group : "campaign";
-  const ads = accounts.length ? await adCostsBetween(db, q.site.id, level, span.from, span.to, positionOf(q.site.timezone, now)) : [];
+  const read = accounts.length ? await adCostsBetween(db, q.site.id, level, span.from, span.to, positionOf(q.site.timezone, now)) : [];
 
   type Paid = {
     found: number; channel: string | null; source: string | null; campaign: string | null; meta: string | null;
@@ -211,7 +214,25 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     /** The campaign's tag, where the row now has its name at the ad platform. */
     tag?: string | null;
   };
-  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign").map(([k, name]) => [k.replace("|campaign|", "|"), name]));
+  // Meta's costs of a big account come by ad set, or only by campaign, on some days. All of that ad set or campaign is
+  // one row then, as its costs and its revenue would stand apart otherwise. Google's ad groups never have ads.
+  const wholeCampaigns = new Set(read.filter((a) => a.ad_platform === "meta_ads" && !a.ad_group_id).map((a) => a.campaign_id));
+  const wholeSets = new Set(read.filter((a) => a.ad_platform === "meta_ads" && a.ad_group_id && !a.ad_id).map((a) => a.ad_group_id));
+  /** The ad group and ad a visit or a cost counts for, as far down as the costs go. */
+  const asRead = (r: { ad_platform?: AdPlatform | null; campaign_id?: string | null; ad_group_id?: string | null; ad_id?: string | null }): [string, string] => {
+    const g = r.ad_group_id ?? "";
+    if (level === "campaign" || (r.ad_platform === "meta_ads" && wholeCampaigns.has(r.campaign_id ?? ""))) return ["", ""];
+    return [g, level === "ad" && r.ad_id && r.ad_platform === "meta_ads" && !wholeSets.has(g) ? r.ad_id : ""];
+  };
+  const merged = new Map<string, AdCost>();
+  for (const a of read) {
+    const [ad_group_id, ad_id] = asRead(a);
+    const key = [a.ad_platform, a.campaign_id, ad_group_id, ad_id].join("|");
+    const m = merged.get(key);
+    merged.set(key, m ? { ...m, cost: m.cost + a.cost, clicks: m.clicks + a.clicks, impressions: m.impressions + a.impressions } : { ...a, ad_group_id, ad_id });
+  }
+  const ads = [...merged.values()];
+  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign" && !k.endsWith(`|${UNLISTED}`)).map(([k, name]) => [k.replace("|campaign|", "|"), name]));
   const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
   /** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
   const named = <T extends Paid>(r: T): T => {
@@ -302,13 +323,11 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const sums = new Map<string, Sums>();
   /** Rows by ad group or ad: what they're called, by platform and ids. */
   const adOf = new Map(ads.map((a) => [[a.ad_platform, a.campaign_id, a.ad_group_id, a.ad_id].join("|"), a]));
-  /** Not every platform's costs come by ad, and an account can be too big for it. Those ads count with their ad group. */
-  const adIdOf = (r: Partial<Paid>) => (level === "ad" && r.ad_id && names.has(`${r.ad_platform}|ad|${r.ad_id}`) ? r.ad_id : "");
   type Placed = { channel: string | null; source: string | null; campaign: string | null; found?: number | null; meta?: string | null };
   const at = (r: Placed & Partial<Paid>, ad: AdCost | null = null): Sums[] => {
     if (level !== "campaign") {
       // Only connected accounts' campaigns have rows here. The rest is in the totals.
-      const [group_id, ad_id] = [r.ad_group_id ?? "", ad ? ad.ad_id : adIdOf(r)];
+      const [group_id, ad_id] = ad ? [ad.ad_group_id, ad.ad_id] : asRead(r);
       const key = [r.ad_platform, r.campaign_id, group_id, ad_id].join("|");
       let a = ad ?? adOf.get(key);
       if (!a) {
@@ -375,7 +394,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
       [q.site.id, q.range.from, q.range.to, ...f.params],
     );
     for (const v of counted) {
-      const key = [v.ad_platform, v.campaign_id, v.ad_group_id ?? "", adIdOf(v as Partial<Paid>)].join("|");
+      const key = [v.ad_platform, v.campaign_id, ...asRead(v as Partial<Paid>)].join("|");
       byId.set(key, (byId.get(key) ?? 0) + n(v.visitors));
       if (level === "ad" ? v.ad_id : v.ad_group_id) grouped.add(String(v.ad_platform));
     }
@@ -403,10 +422,12 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     // An ad account's visits can show up elsewhere, as those of a YouTube ad do: their ids tell.
     const elsewhere = level === "campaign" && group !== "utm_campaign" && !!s.ad && seenAds.has(s.ad.ad_platform);
     const unseen = !elsewhere && (there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000);
+    // Old visits of people who never paid may be deleted. That the campaign had visits is still known.
+    const gone = !!s.ad && q.range.from < now - RAW_DAYS && stored.has(`${s.ad.ad_platform}|${s.ad.campaign_id}`);
     const untagged = level !== "campaign" && !!s.ad?.ad_group_id && !grouped.has(s.ad.ad_platform);
     const paid = hasPaid(s);
     const unlisted = s.ad?.campaign_id === UNLISTED && (level !== "campaign" || group === "utm_campaign");
-    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
+    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !gone ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
     // The platform's own spelling, also when a link's tag came first
     const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
     return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? adFields(s.ad, level) : {}), ...numbers, note };

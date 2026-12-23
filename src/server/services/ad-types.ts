@@ -51,6 +51,7 @@ export interface AdAccount {
 /** What one campaign, ad group or ad cost on a day of the ad account, or in one hour of it. */
 export interface AdNumbers {
   day: string;
+  /** Null: `day` is what it counts for, on the website too. */
   hour: number | null;
   campaign_id: string;
   ad_group_id: string | null;
@@ -71,5 +72,8 @@ export interface AdReport {
   auto_tagging?: boolean | null;
 }
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
-/** Reads the account's days `from` to `to` (inclusive, its own), by the hour if asked. */
-export type AdReader = (rt: Runtime, row: AdAccountRow, opts: { from: string; to: string; hourly: boolean }, fetchFn: FetchFn) => Promise<AdReport>;
+/**
+ * Reads the account's days `from` to `to` (inclusive, its own), by the hour if asked: the website has another timezone
+ * then, and `siteDay` says which of its days an hour of the account is on.
+ */
+export type AdReader = (rt: Runtime, row: AdAccountRow, opts: { from: string; to: string; hourly: boolean; siteDay: (day: string, hour: number) => string }, fetchFn: FetchFn) => Promise<AdReport>;
