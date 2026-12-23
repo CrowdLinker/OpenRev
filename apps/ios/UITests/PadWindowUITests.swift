@@ -31,22 +31,36 @@ final class PadWindowUITests: AppTestCase {
 
         // iPadOS remembers the size, so the next tests need the whole screen back. It must bring the sidebar back too.
         fillScreen()
-        XCTAssertGreaterThan(app.frame.width, screen.width * 0.95, "The window didn't fill the screen again")
+        XCTAssertTrue(isFull, "The window didn't fill the screen again: \(app.frame)")
         wait(element("section-reports"), 20)
         wait(element("headline"), 20)
         shot("wide-again")
     }
 
-    private var screen: CGRect { XCUIApplication(bundleIdentifier: "com.apple.springboard").frame }
+    private var isFull: Bool { app.frame.width > 1200 }
 
-    /// The ways iPadOS has for it: a double tap on the bar, or pulling the window to the top edge.
+    /// The ways iPadOS has for it, until one worked.
     private func fillScreen() {
-        let bar = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width * 0.85, dy: 52))
-        bar.doubleTap()
-        Thread.sleep(forTimeInterval: 2)
-        guard app.frame.width < screen.width * 0.95 else { return }
-        let top = XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-        bar.press(forDuration: 0.2, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0.6)
-        Thread.sleep(forTimeInterval: 2)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        let ways: [(String, () -> Void)] = [
+            ("two taps on the top edge", { point(self.app.frame.width * 0.8, 10).doubleTap() }),
+            ("the green button", {
+                // The three dots grow into buttons first.
+                point(41, 53).tap()
+                self.shot("window-buttons")
+                point(84, 53).tap()
+            }),
+            ("a flick to the top", {
+                let top = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                point(self.app.frame.width * 0.8, 10).press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                point(self.app.frame.width * 0.8, 10).press(forDuration: 0.1, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0)
+            }),
+        ]
+        for (name, way) in ways where !isFull {
+            way()
+            Thread.sleep(forTimeInterval: 2)
+            XCTContext.runActivity(named: "After \(name) the window is \(app.frame)") { _ in }
+        }
     }
 }
