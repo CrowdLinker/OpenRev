@@ -28,7 +28,7 @@ import { getProvider } from "../providers";
 import { GRACE_MS, loadSubscriptions, mrrAt, type Subscription } from "./mrr";
 import type { CheckState } from "./seller-report-check";
 import type { Site } from "./sites";
-import type { MatchReason } from "./match";
+import { SET_BY_HAND, type MatchReason } from "./match";
 import { leftOut } from "./traced";
 import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
 
@@ -79,6 +79,8 @@ interface PaymentLine {
   subscription_id: string | null;
   visitor_id: string | null;
   match_reason: MatchReason | null;
+  /** The owner said where it came from. OpenRev didn't link it. */
+  by_hand: number;
   received_via: string | null;
   checked_at: number | null;
   checked_as: string | null;
@@ -214,13 +216,13 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   const campaigns = new Map<string, Sum>();
   const evidence = new Map<Evidence, Sum>();
   const providers = new Map<string, { provider: string; currency: string; found: number; anonymous: boolean; months: MonthSum[] }>();
-  const traced = { linked: 0, deleted: 0, unlinked: 0, before_openrev: 0, outside_website: 0, not_checked: 0, at: 0, ofChecked: 0 };
+  const traced = { linked: 0, deleted: 0, unlinked: 0, before_openrev: 0, outside_website: 0, set_by_hand: 0, not_checked: 0, at: 0, ofChecked: 0 };
 
   const attr = attributionColumn(site);
   let last = { ts: -1, id: "" };
   for (;;) {
     const rows = await db.all<PaymentLine>(
-      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.subscription_id, p.visitor_id, p.match_reason, p.received_via, p.checked_at, p.checked_as,
+      `SELECT p.id, p.ts, p.type, p.provider, p.currency, p.amount, p.revenue, p.customer_id, p.email, p.subscription_id, p.visitor_id, p.match_reason, CASE WHEN ${SET_BY_HAND} THEN 1 ELSE 0 END AS by_hand, p.received_via, p.checked_at, p.checked_as,
               p.${attr} AS sid, s.channel, s.source, s.utm_campaign AS campaign
        FROM payments p LEFT JOIN sessions s ON s.id = p.${attr}
        WHERE p.site_id = ? AND p.ts < ? AND (p.ts > ? OR (p.ts = ? AND p.id > ?))
@@ -273,8 +275,9 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
         continue;
       }
       join(entry(evidence, kind, () => sum(kind)), line);
-      traced[p.channel ? "linked" : p.sid ? "deleted" : (leftOut(p.match_reason) ?? "unlinked")] += revenue;
-      if (p.channel && kind === "checked") {
+      const byHand = Number(p.by_hand) === 1;
+      traced[byHand ? "set_by_hand" : p.channel ? "linked" : p.sid ? "deleted" : (leftOut(p.match_reason) ?? "unlinked")] += revenue;
+      if (p.channel && !byHand && kind === "checked") {
         traced.ofChecked += revenue;
         if (p.checked_as === "link") traced.at += revenue;
       }
@@ -429,6 +432,7 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
       unlinked: share(traced.unlinked, total.paid),
       before: share(traced.before_openrev, total.paid),
       elsewhere: share(traced.outside_website, total.paid),
+      by_hand: share(traced.set_by_hand, total.paid),
       not_checked: share(traced.not_checked, total.paid),
       of_traceable: traced.not_checked ? null : share(traced.linked, traced.linked + traced.deleted + traced.unlinked),
       at_provider: share(traced.at, traced.ofChecked),
