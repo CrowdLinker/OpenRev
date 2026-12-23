@@ -293,6 +293,20 @@ describe.each(DATABASES)("Meta Ads (%s)", (_name, makeDb) => {
     expect(await adAccount(rt.db, site.id, "meta_ads")).toBeNull();
   });
 
+  it.each(["UTC", "Asia/Tokyo"])("skips rows whose day isn't one, for a website in %s", async (timezone) => {
+    site = { ...site, timezone };
+    await rt.db.run("UPDATE sites SET timezone = ? WHERE id = ?", [timezone, site.id]);
+    meta.state.spend = [{ at: "2026-06-18T10:00:00Z", campaign: "1", set: "11", ad: "111", spend: 5 }];
+    await connect();
+    const fetchFn = async (url: string | URL | Request, init?: RequestInit) => {
+      const body = (await (await meta.fetchFn(url as string, init)).json()) as { data: Record<string, unknown>[] };
+      const bad = ["2026-06-18', '1', '', '', 1, 1, 1, 1), ('2026-06-18", "2026-02-30", undefined].map((date_start) => ({ ...body.data[0], date_start, spend: "9" }));
+      return Response.json({ ...body, data: [...body.data, ...bad] });
+    };
+    await syncAds(rt, site, await row(), { now: NOW, fetchFn: fetchFn as typeof fetch });
+    expect(await stored()).toEqual([["2026-06-18", "1", "11", "111", 500, 1]]);
+  });
+
   it("is off without META_ADS, but a connected account can still get a new token", async () => {
     expect([adsConfigFromEnv({}), adsConfigFromEnv({ META_ADS: "0" }), adsConfigFromEnv({ META_ADS: "1" })]).toEqual([{ metaAds: false }, { metaAds: false }, { metaAds: true }]);
     const on = rt.config;

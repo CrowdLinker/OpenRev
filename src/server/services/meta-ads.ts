@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { isDay } from "../lib/cost-days";
 import { decryptString, encryptString } from "../lib/crypto";
 import { AdError, type AdAccount, type AdName, type AdNumbers, type AdReader } from "./ad-types";
 import { getSecret } from "./instance";
@@ -142,7 +143,7 @@ export const metaAdsReader: AdReader = async (rt, row, { from, to, hourly, siteD
       },
       (hours ? MAX_HOUR_PAGES[level] : undefined) ?? MAX_PAGES[level],
       fetchFn,
-    );
+    ).then((rows) => rows.filter((r) => isDay(r.date_start)));
   /** The first of these levels the account isn't too big for. */
   const first = async (levels: readonly Level[], hours = false): Promise<Row[] | null> => {
     for (const level of levels) {
