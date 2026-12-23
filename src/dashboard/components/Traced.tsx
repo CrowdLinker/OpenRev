@@ -158,7 +158,7 @@ export function NoSource({ reason, provider }: { reason: string | null; provider
   );
 }
 
-function ReasonModal({ reason, provider, onClose }: { reason: string | null; provider: string; onClose: () => void }) {
+export function ReasonModal({ reason, provider, onClose }: { reason: string | null; provider: string; onClose: () => void }) {
   const r = traceReason(reason, provider);
   return (
     <Modal open onClose={onClose} title={r.label} wide={!!r.checkout}>
