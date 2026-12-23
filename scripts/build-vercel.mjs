@@ -45,6 +45,8 @@ const config = {
     { src: "^/js/(script|badge)[^/]*$", headers: { "Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*" }, continue: true },
     // The API and the MCP server go to the function, before any static file.
     { src: "^/(api|mcp)(/.*)?$", dest: "/api" },
+    // Where assistants learn how to sign in (src/server/routes/assistants.ts).
+    { src: "^/\\.well-known/(oauth|openid)-.*$", dest: "/api" },
     { handle: "filesystem" },
     // Dashboard routes: anything without a file extension is the single-page app, whose HTML the function serves.
     { src: "^/(?!.*\\.[a-zA-Z0-9]{2,5}$).*$", dest: "/api" },

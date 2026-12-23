@@ -1,18 +1,20 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { Logo } from "../components/Shell";
-import { Button, ErrorBox, Field, Loading } from "../components/ui";
+import { RemainingAccess } from "../components/Assistants";
+import { Button, cx, ErrorBox, Field, Loading } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { url } from "../lib/base";
 import { useAuth } from "../lib/context";
+import { nextPathFrom } from "../lib/next-path";
 import { mayRedirectToLogin, proxyLoginHref, redirectToProxyLogin, type ProxyAuth } from "../lib/proxy-auth";
 
-function AuthCard({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
+export function AuthCard({ title, subtitle, children, wide }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode; wide?: boolean }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
       <Logo className="mb-8 text-lg" />
-      <div className="card w-full max-w-sm p-7">
-        <h1 className="text-xl font-semibold">{title}</h1>
+      <div className={cx("card w-full p-7", wide ? "max-w-md" : "max-w-sm")}>
+        <h1 className="text-xl font-semibold break-words">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-zinc-500">{subtitle}</p>}
         {children && <div className="mt-6">{children}</div>}
       </div>
@@ -20,15 +22,14 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle?: Rea
   );
 }
 
-/** Where to go after signing in: `?next=` when it's a path on this site (never another origin), else the dashboard. */
-function nextPath(): string {
-  const next = new URLSearchParams(window.location.search).get("next");
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
-}
+/** Where to go after signing in: `?next=` when it's a page on this site, else the dashboard. */
+export const nextPath = () => nextPathFrom(window.location.search, window.location.origin);
 
 export function LoginPage() {
   const { refresh, instance } = useAuth();
   const [, navigate] = useLocation();
+  // Read once: signing in leaves this page, and `next` with it, before the line that goes there.
+  const [next] = useState(nextPath);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
@@ -41,7 +42,7 @@ export function LoginPage() {
     try {
       await api("/api/auth/login", { body: { email, password } });
       await refresh();
-      navigate(nextPath());
+      navigate(next, { replace: true });
     } catch (err) {
       setError(err);
     } finally {
@@ -153,6 +154,7 @@ export function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const newLink = instance?.passwordReset ? (
     <Link href="/forgot-password" className="font-medium text-brand-600 hover:underline">
       Get a new link
@@ -168,8 +170,20 @@ export function ResetPasswordPage() {
       </AuthCard>
     );
   }
+  if (saved) {
+    return (
+      <AuthCard title="Password saved" subtitle="You're signed in here, and signed out everywhere else. Your assistants are disconnected.">
+        <div className="space-y-4">
+          <RemainingAccess />
+          <Button variant="primary" className="w-full" onClick={() => navigate("/")}>
+            Go to my dashboard
+          </Button>
+        </div>
+      </AuthCard>
+    );
+  }
   return (
-    <AuthCard title="Choose a new password" subtitle="You'll be signed out everywhere else.">
+    <AuthCard title="Choose a new password" subtitle="You'll be signed out everywhere else, and your assistants are disconnected.">
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -187,7 +201,10 @@ export function ResetPasswordPage() {
           // page load signs them in with the new session cookie.
           try {
             await refresh();
-            navigate("/");
+            // Without an answer, that page says so.
+            const access = await api<{ keys: number }>("/api/assistants").catch(() => null);
+            if (!access || access.keys) setSaved(true);
+            else navigate("/");
           } catch {
             window.location.assign(url("/"));
           }
