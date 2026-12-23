@@ -116,6 +116,9 @@ const recorded = () => e2e(`visitor?id=${VISITOR}`);
 const goal = (name) => until(`goal ${name}`, async () => (await recorded()).goals.includes(name));
 const inApp = (seen) => seen.sessions.filter((s) => s.hostname === APP);
 
+/** Until the app has its answers too: OpenRev has an event slightly before the app knows. */
+const settled = () => sleep(1_500);
+
 async function step(name, check) {
   try {
     await check();
@@ -124,6 +127,8 @@ async function step(name, check) {
     console.log(`FAIL ${name}\n     ${err.message.replace(/\n/g, "\n     ")}`);
     process.exitCode = 1;
   }
+  // A step that failed halfway must not take the next ones with it.
+  await e2e("network?mode=ok");
 }
 
 await e2e("network?mode=ok");
@@ -220,19 +225,24 @@ await step("closed while offline: the events arrive after the next start, once",
   await e2e("network?mode=ok");
   await started(() => phone.launch());
   assert.equal(await app("visitorId"), VISITOR, "the same visitor after a restart");
-  await goal("offline_2");
+  // They go out in order, so with the new start's own screen, nothing is left to send.
+  await until("the first screen after them", async () => (await recorded()).pages.filter((p) => p === "/Welcome").length === 2);
   const { goals } = await recorded();
   assert.deepEqual(goals.filter((g) => g.startsWith("offline")), ["offline_1", "offline_2"]);
+  await settled();
 });
 
 await step("an answer that gets lost doesn't count the event twice", async () => {
   await e2e("network?mode=lose");
   await app("track", "lost_answer");
-  await goal("lost_answer");
+  await goal("lost_answer"); // OpenRev has it, and the app doesn't know
+  await app("track", "held_back");
+  await sleep(1_000);
+  assert.ok(!(await recorded()).goals.includes("held_back"), "events go out in order");
   await e2e("network?mode=ok");
   await app("track", "after_lost");
   await goal("after_lost");
-  assert.equal((await recorded()).goals.filter((g) => g === "lost_answer").length, 1);
+  assert.deepEqual((await recorded()).goals.slice(-3), ["lost_answer", "held_back", "after_lost"]);
 });
 
 await step("Google Play's install referrer, encoded twice as some installs get it", async () => {
@@ -252,6 +262,13 @@ await step("opting out stops tracking, also after a restart, until opting in aga
   await goal("opted_in");
   assert.ok(!(await recorded()).goals.includes("secret"));
   assert.equal(await app("visitorId"), VISITOR);
+});
+
+await step("nothing was counted twice, and nothing is missing", async () => {
+  const { pages, goals } = await recorded();
+  assert.deepEqual(pages, ["/", "/download", "/Welcome", "/Library", "/Book", "/What's new?", "/Welcome"]);
+  const once = goals.filter((g) => g !== "from_push");
+  assert.deepEqual(once, ["signed_up", "before_leaving", "back", "offline_1", "offline_2", "lost_answer", "held_back", "after_lost", "installed", "opted_in"]);
 });
 
 phone.shot("3-end");
