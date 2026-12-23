@@ -24,6 +24,8 @@ interface Charge {
   ts: number;
   revenue: number;
   interval: BillingInterval | null;
+  /** For a charge that covers part of a period: the plan's full price, when the provider told it. */
+  plan?: number | null;
   session: string | null;
 }
 
@@ -65,7 +67,7 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
     const interval = c.interval ?? current;
     current = interval;
     const length = intervalMs(interval);
-    const mrr = Math.round(c.revenue * monthlyFactor(interval));
+    const mrr = Math.round((c.interval ? c.revenue : (c.plan ?? c.revenue)) * monthlyFactor(interval));
     // In the middle of a period that's already paid, it only pays for the rest of it. Near the end it's a renewal.
     const midCycle = !c.interval && paidUntil - c.ts > length * 0.15;
     const end = midCycle ? paidUntil : c.ts + length;
@@ -128,9 +130,14 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     revenue: number;
     billing_interval: string | null;
     billing_interval_count: number | null;
+    amount: number;
+    plan_amount: number | null;
     sid: string | null;
   }>(
-    `SELECT provider, subscription_id, ts, revenue, billing_interval, billing_interval_count, ${attr} AS sid
+    `SELECT provider, subscription_id, ts, revenue, billing_interval, billing_interval_count, amount, ${attr} AS sid,
+            CASE WHEN billing_interval IS NULL THEN (SELECT l.plan_amount FROM payment_links l
+              WHERE l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id
+                AND l.subscription_id = payments.subscription_id) END AS plan_amount
      FROM payments
      WHERE site_id = ? AND subscription_id IS NOT NULL AND type <> 'refund' AND revenue > 0 AND ts < ?
      ORDER BY ts`,
@@ -143,7 +150,9 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     const unit = r.billing_interval;
     const interval = isBillingUnit(unit) ? { unit, count: Math.max(1, Number(r.billing_interval_count) || 1) } : null;
     const list = byKey.get(key) ?? [];
-    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), interval, session: r.sid });
+    // Converted at the payment's own rate.
+    const plan = r.plan_amount && Number(r.amount) ? (Number(r.plan_amount) * Number(r.revenue)) / Number(r.amount) : null;
+    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), interval, plan, session: r.sid });
     byKey.set(key, list);
   }
   let subs = [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));

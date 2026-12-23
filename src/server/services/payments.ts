@@ -341,6 +341,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   // A subscription's first renewal shows how often it bills: a first payment that waited for that is linked now.
   if (!existing && input.subscriptionId && input.type === "renewal") {
     await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
+    await db.run(APPLY_TRIAL_SQL, [site.id, input.provider, txId]);
   }
 
   // Re-read by the unique key: a concurrent delivery of the same transaction may have inserted the row first.
@@ -359,6 +360,10 @@ export interface PaymentLink {
   subscriptionId: string;
   /** How often the subscription bills, when the statement tells. */
   interval?: BillingInterval | null;
+  /** The payment is the first charge after a free trial, so it's a new customer's, not a renewal. */
+  afterTrial?: boolean;
+  /** The plan's full price per billing period (minor units of the payment's currency). MRR uses it for a partial charge. */
+  planAmount?: number | null;
 }
 
 const LINK_OF_PAYMENT = "l.site_id = payments.site_id AND l.provider = payments.provider AND l.transaction_id = payments.transaction_id";
@@ -392,9 +397,20 @@ const APPLY_SUBSCRIPTION_LINKS_SQL = applyLinkSql(
 );
 
 /**
+ * Makes a "renewal" that is really the first charge after a free trial a new sale, unless the subscription already has
+ * one (such as a paid setup fee). Its match_reason was a renewal's, so it's worked out again. Params: site, provider,
+ * transaction id.
+ */
+const APPLY_TRIAL_SQL = `UPDATE payments SET type = 'new', match_reason = CASE WHEN last_session_id IS NULL THEN NULL ELSE match_reason END
+  WHERE site_id = ? AND provider = ? AND transaction_id = ? AND type = 'renewal'
+    AND EXISTS (SELECT 1 FROM payment_links l WHERE ${LINK_OF_PAYMENT} AND l.after_trial = 1 AND l.subscription_id = payments.subscription_id)
+    AND NOT EXISTS (SELECT 1 FROM payments f WHERE f.site_id = payments.site_id AND f.provider = payments.provider
+                       AND f.subscription_id = payments.subscription_id AND f.type = 'new')`;
+
+/**
  * Sets the subscription of a payment that is stored without one, and remembers the link for a payment that hasn't
  * arrived yet (recordPayment applies it). The first link for a payment is kept, so a replay changes nothing; a later
- * one only adds the billing interval when the first didn't tell it. Without an interval the link is stored, and
+ * one only adds what the first didn't tell. Without an interval the link is stored, and
  * applies once the subscription has a renewal (applyLinkSql).
  */
 export async function linkSubscription(db: Database, siteId: string, provider: string, link: PaymentLink): Promise<void> {
@@ -404,15 +420,29 @@ export async function linkSubscription(db: Database, siteId: string, provider: s
   const interval = link.interval && isBillingUnit(link.interval.unit) ? link.interval : null;
   // Two writes, not one batch: the payment's own look-up (recordPayment) must be able to see the link once it's stored.
   await db.run(
-    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO payment_links (site_id, provider, transaction_id, subscription_id, billing_interval, billing_interval_count, after_trial, plan_amount, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
-       billing_interval = excluded.billing_interval, billing_interval_count = excluded.billing_interval_count
-       WHERE payment_links.billing_interval IS NULL AND excluded.billing_interval IS NOT NULL
-         AND payment_links.subscription_id = excluded.subscription_id`,
-    [siteId, provider, txId, subscriptionId, interval?.unit ?? null, interval?.count ?? null, Date.now()],
+       billing_interval_count = CASE WHEN payment_links.billing_interval IS NULL THEN excluded.billing_interval_count
+                                     ELSE payment_links.billing_interval_count END,
+       billing_interval = COALESCE(payment_links.billing_interval, excluded.billing_interval),
+       after_trial = COALESCE(payment_links.after_trial, excluded.after_trial),
+       plan_amount = COALESCE(payment_links.plan_amount, excluded.plan_amount)
+       WHERE payment_links.subscription_id = excluded.subscription_id`,
+    [
+      siteId,
+      provider,
+      txId,
+      subscriptionId,
+      interval?.unit ?? null,
+      interval?.count ?? null,
+      link.afterTrial ? 1 : null,
+      link.planAmount && link.planAmount > 0 ? Math.round(link.planAmount) : null,
+      Date.now(),
+    ],
   );
   await db.run(APPLY_LINK_SQL, [siteId, provider, txId]);
+  if (link.afterTrial) await db.run(APPLY_TRIAL_SQL, [siteId, provider, txId]);
 }
 
 /** How far back an unauthenticated (tracker) claim can reach: the checkout success-page visit. */

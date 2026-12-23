@@ -185,6 +185,29 @@ describe("stripe.parse", () => {
     ])("first invoice up to a fixed billing date: %s", (_label, lines, expected) => expect(interval("subscription_create", lines)).toEqual(expected));
   });
 
+  describe("what a subscription's update says about its new invoice", () => {
+    const item = (unit_amount: number | null, extra: object = {}, quantity = 1) => ({ quantity, price: { unit_amount, recurring: { interval: "month", interval_count: 1, usage_type: "licensed", ...extra } } });
+    const links = (sub: object, previous: object) =>
+      parseStripeEvent({ type: "customer.subscription.updated", data: { object: { id: "sub_9", status: "active", latest_invoice: "in_9", items: { data: [item(5000)] }, ...sub }, previous_attributes: previous } }).links;
+    const link = { transactionId: "in_9", subscriptionId: "sub_9", afterTrial: false, planAmount: 5000 };
+
+    it("marks the invoice that ends a trial, and nothing without a new invoice", () => {
+      expect(links({}, { latest_invoice: "in_8", status: "trialing" })).toEqual([{ ...link, afterTrial: true }]);
+      expect(links({}, { latest_invoice: "in_8" })).toEqual([link]);
+      expect(links({}, { cancel_at_period_end: false })).toEqual([]);
+      expect(links({ status: "canceled" }, { latest_invoice: "in_8", status: "trialing" })).toEqual([link]);
+    });
+
+    it.each([
+      ["seats and an add-on", { items: { data: [item(1000, {}, 5), item(900)] } }, 5900],
+      ["usage-based", { items: { data: [item(5000), item(1, { usage_type: "metered" })] } }, null],
+      ["tiered", { items: { data: [item(null)] } }, null],
+      ["different intervals", { items: { data: [item(5000), item(9000, { interval: "year" })] } }, null],
+      ["a discount", { discounts: ["di_1"] }, null],
+      ["a discount, older API", { discount: { id: "di_1" } }, null],
+    ])("tells the plan's price: %s", (_label, sub, planAmount) => expect(links(sub, { latest_invoice: "in_8" })?.[0].planAmount).toBe(planAmount));
+  });
+
   it("records cumulative refunds linked to the original payment", () => {
     const r = parseStripeEvent({
       type: "charge.refunded",

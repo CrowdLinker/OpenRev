@@ -42,7 +42,8 @@ webhook event so that a subscription's first payment counts ([details](../revenu
 - **Upgrades and downgrades** show up as expansion or contraction when a payment for a new amount arrives.
 - **Refunds don't change MRR.** It measures recurring commitments; [Revenue](dashboard.md) shows refunds.
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
-  MRR until its next full renewal. With Stripe's default, prorations are added to the next invoice instead, and MRR is
+  MRR until its next full renewal. For Stripe, `customer.subscription.updated` tells the plan's full price, so MRR uses
+  that instead, unless the subscription has a discount or usage-based or tiered prices. With Stripe's default, prorations are added to the next invoice instead, and MRR is
   only off for that one period.
 
 ### Billing intervals

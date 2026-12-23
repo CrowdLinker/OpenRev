@@ -599,6 +599,17 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
   WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
 `,
   },
+  {
+    id: 30,
+    name: "trials and plan prices on payment links",
+    // What a subscription's own event says about the payment it names (Stripe's `latest_invoice`). after_trial: 1 when
+    // it's the first charge after a free trial. plan_amount: the plan's full price per billing period in the payment's
+    // minor units, which a charge for part of a period doesn't show.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN after_trial INTEGER;
+ALTER TABLE payment_links ADD COLUMN plan_amount BIGINT;
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

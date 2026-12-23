@@ -1,7 +1,7 @@
 import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { num, parseJson, pickSessionId, pickVisitorId, str, toMs } from "./util";
 
@@ -68,6 +68,37 @@ function invoiceSubscription(invoice: Obj): string | null {
   return str(invoice.subscription) ?? str(invoice.parent?.subscription_details?.subscription) ?? null;
 }
 
+/** What a subscription costs per billing period, or null when it can't be told: usage-based or tiered prices, discounts. */
+function planAmount(sub: Obj): number | null {
+  const items: Obj[] = sub.items?.data ?? [];
+  if (!items.length || sub.items?.has_more || sub.discount || sub.discounts?.length) return null;
+  let total = 0;
+  for (const item of items) {
+    const price: Obj = item.price ?? {};
+    const first: Obj = items[0].price ?? {};
+    const same = price.recurring?.interval === first.recurring?.interval && price.recurring?.interval_count === first.recurring?.interval_count;
+    if (!same || price.recurring?.usage_type === "metered" || typeof price.unit_amount !== "number" || price.transform_quantity) return null;
+    total += price.unit_amount * (num(item.quantity) ?? 1);
+  }
+  return total;
+}
+
+/**
+ * What a subscription's update says about the invoice it just got: whether that ends a free trial, and the plan's full
+ * price, which an invoice for part of a period doesn't show. Stripe creates that invoice before anyone pays it.
+ */
+function invoiceLink(sub: Obj, previous: Obj): PaymentLink | null {
+  const invoice = str(sub.latest_invoice);
+  const id = str(sub.id);
+  if (!invoice || !id || !("latest_invoice" in previous)) return null;
+  return {
+    transactionId: invoice,
+    subscriptionId: id,
+    afterTrial: previous.status === "trialing" && sub.status !== "canceled",
+    planAmount: planAmount(sub),
+  };
+}
+
 function fromCheckoutSession(s: Obj): NormalizedPayment | null {
   if (s.payment_status && s.payment_status !== "paid") return null;
   if (!s.amount_total) return null;
@@ -122,6 +153,7 @@ export function parseStripeEvent(event: Obj): ProviderResult {
   const obj: Obj = event.data?.object ?? {};
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
 
   switch (type) {
     case "checkout.session.completed":
@@ -193,6 +225,8 @@ export function parseStripeEvent(event: Obj): ProviderResult {
     }
     case "customer.subscription.updated": {
       const prev = event.data?.previous_attributes ?? {};
+      const link = invoiceLink(obj, prev);
+      if (link) links.push(link);
       if (obj.cancel_at_period_end && prev.cancel_at_period_end === false) {
         goals.push({ name: "subscription_cancel_scheduled", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
       } else if (prev.status === "trialing" && obj.status === "active") {
@@ -207,7 +241,7 @@ export function parseStripeEvent(event: Obj): ProviderResult {
     default:
       return { payments, ignored: `unhandled event ${type}` };
   }
-  return { payments, goals };
+  return { payments, goals, links };
 }
 
 async function stripeGet(key: string, path: string): Promise<Obj> {

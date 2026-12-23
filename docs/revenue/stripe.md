@@ -27,7 +27,7 @@ Optional: add a **restricted API key** with read access to Checkout Sessions, In
    | `invoice.paid` | Subscription first payments and renewals |
    | `payment_intent.succeeded` | Custom flows (Elements / PaymentIntents API), only when you pass a visitor id |
    | `charge.refunded` | Refunds (full and partial) |
-   | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended` |
+   | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended`. `updated` also tells which charge ends a trial, and the plan's price after an upgrade |
 
 4. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration).
 
@@ -92,6 +92,7 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 - A subscription's first payment arrives as both `checkout.session.completed` and `invoice.paid`; both use the invoice id as the transaction id, so it is counted once. `invoice.paid` with `billing_reason=subscription_cycle` is a **renewal**.
 - One-time Checkout payments are keyed by the PaymentIntent id, so `payment_intent.succeeded` for the same payment is not counted twice.
 - `charge.refunded` reports the cumulative refunded amount; OpenRev updates the refund instead of adding a new one. Refunds inherit the original payment's attribution.
+- The first charge after a free trial counts as a **new** payment, when `customer.subscription.updated` told OpenRev that the trial ended.
 - Renewals without metadata are attributed through the Stripe customer id of the first payment.
 - Zero-amount subscription checkouts (free trials) record a `free_trial` goal instead of a payment.
 

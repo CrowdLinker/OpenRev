@@ -115,34 +115,52 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     expect(await change(30, "subscription_cycle", [line(-1000, mid, 15, true), line(24_000, next, 365)], 90)).toMatchObject({ mrr: 1917, subscribers: 1 });
   });
 
+  it("doesn't count a customer twice when a trial started with a paid setup fee", async () => {
+    const r = await replay("stripe", makeDb, { start: (START - 3600) * 1000 });
+    await r.deliver(START * 1000, first);
+    const ended = {
+      id: "evt_ended",
+      type: "customer.subscription.updated",
+      created: START + 14 * DAY,
+      data: { object: { id: "sub_1", status: "active", latest_invoice: "in_2" }, previous_attributes: { status: "trialing", latest_invoice: "in_1" } },
+    };
+    await r.deliver((START + 14 * DAY) * 1000, ended);
+    await r.deliver((START + 14 * DAY + 3600) * 1000, invoice("in_2", "subscription_cycle", START + 14 * DAY + 3600));
+    expect((await r.payments()).map((p) => p.type)).toEqual(["new", "renewal"]);
+  });
+
   // Events a Stripe test account really sent (API version 2026-12-16.endive), with ids and links replaced. The
   // renewals follow the first payments by minutes: those subscriptions were started a month back.
-  it("reads the interval of every real invoice", async () => {
+  it.each([
+    ["in order", realEvents],
+    ["the subscription's updates last", [...realEvents].sort((a, b) => Number(a.type === "customer.subscription.updated") - Number(b.type === "customer.subscription.updated"))],
+    ["the subscription's updates first", [...realEvents].sort((a, b) => Number(b.type === "customer.subscription.updated") - Number(a.type === "customer.subscription.updated"))],
+  ])("reads real invoices, a trial and an upgrade: %s", async (_label, events) => {
     const start = realEvents[0].created;
     const r = await replay("stripe", makeDb, { start: (start - 3600) * 1000 });
     const buyers = ["ann", "bob", "cat", "dan", "eve", "fay"];
     for (const b of buyers) await r.visit((start - 600) * 1000, `visitor-${b}`, `session-${b}`, `src-${b}`);
     let now = start;
     // Delivered as live events: this is about how real revenue is read.
-    for (const e of realEvents) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
+    for (const e of events) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
 
     const paid = (await r.payments()).filter((p) => p.type !== "refund");
-    expect(paid.map((p) => [p.visitor_id, p.source, Number(p.amount), p.billing_interval, p.billing_interval_count])).toEqual([
-      ["visitor-ann", "src-ann", 2000, "month", 1],
-      ["visitor-cat", "src-cat", 2000, "month", 1],
-      ["visitor-dan", "src-dan", 3000, "month", 1],
-      ["visitor-eve", "src-eve", 2000, "month", 1],
-      // An upgrade invoiced at once: only partial lines, so the interval is the plan's.
-      ["visitor-eve", "src-eve", 3000, null, null],
-      ["visitor-ann", "src-ann", 5000, "month", 1],
-      ["visitor-bob", "src-bob", 2000, "month", 1],
-      ["visitor-cat", "src-cat", 2000, "month", 1],
-      ["visitor-dan", "src-dan", 3000, "month", 1],
-      ["visitor-fay", "src-fay", 2000, "month", 1],
+    expect(paid.map((p) => [p.type, p.visitor_id, p.source, Number(p.amount), p.billing_interval, p.billing_interval_count])).toEqual([
+      ["new", "visitor-ann", "src-ann", 2000, "month", 1],
+      ["new", "visitor-cat", "src-cat", 2000, "month", 1],
+      ["new", "visitor-dan", "src-dan", 3000, "month", 1],
+      ["new", "visitor-eve", "src-eve", 2000, "month", 1],
+      // An upgrade invoiced at once: only partial lines, so the interval and MRR ($50) are the plan's.
+      ["renewal", "visitor-eve", "src-eve", 3000, null, null],
+      ["renewal", "visitor-ann", "src-ann", 5000, "month", 1],
+      ["new", "visitor-bob", "src-bob", 2000, "month", 1],
+      ["renewal", "visitor-cat", "src-cat", 2000, "month", 1],
+      ["renewal", "visitor-dan", "src-dan", 3000, "month", 1],
+      ["new", "visitor-fay", "src-fay", 2000, "month", 1],
     ]);
     // dan pays in euros; the website reports in dollars.
     const euros = Number(paid.filter((p) => p.currency === "EUR")[1].revenue);
     expect(euros).toBeGreaterThan(0);
-    expect(await r.mrr((start + 10 * DAY) * 1000)).toMatchObject({ mrr: 14_000 + euros, subscribers: 6, new_subscribers: 6, assumed_interval: 0 });
+    expect(await r.mrr((start + 10 * DAY) * 1000)).toMatchObject({ mrr: 16_000 + euros, subscribers: 6, new_subscribers: 6, assumed_interval: 0 });
   });
 });
