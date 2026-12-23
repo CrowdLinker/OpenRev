@@ -38,6 +38,8 @@ const DOCUMENT_TTL = 5 * MINUTE;
 const MAX_DOCUMENT = 20_000;
 /** Apps can register without anyone signed in, so the number that nobody has allowed yet is limited. */
 export const MAX_UNUSED_APPS = 1000;
+/** A new app is kept at least this long, even beyond that number: its person may still be signing in. */
+export const NEW_APP_KEPT = 15 * MINUTE;
 const UNUSED_APP_KEPT = 7 * DAY;
 /** Apps keep the ID they registered with, so it stays valid long after the last connection is gone. */
 const USED_APP_KEPT = 180 * DAY;
@@ -60,7 +62,8 @@ export async function registerApp(db: Database, app: AppDetails, now = Date.now(
   const unused = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL");
   if (Number(unused?.n) >= MAX_UNUSED_APPS) {
     // The oldest make room. Turning new apps away instead would let anyone block everyone's connections.
-    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL ORDER BY created_at LIMIT 100)");
+    const before = Number(unused?.n) >= 10 * MAX_UNUSED_APPS ? now : now - NEW_APP_KEPT;
+    await db.run("DELETE FROM assistant_clients WHERE id IN (SELECT id FROM assistant_clients WHERE used_at IS NULL AND opened_at IS NULL AND created_at < ? ORDER BY created_at LIMIT 100)", [before]);
   }
   const id = `app_${randomToken(16)}`;
   await db.run("INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)", [id, app.name, JSON.stringify(app.redirectUris), now]);
@@ -141,36 +144,61 @@ export async function grantableSites(rt: Runtime, userId: string): Promise<Grant
   return rows.map(({ role, can_see_revenue, ...site }) => ({ ...site, revenue: seesRevenue(role, can_see_revenue) }));
 }
 
-/** Records that a person allowed an app, and returns the one-time code the app exchanges for its tokens. */
+/** How the person who allows an app is signed in: with this session token, or through the sign-in proxy. */
+export type SignedInBy = { session: string } | "proxy";
+
+/**
+ * Records that a person allowed an app, and returns the one-time code the app exchanges for its tokens. Null when the
+ * person was signed out meanwhile.
+ *
+ * Everything it depends on is read again in the same transaction, after taking the account's row, which a new password,
+ * a removal from a website and a removal by the proxy take too. So each of them comes before this, and it stops here,
+ * or after it, and ends the connection.
+ */
 export async function allowApp(
   db: Database,
-  input: { userId: string; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[] },
+  input: { userId: string; by: SignedInBy; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[] },
   now = Date.now(),
-): Promise<string> {
-  if (!redirectAllowed(input.redirectUri, input.app.redirectUris)) throw new OAuthError("invalid_request", "The app asked to return to an address it hasn't registered");
+): Promise<string | null> {
+  const { userId, by, app, redirectUri } = input;
+  if (!redirectAllowed(redirectUri, app.redirectUris)) throw new OAuthError("invalid_request", "The app asked to return to an address it hasn't registered");
   const id = uuid();
   const code = `orc_${randomToken(32)}`;
+  const signedIn: Statement =
+    by === "proxy"
+      ? { sql: "EXISTS (SELECT 1 FROM users WHERE id = ? AND (proxy_role IS NULL OR proxy_role <> 'removed'))", params: [userId] }
+      : { sql: "EXISTS (SELECT 1 FROM auth_sessions WHERE id = ? AND user_id = ? AND expires_at > ?)", params: [await sha256Hex(by.session), userId, now] };
+  const access =
+    "EXISTS (SELECT 1 FROM site_members m WHERE m.site_id = s.id AND m.user_id = a.user_id)" +
+    (by === "proxy" ? " OR EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id AND (u.is_admin = 1 OR u.proxy_role = 'member'))" : "");
   const statements: Statement[] = [
+    // Changes nothing: it takes the account's row.
+    { sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [userId] },
     {
-      sql: "INSERT INTO assistants (id, user_id, client_id, name, host, scope, resource, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      params: [id, input.userId, input.app.id, input.app.name, isLoopback(new URL(input.redirectUri)) ? "" : new URL(input.redirectUri).host, READ, input.resource, now],
+      sql: `INSERT INTO assistants (id, user_id, client_id, name, host, scope, resource, created_at)
+            SELECT ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) WHERE ${signedIn.sql}`,
+      params: [id, userId, app.id, app.name, isLoopback(new URL(redirectUri)) ? "" : new URL(redirectUri).host, READ, input.resource, now, ...(signedIn.params ?? [])],
     },
     {
-      sql: "INSERT INTO assistant_codes (id, assistant_id, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?)",
-      params: [await sha256Hex(code), id, input.redirectUri, input.challenge, now + CODE_TTL],
+      sql: "INSERT INTO assistant_codes (id, assistant_id, redirect_uri, challenge, expires_at) SELECT ?, id, ?, ?, CAST(? AS BIGINT) FROM assistants WHERE id = ?",
+      params: [await sha256Hex(code), redirectUri, input.challenge, now + CODE_TTL, id],
     },
-    { sql: "UPDATE assistant_clients SET used_at = ? WHERE id = ?", params: [now, input.app.id] },
+    { sql: "UPDATE assistant_clients SET used_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM assistants WHERE id = ?)", params: [now, app.id, id] },
   ];
   // D1 takes up to 100 parameters per statement.
-  for (let i = 0; i < input.sites.length; i += 30) {
-    const some = input.sites.slice(i, i + 30);
-    statements.push({
-      sql: `INSERT INTO assistant_sites (assistant_id, site_id, revenue) VALUES ${some.map(() => "(?, ?, ?)").join(", ")}`,
-      params: some.flatMap((s) => [id, s.id, s.revenue ? 1 : 0]),
-    });
+  for (const revenue of [true, false]) {
+    const ids = input.sites.filter((site) => site.revenue === revenue).map((site) => site.id);
+    for (let i = 0; i < ids.length; i += 90) {
+      const some = ids.slice(i, i + 90);
+      statements.push({
+        sql: `INSERT INTO assistant_sites (assistant_id, site_id, revenue)
+              SELECT a.id, s.id, CAST(? AS INTEGER) FROM assistants a JOIN sites s ON s.id IN (${some.map(() => "?").join(", ")}) WHERE a.id = ? AND (${access})`,
+        params: [revenue ? 1 : 0, ...some, id],
+      });
+    }
   }
-  await db.batch(statements);
-  return code;
+  const [, added] = await db.batch(statements);
+  return added.changes ? code : null;
 }
 
 export interface ConnectedAssistant {
@@ -253,26 +281,27 @@ async function newTokens(
   row: Holder,
   now: number,
   source: { table: "assistant_codes" | "assistant_tokens"; id: string },
-  steps: (claim: string) => { before?: Statement[]; claim: Statement; after?: Statement[] },
+  steps: (claim: string) => { claim: Statement; after?: Statement[] },
 ): Promise<Tokens | null> {
   const accessToken = `ora_${randomToken(32)}`;
   const refreshToken = `orr_${randomToken(32)}`;
   // Known to this request only, so it also says which one claimed.
   const claim = await sha256Hex(refreshToken);
-  const { before = [], claim: mark, after = [] } = steps(claim);
+  const { claim: mark, after = [] } = steps(claim);
   const insert = (id: string, kind: string, ttl: number): Statement => ({
     sql: `INSERT INTO assistant_tokens (id, assistant_id, kind, expires_at, parent)
           SELECT ?, assistant_id, ?, CAST(? AS BIGINT), ? FROM ${source.table} WHERE id = ? AND claim = ?`,
     params: [id, kind, now + ttl, source.table === "assistant_tokens" ? source.id : null, source.id, claim],
   });
-  const results = await db.batch([
-    ...before,
+  const [, claimed] = await db.batch([
+    // Changes nothing: it takes the connection's row, so PostgreSQL runs exchanges for one connection in turn.
+    { sql: "UPDATE assistants SET ended_at = ended_at WHERE id = ?", params: [row.assistant_id] },
     mark,
     insert(await sha256Hex(accessToken), "access", ACCESS_TTL),
     insert(claim, "refresh", REFRESH_TTL),
     ...after,
   ]);
-  return results[before.length].changes ? { accessToken, refreshToken, scope: row.scope } : null;
+  return claimed.changes ? { accessToken, refreshToken, scope: row.scope } : null;
 }
 
 /** Exchanges the one-time code from the consent page. `resource` is this server's own address. */
@@ -318,8 +347,6 @@ export async function refreshTokens(db: Database, input: { refreshToken: string;
   const first =
     row.used_at === null &&
     (await newTokens(db, row, now, source, (claim) => ({
-      // Changes nothing: it locks the token this one came from, so PostgreSQL runs refreshes of its other ones in turn.
-      before: [{ sql: "UPDATE assistant_tokens SET reuses = reuses WHERE id = ?", params: [row.parent] }],
       claim: { sql: "UPDATE assistant_tokens SET used_at = ?, claim = ? WHERE id = ? AND used_at IS NULL", params: [now, claim, id] },
       after: [
         {
@@ -348,7 +375,7 @@ export async function revokeToken(db: Database, token: string, clientId: string)
     "SELECT t.assistant_id, t.kind FROM assistant_tokens t JOIN assistants a ON a.id = t.assistant_id WHERE t.id = ? AND a.client_id = ? AND a.ended_at IS NULL",
     [id, clientId],
   );
-  if (row?.kind === "refresh") await db.run("DELETE FROM assistants WHERE id = ?", [row.assistant_id]);
+  if (row?.kind === "refresh") await db.run("DELETE FROM assistants WHERE id = ? AND ended_at IS NULL", [row.assistant_id]);
   else if (row) await db.run("DELETE FROM assistant_tokens WHERE id = ?", [id]);
 }
 
