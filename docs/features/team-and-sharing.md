@@ -93,6 +93,9 @@ revenue. It's removed on the server, and the page has no revenue cards, tabs or 
 share links: team members follow their own **Can see revenue**. The [live badge](live-badge.md) only shows visitor
 counts, so it's the same either way.
 
+[Costs and profit](../revenue/costs.md) aren't on share links unless you turn on **Show costs and profit** under **What the link
+shows**. That needs **Can see revenue**, and works only while the link shows revenue.
+
 A link that shows revenue publishes it, so only members who can see revenue can create one or turn **Hide revenue on
 share links** off. Admins without **Can see revenue** can turn it on and then create a link without revenue. Members
 without it don't get the address of a link that shows revenue: Settings says one exists.
