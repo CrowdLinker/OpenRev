@@ -124,7 +124,7 @@ export function openApiSpec(base: string) {
       "/analytics/profit": {
         get: {
           summary:
-            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `first_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
+            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
           parameters: [
             ...rangeParams,
             { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },

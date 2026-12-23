@@ -24,7 +24,9 @@ export const REVENUE_FIELDS = [
   "costs",
   "profit",
   "roas",
-  "first_roas",
+  "new_roas",
+  "costs_left_out",
+  "deleted_visits_revenue",
   "cost_per_customer",
   // Payments and customers: a list of payments, or how many there were
   "payments",

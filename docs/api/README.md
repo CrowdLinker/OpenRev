@@ -61,7 +61,7 @@ gets the same answers as everyone else, without the revenue data:
 
 - These fields are left out wherever they appear: `revenue`, `refunds`, `new_revenue`, `renewal_revenue`,
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
-  `organic_revenue` and `ai_revenue`. So is `conversion_rate` in the overview and in breakdowns other than goals,
+  `organic_revenue`, `ai_revenue`, `cost`, `costs`, `profit`, `roas` and `cost_per_customer`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
 - `GET /payments`, `/costs`, `GET /analytics/profit`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown` and `GET /visitors?customers=1`
   answer `403`.
@@ -164,15 +164,15 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 
 | Field | |
 |---|---|
-| `cost`, `revenue`, `profit` | In the range. `revenue` is net: `first_revenue` + `renewal_revenue` − `refunds`. |
-| `roas`, `first_roas` | `revenue` ÷ `cost`, and `first_revenue` ÷ `cost`. `null` without costs. |
-| `new_customers`, `cost_per_customer` | People who paid for the first time in the range, and `cost` divided by them. |
+| `cost`, `revenue`, `profit` | In the range. `revenue` is net: `new_revenue` + `renewal_revenue` − `refunds`, where new is every sale that isn't a renewal. |
+| `roas`, `new_roas` | `revenue` ÷ `cost`, and `new_revenue` ÷ `cost`. `null` without costs. |
+| `new_customers`, `cost_per_customer` | People whose first payment is a new sale in the range, and `cost` divided by them. |
 | `new_customers_revenue`, `paid_back` | What those customers have paid up to today, and its share of `cost` (1 = all of it). |
 | `payback_days` | Days after their first payment by which they had paid the costs back; `null` if they haven't. |
 | `visitors` | With `group=source`: of the source in all its channels. |
 | `note` | `costs_without_visits`, `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
 
-`attribution` is the model in use. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them.
+`attribution` is the model in use. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
 
 ### `GET /analytics/search-keywords`
 

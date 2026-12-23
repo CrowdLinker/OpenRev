@@ -88,8 +88,8 @@ const TOOLS = [
   {
     name: "get_profit",
     description:
-      "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and first_roas with first payments only), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
-      "Subscriptions pay back over time, so a low return on first payments isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false).",
+      "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
   },
   {

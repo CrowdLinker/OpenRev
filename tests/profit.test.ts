@@ -87,7 +87,7 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
     const { rows, totals } = await report("channel");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      value: "Paid Search", visitors: 1, cost: 1000, revenue: 3500, first_revenue: 3000, renewal_revenue: 1000, refunds: 500, profit: 2500, roas: 3.5, first_roas: 3,
+      value: "Paid Search", visitors: 1, cost: 1000, revenue: 3500, new_revenue: 3000, renewal_revenue: 1000, refunds: 500, profit: 2500, roas: 3.5, new_roas: 3,
       new_customers: 1, cost_per_customer: 1000, note: null,
     });
     expect(totals).toMatchObject({ cost: 1000, revenue: 3500, profit: 2500 });
@@ -180,6 +180,69 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
     const country = await report("channel", filters("country", "is", "US"));
     expect(country).toMatchObject({ costs_included: false, unmatched_filters: ["country"], totals: { cost: 0, revenue: 1000, roas: null } });
     expect(country.rows[0].note).toBeNull();
+  });
+
+  it("counts only customers whose first payment is a new sale", async () => {
+    // Known from before the payments were connected
+    await pay("old", "2026-06-03", 5000, await visit("old", "2026-06-03"), "renewal");
+    await pay("gone", "2026-06-04", -2000, await visit("gone", "2026-06-04"), "refund");
+    // Won in May, buys again
+    await pay("again", "2026-05-02", 1000, await visit("again", "2026-05-02"));
+    await pay("again", "2026-06-05", 900, await visit("again", "2026-06-05"));
+    // Without a visitor: known by customer id or email, or not at all
+    for (const [i, c, e, day] of [[1, "c1", null, "2026-06-06"], [2, "c1", null, "2026-06-16"], [3, null, "x@example.com", "2026-06-06"], [4, null, "x@example.com", "2026-06-16"], [5, null, null, "2026-06-06"]] as const) {
+      await pay("tmp", day, 100, null);
+      await rt.db.run("UPDATE payments SET visitor_id = NULL, customer_id = ?, email = ?, transaction_id = ? WHERE visitor_id = 'tmp'", [c, e, `lone${i}`]);
+    }
+    await cost({ amount: 25, date: "2026-06-02", channel: "Paid Search", source: "Google" });
+    const r = await report("channel");
+    expect(r.rows[0]).toMatchObject({ value: "Paid Search", new_customers: 0, cost_per_customer: null, paid_back: 0, new_revenue: 900 });
+    expect(r.totals).toMatchObject({ new_customers: 3, new_customers_revenue: 500 });
+  });
+
+  it("filters costs and revenue alike, whatever the case", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02", { campaign: "Spring_Sale" }));
+    await visit("b", "2026-06-02", { campaign: "Autumn" });
+    await cost({ amount: 5, date: "2026-06-02", source: "Google", campaign: "spring_sale" });
+    await cost({ amount: 2, date: "2026-06-02", source: "Google", campaign: "autumn" });
+    const by = async (op: string, value: string) => report("utm_campaign", { filters: JSON.stringify([{ dim: "utm_campaign", op, values: [value] }]) });
+    expect((await by("is", "spring_sale")).totals).toMatchObject({ cost: 500, revenue: 1000 });
+    expect((await by("is_not", "spring_sale")).totals).toMatchObject({ cost: 200, revenue: 0 });
+    expect((await by("is", "AUTUMN")).rows[0]).toMatchObject({ visitors: 1, note: "costs_without_revenue" });
+  });
+
+  it("says what a filter leaves out because the cost doesn't name it", async () => {
+    await pay("a", "2026-06-02", 1000, await visit("a", "2026-06-02", { source: "Flyers", channel: "Referral" }));
+    await cost({ amount: 50, date: "2026-06-02", campaign: "flyers" });
+    const by = (op: string, value: string) => report("channel", { filters: JSON.stringify([{ dim: "channel", op, values: [value] }]) });
+    expect(await by("is", "Referral")).toMatchObject({ costs_included: true, costs_left_out: 5000, totals: { cost: 0, revenue: 1000 } });
+    expect(await by("is_not", "Email")).toMatchObject({ costs_left_out: 5000, totals: { cost: 0 } });
+    expect(await by("is", "")).toMatchObject({ costs_left_out: 0, totals: { cost: 5000, revenue: 0 } });
+    expect((await report("channel")).costs_left_out).toBe(0);
+  });
+
+  it("notices ads that arrive as free visits", async () => {
+    await visit("a", "2026-06-02", { channel: "Organic Search" });
+    await cost({ amount: 25, date: "2026-06-02", source: "Google", channel: "Paid Search" });
+    expect((await report("source")).rows[0]).toMatchObject({ value: "Google", channel: "Paid Search", note: "costs_without_visits" });
+    await visit("b", "2026-06-02");
+    expect((await report("source")).rows[0].note).toBe("costs_without_revenue");
+  });
+
+  it("says how much revenue lost its visit", async () => {
+    const s = await visit("a", "2026-06-02");
+    await pay("a", "2026-06-02", 1000, s);
+    await pay("b", "2026-06-02", 300, null);
+    await cost({ amount: 5, date: "2026-06-02", source: "Google", channel: "Paid Search" });
+    expect((await report("channel")).deleted_visits_revenue).toBe(0);
+    await rt.db.run("DELETE FROM sessions WHERE id = ?", [s]);
+    const r = await report("channel");
+    expect(r).toMatchObject({ deleted_visits_revenue: 1000, totals: { revenue: 1300, new_customers: 2 } });
+    expect(r.rows.find((x) => x.value === "__unattributed__")).toMatchObject({ revenue: 1300 });
+  });
+
+  it("names the attribution model it used", async () => {
+    expect((await report("channel", { attribution: "linear" })).attribution).toBe("last_non_direct");
   });
 
   it("has totals that don't depend on the grouping", async () => {

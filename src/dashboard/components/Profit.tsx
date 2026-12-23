@@ -11,13 +11,13 @@ import { Card, cx, Empty, ErrorBox, Spinner, Tabs } from "./ui";
 type Group = "channel" | "source" | "utm_campaign";
 interface Numbers {
   revenue: number;
-  first_revenue: number;
+  new_revenue: number;
   renewal_revenue: number;
   refunds: number;
   cost: number;
   profit: number;
   roas: number | null;
-  first_roas: number | null;
+  new_roas: number | null;
   new_customers: number;
   cost_per_customer: number | null;
   new_customers_revenue: number;
@@ -36,6 +36,8 @@ interface Report {
   attribution: AttributionModel;
   costs_included: boolean;
   unmatched_filters: string[];
+  costs_left_out: number;
+  deleted_visits_revenue: number;
   totals: Numbers;
   rows: ProfitRow[];
   count: number;
@@ -43,10 +45,10 @@ interface Report {
 
 const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/costs.md#profit-and-return";
 const NOTES: Record<NonNullable<ProfitRow["note"]>, string> = {
-  costs_without_visits: "No visits with this name. Check that the links are tagged like the cost.",
+  costs_without_visits: "No visits like this. Check that the links are tagged like the cost.",
   costs_without_revenue: "Visits, but no payments in this period",
-  revenue_without_costs: "No costs entered",
-  not_comparable: "Costs and revenue without a name. They may not belong together.",
+  revenue_without_costs: "No costs with this name",
+  not_comparable: "These costs don't name one, so they can't be compared.",
 };
 const CREDIT: Record<AttributionModel, string> = {
   last_non_direct: "the customer's last visit before paying that wasn't direct",
@@ -66,12 +68,17 @@ const FilterNote = ({ filters }: { filters: string[] }) => (
   </p>
 );
 
+const LeftOut = ({ data }: { data: Report }) =>
+  data.costs_included && data.costs_left_out > 0 ? (
+    <p className="text-xs text-zinc-500">{money(data.costs_left_out, data.currency)} in costs don&apos;t name what you filter by, so they&apos;re left out.</p>
+  ) : null;
+
 /** Costs, profit and return under the dashboard's numbers, once the website has costs. */
 export function ProfitStrip() {
   const { statsBase, meta, isPublic } = useSite();
   const [q] = useDashQuery();
-  const { data } = useApi<Report>(meta?.showCosts ? `${statsBase}/profit?${toSearch(q, { group: "channel", limit: "1" })}` : null);
-  if (!meta?.showCosts || !data) return null;
+  const { data, loading, error } = useApi<Report>(meta?.showCosts ? `${statsBase}/profit?${toSearch(q, { group: "channel", limit: "1" })}` : null);
+  if (!meta?.showCosts || !data || error) return null;
   const t = data.totals;
   const item = (label: string, value: ReactNode, hint?: string, tone?: string) => (
     <span className="whitespace-nowrap" title={hint}>
@@ -79,10 +86,10 @@ export function ProfitStrip() {
     </span>
   );
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-zinc-100 px-4 pt-3 text-sm text-zinc-500 dark:border-zinc-800">
+    <div className={cx("mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-zinc-100 px-4 pt-3 text-sm text-zinc-500 dark:border-zinc-800", loading && "opacity-50")}>
       {!data.costs_included ? (
         <FilterNote filters={data.unmatched_filters} />
-      ) : !t.cost ? (
+      ) : !t.cost && data.costs_left_out ? null : !t.cost ? (
         <span className="text-xs">No costs in this period.</span>
       ) : (
         <>
@@ -92,6 +99,7 @@ export function ProfitStrip() {
           {item("Cost per new customer", t.cost_per_customer === null ? "–" : money(t.cost_per_customer, data.currency), "Costs ÷ everyone who paid for the first time")}
         </>
       )}
+      <LeftOut data={data} />
       {(!isPublic || meta.sections?.includes("revenue")) && (
         <Link href="/revenue" className="ml-auto text-xs font-medium text-brand-600 hover:underline">
           By channel and campaign →
@@ -150,13 +158,13 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
       ) : !data || !t ? null : !data.costs_included ? (
         <FilterNote filters={data.unmatched_filters} />
       ) : !t.cost ? (
-        <Empty title="No costs in this period" />
+        data.costs_left_out ? <LeftOut data={data} /> : <Empty title="No costs in this period" />
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
             <Figure label="Costs" value={money(t.cost, cur)} />
             <Figure label="Profit" value={money(t.profit, cur)} sub="net revenue less costs" tone={profitTone(t.profit)} />
-            <Figure label="Return" value={times(t.roas)} sub={`${times(t.first_roas)} from first payments`} />
+            <Figure label="Return" value={times(t.roas)} sub={`${times(t.new_roas)} without renewals`} />
             <Figure label="Cost per new customer" value={t.cost_per_customer === null ? "–" : money(t.cost_per_customer, cur)} sub={`${num(t.new_customers, false)} new, from all channels`} />
             <Figure label="Paid back" value={payback(t)} sub="by all new customers" />
           </div>
@@ -166,7 +174,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
               <li key={`${r.value}|${r.channel}`} className="py-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <Name r={r} group={group} label={label(r)} />
-                  <span className={cx("font-medium tabular", profitTone(r.profit))}>{money(r.profit, cur)}</span>
+                  <RowProfit r={r} currency={cur} />
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-zinc-500 tabular">
                   {r.cost > 0 && <span>Cost {money(r.cost, cur)}</span>}
@@ -203,14 +211,16 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                     {money(r.revenue, cur)}
                     {r.renewal_revenue !== 0 && (
                       <div className="text-xs text-zinc-500">
-                        {money(r.first_revenue, cur)} first, {money(r.renewal_revenue, cur)} renewals
+                        {money(r.new_revenue, cur)} new, {money(r.renewal_revenue, cur)} renewals
                       </div>
                     )}
                   </td>
-                  <td className={cx("py-2 text-right font-medium tabular", profitTone(r.profit))}>{money(r.profit, cur)}</td>
+                  <td className="py-2 text-right">
+                    <RowProfit r={r} currency={cur} />
+                  </td>
                   <td className="py-2 text-right tabular">
                     {times(r.roas)}
-                    {r.first_roas !== null && r.renewal_revenue !== 0 && <div className="text-xs text-zinc-500">{times(r.first_roas)} first</div>}
+                    {r.new_roas !== null && r.renewal_revenue !== 0 && <div className="text-xs text-zinc-500">{times(r.new_roas)} new</div>}
                   </td>
                   <td className="py-2 text-right tabular">
                     {r.cost_per_customer === null ? "–" : money(r.cost_per_customer, cur)}
@@ -225,11 +235,21 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
             {data.count > data.rows.length && `The first ${data.rows.length} of ${num(data.count, false)}. `}
             Revenue is credited to {CREDIT[data.attribution]}. “Paid back” counts everything the customers won in this period have paid up to today.
           </p>
+          <LeftOut data={data} />
+          {data.deleted_visits_revenue > 0 && (
+            <p className="mt-1 text-xs text-zinc-500">
+              {money(data.deleted_visits_revenue, cur)} in revenue came from visits that have been deleted since (RETENTION_DAYS). It&apos;s in the totals but in no row, so rows can look worse than they are.
+            </p>
+          )}
         </>
       )}
     </Card>
   );
 }
+
+const RowProfit = ({ r, currency }: { r: ProfitRow; currency: string }) => (
+  <span className={cx("font-medium tabular", r.note !== "not_comparable" && profitTone(r.profit))}>{r.note === "not_comparable" ? "–" : money(r.profit, currency)}</span>
+);
 
 const Name = ({ r, group, label }: { r: ProfitRow; group: Group; label: string }) => (
   <span className="flex min-w-0 items-center gap-2">
