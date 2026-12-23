@@ -7,6 +7,8 @@ import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
+import { hasCosts } from "../services/costs";
+import { profitGroup, profitReport } from "../services/profit";
 import { hasSocialPosts, socialReport } from "../services/social";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
@@ -63,6 +65,9 @@ function shared(c: Context<AppEnv>, ...tabs: ShareSection[]) {
   const open = sections(c);
   if (!tabs.some((t) => open.includes(t))) fail(403, "This public dashboard doesn't share this.");
 }
+
+/** Costs, and all that's worked out from them: for viewers who see revenue, and on share links only when they're shared. */
+const showsCosts = (c: Context<AppEnv>) => c.get("canSeeRevenue") && (!c.get("isPublic") || !!c.get("site").settings.shareCosts);
 
 /** Sends a response, without its revenue data for viewers who can't see revenue (lib/revenue.ts). */
 function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchaseConversion?: boolean } = {}) {
@@ -230,6 +235,15 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
+  app.get("/profit", async (c) => {
+    shared(c, "dashboard", "revenue");
+    requireRevenue(c);
+    if (!showsCosts(c)) fail(403, "This public dashboard doesn't share this.");
+    const q = await statsQuery(c, c.get("site"));
+    const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...report });
+  });
+
   app.get("/mrr/breakdown", async (c) => {
     shared(c, "mrr");
     requireRevenue(c);
@@ -272,7 +286,7 @@ export function statsRoutes() {
     const db = c.get("rt").db;
     const tabs = sections(c);
     const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
-    const [funnels, goals, imports, searchConsole, crawlers, social, installs] = await Promise.all([
+    const [funnels, goals, imports, searchConsole, crawlers, social, installs, costs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       db.all<{ name: string }>(
         "SELECT DISTINCT name FROM events WHERE site_id = ? AND type = 'goal' AND ts > ? ORDER BY name LIMIT 200",
@@ -286,6 +300,7 @@ export function statsRoutes() {
       db.first("SELECT 1 AS found FROM crawler_stats WHERE site_id = ? LIMIT 1", [site.id]),
       hasSocialPosts(db, site.id),
       !c.get("isPublic") && hasInstalls(db, site.id),
+      showsCosts(c) && hasCosts(db, site.id),
     ]);
     return c.json({
       site: {
@@ -313,6 +328,8 @@ export function statsRoutes() {
       social,
       /** Whether an app of this website has reported installs. Members only. */
       installs,
+      /** Whether there are costs this viewer may see, so the dashboard shows profit. */
+      showCosts: costs,
       /** Whether this dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
       visitors: showsVisitors(c) && has("visitors"),
       /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */

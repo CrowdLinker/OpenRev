@@ -44,6 +44,7 @@ export interface SiteSettings {
   attribution?: AttributionModel;
   /** "Hide revenue on share links". Members follow their own "Can see revenue" instead. */
   hideRevenue?: boolean;
+  shareCosts?: boolean;
   /** Mobile apps (bundle ids, package names) allowed to send events with the SDK. */
   appIds?: string[];
   /** The tabs the public share link shows. Unset: all of them. */
@@ -211,6 +212,8 @@ export interface SiteMeta {
   crawlers?: boolean;
   /** Members only: an app has reported installs. */
   installs?: boolean;
+  /** There are costs this viewer may see. */
+  showCosts?: boolean;
   /** Posts on X or Hacker News were found. */
   social?: boolean;
   /** The dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
