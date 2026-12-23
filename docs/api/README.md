@@ -249,14 +249,6 @@ Goal names: lowercase letters, numbers, `_`, `-`, `:` (max 64). Up to 10 metadat
 
 Goals with visitors, completions, conversion rate and revenue from visitors who completed them.
 
-### `GET /goals/{goal}/properties`
-
-The properties sent with a goal in the range: `key`, and `values` with `value`, `completions` and `visitors`, most visitors first (up to 100 values each, from the latest 20,000 completions).
-
-## Notes
-
-`GET /notes`: the notes on the dashboard's chart in the range, oldest first, with `id`, `ts` (epoch milliseconds), `text` and `url`. Filters don't apply.
-
 ## Identify
 
 ### `POST /identify`

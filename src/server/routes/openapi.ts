@@ -191,14 +191,6 @@ export function openApiSpec(base: string) {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
       },
-      "/goals/{goal}/properties": {
-        get: {
-          summary: "The properties sent with a goal, and how often each value was",
-          parameters: [{ name: "goal", in: "path", required: true, schema: { type: "string" } }, ...rangeParams],
-          responses: ok("Goal properties"),
-        },
-      },
-      "/notes": { get: { summary: "Notes on the chart in the range", parameters: rangeParams, responses: ok("Notes") } },
       "/crawls": {
         post: {
           summary: "Report requests from crawlers (AI crawlers, search engines) seen by your server; others are ignored",
