@@ -14,7 +14,7 @@ import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 
-export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest"] as const;
+export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest", "health"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 /** Alerts that send revenue: payment alerts carry the amount, digests the revenue figures. */
 export const REVENUE_ALERT_TYPES: readonly string[] = ["payment", "digest"];
@@ -660,6 +660,28 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
       return trigger(rt, a, site, slot.last ? { ...msg, lines: [...msg.lines, last] } : msg, undefined, slot.id);
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Site Health
+// ---------------------------------------------------------------------------
+
+const MAX_HEALTH_LINES = 5;
+
+/** New problems of a website, worst first. They hold nothing about revenue, so everyone gets the same. */
+export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
+  const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
+  if (!alerts.length) return;
+  const shown = problems.slice(0, MAX_HEALTH_LINES);
+  const more = problems.length - shown.length;
+  const msg: Message = {
+    title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,
+    lines: [...shown.flatMap((p) => (problems.length === 1 ? [p.text, p.fix] : [`• ${p.title}. ${p.text}`])).map((l) => l.slice(0, 500)), ...(more > 0 ? [`And ${more} more.`] : [])],
+    url: dashboardUrl(rt, site, "/health"),
+    event: "health.problems",
+    data: { problems: shown.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
+  };
+  await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
 }
 
 // ---------------------------------------------------------------------------

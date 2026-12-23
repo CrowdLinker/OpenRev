@@ -655,6 +655,37 @@ ${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => 
 ) WITHOUT ROWID;
 `,
   },
+  {
+    id: 29,
+    name: "site health",
+    // events.status: the HTTP status of a pageview's page, when the browser tells it (NULL otherwise).
+    // health_problems: what's wrong with a website, from when to when (services/health.ts). `target` is a page's path
+    // or a reason; an open problem has no ended_at.
+    // health_runs: when each kind of check last ran for a website, and what it needs to remember (JSON).
+    sql: `
+ALTER TABLE events ADD COLUMN status INTEGER;
+CREATE TABLE IF NOT EXISTS health_problems (
+  site_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  level TEXT NOT NULL,
+  visits INTEGER NOT NULL DEFAULT 0,
+  revenue BIGINT NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL,
+  ignored INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, kind, target, started_at)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS health_runs (
+  site_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ran_at BIGINT NOT NULL,
+  result TEXT,
+  PRIMARY KEY (site_id, kind)
+) WITHOUT ROWID;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

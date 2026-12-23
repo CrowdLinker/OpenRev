@@ -9,6 +9,7 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
@@ -116,6 +117,12 @@ const TOOLS = [
     description:
       "How fast the website's pages load for real visitors (Core Web Vitals: LCP, INP, CLS, plus FCP and TTFB, 75th percentile with Google's good / needs work / poor), per page, device, country and browser; which pages to fix first by the revenue that passes through them; and how often fast and slow visits convert. A difference between them is a link, not proof that speed caused it.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, device: { type: "string", enum: ["desktop", "mobile", "tablet"] }, limit: { type: "number" } } },
+  },
+  {
+    name: "get_site_health",
+    description:
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus what was fixed in the last 30 days.",
+    inputSchema: { type: "object", properties: { ...websiteProp } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
@@ -225,6 +232,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
       return { range: rangeInfo(q), ...money, ...report };
     }
+    case "get_site_health":
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));

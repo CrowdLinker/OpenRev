@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
+import { deleteOldHealth, runHealthChecks } from "./health";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteOldRows } from "./retention";
 import { syncAllSearchConsole } from "./search-console";
@@ -69,6 +70,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   await run("speed-rates", 3 * 3_600_000, () => updateSpeedRates(rt.db, now));
 
+  // A few websites per run, each of them every 6 hours.
+  await run("health", 10 * 60_000, () => runHealthChecks(rt, now));
+
   await run("cleanup", 24 * 3_600_000, async () => {
     // Before old success-page hints are deleted below; the ones still waiting for this stay until it reaches them.
     await relinkCheckoutHints(rt);
@@ -79,6 +83,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await deleteOldSpeed(rt.db, now);
+    await deleteOldHealth(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });

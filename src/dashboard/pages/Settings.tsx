@@ -1242,6 +1242,7 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
+  health: "New problem (Site Health)",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
@@ -1257,7 +1258,7 @@ function AlertSettings({ site }: { site: Site }) {
     <>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes and daily digests."
+        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert

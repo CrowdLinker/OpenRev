@@ -33,6 +33,8 @@ export interface IncomingEvent {
   referrer?: string | null;
   visitorId?: string | null;
   sessionId?: string | null;
+  /** The HTTP status of the page the visitor loaded, when the browser tells it (type=pageview). */
+  status?: unknown;
   /** goal name (type=goal) */
   name?: string;
   props?: Record<string, unknown>;
@@ -359,7 +361,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, isApp ? null : pageStatus(body.status)));
       break;
     }
     case "goal": {
@@ -438,6 +440,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   return { ok: true, visitorId, sessionId };
 }
 
+const pageStatus = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 100 && v < 600 ? v : null);
+
 function eventInsert(
   siteId: string,
   sessionId: string,
@@ -449,10 +453,11 @@ function eventInsert(
   hostname: string,
   props: Record<string, string> | null,
   id: string | null = null,
+  status: number | null = null,
 ): Statement {
   return {
-    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null],
+    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status],
   };
 }
 
