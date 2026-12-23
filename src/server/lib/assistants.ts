@@ -17,7 +17,7 @@ export const WRITE = "analytics:write";
 /** An OAuth error with its registered code. The message is for people: apps show it, or OpenRev's own page does. */
 export class OAuthError extends Error {
   constructor(
-    readonly code: "invalid_request" | "invalid_client" | "invalid_grant" | "invalid_target" | "unsupported_grant_type" | "unsupported_response_type" | "invalid_redirect_uri" | "invalid_client_metadata",
+    readonly code: "invalid_request" | "invalid_client" | "invalid_grant" | "invalid_target" | "unsupported_grant_type" | "unsupported_response_type" | "invalid_redirect_uri" | "invalid_client_metadata" | "temporarily_unavailable",
     message: string,
   ) {
     super(message);
@@ -113,6 +113,8 @@ export interface AppDetails {
 }
 
 const MAX_REDIRECTS = 10;
+/** All of them together, in characters. */
+const MAX_REDIRECTS_LENGTH = 4000;
 
 /**
  * The name an app gives itself, for the consent page: one short line, without quotes, piles of accents, or characters
@@ -130,6 +132,7 @@ function appName(value: unknown): string | null {
 
 function redirectList(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.length || value.length > MAX_REDIRECTS) return null;
+  if (value.reduce((n, uri) => n + String(uri).length, 0) > MAX_REDIRECTS_LENGTH) return null;
   return value.every((uri) => redirectUrl(uri)) ? (value as string[]) : null;
 }
 
@@ -137,7 +140,7 @@ function redirectList(value: unknown): string[] | null {
 export function appFromRegistration(body: Record<string, unknown>): AppDetails {
   const redirectUris = redirectList(body.redirect_uris);
   if (!redirectUris) {
-    throw new OAuthError("invalid_redirect_uri", `redirect_uris must list 1 to ${MAX_REDIRECTS} addresses that use https, or http on localhost`);
+    throw new OAuthError("invalid_redirect_uri", `redirect_uris must list 1 to ${MAX_REDIRECTS} addresses that use https, or http on localhost, and at most ${MAX_REDIRECTS_LENGTH} characters in all`);
   }
   for (const [field, needed] of [["grant_types", "authorization_code"], ["response_types", "code"]] as const) {
     const value = body[field];

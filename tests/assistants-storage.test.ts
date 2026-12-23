@@ -26,6 +26,8 @@ import {
   findApp,
   grantableSites,
   listAssistants,
+  MAX_OPENED_APPS,
+  MAX_REFRESHES,
   MAX_REUSES,
   MAX_UNUSED_APPS,
   REFRESH_SLACK,
@@ -214,7 +216,7 @@ describe("apps that describe themselves at an address", () => {
   });
 
   it("refuses registrations it can't serve", () => {
-    for (const redirect_uris of [undefined, [], "https://a.example/cb", ["http://a.example/cb"], ["https://a.example/cb", "javascript:1"], Array(11).fill("https://a.example/cb"), [null]]) {
+    for (const redirect_uris of [undefined, [], "https://a.example/cb", ["http://a.example/cb"], ["https://a.example/cb", "javascript:1"], Array(11).fill("https://a.example/cb"), [null], Array(5).fill(`https://a.example/${"x".repeat(900)}`)]) {
       expect(() => appFromRegistration({ redirect_uris })).toThrow(/redirect_uris/);
     }
     expect(() => appFromRegistration({ redirect_uris: ["https://a.example/cb"], grant_types: ["client_credentials"] })).toThrow(/grant_types/);
@@ -413,6 +415,21 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     expect(await works(first.accessToken, now)).toBe(true);
   });
 
+  it("limits how often a connection gets new tokens, without using up the token or hiding a copy", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { rt, user, allow, exchange, refresh } = await setup();
+    const now = Date.now();
+    const first = await exchange(await allow(undefined, now), {}, now);
+    let { refreshToken } = first;
+    for (let i = 1; i < MAX_REFRESHES; i++) ({ refreshToken } = await refresh(refreshToken, {}, now));
+    await expect(refresh(refreshToken, {}, now + 60_000)).rejects.toMatchObject({ code: "temporarily_unavailable" });
+    expect((await listAssistants(rt, user.id))[0].ended_at).toBeNull();
+    ({ refreshToken } = await refresh(refreshToken, {}, now + 15 * 60_000));
+    for (let i = 1; i < MAX_REFRESHES; i++) ({ refreshToken } = await refresh(refreshToken, {}, now + 15 * 60_000));
+    await expect(refresh(first.refreshToken, {}, now + 15 * 60_000)).rejects.toMatchObject({ code: "invalid_grant" });
+    expect((await listAssistants(rt, user.id))[0].ended_by).toBe("openrev");
+  });
+
   it("notices a copy for as long as the token would have worked", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { rt, db, user, allow, exchange, refresh } = await setup();
@@ -570,7 +587,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     };
     const token = await end();
     const [ended] = await listAssistants(rt, user.id);
-    expect(ended).toMatchObject({ ended_at: now + DAY, sites: [] });
+    expect(ended).toMatchObject({ ended_at: now + DAY, ended_by: "openrev", sites: [] });
     await cleanAssistants(db, now + 30 * DAY);
     expect(await listAssistants(rt, user.id)).toHaveLength(1);
     expect(await works(token, now)).toBe(false);
@@ -594,7 +611,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   });
 
   it("lets an app give up its tokens, and only its own", async () => {
-    const { db, app, allow, exchange, works, refresh } = await setup();
+    const { rt, db, user, app, allow, exchange, works, refresh } = await setup();
     const one = await exchange(await allow());
     await revokeToken(db, one.refreshToken, "app_other");
     await revokeToken(db, "nonsense", app.id);
@@ -604,6 +621,8 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const two = await refresh(one.refreshToken);
     await revokeToken(db, two.refreshToken, app.id);
     expect(await works(two.accessToken)).toBe(false);
+    // A thief could have done that, so the person is told.
+    expect(await listAssistants(rt, user.id)).toMatchObject([{ ended_at: expect.any(Number), ended_by: "app", sites: [] }]);
   });
 
   it("disconnects at once, but not someone else's assistant", async () => {
@@ -708,13 +727,40 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   it("keeps an app whose consent page someone opened, however many others register", async () => {
     const { rt, db, app } = await setup();
     await db.run("UPDATE assistant_clients SET created_at = 0");
-    expect(await findApp(rt, app.id)).toMatchObject({ name: "Claude" });
+    expect(await findApp(rt, app.id, "u")).toMatchObject({ name: "Claude" });
     const values = Array.from({ length: 25 }, (_, j) => j);
     for (let i = 0; i < MAX_UNUSED_APPS; i += 25) {
       await db.run(`INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES ${values.map(() => "(?, 'x', '[]', 1)").join(", ")}`, values.map((j) => `old-${i + j}`));
     }
     await registerApp(db, { name: "New", redirectUris: [REDIRECT] });
-    expect(await findApp(rt, app.id)).toMatchObject({ name: "Claude" });
+    expect(await findApp(rt, app.id, "u")).toMatchObject({ name: "Claude" });
+  });
+
+  it("deletes no more old apps when many register at once", async () => {
+    const { db, count } = await setup();
+    for (let i = 0; i < MAX_UNUSED_APPS; i += 25) {
+      const values = Array.from({ length: 25 }, (_, j) => [`old-${i + j}`, i + j]);
+      await db.run(`INSERT INTO assistant_clients (id, name, redirect_uris, created_at) VALUES ${values.map(() => "(?, 'x', '[]', ?)").join(", ")}`, values.flat());
+    }
+    await Promise.all(Array.from({ length: 20 }, () => registerApp(db, { name: "New", redirectUris: [REDIRECT] })));
+    // Between them, they may delete a few more: as many as had registered when the last one looked.
+    expect(await count("assistant_clients WHERE id LIKE 'old-%'")).toBeGreaterThanOrEqual(MAX_UNUSED_APPS - 100 - 20);
+    expect(await count("assistant_clients WHERE name = 'New'")).toBe(20);
+  });
+
+  it("keeps only the last apps that a person looked at and never allowed", async () => {
+    const { rt, app, allow, count } = await setup();
+    await allow();
+    await findApp(rt, app.id, "u");
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_OPENED_APPS + 3; i++) {
+      ids.push(await registerApp(rt.db, { name: "x", redirectUris: [REDIRECT] }));
+      await findApp(rt, ids[i], "u", 1000 + i);
+    }
+    await findApp(rt, await registerApp(rt.db, { name: "theirs", redirectUris: [REDIRECT] }), "someone else", 1);
+    expect(await count("assistant_clients")).toBe(MAX_OPENED_APPS + 2);
+    await expect(findApp(rt, ids[2], "u")).rejects.toMatchObject({ code: "invalid_client" });
+    await expect(findApp(rt, ids[3], "u")).resolves.toBeTruthy();
   });
 
   it("keeps new apps whose person may still be signing in, up to ten times as many", async () => {
@@ -732,7 +778,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     if (engine !== "SQLite") return;
     await add(9 * MAX_UNUSED_APPS);
     await registerApp(db, { name: "New", redirectUris: [REDIRECT] }, now);
-    expect(await count("assistant_clients")).toBe(10 * MAX_UNUSED_APPS - 100 + 3);
+    expect(await count("assistant_clients")).toBe(10 * MAX_UNUSED_APPS - 100 + 1);
   });
 
   it("reads an app's description again after a few minutes, never through a redirect or beyond its size", async () => {
@@ -741,16 +787,16 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const asked: string[] = [];
     rt.getPublic = async (url) => (asked.push(url.href), answer);
     const now = Date.now();
-    expect(await findApp(rt, CLAUDE, now)).toEqual({ id: CLAUDE, name: "Claude", redirectUris: [REDIRECT], site: "claude.example" });
-    await findApp(rt, CLAUDE, now + 60_000);
+    expect(await findApp(rt, CLAUDE, "u", now)).toEqual({ id: CLAUDE, name: "Claude", redirectUris: [REDIRECT], site: "claude.example" });
+    await findApp(rt, CLAUDE, "u", now + 60_000);
     expect(asked).toEqual([CLAUDE]);
     answer = { status: 200, body: document({ client_name: "Claude 2" }) };
-    expect((await findApp(rt, CLAUDE, now + 6 * 60_000)).name).toBe("Claude 2");
+    expect((await findApp(rt, CLAUDE, "u", now + 6 * 60_000)).name).toBe("Claude 2");
     // A description that has gone away isn't used any more.
     answer = { status: 404, body: document() };
-    await expect(findApp(rt, CLAUDE, now + 20 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
-    await expect(findApp(rt, "app_unknown")).rejects.toMatchObject({ code: "invalid_client" });
-    await expect(findApp(rt, "https://127.0.0.1/x")).rejects.toMatchObject({ code: "invalid_client" });
+    await expect(findApp(rt, CLAUDE, "u", now + 20 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
+    await expect(findApp(rt, "app_unknown", "u")).rejects.toMatchObject({ code: "invalid_client" });
+    await expect(findApp(rt, "https://127.0.0.1/x", "u")).rejects.toMatchObject({ code: "invalid_client" });
     expect(asked).toHaveLength(3);
 
     if (engine !== "SQLite") return;
@@ -759,13 +805,13 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     const late = now + 40 * 60_000;
     const fetched = vi.fn(async (_url: URL, _init: RequestInit) => new Response(document()));
     vi.stubGlobal("fetch", fetched);
-    expect((await findApp(workers, CLAUDE, late)).name).toBe("Claude");
+    expect((await findApp(workers, CLAUDE, "u", late)).name).toBe("Claude");
     expect(fetched.mock.calls[0][1].redirect).toBe("manual");
     for (const [i, res] of [new Response(null, { status: 302, headers: { location: "http://10.0.0.1/" } }), new Response(document({ pad: "x".repeat(30_000) }))].entries()) {
       fetched.mockResolvedValueOnce(res);
-      await expect(findApp(workers, CLAUDE, late + (i + 1) * 10 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
+      await expect(findApp(workers, CLAUDE, "u", late + (i + 1) * 10 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
     }
     // Plain fetch could reach private networks elsewhere: refused.
-    await expect(findApp({ ...workers, platform: "node" }, CLAUDE, late + 60 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
+    await expect(findApp({ ...workers, platform: "node" }, CLAUDE, "u", late + 60 * 60_000)).rejects.toMatchObject({ code: "invalid_client" });
   });
 });
