@@ -73,7 +73,11 @@ final class ReportsUITests: AppTestCase {
         wait(app.buttons["Last 7 days"]).tap()
         wait(element("filter")).tap()
         scroll(to: app.buttons["Country"]).tap()
-        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'United States'")).firstMatch, 30).tap()
+        // The report behind the sheet lists countries too.
+        wait(app.navigationBars["Countries"])
+        let country = app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS 'United States'"))
+        wait(country.firstMatch, 30)
+        try XCTUnwrap(country.allElementsBoundByIndex.first { $0.isHittable }).tap()
         shot("filter-values")
         app.buttons["Use"].tap()
         wait(app.buttons["Filters: 1"], 15)
