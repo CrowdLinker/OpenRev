@@ -80,7 +80,7 @@ struct TodayScreen: View {
                 Spacer()
                 Button { openSection(.visitors) } label: { online }.buttonStyle(.plain).accessibilityIdentifier("online")
             }
-            Text(main.text(overview.value.flatMap(main.value), currency: site.currency, formats))
+            Text(overview.isFirstLoad ? "$0,000" : main.text(overview.value.flatMap(main.value), currency: site.currency, formats))
                 .font(.system(size: 52, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.4)

@@ -54,6 +54,11 @@ const proxy = http.createServer((req, res) => {
   const slow = req.url.startsWith("/slow/");
   const prefix = ["/workspace", "/slow"].find((p) => req.url === p || req.url.startsWith(p + "/")) ?? "";
   const headers = { ...req.headers, "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http", ...(prefix ? { "x-forwarded-prefix": prefix } : {}) };
+  const began = Date.now();
+  res.on("close", () => {
+    const took = Date.now() - began - (slow ? 4000 : 0);
+    if (took > 3000) console.log(`${new Date().toISOString()} ${res.writableFinished ? "answered" : "gave up on"} ${req.method} ${req.url} after ${took} ms`);
+  });
   const forward = () =>
     req.pipe(
       http
@@ -176,10 +181,23 @@ const guests = db.prepare("SELECT * FROM sessions WHERE site_id = 'demo-lumen' O
 
 // Visits go on while tests run: each row is added when its time comes.
 later.sort((a, b) => a.at - b.at);
+// This process also passes requests on, so it must not wait for the database: what's locked now is written next time.
+db.exec("PRAGMA busy_timeout = 50");
+let last = Date.now();
 timer = setInterval(() => {
-  db.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id IN (${guests.map(() => "?").join()})`).run(Date.now(), ...guests);
-  while (later.length && later[0].at <= Date.now()) insert(later.shift());
+  // Says when the machine or this process stood still, which looks like a slow server to the app.
+  if (Date.now() - last > 7000) console.log(`${new Date().toISOString()} stood still for ${Date.now() - last - 5000} ms`);
+  last = Date.now();
+  try {
+    addVisits();
+  } catch (error) {
+    console.log(`${new Date().toISOString()} ${error.message}`);
+  }
 }, 5000);
+function addVisits() {
+  db.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id IN (${guests.map(() => "?").join()})`).run(Date.now(), ...guests);
+  for (; later.length && later[0].at <= Date.now(); later.shift()) insert(later[0]);
+}
 
 const invite = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "viewer@example.com", role: "viewer" } });
 const inviteToken = new URL(invite.json.url).pathname.split("/").pop();
