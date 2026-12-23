@@ -67,7 +67,7 @@ function partialLink(invoice: Obj): PaymentLink | null {
   const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
   const subscriptionId = invoiceSubscription(invoice);
   // A webhook carries the first lines only. A renewal can list a whole period of small changes before the plan itself.
-  if (!subscriptionId || !lines.length || !lines.every(isProration) || invoice.lines.has_more) return null;
+  if (!subscriptionId || !lines.some(isProration) || !lines.every((l) => isProration(l) || isOneOff(l)) || invoice.lines.has_more) return null;
   if (invoice.billing_reason === "subscription_cycle" || invoiceInterval(invoice)) return null;
   const total = num(invoice.total) ?? 0;
   const taxes: Obj[] = invoice.total_taxes ?? invoice.total_tax_amounts ?? [];

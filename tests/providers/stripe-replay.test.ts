@@ -168,6 +168,7 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     ["older API, without the subscription's event", [upgrade(HALF, 183, 60000, 120000, 0, "year")], { 190: 5000 }],
     ["yearly, nothing seen before", [updated(HALF, "in_2", 240000, "year"), upgrade(HALF, 183, 60000, 120000)], { 183: 20000, 240: 20000 }],
     ["20% tax on top", [paid("in_1", "subscription_create", START, [bill(2000, START, 30)], 400), updated(MID, "in_2", 2200, "month"), upgrade(MID, 15, 1000, 1100, 20)], { 14: 2400, 16: 2640 }],
+    ["with a one-off item", [paid("in_1", "subscription_create", START, [bill(2000, START, 30)]), updated(MID, "in_2", 5000, "month"), paid("in_2", "subscription_update", MID, [bill(-1000, MID, 15, true), bill(2500, MID, 15, true), { amount: 500, period: { start: MID, end: MID }, parent: { type: "invoice_item_details", invoice_item_details: { proration: false } } }])], { 14: 2000, 16: 5000 }],
     ["near the end of a year, not renewed", [paid("in_1", "subscription_create", START, [bill(24000, START, 365)]), updated(LATE, "in_2", 48000, "year"), upgrade(LATE, 45, 3000, 6000)], { 300: 2000, 330: 4000, 400: 0 }],
   ])("shows an upgrade invoiced at once in full: %s", async (_label, events, expected) => {
     const r = await run(events);
