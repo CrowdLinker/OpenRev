@@ -62,6 +62,7 @@ export function TracedLine() {
           </Link>
         </>
       )}
+      {t.left_out.set_by_hand.payments > 0 && <> · {money(t.left_out.set_by_hand.revenue, t.currency)} was set by hand and doesn't count.</>}
     </p>
   );
 }
@@ -74,7 +75,8 @@ export function TracedCard() {
   const left = [
     { label: "From before OpenRev", ...t.left_out.before_openrev },
     { label: "Not sold on your website", ...t.left_out.outside_website },
-    { label: "Source set by hand", ...t.left_out.set_by_hand },
+    // Beside the number instead, when there is one.
+    { label: "Source set by hand", ...t.left_out.set_by_hand, payments: t.rate === null ? t.left_out.set_by_hand.payments : 0 },
     { label: "Not checked yet", ...t.left_out.not_checked },
   ].filter((x) => x.payments > 0);
   if (!t.payments && !left.length) return null;
@@ -90,7 +92,7 @@ export function TracedCard() {
   return (
     <Card className="p-4">
       <h3 className="text-sm font-semibold">Revenue traced</h3>
-      <p className="text-xs text-zinc-500">How much of your revenue OpenRev credits to a visit. Filters don't change it.</p>
+      <p className="text-xs text-zinc-500">How much of your revenue OpenRev credits to a visit by itself. Filters don't change it.</p>
       {t.rate !== null && (
         <>
           <div className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-3">
@@ -103,6 +105,11 @@ export function TracedCard() {
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
             <div className="h-full rounded-full bg-money-500" style={{ width: `${t.rate * 100}%` }} />
           </div>
+          {t.left_out.set_by_hand.payments > 0 && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Doesn't count {money(t.left_out.set_by_hand.revenue, t.currency)} ({sales(t.left_out.set_by_hand.payments)}) whose source was set by hand.
+            </p>
+          )}
         </>
       )}
       {t.reasons.length > 0 && (
