@@ -46,6 +46,7 @@ struct KeywordsScreen: View {
     @State private var reading = Reading<Rows<Keyword>>()
     @State private var sort: KeywordSort = .clicks
     @State private var search = ""
+    @State private var length = 80
 
     private var showsMoney: Bool { app.seesRevenue(site) }
 
@@ -59,7 +60,9 @@ struct KeywordsScreen: View {
                         if shown.isEmpty {
                             EmptyNote(search.isEmpty ? "No searches in this period." : "Nothing matches.")
                         } else {
-                            LazyVStack(spacing: 14) { ForEach(shown) { KeywordRow(keyword: $0, showsMoney: showsMoney) } }
+                            // Not lazy: see the journey in VisitorScreen.
+                            VStack(spacing: 14) { ForEach(shown.prefix(length)) { KeywordRow(keyword: $0, showsMoney: showsMoney) } }
+                            if shown.count > length { Button("Show more") { length += 80 }.font(.subheadline).padding(.top, 14) }
                         }
                     }
                 }

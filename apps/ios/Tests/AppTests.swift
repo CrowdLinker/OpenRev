@@ -85,6 +85,19 @@ struct AppTests {
         #expect(try title(#"{"id":"3","ts":0,"type":"renewal","revenue":4900,"revenue_currency":"EUR"}"#) == "Renewed for €49")
     }
 
+    /// A long journey starts with its newest visits, and a visit without steps still takes a line.
+    @Test func shortensAJourney() {
+        func visit(_ id: String, steps: Int) -> VisitorScreen.Visit {
+            let moments = (0..<steps).map { VisitorScreen.Moment(id: "\(id)\($0)", date: .now, symbol: "doc.text", color: .secondary, title: "/") }
+            return .init(id: id, date: .now, origin: nil, duration: 0, moments: moments)
+        }
+        let visits = [visit("a", steps: 3), visit("b", steps: 0), visit("c", steps: 5), visit("d", steps: 1)]
+        #expect(VisitorScreen.newest(visits, lines: 6).map(\.moments.count) == [3, 0, 2])
+        #expect(VisitorScreen.newest(visits, lines: 4).map(\.id) == ["a", "b"])
+        #expect(VisitorScreen.newest(visits, lines: 80).map(\.moments.count) == [3, 0, 5, 1])
+        #expect(VisitorScreen.newest([], lines: 80).isEmpty)
+    }
+
     // MARK: Widgets
 
     private func picture(_ glance: Glance, _ figure: GlanceFigure, isLocked: Bool) throws -> Data {

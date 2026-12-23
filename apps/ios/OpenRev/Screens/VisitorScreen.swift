@@ -11,6 +11,8 @@ struct VisitorScreen: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(WindowModel.self) private var window
     @State private var reading = Reading<VisitorProfile>()
+    /// How many lines of the journey are shown.
+    @State private var length = 80
 
     var body: some View {
         ScrollView {
@@ -107,7 +109,7 @@ struct VisitorScreen: View {
 
     // MARK: The journey
 
-    private struct Moment: Identifiable {
+    struct Moment: Identifiable {
         let id: String
         let date: Date
         let symbol: String
@@ -117,12 +119,24 @@ struct VisitorScreen: View {
         var isMain = false
     }
 
-    private struct Visit: Identifiable {
+    struct Visit: Identifiable {
         let id: String
         let date: Date
         let origin: Origin?
         let duration: TimeInterval
-        let moments: [Moment]
+        var moments: [Moment]
+    }
+
+    /// The newest visits, up to a number of lines. Not a lazy list: those guess their height until they were scrolled through,
+    /// and each guess moves the scroll view, which makes them guess again. That could hang the app.
+    static func newest(_ visits: [Visit], lines: Int) -> [Visit] {
+        var left = lines, shown: [Visit] = []
+        for var visit in visits where left > 0 {
+            visit.moments = Array(visit.moments.prefix(left))
+            left -= max(1, visit.moments.count)
+            shown.append(visit)
+        }
+        return shown
     }
 
     private func visits(_ profile: VisitorProfile) -> [Visit] {
@@ -162,8 +176,8 @@ struct VisitorScreen: View {
     private func journey(_ profile: VisitorProfile) -> some View {
         let visits = visits(profile)
         return Card("Journey", spacing: 18) {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(visits) { visit in
+            VStack(alignment: .leading, spacing: 22) {
+                ForEach(Self.newest(visits, lines: length)) { visit in
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(formats.dateAndTime(visit.date, in: site.timeZone)).font(.subheadline.weight(.semibold))
@@ -183,6 +197,7 @@ struct VisitorScreen: View {
                     }
                 }
                 if visits.isEmpty { EmptyNote("Nothing recorded.") }
+                if visits.reduce(0, { $0 + max(1, $1.moments.count) }) > length { Button("Show more") { length += 80 }.font(.subheadline) }
             }
         }
     }
