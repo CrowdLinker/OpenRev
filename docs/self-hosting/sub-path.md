@@ -86,6 +86,44 @@ Use the same `BASE_PATH` and `PUBLIC_URL` as above. For the header instead, writ
 
 and set `TRUST_FORWARDED_PREFIX=true`. `header_up` replaces the value a client sent.
 
+## Assistants
+
+[ChatGPT, Claude and other assistants](../guides/assistants.md) connect by signing in. They look up how to do that at the
+root of the domain, outside OpenRev's path, with the path at the end. Pass this address on to OpenRev, or they can't
+connect:
+
+- `/.well-known/oauth-authorization-server/analytics`
+
+Some look here first, so pass it on too:
+
+- `/.well-known/oauth-protected-resource/analytics/mcp`
+
+Leave the address as it is. With nginx, add this inside `server`:
+
+```nginx
+  location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)/analytics(/mcp)?$ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+```
+
+With Caddy, add this inside the site:
+
+```caddy
+  handle /.well-known/oauth-authorization-server/analytics {
+    reverse_proxy localhost:3000
+  }
+  handle /.well-known/oauth-protected-resource/analytics/mcp {
+    reverse_proxy localhost:3000
+  }
+```
+
+If you use `X-Forwarded-Prefix`, send it with these addresses too. To check, open
+`https://example.com/.well-known/oauth-authorization-server/analytics`: it should show JSON with
+`https://example.com/analytics` as `issuer`.
+
 ## Docker, Cloudflare and Vercel
 
 The settings are the same everywhere:

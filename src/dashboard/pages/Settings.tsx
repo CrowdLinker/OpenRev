@@ -9,6 +9,7 @@ import { LastTest, TestAccount, type LastTestPayment } from "../components/TestP
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
+import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
 import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
@@ -16,6 +17,7 @@ import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
+import { SellerReportSettings } from "./SellerReports";
 
 const TABS = [
   { value: "general", label: "General" },
@@ -25,6 +27,7 @@ const TABS = [
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
+  { value: "report", label: "Seller's report" },
   { value: "data", label: "Data" },
 ];
 
@@ -55,6 +58,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
+        {tab === "report" && <SellerReportSettings site={site} />}
         {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
@@ -118,6 +122,7 @@ function ShareSectionsSettings({ site }: { site: Site }) {
   const instance = useApi<Instance>("/api/instance");
   const saved = site.settings.shareSections ?? SHARE_SECTIONS;
   const [picked, setPicked] = useState<ShareSection[]>([...saved]);
+  const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
   const demo = !!instance.data?.demoMode;
   const options = SHARE_SECTIONS.filter((s) => s !== "visitors" || demo);
@@ -156,12 +161,24 @@ function ShareSectionsSettings({ site }: { site: Site }) {
           links” above.
         </p>
       )}
+      {!site.settings.hideRevenue && (
+        <div className="mt-4">
+          <Toggle
+            checked={costs}
+            onChange={setCosts}
+            // Taking costs off the link is always allowed.
+            disabled={!canSeeRevenue && !costs}
+            label="Show costs and profit"
+            help="What you spend, your profit and your return, on the Dashboard and Revenue tabs. Off unless you turn it on."
+          />
+        </div>
+      )}
       <SaveRow
         busy={busy}
         saved={done}
         error={error}
         // Visitors only exists on demo instances: elsewhere it's left out rather than kept as an invisible pick.
-        onSave={() => save({ settings: { shareSections: instance.data && !demo ? picked.filter((s) => s !== "visitors") : picked } })}
+        onSave={() => save({ settings: { shareSections: instance.data && !demo ? picked.filter((s) => s !== "visitors") : picked, shareCosts: costs } })}
       />
     </div>
   );
@@ -183,6 +200,7 @@ function GeneralSettings({ site }: { site: Site }) {
     strictHostnames: site.settings.strictHostnames !== false,
     countTestPayments: !!site.settings.countTestPayments,
     hideRevenue: !!site.settings.hideRevenue,
+    hideSetup: !!site.settings.hideSetup,
   });
   const { busy, error, saved, save } = useSave(site);
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
@@ -244,6 +262,7 @@ function GeneralSettings({ site }: { site: Site }) {
             label="Hide revenue on share links"
             help="Public share links leave out revenue, payments and customer counts. Team members follow their own “Can see revenue” (Settings → Team)."
           />
+          <Toggle checked={!form.hideSetup} onChange={(v) => set({ hideSetup: !v })} label="Show the set-up checklist" help="On the Dashboard, for owners and admins, until everything on it works." />
         </div>
         <SaveRow
           busy={busy}
@@ -264,6 +283,8 @@ function GeneralSettings({ site }: { site: Site }) {
                 strictHostnames: form.strictHostnames,
                 countTestPayments: form.countTestPayments,
                 hideRevenue: form.hideRevenue,
+                // Only when changed: until someone chooses, OpenRev tells whether the list is of use.
+                ...(form.hideSetup !== !!site.settings.hideSetup ? { hideSetup: form.hideSetup } : {}),
               },
             } as Partial<Site>)
           }
@@ -1225,7 +1246,8 @@ function ApiSettings({ site }: { site: Site }) {
       <Section title="REST API" description={<>OpenAPI spec: <a className="text-brand-600 hover:underline" href={url("/api/v1/openapi.json")} target="_blank">/api/v1/openapi.json</a></>}>
         <CodeBlock code={`curl "${origin}/api/v1/analytics/overview?period=30d" \\\n  -H "Authorization: Bearer YOUR_API_KEY"\n\ncurl "${origin}/api/v1/analytics/breakdowns/source?period=30d&sort=revenue" \\\n  -H "Authorization: Bearer YOUR_API_KEY"`} />
       </Section>
-      <Section title="MCP server (AI agents)" description="Ask Claude, Cursor or any MCP client about your traffic and revenue.">
+      <AssistantsSection />
+      <Section title="MCP server with an API key" description="For Claude Code, Cursor and other MCP clients that take a key instead of signing in.">
         <p className="mb-2 text-sm text-zinc-600 dark:text-zinc-400">Claude Code:</p>
         <CodeBlock code={`claude mcp add --transport http openrev ${origin}/mcp --header "Authorization: Bearer YOUR_API_KEY"`} />
         <p className="mt-4 mb-2 text-sm text-zinc-600 dark:text-zinc-400">Cursor / other clients (mcp.json):</p>
@@ -1527,17 +1549,19 @@ function DataSettings({ site }: { site: Site }) {
   return (
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
-      <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-        <div className="flex flex-wrap gap-2">
-          {["sessions", "events", ...(canSeeRevenue ? ["payments"] : []), "visitors"].map((k) => (
-            <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-              <Button>
-                <Download className="h-4 w-4" /> {k}.csv
-              </Button>
-            </a>
-          ))}
-        </div>
-      </Section>
+      {(role === "owner" || role === "admin") && (
+        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
+          <div className="flex flex-wrap gap-2">
+            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
+              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
+                <Button>
+                  <Download className="h-4 w-4" /> {k}.csv
+                </Button>
+              </a>
+            ))}
+          </div>
+        </Section>
+      )}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>

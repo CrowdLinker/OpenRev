@@ -7,6 +7,7 @@
 - [Serve OpenRev under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
 - [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of OpenRev sign people in
+- [Check your set-up](guides/check-your-setup.md): what the Dashboard's checklist looks at, and a message for your AI coding tool
 
 ## Tracking
 - [Install the script](tracking/install.md) (HTML, Next.js, WordPress, Shopify, Webflow, Framer, GTM…)
@@ -22,6 +23,7 @@
 
 ## Revenue
 - [How revenue attribution works](revenue/README.md)
+- [Marketing costs](revenue/costs.md): type them in, upload a file, or let an AI assistant copy them
 - Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md)
 - [Any other provider (custom webhook) & writing an adapter](revenue/custom-provider.md)
 
@@ -34,10 +36,11 @@
 - [Site Health](features/site-health.md) (what's wrong with your website, and what to do)
 - [Alerts & digests](features/alerts.md)
 - [Team, access & public dashboards](features/team-and-sharing.md)
+- [Seller's report](features/seller-report.md) (a frozen link that shows a possible buyer your revenue by channel)
 - [Live badge](features/live-badge.md) (visitors online and today, linking to your public dashboard)
 
 ## Developers
-- [REST API](api/README.md) · [MCP server](api/README.md#mcp-server) · [CLI](guides/cli.md)
+- [REST API](api/README.md) · [MCP server](api/README.md#mcp-server) · [ChatGPT, Claude and other assistants](guides/assistants.md) · [CLI](guides/cli.md)
 - [Contributing](../CONTRIBUTING.md)
 
 ## Guides

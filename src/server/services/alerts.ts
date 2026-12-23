@@ -529,7 +529,8 @@ export async function paymentMessage(rt: Runtime, site: Site, p: PaymentRow): Pr
   if (session) {
     const campaign = session.utm_campaign ? ` · campaign "${session.utm_campaign}"` : "";
     lines.push(`📣 Source: ${session.source ?? "Direct"} (${session.channel})${campaign}`);
-    lines.push(`${flag(session.country as string)} ${[session.city, countryName(session.country as string)].filter(Boolean).join(", ")} · ${session.device ?? ""} · ${session.browser ?? ""}`);
+    // A source set by hand has no visit to tell about.
+    if (session.site_id === site.id) lines.push(`${flag(session.country as string)} ${[session.city, countryName(session.country as string)].filter(Boolean).join(", ")} · ${session.device ?? ""} · ${session.browser ?? ""}`);
     if (session.entry_page) lines.push(`🛬 Landing page: ${session.entry_page}`);
   } else {
     lines.push("📣 Source: unattributed (no visitor id found)");

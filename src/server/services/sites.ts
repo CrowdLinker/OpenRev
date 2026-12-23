@@ -32,6 +32,8 @@ export interface SiteSettings {
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */
   countTestPayments?: boolean;
+  /** The dashboard's set-up checklist was closed. */
+  hideSetup?: boolean;
   /** Reject events whose hostname isn't the site's domain, a subdomain, or an allowed hostname. */
   strictHostnames?: boolean;
   /** "#1 KPI": a goal shown as the main conversion metric next to revenue. */
@@ -39,6 +41,8 @@ export interface SiteSettings {
   attribution?: AttributionModel;
   /** "Hide revenue on share links": public share links leave revenue out. Members follow their own "Can see revenue". */
   hideRevenue?: boolean;
+  /** "Show costs on share links": off unless someone who sees revenue turns it on. Never without revenue. */
+  shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];
   /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */

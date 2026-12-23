@@ -162,7 +162,10 @@ export async function usePasswordLink(db: Database, token: string, userId: strin
       sql: "UPDATE users SET password_hash = ? WHERE id = ? AND email = ? AND password_hash = ? AND EXISTS (SELECT 1 FROM password_resets WHERE id = ?)",
       params: [passwordHash, userId, email, password_hash, claim],
     },
-    { sql: "DELETE FROM auth_sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)", params: [userId, userId, passwordHash] },
+    ...["auth_sessions", "assistants"].map((table) => ({
+      sql: `DELETE FROM ${table} WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)`,
+      params: [userId, userId, passwordHash],
+    })),
     { sql: "DELETE FROM password_resets WHERE id = ?", params: [claim] },
   ]);
   return claimed.changes > 0 && updated.changes > 0;

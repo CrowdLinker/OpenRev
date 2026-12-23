@@ -87,7 +87,8 @@ With `PROXY_AUTH_SECRET` set:
   that blocks session storage always gets the button, since the dashboard can't tell it was just there.
 - Admins can't make someone an admin or remove it, for people the proxy signed in.
 
-These work as before: API keys and account tokens, the MCP server, public share links, the tracking script, events,
+These work as before: API keys and account tokens, the MCP server, public share links,
+[seller's reports](../features/seller-report.md) (`/report/*`, `/api/report/*`, `/assets/*` and `/favicon.svg`), the tracking script, events,
 badges and payment webhooks.
 
 An existing account is linked the first time someone with its email signs in through the proxy. It keeps its websites
@@ -221,6 +222,18 @@ export function proxyIdentity(person, secret) {
 
 Proxy sign-in works with [Serve OpenRev under a path](sub-path.md). The `next` address includes the path, such as
 `https://example.com/analytics/sites/abc`. Cookies aren't involved.
+
+## Assistants
+
+People can still [connect ChatGPT, Claude and other assistants](../guides/assistants.md). They sign in through the proxy
+on the way. For that:
+
+- Let `/mcp`, `/api/oauth/*` and `/.well-known/oauth-*` through without a sign-in, with their `Authorization` header. The
+  assistants call them from their own servers. With OpenRev under a path, that's `/analytics/mcp` and so on, and also the
+  [addresses at the root of the domain](sub-path.md#assistants).
+- Send people back to the full `next` address after they sign in, with everything after its `?`.
+
+Someone the proxy removes loses their assistants too.
 
 ## Security notes
 
