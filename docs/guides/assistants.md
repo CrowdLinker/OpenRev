@@ -1,0 +1,134 @@
+# Connect ChatGPT, Claude and other assistants
+
+Ask an assistant *"Which channels brought the most revenue last month?"* and let it look that up in OpenRev. You paste
+one address into the assistant, sign in to OpenRev, and choose the websites it can read. It can't change anything.
+
+You find the address in **Account → Assistants**, and in each website's **Settings → API & MCP**. It's your
+OpenRev address with `/mcp` at the end, such as `https://analytics.example.com/mcp`.
+
+## What you need
+
+- **https.** Without it, OpenRev doesn't offer signing in. If OpenRev is on https but the page says it isn't, set
+  [`PUBLIC_URL`](../self-hosting/configuration.md) to its address.
+- **An address the assistant can reach.** ChatGPT and Claude connect from their own servers, also when you use their
+  desktop or phone app. An OpenRev that only answers inside your network doesn't work with them.
+
+## ChatGPT
+
+On the web:
+
+1. Open **Plugins**, select the plus button, then **Add custom MCP server**.
+2. Enter a name, such as OpenRev, and paste your address as the **Server URL**.
+3. Choose **OAuth**. Leave client ID and secret empty.
+4. Read the warning, select **I understand and want to continue**, then **Create as a plugin**.
+5. Find the plugin in your plugins and install it. OpenRev opens: sign in, tick the websites, and press **Allow**.
+6. In a chat, type `@`, pick the plugin, and ask your question.
+
+In a workspace, an admin may have to allow custom MCP servers first.
+
+## Claude
+
+On the web or in the desktop app:
+
+1. Open [**Connectors**](https://claude.ai/customize/connectors), select **Add**, then **Add custom connector**.
+2. Paste your address and select **Continue**. Keep the sign-in options Claude picked, and select **Add**.
+3. Select **Connect**. OpenRev opens: sign in, tick the websites, and press **Allow**.
+4. In a chat, select **+**, then **Connectors**, and check that OpenRev is on.
+
+On Team and Enterprise plans, an owner adds the connector in **Organization settings → Connectors**. Then each member
+selects **Connect** and signs in with their own OpenRev account.
+
+**Claude Code:** run `claude mcp add --transport http openrev https://analytics.example.com/mcp`, then `/mcp` in Claude
+Code to sign in.
+
+## Other assistants
+
+Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients that can't sign in use an
+[API key](../api/README.md#mcp-server).
+
+## What an assistant can read
+
+- Only the websites you ticked. To change them, disconnect the assistant and connect it again. A website you add later
+  isn't included.
+- What you can see there: visitors, their names and emails if your website sends them, and revenue. If you can't see
+  revenue on a website, the assistant can't either.
+- When you lose access to a website or to its revenue, so does the assistant, at the same moment. If you may see revenue
+  again later, so can the assistant. When your account is
+  deleted, its assistants are disconnected.
+
+What the assistant reads goes to the company that runs it. Their terms say what happens with it there.
+
+## Before you press Allow
+
+OpenRev's page shows which app asks and where access goes. Every app chooses its own name, and OpenRev can't check it. Go
+by the address, and only continue if you started connecting the app yourself just now. ChatGPT returns to `chatgpt.com`,
+and Claude to `claude.ai`. **Allow** starts to work after the page has been in front for a second.
+
+## Disconnect an assistant
+
+**Account → Assistants** lists your assistants, their websites and when they were last used. **Disconnect** ends an
+assistant's access at once. An assistant that nobody uses for 90 days is disconnected too.
+
+- **A new password disconnects all your assistants.** Connect the ones you use again. API keys and account tokens keep
+  working, since other systems may use them: revoke the ones that someone may have seen.
+- **When you're removed from a website and added again**, connect the assistant again to let it read that website.
+- **"The app disconnected itself."** You removed the connection in the assistant. If you didn't, someone may have copied its
+  sign-in.
+- **"OpenRev disconnected it, because its sign-in was used twice."** The assistant's sign-in works once and is then
+  replaced. When an old one comes back, someone may have copied it, so OpenRev ends the connection. It can also be a
+  mistake in the app. If you still use the assistant, connect it again.
+
+## If it doesn't work
+
+| What you see | What to do |
+| --- | --- |
+| The assistant says it can't find how to sign in, or asks for a client ID | Open `https://YOUR-OPENREV/.well-known/oauth-authorization-server`. It should show JSON with your own https address as `issuer`. If it says "Not found", OpenRev doesn't know that it's on https: let your proxy send `X-Forwarded-Proto: https`, or set `PUBLIC_URL`. If it shows another address, set `PUBLIC_URL`. |
+| The same, with OpenRev under a path | Your proxy has to pass on [one more address](../self-hosting/sub-path.md#assistants). |
+| The assistant says it can't reach the server | It connects from the internet. Check your firewall, and any sign-in page in front of OpenRev: see [below](#behind-a-proxy-or-a-firewall). |
+| "The app asked for another address" | Paste the address exactly as OpenRev shows it. |
+| "OpenRev couldn't read the app's description" | OpenRev reads it from the app's website. Allow outgoing https, or choose automatic registration (DCR) in the assistant. |
+| The assistant can't register, or gets a 429 | At most 300 apps can register from one address in 15 minutes, and assistants share their addresses. Try again later. |
+| "OpenRev doesn't know this app any more" | Remove the connection in the assistant and add it again. |
+
+## Behind a proxy or a firewall
+
+These addresses must be open to the assistant, without a sign-in page in front of them, and with the `Authorization`
+header passed on. Each one checks for itself who calls:
+
+- `/mcp`
+- `/api/oauth/*`
+- `/.well-known/oauth-*`
+
+With OpenRev under a path, such as `/analytics`, open these three with the path in front (`/analytics/mcp`), and also the
+[addresses at the root of the domain](../self-hosting/sub-path.md#assistants).
+
+`/oauth/authorize` is the page people see. It can be behind a sign-in page, if that page returns people to the full
+address, with everything after the `?`. This also works with [proxy sign-in](../self-hosting/proxy-sign-in.md).
+
+## For developers
+
+OpenRev follows the [MCP authorization spec](https://modelcontextprotocol.io/specification) of 2026-07-28. It's its own
+authorization server.
+
+- **Discovery:** a call to `/mcp` without a token gets a 401 whose `WWW-Authenticate` header names the
+  protected resource metadata (RFC 9728). That names the authorization server metadata (RFC 8414).
+- **Clients** are public ones, without a secret. They identify themselves with a client ID metadata document or register
+  (RFC 7591). A document's return addresses must be on its own site, or on the person's computer.
+- **Return addresses** must match exactly and use https. On `localhost`, `127.0.0.1` and `[::1]`, http is allowed and the
+  port may differ. Addresses like `cursor://` aren't supported.
+- **PKCE** with S256 is required. `resource`, when sent, must be OpenRev's own `/mcp` address. Each answer carries `iss`
+  (RFC 9207).
+- **Tokens:** a code works once, for 2 minutes. An access token lasts an hour. A refresh token lasts 90 days and is
+  replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. The
+  app has to go on with one of them: using two ends the connection. A connection gets new tokens at most 60 times in 15
+  minutes. OpenRev stores only hashes of them.
+- **Scope:** `analytics:read`. `analytics:write` is reserved, and no app gets it.
+
+What the two products need:
+
+| | ChatGPT | Claude |
+| --- | --- | --- |
+| Identifies itself with | A metadata document, or registration | A metadata document, or registration |
+| Uses the document only if the server announces | `client_id_metadata_document_supported` | The same, and `none` in `token_endpoint_auth_methods_supported` |
+| Returns to | `https://chatgpt.com/connector_platform_oauth_redirect` | `https://claude.ai/api/mcp/auth_callback`. Claude Code: `http://localhost`, any port |
+| Also needs | `iss` in every answer. S256 in `code_challenge_methods_supported`. | The `resource` equal to the address people paste. Answers within 10 seconds. |

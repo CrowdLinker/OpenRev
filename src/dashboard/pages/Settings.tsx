@@ -9,6 +9,7 @@ import { LastTest, TestAccount, type LastTestPayment } from "../components/TestP
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
+import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
 import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
@@ -1197,7 +1198,8 @@ function ApiSettings({ site }: { site: Site }) {
       <Section title="REST API" description={<>OpenAPI spec: <a className="text-brand-600 hover:underline" href={url("/api/v1/openapi.json")} target="_blank">/api/v1/openapi.json</a></>}>
         <CodeBlock code={`curl "${origin}/api/v1/analytics/overview?period=30d" \\\n  -H "Authorization: Bearer YOUR_API_KEY"\n\ncurl "${origin}/api/v1/analytics/breakdowns/source?period=30d&sort=revenue" \\\n  -H "Authorization: Bearer YOUR_API_KEY"`} />
       </Section>
-      <Section title="MCP server (AI agents)" description="Ask Claude, Cursor or any MCP client about your traffic and revenue.">
+      <AssistantsSection />
+      <Section title="MCP server with an API key" description="For Claude Code, Cursor and other MCP clients that take a key instead of signing in.">
         <p className="mb-2 text-sm text-zinc-600 dark:text-zinc-400">Claude Code:</p>
         <CodeBlock code={`claude mcp add --transport http openrev ${origin}/mcp --header "Authorization: Bearer YOUR_API_KEY"`} />
         <p className="mt-4 mb-2 text-sm text-zinc-600 dark:text-zinc-400">Cursor / other clients (mcp.json):</p>
