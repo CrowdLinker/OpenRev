@@ -489,6 +489,22 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     expect((await newCheck(s.rt, Object.assign(row, { test_mode: 1 }))).mode).toBe("test");
   });
 
+  it("calls nothing from a test account checked, also when the website counts tests", async () => {
+    const s = await setup(make);
+    await s.rt.db.run("UPDATE sites SET settings = ?", [JSON.stringify({ countTestPayments: true })]);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    await s.rt.db.run("UPDATE integrations SET test_mode = 1 WHERE id = 'i1'");
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}`, via: "api" });
+    const data = Array.from({ length: 6 }, (_, i) => invoice(`in_${i}`, `c${i}`, "2026-02-10", { livemode: true }));
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/invoices") ? data : [], has_more: false }));
+    const r = await s.start();
+    for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+    const report = (await s.freeze(r.id)).data;
+    expect([report.counts_tests, report.checks[0].mode, report.total.revenue]).toEqual([true, "test", 6000]);
+    expect(report.evidence).toEqual([{ kind: "test", share: 100 }]);
+    expect(report.months.every((m) => !m.checked)).toBe(true);
+  });
+
   it("compares emails when one side has no customer id, and wants a fresh look-up", async () => {
     const s = await setup(make);
     await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
