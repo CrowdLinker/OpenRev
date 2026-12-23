@@ -427,7 +427,8 @@ internal class Client(
         if (type != "engagement") {
             query = queryString(state.campaign)
             if (holding && state.campaign.isNotEmpty()) heldCampaign = state.campaign
-            state.campaign = emptyMap()
+            // The server ignores an install it knows already, so the next event carries the campaign too.
+            if (type != "install") state.campaign = emptyMap()
         }
         payload.put("href", "app://${info.appId}$path$query")
     }

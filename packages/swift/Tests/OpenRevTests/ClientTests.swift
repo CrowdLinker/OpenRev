@@ -116,6 +116,20 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(sent.map { $0["install"]?.fields?["appleToken"]?.text }, ["token", nil], "Apple's token is for one use")
     }
 
+    func testTheInstallLeavesTheCampaignToTheNextEvent() {
+        let app = FakeApp()
+        app.launch(install: { $1([:]) })
+        app.settle()
+        app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001&utm_source=email")
+        app.client.screen("Home")
+        app.client.screen("Next")
+        app.settle()
+        XCTAssertEqual(
+            app.server.events.map { $0["href"]?.text },
+            ["/", "/?utm_source=email", "/Home?utm_source=email", "/Next"].map { "app://com.example.app" + $0 })
+        XCTAssertEqual(Set(app.server.events.dropFirst().map { $0["sessionId"]?.text }).count, 1, "the same visit")
+    }
+
     func testAnAppThatHadTheSDKBeforeReportsNoInstall() {
         let app = FakeApp()
         app.launch()

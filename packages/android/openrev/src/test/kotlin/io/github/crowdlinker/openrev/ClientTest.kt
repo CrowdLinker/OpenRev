@@ -185,6 +185,19 @@ internal class ClientTest {
     }
 
     @Test
+    fun theInstallLeavesTheCampaignToTheNextEvent() {
+        val client = app.launch(times = times())
+        client.handleUrl("https://example.com/open?_or_vid=visitor-web-0001&utm_source=email")
+        client.screen("Home")
+        client.screen("Next")
+        assertEquals(
+            listOf("", "/?utm_source=email", "/Home?utm_source=email", "/Next").map { "app://com.example.app" + it.ifEmpty { "/" } },
+            app.server.events.map { it.getString("href") },
+        )
+        assertEquals("the same visit", 1, app.server.events.drop(1).map { it.getString("sessionId") }.distinct().size)
+    }
+
+    @Test
     fun anAppThatHadTheSdkBeforeReportsNoInstall() {
         app.launch().screen("Home")
         app.kill()

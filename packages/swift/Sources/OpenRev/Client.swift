@@ -463,7 +463,8 @@ final class Client: @unchecked Sendable {
         var query = ""
         if type != "engagement", let campaign = state?.campaign, !campaign.isEmpty {
             query = Parameters(pairs: campaign).queryString
-            state?.campaign = []
+            // The server ignores an install it knows already, so the next event carries the campaign too.
+            if type != "install" { state?.campaign = [] }
             if holding { heldCampaign = campaign }
         }
         payload["href"] = .string("app://\(info.appId)\(path)\(query)")
