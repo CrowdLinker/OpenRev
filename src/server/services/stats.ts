@@ -683,6 +683,18 @@ export async function breakdown(
 }
 
 // ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+/** The notes on the chart, from the range. Filters don't apply. */
+export function notes(db: Database, q: StatsQuery) {
+  return db.all<{ id: string; ts: number; text: string; url: string | null }>(
+    "SELECT id, ts, text, url FROM notes WHERE site_id = ? AND ts >= ? AND ts < ? ORDER BY ts ASC",
+    [q.site.id, q.range.from, q.range.to],
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Goal properties
 // ---------------------------------------------------------------------------
 

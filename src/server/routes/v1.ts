@@ -380,6 +380,18 @@ export function v1Routes() {
     return ok(c, await stats.breakdown(c.get("rt").db, q, "goal", { limit: 200 }), { range: rangeInfo(q) });
   });
 
+  app.get("/goals/:goal/properties", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await stats.goalProperties(c.get("rt").db, q, c.req.param("goal")), { range: rangeInfo(q) });
+  });
+
+  app.get("/notes", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await stats.notes(c.get("rt").db, q), { range: rangeInfo(q) });
+  });
+
   app.post("/identify", async (c) => {
     const s = await site(c, "admin");
     const body = await readJson(c);
