@@ -34,7 +34,7 @@ struct ParityTests {
         let (a, b) = (Self.fields(real.value, sorted), Self.fields(demo.value, sorted))
         // The icon of a group that isn't a source is any of its sources': the app doesn't show it.
         let unusedIcon = endpoint.query.contains { $0.name == "group" && $0.value != "source" }
-        var differences = zip(a, b).filter { !Self.same($0, $1) && !(unusedIcon && $0.path.hasSuffix(".meta") && $1.path == $0.path) }.map { "\($0.path): \($0.value), not \($1.path == $0.path ? "" : $1.path + ": ")\($1.value)" }
+        var differences = zip(a, b).filter { !Self.same($0, $1) && !Self.isStillHere($0, $1) && !(unusedIcon && $0.path.hasSuffix(".meta") && $1.path == $0.path) }.map { "\($0.path): \($0.value), not \($1.path == $0.path ? "" : $1.path + ": ")\($1.value)" }
         if a.count != b.count { differences.insert("\(a.count) fields, not \(b.count)", at: 0) }
         let query = endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
         #expect(differences.isEmpty, "\(endpoint.path)?\(query)\n\(differences.prefix(12).joined(separator: "\n"))\n(\(differences.count) in all; server first)")
@@ -50,6 +50,12 @@ struct ParityTests {
         if a.value == b.value { return true }
         guard let a = Double(a.value), let b = Double(b.value) else { return false }
         return abs(a - b) <= max(1e-6, abs(a) * 1e-9)
+    }
+
+    /// Someone in the middle of a visit: the server got the whole visit in advance, with its end, and the demo says now.
+    static func isStillHere(_ a: Field, _ b: Field) -> Bool {
+        guard a.path == b.path, a.path.hasSuffix(".lastSeen"), let a = Double(a.value), let b = Double(b.value) else { return false }
+        return min(a, b) > written.timeIntervalSince1970
     }
 
     /// Everything in a value, as text.
@@ -121,7 +127,9 @@ struct ParityTests {
         try await compare(.visitors(scope("demo-lumen", period)))
         try await compare(.visitors(scope("demo-lumen", period), customersOnly: true, limit: 20, offset: 20))
         try await compare(.visitors(scope("demo-lumen", period), goal: "signup"))
-        let customers = try await server.client().load(.visitors(scope("demo-lumen", period), customersOnly: true, limit: 3)).value.items
+        let customers = try await server.client().load(.visitors(scope("demo-lumen", period), customersOnly: true, limit: 20)).value.items
+            .filter { ($0.lastSeen ?? .distantPast) < Self.written }.prefix(3)
+        #expect(customers.count == 3)
         for customer in customers { try await compare(.visitor(customer.id, websiteID: "demo-lumen")) }
     }
 
