@@ -1,7 +1,7 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { getPublic } from "../src/runtime/public-get";
+import { openPage } from "../src/runtime/public-get";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow } from "../src/server/lib/page-check";
 import { checker, isOwnHost } from "../src/server/services/health-check";
@@ -81,14 +81,14 @@ describe("where the check may go", () => {
   function client(answers: Record<string, Partial<PublicResponse> | Error>, s = site()) {
     const asked: string[] = [];
     const headers: Record<string, string>[] = [];
-    const getPublic: Runtime["getPublic"] = async (url, h) => {
+    const openPage: Runtime["openPage"] = async (url, h) => {
       asked.push(url.href);
       headers.push(h);
       const a = answers[url.href] ?? { status: 404 };
       if (a instanceof Error) throw a;
       return answer(a);
     };
-    return { asked, headers, http: checker({ getPublic }, s, { deadline: Date.now() + 60_000, pauseMs: 0 }) };
+    return { asked, headers, http: checker({ openPage, platform: "node" }, s, { deadline: Date.now() + 60_000, pauseMs: 0 }) };
   }
 
   it("is the website's own domains, whatever hosts it accepts visits from", () => {
@@ -132,7 +132,7 @@ describe("where the check may go", () => {
     for (let i = 0; i < 40; i++) await many.http.get(new URL(`https://shop.test/${i}`));
     expect(many.asked).toHaveLength(24);
     const asked: string[] = [];
-    const late = checker({ getPublic: async (u) => (asked.push(u.href), answer({})) }, site(), { deadline: Date.now(), pauseMs: 0 });
+    const late = checker({ openPage: async (u) => (asked.push(u.href), answer({})), platform: "node" }, site(), { deadline: Date.now(), pauseMs: 0 });
     expect(await late.get(new URL("https://shop.test/"))).toMatchObject({ failed: "limit" });
     expect(asked).toEqual([]);
   });
@@ -150,9 +150,9 @@ describe("requests on Node", () => {
   it("refuse private addresses, by number and by name, before connecting", async () => {
     const s = await listen((_q, r) => r.end("secret"));
     const opts = { timeoutMs: 2000, maxBytes: 1000 };
-    await expect(getPublic(new URL(`http://127.0.0.1:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
-    await expect(getPublic(new URL(`http://localhost:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
-    await expect(getPublic(new URL(`http://[::1]:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
+    await expect(openPage(new URL(`http://127.0.0.1:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
+    await expect(openPage(new URL(`http://localhost:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
+    await expect(openPage(new URL(`http://[::1]:${s.port}/`), {}, opts)).rejects.toMatchObject({ code: "EPRIVATEADDR" });
     expect(s.hits()).toBe(0);
   });
 });

@@ -1,10 +1,10 @@
 import type { PublicResponse, Runtime } from "../context";
-import type { Database } from "../db/types";
+import type { Database, SqlValue } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
 import { normalizePath } from "./ingest";
-import type { Found, HealthKind } from "./health";
-import { siteHosts, type Site } from "./sites";
+import { CHECK_KINDS, knownProblems, pageName, pageRevenue, problemChanges, tellNews, type Found, type HealthKind } from "./health";
+import { getSite, parseSite, siteHosts, type Site } from "./sites";
 
 /**
  * Site Health's light check: once a day it opens a few pages of a website whose owner turned it on, and reads their
@@ -12,16 +12,24 @@ import { siteHosts, type Site } from "./sites";
  *
  * Every request leaves from the server, so it's a way into the network the server is in. What keeps it out:
  * - only the website's own domains and their subdomains, on the default ports, without a query of a visitor's;
+ * - no pages whose address looks like it does something or belongs to one person;
  * - each redirect is looked at before it's followed: one to any other host isn't requested at all;
- * - names that lead to private addresses are refused when connecting (`Runtime.getPublic`; Workers have no private network);
+ * - names that lead to private addresses are refused when connecting (`Runtime.openPage`; Workers have no private network,
+ *   and anywhere else nothing is requested without it);
  * - limits on requests, time and size, and nothing of an answer is kept but the facts below.
  */
 
 export const CHECK_AGENT = "OpenRevBot";
 const USER_AGENT = `Mozilla/5.0 (compatible; ${CHECK_AGENT}/1.0; +https://github.com/CrowdLinker/OpenRev/blob/main/docs/features/site-health.md)`;
 
+const MINUTE = 60_000;
 const DAY = 86_400_000;
-export const CHECK_EVERY_MS = DAY;
+/** One that didn't answer is tried again soon: it's only said to be down when that fails too. */
+const AGAIN_MS = 30 * MINUTE;
+/** Workers' small plans allow 50 requests per run, for all scheduled jobs together. */
+const SITES_PER_RUN = 2;
+const RUN_MS = 30_000;
+const MIN_LEFT_MS = 12_000;
 /** Pages opened per day, and requests in all: robots.txt, the sitemap, redirects and second tries included. */
 const MAX_PAGES = 8;
 const MAX_REQUESTS = 24;
@@ -39,9 +47,9 @@ const CANDIDATES = 30;
 const TEST_TAG = "utm_source=openrev_check";
 /** Pages that search engines have no business with. */
 const PRIVATE = /(log-?in|sign-?in|sign-?up|account|admin|cart|basket|checkout|thank|success|confirm|order|password|dashboard)/i;
+/** Opening these can do something, or they're one person's: a sign-out, an unsubscribe link, a page with a token. */
+const RISKY = /(log-?out|sign-?out|unsubscribe|opt-?out|delete|remove|cancel|verify|activate|reset|invit|token|add-to)|@|[a-z0-9]{24,}|[0-9a-f-]{30,}/i;
 const MONEY = /(checkout|thank|success|confirm|order-?complete)/i;
-
-export const CHECK_KINDS = ["site_down", "certificate", "no_https", "robots_blocked", "broken_page", "tags_lost", "noindex", "no_script", "mixed_content", "canonical_away", "missing_tags", "no_sitemap"] as const satisfies readonly HealthKind[];
 
 /** What a page showed the last time it was opened. */
 interface PageResult {
@@ -61,6 +69,7 @@ interface PageResult {
 }
 
 export interface CheckResult {
+  at?: number;
   pages: PageResult[];
   /** The check's own requests are turned away, so it can't say much. */
   refused?: boolean;
@@ -84,7 +93,7 @@ export function isOwnHost(site: Site, host: string): boolean {
 }
 
 /** A client for one check of one website, which holds its limits. */
-export function checker(rt: Pick<Runtime, "getPublic">, site: Site, opts: { deadline: number; pauseMs?: number; now?: () => number }) {
+export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, opts: { deadline: number; pauseMs?: number; now?: () => number }) {
   let requests = 0;
   const now = opts.now ?? Date.now;
   const get = async (url: URL): Promise<Outcome> => {
@@ -92,17 +101,21 @@ export function checker(rt: Pick<Runtime, "getPublic">, site: Site, opts: { dead
     const safe = publicUrl(url.href);
     if (!safe) return { failed: "private", url };
     if (safe.port || !isOwnHost(site, safe.hostname)) return { failed: "other_host", url };
+    const send = rt.openPage ?? (rt.platform === "cloudflare" ? fetchPublic : null);
+    if (!send) return { failed: "private", url };
     const left = opts.deadline - now();
     if (requests >= MAX_REQUESTS || left < 1_000) return { failed: "limit", url };
     if (requests++) await new Promise((r) => setTimeout(r, opts.pauseMs ?? PAUSE_MS));
     const headers = { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.5" };
     const limits = { timeoutMs: Math.min(TIMEOUT_MS, left), maxBytes: MAX_BYTES };
     try {
-      return { response: await (rt.getPublic ?? fetchPublic)(safe, headers, limits), url: safe };
+      return { response: await send(safe, headers, limits), url: safe };
     } catch (err) {
       const e = err as { code?: string; message?: string; cause?: { code?: string } };
       const code = e.code ?? e.cause?.code ?? "";
       if (code === "EPRIVATEADDR") return { failed: "private", url };
+      // Workers' own limit, not the website's fault.
+      if (/subrequest/i.test(e.message ?? "")) return { failed: "limit", url };
       return { failed: CERTIFICATE_ERRORS.test(String(code)) ? "certificate" : "unreachable", url };
     }
   };
@@ -196,7 +209,7 @@ async function candidates(db: Database, site: Site, now: number): Promise<Candid
     for (const r of rows) {
       const page = { host: r.hostname ?? site.domain, path: r.path, visits: Number(r.visits), landing };
       // Paths of a hash-routed app aren't addresses of their own.
-      if (!page.path.startsWith("/") || page.path.includes("#") || !isOwnHost(site, page.host)) continue;
+      if (!page.path.startsWith("/") || page.path.includes("#") || RISKY.test(page.path) || !isOwnHost(site, page.host)) continue;
       const known = all.get(pageKey(page));
       if (known) known.visits = Math.max(known.visits, page.visits);
       else all.set(pageKey(page), page);
@@ -205,12 +218,20 @@ async function candidates(db: Database, site: Site, now: number): Promise<Candid
   return [...all.values()];
 }
 
-/** Opens a website's pages and returns what was found, with what earlier checks found on the pages whose turn it isn't. */
-export async function openWebsite(rt: Runtime, site: Site, before: CheckResult | null, now: number, opts: { deadline: number; pauseMs?: number }): Promise<CheckResult> {
+/**
+ * Opens a website's pages and returns what was found, with what earlier checks found on the pages whose turn it isn't.
+ * Null when it ran out of time or requests before it could tell anything.
+ */
+export async function openWebsite(rt: Runtime, site: Site, before: CheckResult | null, now: number, opts: { deadline: number; pauseMs?: number }): Promise<CheckResult | null> {
   const http = checker(rt, site, opts);
   const old = new Map((before?.pages ?? []).filter((p) => p.at > now - KEEP_PAGE_MS).map((p) => [pageKey(p), p]));
-  const result: CheckResult = { pages: [] };
+  const result: CheckResult = { at: now, pages: [] };
   const kept = () => [...old.values()].slice(0, 60);
+  /** It couldn't look: what it knew still holds. */
+  const nothingNew = (why: Partial<CheckResult>): CheckResult => {
+    const { certificateEnds, noHttps, robotsBlocked, noSitemap } = before ?? {};
+    return { at: now, certificateEnds, noHttps, robotsBlocked, noSitemap, pages: kept(), ...why };
+  };
 
   // robots.txt first: it says whether OpenRev may look at all. When it can't be read, that isn't a yes.
   let home = new URL(`https://${site.domain}/`);
@@ -223,18 +244,18 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     if ("response" in there) [rules, home] = [there, www];
   }
   if ("failed" in rules) {
-    if (rules.failed === "certificate" || rules.failed === "unreachable") return { ...result, pages: kept(), down: rules.failed };
-    return { ...result, pages: kept(), refused: true };
+    if (rules.failed === "limit") return null;
+    return nothingNew(rules.failed === "certificate" || rules.failed === "unreachable" ? { down: rules.failed } : { refused: true });
   }
   if (rules.response.status === 200) robots = parseRobots(rules.response.body);
   else if (rules.response.status >= 500) {
     const page = await http.open(home);
     const status = "failed" in page ? null : page.response.status;
-    return { ...result, pages: kept(), ...(status && status >= 500 && status !== 503 ? { down: status } : { refused: true }) };
+    return nothingNew(status && status >= 500 && status !== 503 ? { down: status } : { refused: true });
   }
   result.certificateEnds = rules.response.certificateEnds;
   result.robotsBlocked = !robotsAllow(robots, "googlebot", "/");
-  if (!robotsAllow(robots, CHECK_AGENT, "/")) return { ...result, pages: kept(), notAllowed: true };
+  if (!robotsAllow(robots, CHECK_AGENT, "/")) return nothingNew({ notAllowed: true });
 
   // Typed without https, the address should still end up there.
   const plain = await http.get(new URL(`http://${home.hostname}/`));
@@ -259,6 +280,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     for (const raw of sitemap.urls) {
       const u = parseUrl(raw);
       if (!u || !isOwnHost(site, u.hostname)) continue;
+      if (RISKY.test(u.pathname)) continue;
       const page = { host: u.hostname.replace(/^www\./, ""), path: normalizePath(u, false), visits: 0, landing: false };
       if (!seen.some((s) => pageKey(s) === pageKey(page))) listed.push(page);
     }
@@ -269,9 +291,13 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const age = (c: Candidate) => old.get(pageKey(c))?.at ?? 0;
   const turn = (list: Candidate[]) => list.map((c, i) => ({ c, i })).sort((a, b) => age(a.c) - age(b.c) || a.i - b.i).map((x) => x.c);
   const front: Candidate = seen.find((c) => c.path === "/" && c.host === site.domain) ?? { host: site.domain, path: "/", visits: 0, landing: false };
-  const others = turn(seen.filter((c) => c !== front));
-  const unseen = turn(listed.filter((c) => c.path !== "/")).slice(0, 2);
-  const chosen = [front, ...others.slice(0, MAX_PAGES - 1 - unseen.length), ...unseen];
+  // Pages that had a problem come first, also those nobody visits any more, so that a repair is seen soon.
+  const byKey = new Map([...listed, ...seen].map((c) => [pageKey(c), c]));
+  const bad = turn([...old.values()].filter((p) => pageKey(p) !== pageKey(front) && checkProblems(site, { pages: [p] }, new Set(), now).length > 0).map((p) => byKey.get(pageKey(p)) ?? { host: p.host, path: p.path, visits: 0, landing: p.tagsLost !== undefined })).slice(0, 3);
+  const taken = new Set([front, ...bad].map(pageKey));
+  const unseen = turn(listed.filter((c) => c.path !== "/" && !taken.has(pageKey(c)))).slice(0, 2);
+  const others = turn(seen.filter((c) => !taken.has(pageKey(c))));
+  const chosen = [front, ...bad, ...others.slice(0, MAX_PAGES - 1 - bad.length - unseen.length), ...unseen];
 
   for (const c of chosen) {
     if (!robotsAllow(robots, CHECK_AGENT, c.path)) continue;
@@ -286,7 +312,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
       if (res.failed === "other_host" && c.landing) page.tagsLost = !res.url.href.includes(TEST_TAG);
     } else {
       const { status, headers, body, truncated } = res.response;
-      if (c === front && (status === 401 || status === 403 || status === 429 || status === 503)) return { ...result, pages: kept(), refused: true };
+      if (c === front && (status === 401 || status === 403 || status === 429 || status === 503)) return nothingNew({ refused: true });
       if (c.landing && status < 400) page.tagsLost = !res.url.search.includes(TEST_TAG);
       if (status === 200 && /html/i.test(headers["content-type"] ?? "") && (headers["content-encoding"] ?? "identity") === "identity") {
         Object.assign(page, pageFacts(site, res.url, readPage(body, site.id, truncated), truncated, headers));
@@ -320,7 +346,7 @@ export function checkProblems(site: Site, r: CheckResult, broken: Set<string>, n
   const found: Found[] = [];
   const add = (kind: HealthKind, target: string, level: Found["level"], visits: number, detail: Record<string, unknown> = {}) => found.push({ kind, target, level, visits, revenue: 0, detail });
   if (r.down !== undefined) add("site_down", "", "high", 0, { status: r.down });
-  else if (r.certificateEnds && r.certificateEnds < now + CERTIFICATE_MS) add("certificate", "", "high", 0, { ends: r.certificateEnds });
+  else if (r.certificateEnds && r.certificateEnds < now + CERTIFICATE_MS) add("certificate", "", "high", 0, { ends: r.certificateEnds, now });
   if (r.noHttps) add("no_https", "", "medium", 0);
   if (r.robotsBlocked) add("robots_blocked", "", "high", 0);
   if (r.noSitemap) add("no_sitemap", "", "low", 0);
@@ -328,17 +354,18 @@ export function checkProblems(site: Site, r: CheckResult, broken: Set<string>, n
   // Only when the code is in the HTML of other pages: a tag manager or an app adds it later, which this can't see.
   const inHtml = r.pages.filter((p) => p.script).length;
   const without = r.pages.filter((p) => p.script === false && p.status === 200);
-  // Paths are the same for a website's hosts everywhere in OpenRev, so a page counts once.
+  // A page can be there twice, with and without www.
   const said = new Set<string>();
   const page = (kind: HealthKind, p: PageResult, level: Found["level"], detail: Record<string, unknown> = {}) => {
-    const key = `${kind} ${p.path}`;
+    const target = pageName(site, p.host, p.path);
+    const key = `${kind} ${target}`;
     if (said.has(key)) return;
     said.add(key);
-    add(kind, p.path, level, p.visits, { host: p.host, ...detail });
+    add(kind, target, level, p.visits, detail);
   };
   for (const p of r.pages) {
     const dead = p.status === 404 || p.status === 410 || p.status === "too_many_redirects" || (typeof p.status === "number" && p.status >= 500 && p.status !== 503);
-    if (dead && !broken.has(p.path)) page("broken_page", p, p.visits ? "high" : "medium", { status: p.status });
+    if (dead && !broken.has(pageName(site, p.host, p.path))) page("broken_page", p, p.visits ? "high" : "medium", { status: p.status });
     if (p.tagsLost) page("tags_lost", p, "high");
     if (p.noindex && !PRIVATE.test(p.path)) page("noindex", p, p.path === "/" ? "high" : "medium");
     if (p.insecure) page("mixed_content", p, "medium", { count: p.insecure });
@@ -349,4 +376,70 @@ export function checkProblems(site: Site, r: CheckResult, broken: Set<string>, n
   // A page with visits has the code, wherever it comes from.
   if (inHtml >= 2 && inHtml > without.length) for (const p of without) if (!p.visits) page("no_script", p, MONEY.test(p.path) ? "high" : "medium");
   return found;
+}
+
+/** Looks at one website, and writes what began, changed and ended. Returns the problems that are new, except the first time. */
+export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number }): Promise<Found[]> {
+  const db = rt.db;
+  const row = await db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [site.id]);
+  const before = row?.result ? (JSON.parse(row.result) as CheckResult) : null;
+  const result = await openWebsite(rt, site, before, now, opts);
+  const [known, visit, fresh] = await Promise.all([
+    knownProblems(db, site.id, now),
+    result?.down === undefined ? null : db.first<{ ts: number }>("SELECT ts FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? LIMIT 1", [site.id, now - 60 * MINUTE]),
+    getSite(db, site.id),
+  ]);
+  // Turned off, or deleted, while it was looking.
+  if (!fresh?.settings.siteCheck) return [];
+  const later = (ms: number, value: CheckResult | null) => ({
+    sql: "UPDATE health_runs SET ran_at = ?, result = ? WHERE site_id = ? AND kind = 'check'",
+    params: [now - DAY + ms, value ? JSON.stringify(value) : null, site.id] as SqlValue[],
+  });
+  if (!result) {
+    await db.batch([later(60 * MINUTE, before)]);
+    return [];
+  }
+  // Visitors get through, so it's only OpenRev that doesn't.
+  if (visit) {
+    delete result.down;
+    result.refused = true;
+  }
+  const broken = new Set(known.rows.filter((r) => r.ended_at === null && (r.kind === "not_found" || r.kind === "page_error")).map((r) => r.target));
+  // The first failure isn't said yet; what was known before stays as it is.
+  const sure = result.down !== undefined && before?.down !== undefined;
+  const found = checkProblems(site, sure ? result : { ...result, down: undefined }, broken, now);
+  await pageRevenue(db, site, found, now);
+  const { statements, news } = problemChanges(site.id, found, known, CHECK_KINDS, now);
+  await db.batch([...statements, later(result.down === undefined ? DAY : AGAIN_MS, result)]);
+  return before ? news : [];
+}
+
+/** Looks at the websites whose turn it is, one after the other. */
+export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pauseMs?: number } = {}): Promise<void> {
+  const deadline = Date.now() + RUN_MS;
+  for (let i = 0; i < SITES_PER_RUN && (i === 0 || deadline - Date.now() > MIN_LEFT_MS); i++) {
+    const row = await rt.db.first<Parameters<typeof parseSite>[0] & { ran_at: number | null }>(
+      `SELECT s.*, r.ran_at FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'check'
+       WHERE s.settings LIKE '%"siteCheck":true%' AND (r.ran_at IS NULL OR r.ran_at <= ?) ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT 1`,
+      [now - DAY],
+    );
+    if (!row) return;
+    const { ran_at: _ranAt, ...rest } = row;
+    // Its turn is over whatever happens.
+    await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [rest.id, now]);
+    try {
+      const site = parseSite(rest);
+      await tellNews(rt, site, await checkWebsite(rt, site, now, { deadline, ...opts }));
+    } catch (err) {
+      console.error(`[openrev] site check of ${rest.id} failed:`, err);
+    }
+  }
+}
+
+/** Turned off: its problems are no longer looked at, so they aren't shown either. Turning it on starts afresh. */
+export async function stopSiteChecks(db: Database, siteId: string, now = Date.now()): Promise<void> {
+  await db.batch([
+    { sql: `UPDATE health_problems SET ended_at = ? WHERE site_id = ? AND ended_at IS NULL AND kind IN (${CHECK_KINDS.map(() => "?").join(", ")})`, params: [now, siteId, ...CHECK_KINDS] },
+    { sql: "DELETE FROM health_runs WHERE site_id = ? AND kind = 'check'", params: [siteId] },
+  ]);
 }

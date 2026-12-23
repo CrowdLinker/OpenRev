@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 // The real lookup refuses this computer (tests/net.test.ts, tests/page-check.test.ts); here it stands in for a public server.
 vi.mock("../src/runtime/public-post", () => ({ publicLookup: (_h: string, o: { all?: boolean }, cb: (...a: unknown[]) => void) => (o.all ? cb(null, [{ address: "127.0.0.1", family: 4 }]) : cb(null, "127.0.0.1", 4)) }));
-const { getPublic } = await import("../src/runtime/public-get");
+const { openPage } = await import("../src/runtime/public-get");
 
 let server: Server | undefined;
 afterEach(() => {
@@ -20,7 +20,7 @@ async function listen(handler: RequestListener) {
 it("doesn't follow redirects, and gives the headers in lowercase", async () => {
   const paths: string[] = [];
   const url = await listen((q, r) => (paths.push(`${q.url} ${q.headers["accept-encoding"]} ${q.headers["user-agent"]}`), r.writeHead(302, { Location: "/next", "X-Robots-Tag": ["a", "b"] }).end("moved")));
-  expect(await getPublic(url, { "User-Agent": "me" }, { timeoutMs: 2000, maxBytes: 100 })).toMatchObject({ status: 302, headers: { location: "/next", "x-robots-tag": "a, b" }, body: "moved", truncated: false, certificateEnds: null });
+  expect(await openPage(url, { "User-Agent": "me" }, { timeoutMs: 2000, maxBytes: 100 })).toMatchObject({ status: 302, headers: { location: "/next", "x-robots-tag": "a, b" }, body: "moved", truncated: false, certificateEnds: null });
   expect(paths).toEqual(["/ identity me"]);
 });
 
@@ -33,7 +33,7 @@ it("reads no more than it may of an answer that never ends", async () => {
     };
     write();
   });
-  const res = await getPublic(url, {}, { timeoutMs: 5000, maxBytes: 50_000 });
+  const res = await openPage(url, {}, { timeoutMs: 5000, maxBytes: 50_000 });
   expect(res).toMatchObject({ status: 200, truncated: true });
   expect(res.body).toHaveLength(50_000);
 });
@@ -45,6 +45,6 @@ it("gives up on a server that drips", async () => {
     r.on("close", () => clearInterval(t));
   });
   const start = Date.now();
-  await expect(getPublic(url, {}, { timeoutMs: 400, maxBytes: 50_000 })).rejects.toThrow();
+  await expect(openPage(url, {}, { timeoutMs: 400, maxBytes: 50_000 })).rejects.toThrow();
   expect(Date.now() - start).toBeLessThan(2000);
 });

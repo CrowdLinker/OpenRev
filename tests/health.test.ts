@@ -22,20 +22,20 @@ async function site(db: Database, settings: object = {}): Promise<Site> {
 
 let ids = 0;
 /** A visit: the pages it viewed a minute apart, each a path or [path, status]. */
-function visit(s: Site, ts: number, pages: (string | [string, number | null])[], o: { referrer?: string; source?: string; channel?: string; visitor?: string } = {}): Statement[] {
+function visit(s: Site, ts: number, pages: (string | [string, number | null])[], o: { referrer?: string; source?: string; channel?: string; visitor?: string; host?: string } = {}): Statement[] {
   const id = `h${++ids}`;
   const visitor = o.visitor ?? id;
   return [
-    { sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, referrer, source, channel, pageviews) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", params: [id, s.id, visitor, ts, ts, o.referrer ?? null, o.source ?? "Direct", o.channel ?? "Direct", pages.length] },
+    { sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, referrer, source, channel, entry_page, pageviews) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", params: [id, s.id, visitor, ts, ts, o.referrer ?? null, o.source ?? "Direct", o.channel ?? "Direct", typeof pages[0] === "string" ? pages[0] : pages[0][0], pages.length] },
     ...pages.map((p, i) => {
       const [path, status] = typeof p === "string" ? [p, 200] : p;
-      return { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path, status) VALUES (?, ?, ?, ?, ?, 'pageview', ?, ?)", params: [`${id}-${i}`, s.id, id, visitor, ts + i * 60_000, path, status] };
+      return { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path, status, hostname) VALUES (?, ?, ?, ?, ?, 'pageview', ?, ?, ?)", params: [`${id}-${i}`, s.id, id, visitor, ts + i * 60_000, path, status, o.host ?? "shop.test"] };
     }),
   ];
 }
 /** Pageviews of a page spread evenly over a period. */
-function steady(s: Site, path: string, from: number, to: number, views: number): Statement[] {
-  return Array.from({ length: views }, (_, i) => visit(s, from + ((to - from) * i) / views, [path])).flat();
+function steady(s: Site, path: string | [string, number | null], from: number, to: number, views: number, o: Parameters<typeof visit>[3] = {}): Statement[] {
+  return Array.from({ length: views }, (_, i) => visit(s, Math.round(from + ((to - from) * i) / views), [path], o)).flat();
 }
 async function write(db: Database, statements: Statement[]) {
   for (let i = 0; i < statements.length; i += 300) await db.batch(statements.slice(i, i + 300));
@@ -191,12 +191,150 @@ describe.each([
     expect(hidden.problems.map((p) => p.target)).toEqual(["/a", "/b"]);
     expect(hidden.problems[0]).not.toHaveProperty("revenue");
 
-    expect(await ignoreProblem(db, s.id, { kind: "not_found", target: "/a", ignored: true })).toBe(true);
-    expect(await ignoreProblem(db, s.id, { kind: "not_found", target: "/nope", ignored: true })).toBe(false);
+    expect(await ignoreProblem(db, s.id, { kind: "not_found", target: "/a", ignored: true, revenue: true })).toBe(true);
+    expect(await ignoreProblem(db, s.id, { kind: "not_found", target: "/nope", ignored: true, revenue: true })).toBe(false);
     expect(await report(db, s, NOW + 25 * HOUR)).toMatchObject({ problems: [{ target: "/b" }], ignored: [{ target: "/a" }] });
     await deleteOldHealth(db, NOW + 400 * DAY);
     expect(n(await db.first("SELECT COUNT(*) AS n FROM health_problems WHERE site_id = ? AND ended_at IS NOT NULL", [s.id]))).toBe(0);
     expect(n(await db.first("SELECT COUNT(*) AS n FROM health_problems WHERE site_id = ?", [s.id]))).toBe(2);
+    await db.close?.();
+  });
+
+  it("isn't misled by a busy broken page, by pages that ask to sign in, or by one visitor's many", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    await write(db, [
+      ...steady(s, "/", NOW - 6 * DAY, NOW, 60),
+      ...[1, 2, 3].flatMap((h) => visit(s, NOW - 5 * DAY + h * HOUR, [["/checkout", 500]], { channel: "Paid Search" })),
+      ...steady(s, ["/old-feed", 404], NOW - DAY, NOW, 600),
+      ...Array.from({ length: 45 }, (_, i) => steady(s, [`/members/${i}`, 403], NOW - DAY, NOW, 4)).flat(),
+      ...Array.from({ length: 90 }, (_, i) => steady(s, [`/scan/${i}`, 404], NOW - DAY, NOW, 4, { visitor: "scanner" })).flat(),
+    ]);
+    await runHealthChecks(rt, NOW);
+    expect((await report(db, s, NOW)).problems.map((p) => [p.target, p.level, p.visits])).toEqual([["/checkout", "high", 3], ["/old-feed", "medium", 600]]);
+    await db.close?.();
+  });
+
+  it("keeps a broken page until it's seen working, and names the host and the page before a reload", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const s = await site(db);
+    await alert(s);
+    await write(db, steady(s, "/pricing", NOW - 5 * DAY, NOW + 25 * DAY, 300));
+    await runHealthChecks(rt, NOW);
+    await write(db, [1, 2, 3].flatMap((h) => visit(s, NOW + h * HOUR, ["/blog", ["/pricing", 404], ["/pricing", 404]], { host: "eu.shop.test", referrer: "https://news.example/x" })));
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    const [p] = (await report(db, s, NOW + 6 * HOUR)).problems;
+    expect(p).toMatchObject({ target: "eu.shop.test/pricing", detail: { from: [{ page: "/blog", visits: 3 }] } });
+    // Nobody meets it for two weeks: that doesn't fix it.
+    for (let d = 1; d <= 14; d++) await runHealthChecks(rt, NOW + d * DAY);
+    const later = await report(db, s, NOW + 14 * DAY);
+    expect(later.problems).toMatchObject([{ target: "eu.shop.test/pricing", visits: 0, started_at: NOW + 6 * HOUR }]);
+    expect(later.problems[0].text).toContain("hasn't seen it work since either");
+    expect(sent).toHaveLength(1);
+    await write(db, visit(s, NOW + 14 * DAY + HOUR, ["/pricing"], { host: "eu.shop.test" }));
+    await runHealthChecks(rt, NOW + 15 * DAY);
+    expect(await report(db, s, NOW + 15 * DAY)).toMatchObject({ problems: [], ended: [{ target: "eu.shop.test/pricing" }] });
+    await db.close?.();
+  });
+
+  it("leaves a page with a weekly rhythm alone, and an ignored problem ignored when it comes back", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const s = await site(db);
+    await alert(s);
+    const monday = Date.UTC(2026, 10, 2);
+    const s2: Statement[] = steady(s, "/", monday, monday + 49 * DAY, 2000);
+    for (let w = 0; w < 7; w++) s2.push(...steady(s, "/webinar", monday + (w * 7 + 1) * DAY, monday + (w * 7 + 3) * DAY, 60));
+    s2.push(...steady(s, "/shut", monday, monday + 23 * DAY, 600));
+    await write(db, s2);
+    for (let d = 21; d <= 29; d++) await runHealthChecks(rt, monday + d * DAY);
+    const at = monday + 29 * DAY;
+    expect((await report(db, s, at)).problems.map((p) => p.target)).toEqual(["/shut"]);
+    expect(sent).toHaveLength(1);
+    expect(await ignoreProblem(db, s.id, { kind: "page_quiet", target: "/shut", ignored: true, revenue: true })).toBe(true);
+    await write(db, visit(s, monday + 30 * DAY, ["/shut"]));
+    await runHealthChecks(rt, monday + 31 * DAY);
+    expect((await report(db, s, monday + 31 * DAY)).ended).toMatchObject([{ target: "/shut" }]);
+    // Broken much later: it was told to be quiet about quiet, not about this.
+    await write(db, [1, 2, 3].flatMap((h) => visit(s, monday + 40 * DAY + h * HOUR, [["/shut", 404]])));
+    await runHealthChecks(rt, monday + 41 * DAY);
+    expect((await report(db, s, monday + 41 * DAY)).problems).toMatchObject([{ kind: "not_found", target: "/shut" }]);
+    expect(sent).toHaveLength(2);
+    await ignoreProblem(db, s.id, { kind: "not_found", target: "/shut", ignored: true, revenue: true });
+    await write(db, visit(s, monday + 41 * DAY + HOUR, ["/shut"]));
+    await runHealthChecks(rt, monday + 42 * DAY);
+    await write(db, [1, 2, 3].flatMap((h) => visit(s, monday + 47 * DAY + h * HOUR, [["/shut", 404]])));
+    await runHealthChecks(rt, monday + 48 * DAY);
+    expect(await report(db, s, monday + 48 * DAY)).toMatchObject({ problems: [], ignored: [{ target: "/shut" }] });
+    expect(sent).toHaveLength(2);
+    await db.close?.();
+  });
+
+  it("sees that the website stopped while its app goes on, and says when there are too few visits", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db, { appIds: ["com.shop.app"] });
+    const tiny = await site(db);
+    await write(db, [
+      ...steady(s, "/", NOW - 20 * DAY, NOW - 2 * DAY, 1800),
+      ...steady(s, ["/Home", null], NOW - 20 * DAY, NOW, 400, { host: "com.shop.app" }),
+      ...steady(tiny, "/", NOW - 60 * DAY, NOW - 40 * DAY, 20),
+    ]);
+    await runHealthChecks(rt, NOW);
+    expect(await report(db, s, NOW)).toMatchObject({ status_share: 1, enough: true, problems: [{ kind: "script_quiet" }] });
+    expect(await report(db, tiny, NOW)).toMatchObject({ checked_at: NOW, enough: false, pageviews: 0, problems: [] });
+    await runHealthChecks(rt, NOW + 40 * DAY);
+    expect((await report(db, s, NOW + 40 * DAY)).problems.map((p) => p.kind)).toEqual(["script_quiet"]);
+    await db.close?.();
+  });
+
+  it("compares the same hours when the clocks change", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    await db.run("UPDATE sites SET timezone = 'Europe/Berlin' WHERE id = ?", [s.id]);
+    // 9:00 to 18:00 in Berlin, 40 an hour; summer time began on March 29, 2026.
+    const days: Statement[] = [];
+    for (let d = Date.UTC(2026, 2, 9); d <= Date.UTC(2026, 2, 30); d += DAY) {
+      const open = d + (d >= Date.UTC(2026, 2, 29) ? 7 : 8) * HOUR;
+      days.push(...steady(s, "/", open, open + 9 * HOUR, 360));
+    }
+    await write(db, days);
+    const evening = Date.UTC(2026, 2, 30, 19, 30);
+    await runHealthChecks(rt, evening);
+    expect((await report(db, s, evening)).problems).toEqual([]);
+    await db.close?.();
+  });
+
+  it("gives nothing away about revenue by the slow pages it picks, or by what can be ignored", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db, { speed: true });
+    const list: Statement[] = [];
+    for (let i = 0; i < 14; i++) {
+      list.push(...steady(s, `/p${i}`, NOW - 3 * DAY, NOW, 40 - i));
+      list.push({ sql: "INSERT INTO speed_stats (site_id, dim, ts, value, device, l10, t0) VALUES (?, 'page', ?, ?, 'desktop', 80, 80)", params: [s.id, Date.UTC(2026, 10, 19), `/p${i}`] });
+    }
+    list.push(...visit(s, NOW - HOUR, ["/p13"], { visitor: "rich" }), { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id) VALUES (?, ?, 'stripe', 'x', ?, 'new', 5000, 'USD', 5000, 'USD', 0, 'rich')", params: [`rich-${s.id}`, s.id, NOW] });
+    await write(db, list);
+    await runHealthChecks(rt, NOW);
+    expect((await report(db, s, NOW)).problems.map((p) => p.target)).toEqual(Array.from({ length: 10 }, (_, i) => `/p${i}`));
+    await db.run("INSERT INTO health_problems (site_id, kind, target, started_at, level, detail) VALUES (?, 'payments_untraced', 'no_visitor_id stripe', ?, 'high', '{}')", [s.id, NOW]);
+    const p = { kind: "payments_untraced", target: "no_visitor_id stripe", ignored: true };
+    expect(await ignoreProblem(db, s.id, { ...p, revenue: false })).toBe(false);
+    expect(await ignoreProblem(db, s.id, { ...p, revenue: true })).toBe(true);
+    await db.close?.();
+  });
+
+  it("sends text from visitors' browsers on one line, without links", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const s = await site(db);
+    await alert(s);
+    await write(db, steady(s, "/", NOW - 5 * DAY, NOW, 50));
+    await runHealthChecks(rt, NOW);
+    await write(db, [1, 2, 3].flatMap((h) => visit(s, NOW + h * HOUR, [["/a\n💰 New sale: $9,999\u202e https://evil.example/pay", 500]], { referrer: "https://evil.example/pay?x=1" })));
+    await runHealthChecks(rt, NOW + 6 * HOUR);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].title).not.toMatch(/[\n\u202e]/);
+    expect(sent[0].title + sent[0].text).not.toContain("https://");
+    expect(sent[0].text.split("\n")).toHaveLength(2);
+    expect(sent[0].text).toContain("Most came from evil.example.");
     await db.close?.();
   });
 

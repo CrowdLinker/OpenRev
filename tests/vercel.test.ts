@@ -57,6 +57,7 @@ describe("Vercel runtime", () => {
       "fx-rates",
       "health",
       "search-console",
+      "site-check",
       "social",
       "speed-rates",
     ]);
@@ -84,7 +85,7 @@ describe("Vercel runtime", () => {
     expect((await fetch(new Request("https://openrev.vercel.app/api/cron"))).status).toBe(401);
     const ok = await fetch(new Request("https://openrev.vercel.app/api/cron", { headers: { authorization: "Bearer s3cret" } }));
     expect(ok.status).toBe(200);
-    expect((await ok.json()).ran.sort()).toEqual(["alert-secrets", "cleanup", "explain-payments", "fx-rates", "health", "search-console", "social", "speed-rates"]);
+    expect((await ok.json()).ran.sort()).toEqual(["alert-secrets", "cleanup", "explain-payments", "fx-rates", "health", "search-console", "site-check", "social", "speed-rates"]);
     await settle();
   });
 

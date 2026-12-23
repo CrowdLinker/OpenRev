@@ -28,8 +28,8 @@ import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
-import { getPublic } from "./public-get";
-import { postPublic } from "./public-post";
+import { openPage } from "./public-get";
+import { getPublic, postPublic } from "./public-post";
 
 const env = process.env;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -178,6 +178,7 @@ async function main() {
     },
     postPublic: (url, body, headers) => postPublic(url, body, headers),
     getPublic,
+    openPage,
     remoteAddress: (c) => {
       const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } })?.incoming;
       return incoming?.socket?.remoteAddress ?? null;

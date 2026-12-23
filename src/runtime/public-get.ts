@@ -10,7 +10,7 @@ import { publicUrl } from "../server/lib/net";
 import { publicLookup } from "./public-post";
 
 /** Doesn't follow redirects. Reads up to `maxBytes`, then hangs up. */
-export function getPublic(raw: URL, headers: Record<string, string>, opts: { timeoutMs: number; maxBytes: number }): Promise<PublicResponse> {
+export function openPage(raw: URL, headers: Record<string, string>, opts: { timeoutMs: number; maxBytes: number }): Promise<PublicResponse> {
   return new Promise((resolve, reject) => {
     // An IP address in the URL isn't looked up, so it's checked here.
     const url = publicUrl(raw.href);

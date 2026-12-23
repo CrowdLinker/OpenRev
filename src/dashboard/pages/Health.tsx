@@ -1,7 +1,7 @@
 import { CheckCircle2, HeartPulse, Info } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
-import { Button, Card, cx, Empty, ErrorBox, Spinner } from "../components/ui";
+import { Button, Card, cx, Empty, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { money, num, pct, timeAgo } from "../lib/format";
@@ -16,7 +16,7 @@ interface From {
 interface Problem {
   kind: string;
   target: string;
-  level: "high" | "medium";
+  level: "high" | "medium" | "low";
   visits: number;
   revenue?: number;
   detail: { from?: From[] };
@@ -30,7 +30,11 @@ interface Problem {
 interface HealthResponse {
   currency: string;
   checked_at: number | null;
+  last_pageview: number | null;
+  pageviews: number;
+  enough: boolean;
   status_share: number | null;
+  site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | null; pages: number };
   problems: Problem[];
   ignored: Problem[];
   ended: Problem[];
@@ -39,6 +43,7 @@ interface HealthResponse {
 const LEVELS = {
   high: { label: "Fix now", dot: "bg-red-500", text: "text-red-600 dark:text-red-400" },
   medium: { label: "Worth fixing", dot: "bg-amber-400", text: "text-amber-600 dark:text-amber-400" },
+  low: { label: "Nice to have", dot: "bg-zinc-400", text: "text-zinc-600 dark:text-zinc-400" },
 };
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -51,7 +56,7 @@ function Sources({ from }: { from: From[] }) {
           <span className="w-16 shrink-0 text-right tabular-nums">
             {num(f.visits)} {f.visits === 1 ? "visit" : "visits"}
           </span>
-          <span className="min-w-0 break-all">{f.page !== undefined ? <>a link on {f.page}</> : (f.address ?? (f.source === "Direct" ? "opened directly" : f.source))}</span>
+          <span className="min-w-0 break-all">{f.page !== undefined ? <>from {f.page}, on your website</> : (f.address ?? (f.source === "Direct" ? "opened directly" : f.source))}</span>
         </li>
       ))}
     </ul>
@@ -124,6 +129,48 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
   );
 }
 
+/** The daily look at the website itself: off until an admin turns it on. */
+function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; onChange: () => void }) {
+  const { site, role, reloadSite } = useSite();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const said = !check.on
+    ? null
+    : !check.checked_at
+      ? "The first look is within about 10 minutes, later when many websites wait."
+      : {
+          ok: `Last looked ${timeAgo(check.checked_at)}, at ${check.pages} ${check.pages === 1 ? "page" : "pages"}.`,
+          refused: `Your website turned OpenRev away (${timeAgo(check.checked_at)}), so this can't tell much. If you use a firewall or bot protection, allow "OpenRevBot".`,
+          not_allowed: `Your robots.txt asks OpenRevBot to stay away (${timeAgo(check.checked_at)}), so OpenRev doesn't look.`,
+          no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again every half hour.`,
+        }[check.outcome ?? "ok"];
+  return (
+    <Card className="space-y-2 p-4">
+      <Toggle
+        checked={check.on}
+        disabled={busy || !canEdit(role)}
+        label="Look at the website itself every day"
+        help="OpenRev opens up to 8 pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
+        onChange={async (siteCheck) => {
+          setBusy(true);
+          setError(null);
+          try {
+            await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { siteCheck } } });
+            reloadSite();
+            onChange();
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      {said && <p className="text-xs text-zinc-500">{said}</p>}
+      <ErrorBox error={error} />
+    </Card>
+  );
+}
+
 export function HealthPage() {
   const { statsBase, role } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
@@ -145,15 +192,24 @@ export function HealthPage() {
             OpenRev checks your website from its own visits, a few hours after the first ones come in.
           </Empty>
         </Card>
+      ) : !d.problems.length && !d.enough ? (
+        <Card className="p-4">
+          <Empty title="Too few visits to tell" icon={<HeartPulse className="h-6 w-6" />}>
+            {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : `The last pageview came in on ${day(d.last_pageview!)}.`} OpenRev needs more to tell
+            what's normal.
+          </Empty>
+        </Card>
       ) : !d.problems.length ? (
         <Card className="p-4">
           <Empty title="No problems found" icon={<CheckCircle2 className="h-6 w-6 text-money-500" />}>
-            Visits come in as usual, and OpenRev sees no broken or slow pages.
+            Visits keep coming in, and OpenRev found nothing wrong among them.
           </Empty>
         </Card>
       ) : (
         d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
       )}
+
+      <SiteCheck check={d.site_check} onChange={reload} />
 
       {!!d.ignored.length && (
         <details>
@@ -168,11 +224,10 @@ export function HealthPage() {
 
       {!!d.ended.length && (
         <Card className="p-4">
-          <h2 className="font-semibold">Over in the last 30 days</h2>
+          <h2 className="font-semibold">No longer there</h2>
           <ul className="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
             {d.ended.map((p) => (
               <li key={`${p.kind} ${p.target} ${p.started_at}`} className="flex flex-wrap items-center gap-x-3 py-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-money-500" />
                 <span className="min-w-0 flex-1 break-words">{p.title}</span>
                 <span className="text-xs text-zinc-500">
                   {day(p.started_at)} to {day(p.ended_at!)}

@@ -19,6 +19,15 @@ export const REVENUE_FIELDS = [
   "ai_revenue",
   "ltv",
   "avg_ltv",
+  // Costs: what was spent says what customers cost, and they're refused as a whole too
+  "cost",
+  "costs",
+  "profit",
+  "roas",
+  "new_roas",
+  "costs_left_out",
+  "deleted_visits_revenue",
+  "cost_per_customer",
   // Payments and customers: a list of payments, or how many there were
   "payments",
   "recent_payments",
