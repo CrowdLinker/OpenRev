@@ -29,6 +29,10 @@ const PII_FIELDS = [
   "subscription_id",
   "ref",
   "description",
+  // How the owner's checkout is set up, not something for the public
+  "match_method",
+  "match_reason",
+  "origin",
 ];
 
 function scrub<T extends Record<string, unknown>>(row: T): T {

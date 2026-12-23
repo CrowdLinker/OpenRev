@@ -21,7 +21,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 // ---- loading ----------------------------------------------------------------------------------------------
 
-async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string } = {}) {
+async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string; http?: boolean } = {}) {
   class HTMLScriptElement {
     src: unknown = "";
     nonce = "";
@@ -65,7 +65,8 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
     history: { state: null, pushState: (_s: unknown, _t: string, url: string) => void (location.href = new URL(url, location.href).href), replaceState() {} },
     localStorage: { getItem: () => null },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
+    crypto: opts.http ? { getRandomValues: (a: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(a) } : { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
+    Uint8Array,
     performance: { now: () => 12 },
     fetch: async () => new Response(typeof answer === "string" ? answer : JSON.stringify(answer)),
     console: { log() {} },
@@ -129,6 +130,12 @@ describe("loading an optional file", () => {
     openrev("consent", false);
     expect(told).toHaveLength(1);
     expect(ids).toEqual([[true, true], [false, false]]);
+  });
+
+  it("makes proper ids on a page without https too", async () => {
+    const ids = [(await track({ ok: true }, { http: true })).g, (await track({ ok: true }, { http: true })).g].map((g) => (g.openrev as { sessionId: () => string }).sessionId());
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   it("follows a proxied script to its folder", async () => {
