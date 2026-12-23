@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
 import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
@@ -185,6 +186,14 @@ export function statsRoutes() {
     const q = await statsQuery(c, c.get("site"));
     const report = await mrrReport(c.get("rt").db, q);
     return c.json({ range: rangeInfo(q), currency: q.site.currency, interval: q.range.interval, ...report });
+  });
+
+  /** "Revenue traced". Members only: it's about how the checkout is set up. */
+  app.get("/traced", async (c) => {
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    requireRevenue(c);
+    const q = await statsQuery(c, c.get("site"));
+    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
   });
 
   app.get("/crawlers", async (c) => {
