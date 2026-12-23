@@ -633,6 +633,8 @@ CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
     // starts on `day_from`, until `day_to` if there is one. `cost` is the amount in the website's currency, at the rate
     // of its first day. `channel_auto`: nobody chose the channel, it was taken from the visits. `cost_key` is what makes a
     // cost the same one when it arrives again: the sender's own id, or what it was for and when (services/costs.ts).
+    // `cost_currency` is empty while the rate of its first day couldn't be fetched. cost_versions changes with every
+    // save, so that two at once can't both miss the other's costs.
     sql: `
 CREATE TABLE IF NOT EXISTS costs (
   id TEXT PRIMARY KEY,
@@ -660,6 +662,11 @@ CREATE TABLE IF NOT EXISTS costs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS costs_key ON costs (site_id, cost_key);
 CREATE INDEX IF NOT EXISTS costs_site_day ON costs (site_id, day_from);
+
+CREATE TABLE IF NOT EXISTS cost_versions (
+  site_id TEXT PRIMARY KEY,
+  version TEXT NOT NULL
+);
 `,
   },
   {

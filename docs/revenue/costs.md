@@ -34,7 +34,7 @@ It uses the tool `add_costs`, with a key of someone who is an admin of the websi
 
 ## The same cost never counts twice
 
-- A cost that arrives again for the same source, campaign, channel, name and days replaces the first one. So does a cost with the same `id`, also when its days or campaign changed.
+- A cost that arrives again for the same source, campaign, channel, name and days replaces the first one, when it comes from a file, the API or an assistant. So does a cost with the same `id`, also when its days or campaign changed. If you type the same cost again, OpenRev asks, as it may be another charge.
 - A cost for something that already has a cost on one of those days isn't saved right away. An example is a Google Ads report by day, when you typed in the month's Google bill before. OpenRev shows what's there and asks: replace it, or keep both because it's other money. Replacing deletes the older costs whole, with all their days.
 
 Each cost shows where it came from: typed in, a file, the API or an AI assistant.

@@ -66,7 +66,9 @@ const NAMES: Record<Column, string[]> = {
 const SPANS = [["from", "to"], ["from", "until"], ["first day", "last day"], ["reporting starts", "reporting ends"], ["date start", "date stop"], ["start", "end"], ["start date", "end date"]];
 /** In ad reports, "Start date" is when the campaign began, not when the money was spent. */
 const CAMPAIGN_DATES = new Set(["start", "start date"]);
-const AD_REPORT = ["impr.", "campaign status", "campaign state", "status", "budget", "reporting starts"];
+const AD_REPORT = ["impr.", "campaign status", "campaign state", "reporting starts"];
+/** Someone's own list can have these too. */
+const MAYBE_AD_REPORT = ["status", "budget"];
 /** The names in ad reports. A row with none of them is the total. */
 const AD_NAMES = ["campaign", "campaign name", "ad set", "ad set name", "ad group", "ad group name", "ad", "ad name"];
 
@@ -86,14 +88,16 @@ export function decodeFile(bytes: ArrayBuffer): string {
 /** "Amount spent (USD)" is the column "amount spent", in USD. */
 function headerOf(cell: string): { name: string; currency?: string } {
   const name = cell.trim().toLowerCase().replace(/[_\s]+/g, " ");
-  const currency = /[([]([a-z]{3})[)\]]$/.exec(name);
+  // "Clicks (all)" has no currency.
+  const currency = name.startsWith("clicks") ? null : /[([]([a-z]{3})[)\]]$/.exec(name);
   return currency ? { name: name.slice(0, currency.index).trim(), currency: currency[1].toUpperCase() } : { name };
 }
 
 function columnsOf(row: string[]): { at: Partial<Record<Column, number>>; currency?: string } {
   const headers = row.map(headerOf);
   const at: Partial<Record<Column, number>> = {};
-  const report = headers.some((h) => AD_REPORT.includes(h.name));
+  const has = (names: string[]) => headers.some((h) => names.includes(h.name));
+  const report = has(AD_REPORT) || (has(MAYBE_AD_REPORT) && (has(NAMES.clicks) || has(NAMES.impressions)));
   for (const column of Object.keys(NAMES) as Column[]) {
     for (const name of NAMES[column]) {
       const i = headers.findIndex((h) => h.name === name);
@@ -185,13 +189,21 @@ export function readMonth(value: string): { from: string; to: string } | null {
   return { from: day(new Date(Date.UTC(y, m - 1, 1))), to: day(new Date(Date.UTC(y, m, 0))) };
 }
 
-/** The digits and separators of an amount, without its currency ("Rs. 500", "1.234,50 €") or spaces. */
+/** The digits and separators of an amount, without its currency ("Rs. 500", "1.234,50 €", "12,50 kr.") or spaces. */
 const bare = (value: string) =>
   value
     .replace(/[\u2212\u2013]/g, "-")
     .replace(/[\s\u00a0\u202f'’]/g, "")
     .replace(/^([-(]*)[^\d.,()-]+\.?(?=[\d(-])/, "$1")
+    .replace(/[^\d.,()-]+\.$/, "")
     .replace(/^[^\d.,()-]+|[^\d.,()-]+$/g, "");
+
+/** Which of 03/04/2026 is the day, if any of the dates settles it. */
+function orderOf(values: string[]): { order: DateOrder | null; slashed: boolean } {
+  const slashed = values.flatMap((v) => v.split(/\s+(?:[-–—~]|to)\s+/)).map((v) => /^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})/.exec(v)).filter((m) => m !== null);
+  // 13/06/2026 anywhere says the day comes first, 06/13/2026 that the month does.
+  return { order: slashed.some((m) => +m[1] > 12) ? "dmy" : slashed.some((m) => +m[2] > 12) ? "mdy" : null, slashed: slashed.length > 0 };
+}
 
 /** Which character is the decimal one: 1.234,56 has a comma, 1,234.56 a dot. The whole column decides. */
 export function decimalOf(values: string[]): { decimal: Decimal; ambiguous: boolean } {
@@ -261,10 +273,7 @@ export function readCostFile(text: string): CostFile {
   });
   if (!rows.length) throw new Error("The file has no rows with costs.");
 
-  // 13/06/2026 anywhere says the day comes first, 06/13/2026 that the month does.
-  const slashed = rows.flatMap(({ cells }) => [cells.date, cells.to]).flatMap((v) => v?.split(/\s+(?:[-–—~]|to)\s+/)).map((v) => /^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})/.exec(v ?? "")).filter((m) => m !== null);
-  const dayFirst = slashed.some((m) => +m[1] > 12);
-  const monthFirst = slashed.some((m) => +m[2] > 12);
+  const { order, slashed } = orderOf(rows.flatMap(({ cells }) => [cells.date ?? "", cells.to ?? ""]));
 
   const own = new Set(rows.map(({ cells }) => cells.amount).filter((v) => v !== undefined).map(currencyIn));
   const numbers = decimalOf(rows.map(({ cells }) => cells.amount ?? ""));
@@ -273,8 +282,8 @@ export function readCostFile(text: string): CostFile {
     columns: Object.fromEntries((Object.entries(at) as [Column, number][]).map(([c, k]) => [c, all[head][k].trim()])),
     currency: columns.currency ?? (own.size === 1 ? [...own][0] : undefined),
     source: header.includes("reporting starts") ? "Facebook" : header.includes("impr.") && at.campaign !== undefined ? "Google" : undefined,
-    ambiguousDates: slashed.length > 0 && !dayFirst && !monthFirst,
-    dateOrder: dayFirst ? "dmy" : "mdy",
+    ambiguousDates: slashed && !order,
+    dateOrder: order ?? "mdy",
     ambiguousAmounts: numbers.ambiguous,
     decimal: numbers.decimal,
     totals,
@@ -282,7 +291,10 @@ export function readCostFile(text: string): CostFile {
   if (at.date === undefined && at.month === undefined) {
     // Google writes the days above the header: "June 1, 2026 - June 30, 2026".
     for (const r of all.slice(0, head)) {
-      Object.assign(file, readDays(r.join(",").replace(/,+$/, ""), "mdy") ?? {});
+      const title = r.join(",").replace(/,+$/, "").trim();
+      const { order: own, slashed: unclear } = orderOf([title]);
+      // Days that can be read two ways are left for the person to fill in.
+      if (own || !unclear) Object.assign(file, readDays(title, own ?? "mdy") ?? {});
     }
   }
   return file;

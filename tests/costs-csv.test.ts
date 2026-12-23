@@ -39,6 +39,23 @@ describe("cost files", () => {
     expect(rows.map((r) => r.cost)).toEqual([{ amount: 30.5, from: "2026-06-01", to: "2026-06-01", currency: "GBP", campaign: "Spring", clicks: 9, impressions: 500 }]);
   });
 
+  it("counts link clicks and not all clicks, and keeps the days of someone's own list", () => {
+    expect(read("Date,Cost,Source,Clicks (all),Link clicks\n2026-06-01,1,x,50,9\n").rows[0].cost!.clicks).toBe(9);
+    expect(read("Date,Cost (EUR),Source,Clicks (all)\n2026-06-01,1,x,50\n").rows[0].cost).toMatchObject({ clicks: 50, currency: "EUR" });
+    expect(read("Start date,End date,Amount,Source,Status\n2026-06-01,2026-06-07,5,x,paid\n").rows[0].cost).toMatchObject({ from: "2026-06-01", to: "2026-06-07" });
+  });
+
+  it("only takes days from a title that can't be read two ways", () => {
+    const days = (title: string) => (({ from, to }) => [from, to])(readCostFile(`${title}\nCampaign,Cost\nbrand,5\n`));
+    expect(days("01/06/2026 - 30/06/2026")).toEqual(["2026-06-01", "2026-06-30"]);
+    expect(days("06/01/2026 - 06/30/2026")).toEqual(["2026-06-01", "2026-06-30"]);
+    expect(days("01/06/2026 - 07/06/2026")).toEqual([undefined, undefined]);
+  });
+
+  it("reads kr. with its dot", () => {
+    expect(read("date;cost;source\n2026-06-01;12,50 kr.;x\n2026-06-02;1.200,00 kr.;x\n").rows.map((r) => r.cost!.amount)).toEqual([12.5, 1200]);
+  });
+
   it("reads a European spreadsheet", () => {
     const { rows, file } = read("Datum;Date;Cost;Source\nx;13.06.2026;1.234,50 €;Bing\nx;02.06.2026;3,10 €;Bing\n");
     expect(file.currency).toBe("EUR");

@@ -125,7 +125,7 @@ export function RevenuePage() {
         </Card>
       </div>
 
-      <Costs />
+      <Costs key={site?.id} />
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">
