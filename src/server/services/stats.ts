@@ -854,6 +854,9 @@ async function buyRatesOf(db: Database, site: Site, now: number): Promise<BuyRat
 }
 
 async function readBuyRates(db: Database, siteId: string, since: number): Promise<BuyRates> {
+  // Of days whose visits were deleted, those of buyers are still there: with them, everyone would seem to buy.
+  const kept = await db.first<{ raw_from: number | null }>("SELECT raw_from FROM sites WHERE id = ?", [siteId]);
+  since = Math.max(since, n(kept?.raw_from) - 1);
   // From the customers to their sessions: few rows, and none on a website without payments, which skips the big read.
   const customers = await db.all<{ channel: string; customers: number }>(
     `SELECT s.channel, COUNT(DISTINCT s.visitor_id) AS customers
