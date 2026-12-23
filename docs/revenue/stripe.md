@@ -31,7 +31,7 @@ Optional: add a **restricted API key** with read access to Checkout Sessions, In
 
 4. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration).
 
-Use a separate OpenRev integration for test mode and live mode — each Stripe endpoint has its own secret.
+Use a separate OpenRev integration for test mode and live mode — each Stripe endpoint has its own secret. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
 
 ## 3. Pass the visitor id at checkout
 
