@@ -173,6 +173,35 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
     }
   });
 
+  it("filters customer lifetime value by the customer's first session", async () => {
+    const day = 86_400_000;
+    const visit = (n: string, path: string, country: string, referrer: string) =>
+      ingestEvent(rt, { type: "pageview", websiteId: site.id, href: `https://example.com${path}`, referrer, visitorId: `visitor-ltv-${n}`, sessionId: `session-ltv-${n}` }, meta(CHROME, country));
+    await visit("aaaa", "/pricing", "US", "https://news.ycombinator.com/");
+    await visit("bbbb", "/", "CA", "https://www.google.com/");
+    const pay = (id: string, amount: number, type: "new" | "renewal", who: { visitorId?: string; email?: string }) =>
+      recordPayment(rt, site, { provider: "stripe", transactionId: id, type, amount, currency: "USD", ...who });
+    await pay("pi_ltv_1", 1000, "new", { visitorId: "visitor-ltv-aaaa" });
+    await pay("pi_ltv_2", 1000, "renewal", { visitorId: "visitor-ltv-aaaa" });
+    await pay("pi_ltv_3", 500, "new", { visitorId: "visitor-ltv-bbbb" });
+    // A customer we never saw on the website: no session, so no country either.
+    await pay("pi_ltv_4", 9900, "new", { email: "unknown@example.com" });
+
+    const range = { from: Date.now() - day, to: Date.now() + day, period: "custom" } as unknown as stats.StatsQuery["range"];
+    const ltv = async (...filters: stats.StatsQuery["filters"]) => {
+      const rows = await stats.customerLtv(rt.db, { site, range, filters }, "country");
+      return Object.fromEntries(rows.map((r) => [r.value, [r.customers, r.revenue, r.renewals]]));
+    };
+    const everyone = await ltv();
+    expect(everyone).toMatchObject({ US: [1, 2000, 1], CA: [1, 500, 0] });
+    expect(Object.keys(everyone)).toHaveLength(3);
+    expect(await ltv({ dim: "country", op: "is", values: ["US"] })).toEqual({ US: [1, 2000, 1] });
+    // As in the other reports, a filter leaves out payments without a session, also when it excludes something.
+    expect(await ltv({ dim: "country", op: "is_not", values: ["US"] })).toEqual({ CA: [1, 500, 0] });
+    expect(await ltv({ dim: "page", op: "is", values: ["/pricing"] })).toEqual({ US: [1, 2000, 1] });
+    expect(await ltv({ dim: "country", op: "is", values: ["CA"] }, { dim: "page", op: "is", values: ["/pricing"] })).toEqual({});
+  });
+
   it("links payments to visitors from checkout success-page hints", async () => {
     await ingestEvent(rt, { type: "pageview", websiteId: site.id, href: "https://example.com/", referrer: "https://news.ycombinator.com/", visitorId: "visitor-dddd-4444", sessionId: "session-dddd-4444" }, meta());
     // webhook arrives before the success page is seen
