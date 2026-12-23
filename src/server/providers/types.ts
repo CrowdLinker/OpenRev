@@ -80,4 +80,6 @@ export interface PaymentProvider {
   parse(req: WebhookRequest, config: ProviderConfig): Promise<ProviderResult>;
   /** Optional: import historical payments with API credentials (paginated). */
   importHistory?(config: ProviderConfig, cursor: string | null): Promise<ImportPage>;
+  /** Optional: the last checkout opened since a time (ms), paid or not, with the API key in field `apiKey`. For trying the checkout. */
+  lastCheckout?(config: ProviderConfig, since: number): Promise<NormalizedPayment | null>;
 }

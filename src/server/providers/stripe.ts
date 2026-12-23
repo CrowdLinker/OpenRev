@@ -131,13 +131,17 @@ function invoiceLink(sub: Obj, previous: Obj, at: unknown): PaymentLink | null {
 
 function fromCheckoutSession(s: Obj): NormalizedPayment | null {
   if (s.payment_status && s.payment_status !== "paid") return null;
-  if (!s.amount_total) return null;
+  return s.amount_total ? checkoutSession(s) : null;
+}
+
+/** A Checkout Session, whether it's paid or not. */
+function checkoutSession(s: Obj): NormalizedPayment {
   const visitor = pickVisitorId(s.metadata) ?? (isValidClientId(s.client_reference_id) ? s.client_reference_id : null);
   return {
     provider: "stripe",
     transactionId: s.mode === "subscription" ? (str(s.invoice) ?? s.id) : (str(s.payment_intent) ?? s.id),
     type: "new",
-    amount: s.amount_total,
+    amount: s.amount_total ?? 0,
     currency: String(s.currency || "usd").toUpperCase(),
     timestamp: toMs(s.created),
     visitorId: visitor,
@@ -312,7 +316,7 @@ export const stripe: PaymentProvider = {
     },
     {
       key: "apiKey",
-      label: "Restricted API key (for importing past payments)",
+      label: "Restricted API key (for importing past payments and testing your checkout)",
       type: "password",
       placeholder: "rk_live_...",
       secret: true,
@@ -342,6 +346,14 @@ export const stripe: PaymentProvider = {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
     return { ...parseStripeEvent(event), test: event.livemode === false };
+  },
+
+  async lastCheckout(config, since) {
+    if (!config.apiKey) throw new Error("A Stripe API key is required to look for checkouts.");
+    const list = await stripeGet(config.apiKey, `checkout/sessions?limit=20&created[gte]=${Math.floor(since / 1000)}`);
+    // Newest first. One that only saves a card isn't a sale.
+    const s = ((list.data ?? []) as Obj[]).find((x) => x.mode !== "setup");
+    return s ? { ...checkoutSession(s), test: s.livemode === false } : null;
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {

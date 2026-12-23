@@ -91,7 +91,7 @@ export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckS
 function same(p: NormalizedPayment, row: PaymentRow, site: Site, rates: Record<string, number>, trials: Set<string>): boolean {
   const amount = p.type === "refund" ? -Math.abs(Math.round(p.amount)) : Math.abs(Math.round(p.amount));
   // Providers list the first charge after a free trial as a renewal; OpenRev counts it as the new sale (settleTrials).
-  const settled = p.type !== "refund" && row.type !== "refund" && !!row.subscription_id && trials.has(row.subscription_id);
+  const settled = p.type === "renewal" && row.type === "new" && !!row.subscription_id && trials.has(row.subscription_id);
   if ((row.type !== p.type && !settled) || Number(row.amount) !== amount || row.currency !== p.currency.toUpperCase()) return false;
   // Refunds are dated differently by webhooks and lists, so only payments must be from the same days.
   if (p.type !== "refund" && p.timestamp && Math.abs(Number(row.ts) - p.timestamp) > DATE_TOLERANCE) return false;
@@ -131,7 +131,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
     );
     for (const r of rows) stored.set(r.transaction_id, r);
   }
-  const retyped = [...stored.values()].filter((r) => r.subscription_id && r.type !== listed.get(r.transaction_id)?.type).map((r) => r.subscription_id!);
+  const retyped = [...stored.values()].filter((r) => r.subscription_id && r.type === "new" && listed.get(r.transaction_id)?.type === "renewal").map((r) => r.subscription_id!);
   const trials = new Set<string>();
   for (let i = 0; i < retyped.length; i += CHUNK) {
     const chunk = retyped.slice(i, i + CHUNK);

@@ -12,7 +12,7 @@ OpenRev records Stripe Checkout Sessions, Payment Links, subscriptions (first pa
    https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
    ```
 
-Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** to backfill past payments.
+Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** to backfill past payments, or [test your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) without paying.
 
 ## 2. Create the webhook in Stripe
 

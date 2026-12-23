@@ -12,6 +12,7 @@ import { MrrPage } from "./Mrr";
 import { RealtimePage } from "./Realtime";
 import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
+import { SellerReportPage } from "./SellerReports";
 import { SettingsPage } from "./Settings";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
@@ -51,7 +52,7 @@ export function SiteNav({
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
-    <nav className="scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
+    <nav className="print:hidden scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
       {items.map((item) => {
         const active = item.match ? item.match(location) : location.startsWith(item.href);
         const Icon = item.icon;
@@ -113,6 +114,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/funnels" component={FunnelsPage} />
         <Route path="/social" component={SocialPage} />
         <Route path="/crawlers" component={CrawlersPage} />
+        <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>
         <Route path="/settings/:tab?">{(p) => <SettingsPage tab={p.tab} />}</Route>
       </Switch>
     </SiteContext.Provider>

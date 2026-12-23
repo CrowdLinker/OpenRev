@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Database } from "../../src/server/db/types";
+import type { Database, Statement } from "../../src/server/db/types";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { SESSION, VISITOR } from "./_helpers";
@@ -81,11 +81,9 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     for (const e of events) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
 
     const payments = (await r.payments()).map((p) => [p.transaction_id, p.type, Number(p.amount), p.visitor_id, p.source]);
-    // A renewal delivered before anything names the visitor stays without one.
-    const known = events[0] === renewal ? [null, null] : [VISITOR, "producthunt"];
     expect(payments).toEqual([
       ["in_1", "new", 2000, VISITOR, "producthunt"],
-      ["in_2", "renewal", 2000, ...known],
+      ["in_2", "renewal", 2000, VISITOR, "producthunt"],
     ]);
     expect(await r.mrr((START + 20 * DAY) * 1000)).toMatchObject({ mrr: 2000, subscribers: 1, new_subscribers: 1, churned_subscribers: 0 });
     expect(await r.mrr((START + 40 * DAY) * 1000)).toMatchObject({ mrr: 2000, subscribers: 1, churned_subscribers: 0 });
@@ -188,7 +186,7 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     const r = await replay("stripe", makeDb, { start: START * 1000 });
     if (_name !== "sqlite") return;
     const sql: string[] = [];
-    const spy = { ...r.rt.db, run: async (q: string) => void sql.push(q) } as unknown as Database;
+    const spy = { ...r.rt.db, batch: async (all: Statement[]) => void sql.push(...all.map((s) => s.sql)) } as unknown as Database;
     await settleTrials(spy, r.siteId, "stripe", "sub_1");
     const plan = await r.rt.db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql[0]}`, [r.siteId, "stripe", "sub_1"]);
     const onPayments = plan.map((p) => p.detail).filter((d) => /^(SEARCH|SCAN) (f|payments)\b/.test(d));

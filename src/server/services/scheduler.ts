@@ -1,4 +1,6 @@
 import type { Runtime } from "../context";
+import { cleanAssistants } from "./assistants";
+import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
@@ -46,7 +48,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await run(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, () => runScheduledAlerts(rt, now));
   }
 
-  await run("fx-rates", 6 * 3_600_000, () => getRates(rt.db, now));
+  await run("fx-rates", 6 * 3_600_000, async () => {
+    await getRates(rt.db, now);
+    await convertWaitingCosts(rt);
+  });
 
   // Alert destinations saved before they were encrypted (or before OPENREV_SECRET was set) are encrypted with the
   // current key. Each run looks at up to 200 alerts (D1 runs about 1,000 statements per invocation) and updates those
@@ -72,6 +77,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
+    await cleanAssistants(rt.db, now);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
