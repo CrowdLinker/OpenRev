@@ -232,7 +232,7 @@ describe.each(DATABASES)("instance usage (%s)", (name, makeDb) => {
     const on = await usage();
     rt.config.rawMaxGb = undefined;
     await rt.db.run("DELETE FROM instance WHERE key = 'make-room' OR key LIKE '%-problem:%'");
-    expect(on.problems).toEqual([{ site: alpha.id, day: new Date(NOW - 90 * 86_400_000).toISOString(), since: new Date(NOW - 86_400_000).toISOString(), differs: ["archive: not found"] }]);
+    expect(on.problems).toEqual([{ site: alpha.id, day: new Date(NOW - 90 * 86_400_000).toISOString().slice(0, 10), since: new Date(NOW - 86_400_000).toISOString(), differs: ["archive: not found"] }]);
     expect(on.full).toEqual({ since: new Date(NOW).toISOString(), size: 2e9, max: 1e9 });
   });
 
