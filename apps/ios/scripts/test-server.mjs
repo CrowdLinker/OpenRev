@@ -129,8 +129,10 @@ function insert({ table, row }) {
 const later = [];
 db.exec("BEGIN");
 const now = Date.now();
+let writtenAt = now;
 for await (const line of createInterface({ input: createReadStream(rowsFile) })) {
   const item = JSON.parse(line);
+  if (item.table === "funnels") writtenAt = item.row.created_at;
   if (item.at <= now) insert(item);
   else later.push(item);
 }
@@ -164,7 +166,7 @@ await startServer();
 // Some people stay, so the live screens have something at any hour.
 const start = Date.now();
 const guests = db.prepare("SELECT * FROM sessions WHERE site_id = 'demo-lumen' ORDER BY started_at DESC LIMIT 9").all().map((visit, i) => {
-  const at = start - i * 40_000;
+  const at = start - i * 4_000;
   const row = { ...visit, id: `guest-${i}`, visitor_id: `guest-${i}`, started_at: at, last_seen_at: start, pageviews: 1, goals: 0, is_new: 1, exit_page: visit.entry_page };
   insert({ table: "sessions", row });
   insert({ table: "visitors", row: { site_id: visit.site_id, id: row.visitor_id, first_seen: at, last_seen: start, sessions: 1 } });
@@ -189,6 +191,8 @@ const info = {
   viewerToken: await token(viewer.cookie, "tests"),
   websiteKey: (await call("/api/sites/demo-lumen/keys", { cookie: owner.cookie, body: { name: "tests" } })).json.key,
   ownerCookie: owner.cookie,
+  // The same visits come out only for the same day: `ServerTests` compares with the demo as it was then.
+  writtenAt,
 };
 writeFileSync(infoFile, JSON.stringify(info, null, 2));
 console.log(`OpenRev is ready at ${base} (owner@example.com / test-password). Keys are in ${infoFile}`);

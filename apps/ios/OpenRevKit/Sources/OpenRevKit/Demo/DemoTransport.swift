@@ -14,12 +14,17 @@ public actor DemoTransport: Transport {
 
     private var worlds: [String: DemoWorld] = [:]
     private let clock: @Sendable () -> Date
+    /// The day the visits lead up to, when it isn't the current one.
+    private let writtenAt: Date?
 
-    public init(clock: @escaping @Sendable () -> Date = { .now }) { self.clock = clock }
+    public init(clock: @escaping @Sendable () -> Date = { .now }, writtenAt: Date? = nil) {
+        self.clock = clock
+        self.writtenAt = writtenAt
+    }
 
     private func world(_ catalog: DemoCatalog, now: Date) -> DemoWorld {
-        if let world = worlds[catalog.id], world.horizon > DemoWorld.milliseconds(now) { return world }
-        let world = DemoWorld(catalog, now: now)
+        if let world = worlds[catalog.id], writtenAt != nil || world.horizon > DemoWorld.milliseconds(now) { return world }
+        let world = DemoWorld(catalog, now: writtenAt ?? now)
         worlds[catalog.id] = world
         return world
     }

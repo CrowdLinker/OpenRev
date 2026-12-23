@@ -12,6 +12,9 @@ struct TestServer: Decodable, Sendable {
     let viewerToken: String
     let websiteKey: String
     let ownerCookie: String
+    /// When the demo data was written, in milliseconds.
+    let writtenAt: Double
+    var written: Date { Date(timeIntervalSince1970: writtenAt / 1000) }
 
     static let file = ProcessInfo.processInfo.environment["OPENREV_TEST_SERVER"]
     static var isRunning: Bool { file != nil }

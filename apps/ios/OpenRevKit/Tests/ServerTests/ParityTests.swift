@@ -12,10 +12,13 @@ struct ParityTests {
     let server: TestServer
     init() throws { server = try TestServer.read() }
 
-    static let day = CalendarDay(.now, in: TimeZone(identifier: "America/New_York")!)
+    /// The demo's visits lead up to today. So a test that runs past midnight must keep to the day the server got them.
+    static let written = (try? TestServer.read().written) ?? .now
+    static let demo = DemoTransport(writtenAt: written)
+    static let day = CalendarDay(written, in: TimeZone(identifier: "America/New_York")!)
     /// Periods that are over: what happens while the test runs can't change them.
     static let periods: [Period] = [
-        .yesterday, .custom(day.adding(days: -8), day.adding(days: -2)), .custom(day.adding(days: -70), day.adding(days: -20)),
+        .custom(day.adding(days: -1), day.adding(days: -1)), .custom(day.adding(days: -8), day.adding(days: -2)), .custom(day.adding(days: -70), day.adding(days: -20)),
         .custom(day.adding(days: -300), day.adding(days: -100)),
     ]
     static let filters: [[Filter]] = [
@@ -26,7 +29,7 @@ struct ParityTests {
     /// `sorted` is for lists whose equal rows come in any order.
     func compare<Value>(_ endpoint: Endpoint<Value>, sorted: Bool = false) async throws {
         async let realAnswer = Client(address: server.address(), token: server.ownerToken, transport: NetworkTransport()).load(endpoint)
-        async let demoAnswer = Client(address: DemoTransport.address, token: DemoTransport.token, transport: DemoTransport.shared).load(endpoint)
+        async let demoAnswer = Client(address: DemoTransport.address, token: DemoTransport.token, transport: Self.demo).load(endpoint)
         let (real, demo) = (try await realAnswer, try await demoAnswer)
         let (a, b) = (Self.fields(real.value, sorted), Self.fields(demo.value, sorted))
         // The icon of a group that isn't a source is any of its sources': the app doesn't show it.
@@ -73,6 +76,19 @@ struct ParityTests {
     @Test(arguments: periods, filters) func totals(period: Period, filters: [Filter]) async throws {
         try await compare(.overview(scope("demo-lumen", period, filters)))
         try await compare(.timeseries(scope("demo-lumen", period, filters)))
+    }
+
+    /// Which days a period means today. The last 24 hours and all time begin at a moment, not at a day.
+    @Test(arguments: Period.presets.filter { ![.last24Hours, .allTime].contains($0) }) func days(period: Period) async throws {
+        for _ in 0..<2 {
+            let real = try await server.client().load(.overview(scope("demo-lumen", period))).report.range
+            let demo = try await Client(address: DemoTransport.address, token: DemoTransport.token, transport: Self.demo).load(.overview(scope("demo-lumen", period))).report.range
+            // Once more, in case midnight fell between the two.
+            if real != demo { continue }
+            #expect(real != nil)
+            return
+        }
+        Issue.record("\(period.code) covers other days in the demo")
     }
 
     @Test(arguments: ReportDimension.allCases) func breakdowns(dimension: ReportDimension) async throws {

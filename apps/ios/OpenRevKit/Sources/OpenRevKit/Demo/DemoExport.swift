@@ -37,8 +37,21 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
             // Asked as of the end, so visits are complete: the loader adds each row when its time comes.
             let reports = DemoReports(world: world, now: end + DemoWorld.dayLength, query: [:])
             let names = Names(catalog)
-            var plans: [Int32: String] = [:]
-            for sale in world.sales where sale.time <= now { if let visitor = sale.visitor { plans[visitor] = catalog.plans[sale.plan].name } }
+            let sales = Dictionary(grouping: world.sales.filter { $0.visitor != nil }) { $0.visitor! }
+            /// A visitor as they are at `time`, or now if that's later.
+            func writeVisitor(_ visitor: Int32, at time: Int64, _ until: Int64) throws {
+                let until = max(now, until)
+                let own = world.visits(of: visitor)
+                let past = own.filter { world.visits[Int($0)].start <= max(now, time) }
+                let person = world.people[visitor].flatMap { $0.since > 0 && $0.since <= until ? $0 : nil }
+                let plan = sales[visitor]?.last { $0.time <= until }.map { catalog.plans[$0.plan].name }
+                try row("visitors", time, [
+                    "site_id": site, "id": DemoWorld.id("visitor", site, Int(visitor)), "first_seen": world.visits[Int(own.first ?? 0)].start,
+                    "last_seen": world.visits[Int(past.last ?? 0)].start, "sessions": past.count, "user_id": person.map { "user_\($0.index)" } ?? NSNull(),
+                    "name": person?.name ?? NSNull(), "email": person?.email ?? NSNull(),
+                    "props": person == nil ? NSNull() : plan.map { #"{"plan":"\#($0)","newsletter":"yes"}"# } ?? #"{"newsletter":"yes"}"#,
+                ])
+            }
             func visitID(_ index: Int32) -> Any { index < 0 ? NSNull() : DemoWorld.id("visit", site, Int(index)) }
 
             for (index, visit) in world.visits.enumerated() {
@@ -60,20 +73,14 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
                     }
                     try row("events", event["ts"] as? Int64 ?? visit.start, event)
                 }
-                // One row per visitor, written again with each visit after now.
-                let own = world.visits(of: visit.visitor)
-                let past = own.filter { world.visits[Int($0)].start <= max(now, visit.start) }
-                guard past.last == Int32(index) else { continue }
-                let person = world.people[visit.visitor].flatMap { $0.since > 0 && $0.since <= max(now, visit.end) ? $0 : nil }
-                try row("visitors", visit.start, [
-                    "site_id": site, "id": DemoWorld.id("visitor", site, Int(visit.visitor)), "first_seen": world.visits[Int(own.first ?? 0)].start,
-                    "last_seen": visit.start, "sessions": past.count, "user_id": person.map { "user_\($0.index)" } ?? NSNull(), "name": person?.name ?? NSNull(),
-                    "email": person?.email ?? NSNull(), "props": person == nil ? NSNull() : plans[visit.visitor].map { #"{"plan":"\#($0)","newsletter":"yes"}"# } ?? #"{"newsletter":"yes"}"#,
-                ])
+                // One row per visitor, written again with each visit and payment after now.
+                let isLast = world.visits(of: visit.visitor).last { world.visits[Int($0)].start <= max(now, visit.start) } == Int32(index)
+                if isLast { try writeVisitor(visit.visitor, at: visit.start, visit.end) }
             }
 
             for sale in world.sales {
                 guard sale.time <= end else { break }
+                if sale.time > now, let visitor = sale.visitor { try writeVisitor(visitor, at: sale.time, sale.time) }
                 var payment = reports.paymentJSON(sale)
                 for key in ["source", "channel", "referrer_domain", "country", "region", "city", "device", "browser", "os", "utm_campaign", "entry_page", "visitor_name"] {
                     payment[key] = nil
