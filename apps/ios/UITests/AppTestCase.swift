@@ -80,6 +80,10 @@ class AppTestCase: XCTestCase {
         return element
     }
 
+    /// The first payment that says where it came from: that one has a visitor. The newest can all be renewals nobody knows
+    /// the source of.
+    var tracedSale: XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch }
+
     /// Waits until something stopped moving, so a tap lands on it.
     @discardableResult
     func settled(_ element: XCUIElement) -> XCUIElement {

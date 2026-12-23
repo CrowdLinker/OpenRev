@@ -25,8 +25,8 @@ final class StoreUITests: AppTestCase {
         try XCTSkipIf(app.frame.height < 900, "The App Store takes them from the largest devices")
         shot("store-1-today")
 
-        let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch
-        scroll(to: sale).tap()
+        if !tracedSale.exists { app.buttons.matching(NSPredicate(format: "label == 'See all'")).firstMatch.tap() }
+        settled(scroll(to: tracedSale)).tap()
         wait(text(containing: "Paid"), 70)
         Thread.sleep(forTimeInterval: 2)
         shot("store-2-journey")

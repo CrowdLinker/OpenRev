@@ -94,15 +94,14 @@ final class ReportsUITests: AppTestCase {
         go(to: "revenue")
         wait(element("revenue"), 70)
         // The figures above it push the list down as they arrive.
-        let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch
+        let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from ' OR label CONTAINS 'Renewal' OR label CONTAINS 'Refund'")).firstMatch
         scroll(to: element("all-payments"))
         wait(payment, 70)
         settled(scroll(to: element("all-payments"))).tap()
         wait(element("payments"), 70)
-        // The first payment that says where it came from has a visitor.
-        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch, 70)
+        wait(payment, 70)
         shot("payments")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch.tap()
+        settled(scroll(to: tracedSale)).tap()
         wait(text(containing: "Paid"), 70)
         shot("visitor")
 
@@ -324,7 +323,9 @@ final class ReportsUITests: AppTestCase {
         shot("recurring-by")
         go(to: "visitors")
         wait(element("map"), 70)
-        settled(scroll(to: element("activity")))
+        // The heading stays where it is; the rows below it change every few seconds.
+        settled(scroll(to: text(containing: "Last 30 minutes")))
+        wait(element("activity"))
         shot("activity")
     }
 
