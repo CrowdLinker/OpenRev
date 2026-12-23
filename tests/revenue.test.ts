@@ -244,7 +244,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
 
     // Dashboard session
     const base = `/api/sites/${siteId}/stats`;
-    for (const [path, init] of [...statsEndpoints(funnelId), ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
+    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
       const r = await call(base + path, init);
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
@@ -279,6 +279,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       `/api/v1/analytics/search-keywords?${q}&sort=revenue`,
       `/api/v1/analytics/crawlers?${q}`,
       `/api/v1/analytics/social?${q}`,
+      `/api/v1/analytics/speed?${q}`,
       `/api/v1/visitors?${q}`,
       `/api/v1/visitors/visitor-rev-0001?${q}`,
       `/api/v1/goals?${q}`,

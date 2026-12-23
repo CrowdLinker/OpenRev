@@ -35,6 +35,8 @@ export interface SiteSettings {
   excludedCountries?: string[];
   excludedHostnames?: string[];
   cookieless?: boolean;
+  /** Measure how fast pages load for visitors. */
+  speed?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
   strictHostnames?: boolean;

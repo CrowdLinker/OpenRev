@@ -7,6 +7,7 @@ import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
 
@@ -207,6 +208,14 @@ export function statsRoutes() {
     shared(c, "social");
     const q = await statsQuery(c, c.get("site"));
     const report = await socialReport(c.get("rt").db, q, { platform: c.req.query("platform"), limit: Number(c.req.query("limit")) || undefined });
+    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
+  });
+
+  // For members only: how slow a website is isn't something a share link was made to show.
+  app.get("/speed", async (c) => {
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    const q = await statsQuery(c, c.get("site"));
+    const report = await speedReport(c.get("rt").db, q, { timezone: c.get("site").timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
