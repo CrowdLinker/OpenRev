@@ -1,4 +1,4 @@
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 
 export interface ProviderField {
   key: string;
@@ -32,6 +32,8 @@ export interface ProviderResult {
   payments: NormalizedPayment[];
   /** Reserved goals such as `free_trial`, `trial_started`, `subscription_ended`. */
   goals?: NormalizedGoal[];
+  /** Payments that belong to a subscription, when the provider says so apart from the payment. */
+  links?: PaymentLink[];
   /** Set when the event was valid but not relevant (shown in the integration log). */
   ignored?: string;
   /** The request was accepted without a signature (e.g. WooCommerce's setup ping), so it says nothing about the integration's health. */
@@ -40,6 +42,7 @@ export interface ProviderResult {
 
 export interface ImportPage {
   payments: NormalizedPayment[];
+  links?: PaymentLink[];
   nextCursor: string | null;
 }
 

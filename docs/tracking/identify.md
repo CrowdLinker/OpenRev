@@ -2,7 +2,7 @@
 
 By default a visitor is an anonymous id. When someone signs up or logs in, call `identify` to attach who they are. You get:
 
-- names, emails and avatars in **Visitors**, journeys and **Realtime**;
+- names and emails in **Visitors**, journeys and **Realtime**;
 - one profile per user across devices (visitors with the same `user_id` are merged);
 - better revenue attribution: payments that only carry the customer's email can be matched to the visitor.
 
@@ -27,7 +27,7 @@ window.openrev("identify", {
 | `user_id` | Your internal user id (`userId` also works). Up to 200 characters. Used to merge devices. |
 | `email` | Must be a valid email. If `user_id` is an email address, it's used as the email too. |
 | `name` | Shown instead of the random visitor name. Up to 200 characters. |
-| `image` | Avatar URL. Must start with `https://`, up to 250 characters; other values are ignored. |
+| `image` | Avatar URL. Must start with `https://`, up to 250 characters; other values are ignored. It's stored and returned by the [API](../api/README.md), but the dashboard doesn't load it and shows the visitor's initials: an image address chosen by whoever calls `identify` would tell its server when a member opens the dashboard, and their IP address. |
 | anything else | Custom properties, shown under **Properties** in the profile. Up to 10, same [limits as goal properties](goals.md#properties). New values overwrite old ones; properties you don't send are kept. |
 
 Either `user_id` or `email` is required. If you call `identify` before the script has loaded, add the [queue snippet](script-reference.md#calling-the-api-before-the-script-loads).

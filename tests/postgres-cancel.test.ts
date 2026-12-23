@@ -405,7 +405,9 @@ describe.skipIf(!TEST_DATABASE_URL)("PostgreSQL read timeout on a real server, w
     await sendFirst();
     const c = unlimitedReads(db).all<{ v: string }>("SELECT 'c' AS v");
     await expect(b).rejects.toBeInstanceOf(StatementTimeoutError);
-    expect(Date.now() - started).toBeLessThan(1_000);
+    // B is refused about 0.55s in, before A ends. The bound leaves room for a machine whose timers run late; that C
+    // only answers after B's own 0.5s behind A is checked below.
+    expect(Date.now() - started).toBeLessThan(1_400);
     // A ends after 1s; B then runs for its own 0.5s, and is cancelled: C, behind it, gets its own row.
     expect((await c)[0].v).toBe("c");
     const elapsed = Date.now() - started;

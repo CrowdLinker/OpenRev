@@ -12,6 +12,30 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading to 0.2.3: Docker Compose passes every setting in `.env`
+
+The compose files used to pass only part of `.env` to the container, so settings such as `RETENTION_DAYS`,
+`ALERT_EMAILS_MEMBERS_ONLY`, `BASE_PATH` or `DATABASE_URL` did nothing there. Once you update your copy of the compose
+file they all apply: [check your `.env` first](docker.md#updating), above all `RETENTION_DAYS` (deletes old raw data)
+and `DATABASE_URL` (another database).
+
+If the startup log warns that the SQLite database is outside `DATA_DIR`, that file is not in the Docker volume and is
+lost when the container is recreated. Stop OpenRev, copy the file into the volume, and only then remove `DATABASE_URL`:
+removing it first starts an empty database.
+
+The dashboard no longer loads the `image` a website sends with [`identify`](../tracking/identify.md): visitors show
+their initials. The image is still stored and returned by the API.
+
+### Upgrading to 0.2.3: Lemon Squeezy MRR, account tokens over MCP
+
+- **Lemon Squeezy:** a subscription's first payment now counts toward MRR, where it used to start at the first
+  renewal. Select the `subscription_created` event on your Lemon Squeezy webhook if it isn't selected yet. For
+  subscriptions that started earlier, click **Import history** again: it reads subscriptions too and links their
+  first payments, each with its plan's billing interval. Nothing is counted twice.
+- **MCP:** an instance admin's account token reaches the websites the admin is a member of, as it already did over the
+  REST API. If an assistant used such a token for other websites, add the admin to those websites.
+- The database gets one new table (`payment_links`) on the first start; there is nothing to do.
+
 ### Upgrading to 0.2.2: removed people leave email alerts, and the dashboard has a page policy
 
 Removing a member now takes their address out of the website's email alerts, and deleting an account takes it out of

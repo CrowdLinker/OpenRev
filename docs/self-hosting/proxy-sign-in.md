@@ -115,6 +115,30 @@ The answer is `{ "ok": true, "user": { ... }, "changed": true }`. `user` is null
 never knew. OpenRev still keeps a note of that removal, so a token signed before it can't create their account. An
 email that belongs to another person's account answers 409.
 
+### Erase a person
+
+Send `forget: true` with the role `"removed"` when someone deletes their account in your proxy, or asks you to erase
+their data:
+
+```bash
+curl -X POST https://analytics.example.com/api/setup/proxy-users \
+  -H "Authorization: Bearer $PROVISIONING_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"sub": "user_123", "role": "removed", "forget": true}'
+```
+
+Besides removing them, OpenRev then:
+
+- erases their name and email address. Their account stays as `removed:<id>`, for the records that point at it,
+- takes their address out of every email alert, and turns off an alert with no one left,
+- disconnects the Google accounts they connected, and asks Google to revoke the access. Websites that used them ask to
+  connect again. OpenRev asks Google once. When Google doesn't confirm, the log says so, and the person can remove the
+  access themselves in their Google Account. When a saved connection can't be read (`OPENREV_SECRET` changed), it's
+  deleted without asking Google.
+
+Their address is free again: another person can have it. You can send it for someone you removed before. It can't be
+undone. If you let them in again later, they get their account back with the name and address you send then.
+
 The endpoint only exists when both `PROVISIONING_SECRET` and `PROXY_AUTH_SECRET` are set.
 
 ### Keep syncs in order
