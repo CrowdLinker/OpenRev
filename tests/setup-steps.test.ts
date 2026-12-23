@@ -133,6 +133,16 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     expect((await steps()).provider).toMatchObject({ state: "problem", reason: "error" });
   });
 
+  it("bots cost one query per website, not one per request", async () => {
+    const run = vi.spyOn(rt.db, "run");
+    for (let i = 0; i < 5; i++) await noteRefusal(rt.db, site.id, "bot", "https://example.com/");
+    expect(run).toHaveBeenCalledTimes(1);
+    // They don't use up the owner's turn.
+    for (let i = 0; i < 5; i++) await noteRefusal(rt.db, site.id, "hostname_not_allowed", "https://other.example.net/");
+    expect(run).toHaveBeenCalledTimes(2);
+    run.mockRestore();
+  });
+
   it("a bot doesn't hide what's wrong with the owner's visits", async () => {
     await noteRefusal(rt.db, site.id, "bot", "https://example.com/");
     await noteRefusal(rt.db, site.id, "hostname_not_allowed", "https://other.example.net/");
