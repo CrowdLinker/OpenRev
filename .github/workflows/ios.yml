@@ -128,3 +128,34 @@ jobs:
             ${{ runner.temp }}/screens/*.ips
             ${{ runner.temp }}/*.log
           retention-days: 14
+
+  archive:
+    name: Archive for the App Store
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # As it would be uploaded, but not signed: that needs keys, which a pull request must never have.
+      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild archive -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/archive.log" 2>&1 ||
+            { grep -E "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40; tail -5 "$RUNNER_TEMP/archive.log"; exit 1; }
+      - name: Check what's in it
+        run: |
+          app="$RUNNER_TEMP/OpenRev.xcarchive/Products/Applications/OpenRev.app"
+          widgets="$app/PlugIns/OpenRevWidgets.appex"
+          value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist"; }
+          same() { if [ "$2" != "$3" ]; then echo "::error::$1: '$2' isn't '$3'"; exit 1; fi; }
+          # App Store Connect refuses an app whose widgets have another version or an id outside the app's.
+          for key in CFBundleShortVersionString CFBundleVersion; do same $key "$(value "$widgets" $key)" "$(value "$app" $key)"; done
+          same "The widgets' id" "$(value "$widgets" CFBundleIdentifier)" "$(value "$app" CFBundleIdentifier).widgets"
+          same ITSAppUsesNonExemptEncryption "$(value "$app" ITSAppUsesNonExemptEncryption)" false
+          value "$app" NSCameraUsageDescription
+          ls "$app/PrivacyInfo.xcprivacy" "$widgets/PrivacyInfo.xcprivacy" "$app/Assets.car"
+          # What only tests use must not be in it.
+          if strings "$app/OpenRev" "$widgets/OpenRevWidgets" | grep -E "ui-testing|DEMO_TIME_ZONE"; then exit 1; fi
+          # What the upload tool of this Xcode understands.
+          xcrun altool --help 2>&1 | grep -i -A2 -E "api|p8|upload-(app|package)" | head -80 || true
+          du -sh "$app"
