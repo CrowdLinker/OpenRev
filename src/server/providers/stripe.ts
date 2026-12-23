@@ -32,6 +32,9 @@ function invoiceMetadata(invoice: Obj): Obj[] {
 
 const isProration = (l: Obj) => !!(l.proration ?? l.parent?.subscription_item_details?.proration ?? l.parent?.invoice_item_details?.proration);
 const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "invoice_item_details";
+/** The first interval that the lines' prices tell. Only API versions before 2025-03-31 have it. */
+const recurringInterval = (lines: Obj[]) =>
+  lines.map((l) => l.price?.recurring ?? l.plan).map((r?: Obj) => parseInterval(r?.interval, r?.interval_count)).find(Boolean) ?? null;
 
 /**
  * The billing interval of a subscription invoice, from the plan's own line: its price's recurring interval, or (since
@@ -39,7 +42,7 @@ const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "inv
  *
  * Every line has a period, but only a whole one tells the interval. A mid-cycle change adds lines for the rest of the
  * old period, a trial a free line for its length, and a setup fee no period at all. When only such lines are there the
- * interval is unknown (null), and MRR uses that of the subscription's other payments. The longest line wins, because
+ * interval is null, and MRR uses that of the subscription's other payments (or partialLink's). The longest line wins, because
  * usage can be billed for part of the plan's period.
  *
  * A first invoice is the exception: with a fixed billing date its only line is marked as partial, but the amount is for
@@ -48,36 +51,57 @@ const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "inv
 function invoiceInterval(invoice: Obj): BillingInterval | null {
   const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
   if (!lines.length) return intervalFromPeriod(invoice.period_start, invoice.period_end);
-  const recurring = (l: Obj) => {
-    const r: Obj | undefined = l.price?.recurring ?? l.plan;
-    return parseInterval(r?.interval, r?.interval_count);
-  };
   const whole = lines.filter((l) => !isProration(l) && !isOneOff(l));
   const partial = lines.filter((l) => isProration(l) && !(l.amount < 0));
-  const first = (from: Obj[], read: (l: Obj) => BillingInterval | null) => from.map(read).find(Boolean) ?? null;
   const longest = (from: Obj[]) =>
     from
       .filter((l) => l.amount !== 0)
       .map((l) => intervalFromPeriod(l.period?.start, l.period?.end))
       .reduce((a, b) => (a && (!b || intervalDays(a) >= intervalDays(b)) ? a : b), null);
-  const known = first(whole, recurring) ?? longest(whole) ?? first(partial, recurring);
-  return known ?? (invoice.billing_reason === "subscription_create" ? longest(partial) : null);
+  const known = recurringInterval(whole) ?? longest(whole);
+  return known ?? (invoice.billing_reason === "subscription_create" ? (recurringInterval(partial) ?? longest(partial)) : null);
+}
+
+/** For an invoice that bills only the rest of a period, after a mid-cycle change: what MRR needs to count the plan in full. */
+function partialLink(invoice: Obj): PaymentLink | null {
+  const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
+  const subscriptionId = invoiceSubscription(invoice);
+  if (!subscriptionId || !lines.some(isProration) || invoiceInterval(invoice)) return null;
+  const total = num(invoice.total) ?? 0;
+  const taxes: Obj[] = invoice.total_taxes ?? invoice.total_tax_amounts ?? [];
+  // The plan's price leaves out only tax that is added on top of it.
+  const added = taxes.filter((t) => t.tax_behavior === "exclusive" || t.inclusive === false).reduce((n, t) => n + (num(t.amount) ?? 0), 0);
+  return {
+    transactionId: invoice.id,
+    subscriptionId,
+    partialTax: total > added && added > 0 ? total / (total - added) : 1,
+    planInterval: recurringInterval(lines.filter((l) => isProration(l) && !(l.amount < 0))),
+  };
 }
 
 function invoiceSubscription(invoice: Obj): string | null {
   return str(invoice.subscription) ?? str(invoice.parent?.subscription_details?.subscription) ?? null;
 }
 
-/** What a subscription costs per billing period, or null when it can't be told: usage-based or tiered prices, discounts. */
+/** How often all of a subscription's items bill, or null when they differ. */
+function planInterval(sub: Obj): BillingInterval | null {
+  const all: (BillingInterval | null)[] = (sub.items?.data ?? []).map((i: Obj) => parseInterval(i.price?.recurring?.interval, i.price?.recurring?.interval_count));
+  return all.length && all.every((i) => i && i.unit === all[0]?.unit && i.count === all[0].count) ? all[0] : null;
+}
+
+/**
+ * What a subscription costs per billing period, or null when it can't be told: usage-based or tiered prices, discounts, a
+ * price's amount in another currency, or a change that waits for its payment (`pending_if_incomplete`).
+ */
 function planAmount(sub: Obj): number | null {
   const items: Obj[] = sub.items?.data ?? [];
-  if (!items.length || sub.items?.has_more || sub.discount || sub.discounts?.length) return null;
+  if (!items.length || sub.items?.has_more || sub.discount || sub.discounts?.length || sub.pending_update) return null;
+  if (!planInterval(sub)) return null;
   let total = 0;
   for (const item of items) {
     const price: Obj = item.price ?? {};
-    const first: Obj = items[0].price ?? {};
-    const same = price.recurring?.interval === first.recurring?.interval && price.recurring?.interval_count === first.recurring?.interval_count;
-    if (!same || price.recurring?.usage_type === "metered" || typeof price.unit_amount !== "number" || price.transform_quantity) return null;
+    if (item.discounts?.length || (sub.currency && price.currency && price.currency !== sub.currency)) return null;
+    if (price.recurring?.usage_type === "metered" || typeof price.unit_amount !== "number" || price.transform_quantity) return null;
     total += price.unit_amount * (num(item.quantity) ?? 1);
   }
   return total;
@@ -87,15 +111,17 @@ function planAmount(sub: Obj): number | null {
  * What a subscription's update says about the invoice it just got: whether that ends a free trial, and the plan's full
  * price, which an invoice for part of a period doesn't show. Stripe creates that invoice before anyone pays it.
  */
-function invoiceLink(sub: Obj, previous: Obj): PaymentLink | null {
+function invoiceLink(sub: Obj, previous: Obj, at: unknown): PaymentLink | null {
   const invoice = str(sub.latest_invoice);
   const id = str(sub.id);
-  if (!invoice || !id || !("latest_invoice" in previous)) return null;
+  // A change that waited for its payment is applied by a later update, without a new invoice.
+  if (!invoice || !id || !("latest_invoice" in previous || previous.pending_update)) return null;
   return {
     transactionId: invoice,
     subscriptionId: id,
-    afterTrial: previous.status === "trialing" && sub.status !== "canceled",
+    trialEndedAt: previous.status === "trialing" && sub.status !== "canceled" ? (toMs(sub.trial_end) ?? toMs(at)) : null,
     planAmount: planAmount(sub),
+    planInterval: planInterval(sub),
   };
 }
 
@@ -178,6 +204,8 @@ export function parseStripeEvent(event: Obj): ProviderResult {
       // A subscription started in Checkout also sends checkout.session.completed, which then has the last word.
       if (p.type === "new") p.origin = obj.billing_reason === "manual" ? "invoice" : "no_checkout";
       payments.push(p);
+      const link = partialLink(obj);
+      if (link) links.push(link);
       break;
     }
     case "payment_intent.succeeded": {
@@ -225,7 +253,7 @@ export function parseStripeEvent(event: Obj): ProviderResult {
     }
     case "customer.subscription.updated": {
       const prev = event.data?.previous_attributes ?? {};
-      const link = invoiceLink(obj, prev);
+      const link = invoiceLink(obj, prev, event.created);
       if (link) links.push(link);
       if (obj.cancel_at_period_end && prev.cancel_at_period_end === false) {
         goals.push({ name: "subscription_cancel_scheduled", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
@@ -310,6 +338,7 @@ export const stripe: PaymentProvider = {
     if (!["sessions", "invoices", "charges"].includes(phase)) throw new Error("Invalid import cursor");
     const qs = `limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
     const payments: NormalizedPayment[] = [];
+    const links: PaymentLink[] = [];
     let list: Obj;
     if (phase === "sessions") {
       list = await stripeGet(key, `checkout/sessions?${qs}&status=complete`);
@@ -322,7 +351,9 @@ export const stripe: PaymentProvider = {
       list = await stripeGet(key, `invoices?${qs}&status=paid`);
       for (const inv of list.data ?? []) {
         const p = fromInvoice(inv);
+        const link = p && partialLink(inv);
         if (p) payments.push(p);
+        if (link) links.push(link);
       }
     } else {
       list = await stripeGet(key, `charges?${qs}`);
@@ -338,6 +369,6 @@ export const stripe: PaymentProvider = {
     if (list.has_more && last) next = `${phase}:${last}`;
     else if (phase === "sessions") next = "invoices:";
     else if (phase === "invoices") next = "charges:";
-    return { payments, nextCursor: next };
+    return { payments, links, nextCursor: next };
   },
 };

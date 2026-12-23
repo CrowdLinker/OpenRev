@@ -602,12 +602,16 @@ CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
   {
     id: 30,
     name: "trials and plan prices on payment links",
-    // What a subscription's own event says about the payment it names (Stripe's `latest_invoice`). after_trial: 1 when
-    // it's the first charge after a free trial. plan_amount: the plan's full price per billing period in the payment's
-    // minor units, which a charge for part of a period doesn't show.
+    // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
+    // trial ended. plan_amount: the plan's full price per billing period, before tax, in the payment's minor units.
+    // plan_interval: how often it bills. partial_tax: only set when the payment is for just part of a billing period, its
+    // total divided by its total before tax.
     sql: `
-ALTER TABLE payment_links ADD COLUMN after_trial INTEGER;
+ALTER TABLE payment_links ADD COLUMN trial_ended_at BIGINT;
 ALTER TABLE payment_links ADD COLUMN plan_amount BIGINT;
+ALTER TABLE payment_links ADD COLUMN partial_tax DOUBLE PRECISION;
+ALTER TABLE payment_links ADD COLUMN plan_interval TEXT;
+ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
 `,
   },
 ];

@@ -4,7 +4,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
-import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, linkSubscription, recordPayment, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { notifyPayment } from "./notify";
@@ -191,6 +191,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
     imported++;
   }
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
+  if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
   return { imported, nextCursor: page.nextCursor };
 }

@@ -3,6 +3,7 @@ import type { Database } from "../../src/server/db/types";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { SESSION, VISITOR } from "./_helpers";
+import managed from "./fixtures/stripe-managed-payments.json";
 import realEvents from "./fixtures/stripe-subscriptions.json";
 import { replay } from "./replay";
 
@@ -115,18 +116,77 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     expect(await change(30, "subscription_cycle", [line(-1000, mid, 15, true), line(24_000, next, 365)], 90)).toMatchObject({ mrr: 1917, subscribers: 1 });
   });
 
-  it("doesn't count a customer twice when a trial started with a paid setup fee", async () => {
+  // Hand-written events, for what the recorded ones don't have: older API versions, tax, and unusual orders.
+  const bill = (amount: number, from: number, days: number, proration = false, old?: string) => ({
+    amount,
+    period: { start: from, end: from + days * DAY },
+    ...(old
+      ? { type: "subscription", proration, price: { recurring: { interval: old, interval_count: 1 } } }
+      : { parent: { type: "subscription_item_details", subscription_item_details: { proration } } }),
+  });
+  const paid = (id: string, billing_reason: string, at: number, lines: { amount: number }[], tax = 0) => {
+    const total = lines.reduce((n, l) => n + l.amount, 0) + tax;
+    const total_taxes = tax ? [{ amount: tax, tax_behavior: "exclusive" }] : [];
+    const object = { id, customer: "cus_1", currency: "usd", billing_reason, amount_paid: total, total, total_taxes, status_transitions: { paid_at: at }, subscription: "sub_1", lines: { data: lines } };
+    return { id: `evt_${id}`, type: "invoice.paid", created: at, data: { object } };
+  };
+  const updated = (at: number, latest_invoice: string, unit_amount: number, interval: string, previous: object = {}) => {
+    const items = { data: [{ quantity: 1, price: { currency: "usd", unit_amount, recurring: { interval, interval_count: 1, usage_type: "licensed" } } }] };
+    const object = { id: "sub_1", status: "active", currency: "usd", trial_end: at, latest_invoice, items };
+    return { id: `evt_u_${latest_invoice}`, type: "customer.subscription.updated", created: at, data: { object, previous_attributes: { latest_invoice: "in_0", ...previous } } };
+  };
+  const run = async (events: { created: number }[]) => {
     const r = await replay("stripe", makeDb, { start: (START - 3600) * 1000 });
-    await r.deliver(START * 1000, first);
-    const ended = {
-      id: "evt_ended",
-      type: "customer.subscription.updated",
-      created: START + 14 * DAY,
-      data: { object: { id: "sub_1", status: "active", latest_invoice: "in_2" }, previous_attributes: { status: "trialing", latest_invoice: "in_1" } },
-    };
-    await r.deliver((START + 14 * DAY) * 1000, ended);
-    await r.deliver((START + 14 * DAY + 3600) * 1000, invoice("in_2", "subscription_cycle", START + 14 * DAY + 3600));
-    expect((await r.payments()).map((p) => p.type)).toEqual(["new", "renewal"]);
+    let now = START;
+    for (const e of events) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, e);
+    return { types: async () => Object.fromEntries((await r.payments()).map((p) => [p.transaction_id, p.type])), mrr: async (day: number) => (await r.mrr((START + day * DAY) * 1000)).mrr };
+  };
+
+  const END = START + 14 * DAY;
+  const trialEnd = updated(END, "in_2", 2000, "month", { status: "trialing" });
+  const charge = paid("in_2", "subscription_cycle", END + 3600, [bill(2000, END, 30)]);
+  const fee = paid("in_1", "subscription_create", START, [bill(500, START, 14)]);
+  it.each([
+    ["a paid setup fee first", [fee, trialEnd, charge], { in_1: "new", in_2: "renewal" }],
+    ["the setup fee's event last", [trialEnd, charge, fee], { in_1: "new", in_2: "renewal" }],
+    ["a free first month", [trialEnd, paid("in_2", "subscription_cycle", END, [bill(0, END, 30)]), paid("in_3", "subscription_cycle", END + 30 * DAY, [bill(2000, END + 30 * DAY, 30)])], { in_3: "new" }],
+    ["a trial that only moved the billing date", [paid("in_1", "subscription_cycle", START, [bill(2000, START, 30)]), trialEnd, charge], { in_1: "renewal", in_2: "renewal" }],
+    ["the trial's end told last", [charge, trialEnd], { in_2: "new" }],
+  ])("counts one new customer after a trial: %s", async (_label, events, types) => {
+    expect(await (await run(events)).types()).toEqual(types);
+  });
+
+  const MID = START + 15 * DAY;
+  const HALF = START + 182 * DAY;
+  const LATE = START + 320 * DAY;
+  const upgrade = (at: number, days: number, credit: number, price: number, tax = 0, old?: string) =>
+    paid("in_2", "subscription_update", at, [bill(-credit, at, days, true, old), bill(price, at, days, true, old)], tax);
+  it.each([
+    ["older API, monthly", [paid("in_1", "subscription_create", START, [bill(2000, START, 30, false, "month")]), updated(MID, "in_2", 5000, "month"), upgrade(MID, 15, 1000, 2500, 0, "month")], { 14: 2000, 16: 5000 }],
+    ["older API, yearly", [paid("in_1", "subscription_create", START, [bill(24000, START, 365, false, "year")]), updated(HALF, "in_2", 48000, "year"), upgrade(HALF, 183, 12000, 24000, 0, "year")], { 100: 2000, 190: 4000 }],
+    ["older API, without the subscription's event", [upgrade(HALF, 183, 60000, 120000, 0, "year")], { 190: 5000 }],
+    ["yearly, nothing seen before", [updated(HALF, "in_2", 240000, "year"), upgrade(HALF, 183, 60000, 120000)], { 183: 20000, 240: 20000 }],
+    ["20% tax on top", [paid("in_1", "subscription_create", START, [bill(2000, START, 30)], 400), updated(MID, "in_2", 2200, "month"), upgrade(MID, 15, 1000, 1100, 20)], { 14: 2400, 16: 2640 }],
+    ["near the end of a year, not renewed", [paid("in_1", "subscription_create", START, [bill(24000, START, 365)]), updated(LATE, "in_2", 48000, "year"), upgrade(LATE, 45, 3000, 6000)], { 300: 2000, 330: 4000, 400: 0 }],
+  ])("shows an upgrade invoiced at once in full: %s", async (_label, events, expected) => {
+    const r = await run(events);
+    for (const [day, mrr] of Object.entries(expected)) expect([day, await r.mrr(Number(day))]).toEqual([day, mrr]);
+  });
+
+  // A real sale through Managed Payments, where Stripe is the seller and adds the tax: $20 plus $2.60. Its next cycle was
+  // brought forward with a trial, which must not make the renewal a second sale.
+  it("counts a Managed Payments subscription, its renewal and a partial refund", async () => {
+    const at = managed[0].created;
+    const r = await replay("stripe", makeDb, { start: (at - 3600) * 1000 });
+    await r.visit((at - 600) * 1000, "visitor-gus", "session-gus", "newsletter");
+    let now = at;
+    for (const e of managed) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
+    expect((await r.payments()).map((p) => [p.type, p.amount, p.currency, p.visitor_id, p.source])).toEqual([
+      ["new", 2260, "USD", "visitor-gus", "newsletter"],
+      ["renewal", 2260, "USD", "visitor-gus", "newsletter"],
+      ["refund", -500, "USD", "visitor-gus", "newsletter"],
+    ]);
+    expect(await r.mrr((now + DAY) * 1000)).toMatchObject({ mrr: 2260, subscribers: 1, new_subscribers: 1 });
   });
 
   // Events a Stripe test account really sent (API version 2026-12-16.endive), with ids and links replaced. The
