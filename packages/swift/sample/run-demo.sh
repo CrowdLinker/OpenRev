@@ -30,7 +30,7 @@ launch() {
     SIMCTL_CHILD_OPENREV_HOST=$OPENREV_HOST SIMCTL_CHILD_OPENREV_WEBSITE_ID=$OPENREV_WEBSITE_ID \
       SIMCTL_CHILD_OPENREV_DEMO_USER=$OPENREV_DEMO_USER SIMCTL_CHILD_OPENREV_DEMO_LINK=${1:-} xcrun simctl launch "$device" "$app"
   else
-    OPENREV_DEMO_LINK=${1:-} "$bundle/Contents/MacOS/LittleLibrary" >>"$shots/macos.log" 2>&1 &
+    NSUnbufferedIO=YES OPENREV_DEMO_LINK=${1:-} "$bundle/Contents/MacOS/LittleLibrary" >>"$shots/macos.log" 2>&1 &
     pid=$!
   fi
 }

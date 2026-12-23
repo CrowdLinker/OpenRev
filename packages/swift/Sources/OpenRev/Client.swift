@@ -30,6 +30,8 @@ struct Clock: Sendable {
 /// Every property is used on `queue` only, which is what makes `@unchecked Sendable` true. The public methods can be
 /// called on any thread: they note the time and return, and the work happens on the queue, in the order of the calls.
 final class Client: @unchecked Sendable {
+    /// How long events wait for a link at most, counted from the start.
+    static let longestHold: Double = 10_000
     static let sessionTimeout: Double = 30 * 60_000
     /// A link can hand its visitor id to an install this young, as cross-domain links do for new browsers.
     static let adoptWindow: Double = 24 * 3_600_000
@@ -67,6 +69,8 @@ final class Client: @unchecked Sendable {
     private var path = "/"
 
     private var holding = false
+    private var holdTime: Double = 0
+    private var releaseIsDue = false
     private var drafts: [Draft] = []
     private var whenReady: [() -> Void] = []
 
@@ -98,12 +102,15 @@ final class Client: @unchecked Sendable {
 
     // MARK: Calls, from any thread
 
-    /// Loads what the last launch left. With `hold`, events wait that long before they're sent, so the link that opened
-    /// the app can still say which visitor they belong to.
+    /// Loads what the last launch left. With `hold`, events aren't sent until the app has been in front, or on its first
+    /// screen, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
+    /// start here: a slow launch can take longer than that.
     func start(hold: Double) {
         queue.async { [self] in
             holding = hold > 0
-            if holding { clock.after(hold, queue) { [weak self] in self?.release() } }
+            holdTime = hold
+            // Launched in the background: events still go out.
+            if holding { clock.after(max(hold, Self.longestHold), queue) { [weak self] in self?.release() } }
             _ = load()
             pump()
         }
@@ -309,6 +316,11 @@ final class Client: @unchecked Sendable {
     private func enterForeground(_ time: Double) {
         seenForeground = true
         if foregroundAt == nil { foregroundAt = time }
+        if holding && !releaseIsDue {
+            // The app is up, so the link that opened it comes about now.
+            releaseIsDue = true
+            clock.after(holdTime, queue) { [weak self] in self?.release() }
+        }
     }
 
     // MARK: Events, on the queue

@@ -18,6 +18,27 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(Set(app.server.events.map { $0["sessionId"]?.text }).count, 1)
     }
 
+    func testASlowLaunchStillWaitsForTheLink() {
+        let app = FakeApp()
+        app.launch(hold: 1000, inFront: false)
+        app.client.identify(userId: "usr_1", email: nil, name: nil, image: nil, props: nil)
+        app.wait(4000)
+        app.client.screen("Home")
+        app.wait(500)
+        XCTAssertEqual(app.server.requests, 0, "events wait for the link")
+        app.client.handleURL("https://example.com/open?_or_vid=visitor-web-0001")
+        app.wait(500)
+        XCTAssertEqual(app.server.events.map { $0["visitorId"]?.text }, ["visitor-web-0001", "visitor-web-0001"])
+    }
+
+    func testAnAppLaunchedInTheBackgroundSendsItsEvents() {
+        let app = FakeApp()
+        app.launch(hold: 1000, inFront: false)
+        app.client.track("synced", nil)
+        app.wait(10_000)
+        XCTAssertEqual(app.server.names, ["synced"])
+    }
+
     func testEventsMadeWhileWaitingForALinkSurviveAKill() {
         let app = FakeApp()
         app.launch(hold: 1000)

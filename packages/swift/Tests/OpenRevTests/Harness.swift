@@ -14,10 +14,10 @@ final class FakeApp: @unchecked Sendable {
     private(set) var client: Client!
 
     /// Starts the app. With `hold`, it's still waiting for the link that opened it.
-    func launch(url: String? = nil, hold: Double = 0) {
+    func launch(url: String? = nil, hold: Double = 0, inFront: Bool = true) {
         client = Client(info: Self.info, store: Store(folder: folder), transport: server, clock: time.clock)
         client.start(hold: hold)
-        client.foreground()
+        if inFront { client.foreground() }
         if let url { client.handleURL(url) }
         settle()
     }
