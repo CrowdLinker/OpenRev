@@ -32,14 +32,19 @@ export async function eraseRoute(c: Context<AppEnv>, { site, canSeeRevenue }: { 
   const options: EraseOptions = { related, also, confirmMany: body.confirm_many === true };
   const erased = body.preview !== true;
   try {
+    // Who paid, and with which email, is revenue data. So "only a payment" and "nothing" look the same without access:
+    // it always has to be confirmed, and a long list of payments is worked through here instead of answering `more`.
+    if (!canSeeRevenue && erased && !options.confirmMany) throw new MaybePlaceholder();
     const counts = await (erased ? erasePerson : previewErase)(c.get("rt"), site, who, options);
-    // Who paid, and with which email, is revenue data. So "only a payment" and "nothing" look the same without access.
     if (!canSeeRevenue) {
-      const { visitors, visits, events, recordings, many, more } = counts ?? { visitors: 0, visits: 0, events: 0, recordings: 0, many: false, more: false };
-      return { erased, visitors, visits, events, recordings, many, more };
+      let last = counts;
+      for (let i = 0; erased && last?.morePayments && i < 5; i++) last = await erasePerson(c.get("rt"), site, who, options);
+      const { visitors, visits, events, recordings } = counts ?? { visitors: 0, visits: 0, events: 0, recordings: 0 };
+      const more = !!last && (erased ? last.more : last.moreVisitors);
+      return { erased, visitors, visits, events, recordings, many: true, more };
     }
     if (!counts) fail(404, "There's nothing about this person");
-    const { userIds, others, ...rest } = counts;
+    const { userIds, others, morePayments: _, moreVisitors: __, ...rest } = counts;
     return { erased, ...rest, user_ids: userIds, others: { visitors: others.visitors, emails: others.emails, user_ids: others.userIds } };
   } catch (err) {
     if (err instanceof MaybePlaceholder) fail(409, err.message);

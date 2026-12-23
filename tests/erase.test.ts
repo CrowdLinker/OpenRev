@@ -5,8 +5,9 @@ import type { Database } from "../src/server/db/types";
 import { sha256Hex } from "../src/server/lib/crypto";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { setByHand, undoByHand } from "../src/server/services/by-hand";
-import { erasePerson, MANY, MaybePlaceholder, previewErase } from "../src/server/services/erase";
+import { erasePerson, MANY, MaybePlaceholder, previewErase, unnameErased } from "../src/server/services/erase";
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
+import { explainUntraced } from "../src/server/services/match";
 import { recordPayment, saveRef, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -203,6 +204,65 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     }
   });
 
+  it("takes the name off the visitor of a payment that was on its way, but not off someone else's", async () => {
+    await people();
+    // The browser is used by someone else when the payment gets there.
+    const store = (later: Runtime) => recordPayment(later, site, { provider: "stripe", transactionId: "tx-1", type: "new", amount: 1000, currency: "USD", email: JANE, name: "Jane Doe", customerId: "cus_jane" });
+    await store(interrupted("INSERT INTO payments", async () => {
+      await erasePerson(rt, site, { visitorId: "visitor-laptop" });
+      await identify("visitor-laptop", { userId: "usr-ann" });
+    }));
+    expect(await db.first("SELECT user_id, email, name FROM visitors WHERE site_id = ? AND id = 'visitor-laptop'", [site.id])).toEqual({ user_id: "usr-ann", email: null, name: null });
+    expect(await payment("tx-1")).toMatchObject(NAMELESS);
+    // Ann's own name and email came after Jane's.
+    await unnameErased(db, site.id, { visitorId: "visitor-laptop", email: JANE, name: "Jane Doe" });
+    await identify("visitor-laptop", { userId: "usr-ann", name: "Ann", email: "ann@example.com" });
+    await unnameErased(db, site.id, { visitorId: "visitor-laptop", email: JANE, name: "Jane Doe" });
+    expect(await db.first("SELECT user_id, email, name FROM visitors WHERE site_id = ? AND id = 'visitor-laptop'", [site.id])).toEqual({ user_id: "usr-ann", email: "ann@example.com", name: "Ann" });
+  });
+
+  it("also takes the name off when a later step fails", async () => {
+    await people();
+    const fails = (part: string, erase: () => Promise<unknown>): Runtime => {
+      const run = async (sql: string, params?: never[]) => {
+        if (!sql.includes(part)) return db.run(sql, params);
+        await erase();
+        throw new Error("database is away");
+      };
+      return { ...rt, db: Object.assign(Object.create(db), { run }) };
+    };
+    const later = fails("payment_links", () => erasePerson(rt, site, { visitorId: "visitor-laptop" }));
+    await expect(recordPayment(later, site, { provider: "stripe", transactionId: "tx-late", type: "new", amount: 5, currency: "USD", email: JANE, name: "Jane Doe" })).rejects.toThrow("away");
+    expect(await payment("tx-late")).toMatchObject({ email: null, name: null });
+    await identify("visitor-kim", { userId: "usr-kim" });
+    await pay("tx-kim", { email: "kim@example.com" });
+    const broken = { ...rt, db: Object.assign(Object.create(db), { all: async (sql: string, params?: never[]) => {
+      if (!sql.includes("FROM payments") || sql.includes("SELECT id, provider, transaction_id, customer_id")) return db.all(sql, params);
+      await erasePerson(rt, site, { email: "kim@example.com" });
+      throw new Error("database is away");
+    } }) } as Runtime;
+    await identifyVisitor(broken, site, { visitorId: "visitor-kim", name: "Kim", email: "kim@example.com" }).catch(() => {});
+    expect(await everything()).not.toMatch(/kim@|"Kim"/);
+  });
+
+  it("gives payments one customer when a person is erased twice at once", async () => {
+    for (let i = 0; i < 4; i++) await pay(`tx-${i}`, { email: JANE, customerId: `cus_${i}` });
+    await Promise.all([erasePerson(rt, site, { email: JANE }), erasePerson(rt, site, { email: JANE })]);
+    const stored = await db.all<{ token: string }>("SELECT DISTINCT token FROM erased WHERE site_id = ?", [site.id]);
+    expect(stored).toHaveLength(1);
+    expect(await count("payments", "customer_id = ?", [stored[0].token])).toBe(4);
+  });
+
+  it("deletes test payments of their customers, and knows its own mark from a provider's customer id", async () => {
+    await pay("tx-1", { email: JANE, customerId: "erased_customer42" });
+    expect(await explainUntraced(rt, site, (await payment("tx-1"))!)).not.toBe("erased");
+    await db.run("INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, customer_id) VALUES (?, 'stripe', 'tx-test', 'int', 'new', 0, 0, 'erased_customer42')", [site.id]);
+    await erasePerson(rt, site, { email: JANE });
+    expect(await count("test_payments")).toBe(0);
+    expect((await payment("tx-1"))!.customer_id).not.toBe("erased_customer42");
+    expect(await explainUntraced(rt, site, (await payment("tx-1"))!)).toBe("erased");
+  });
+
   it("also deletes a recording that starts while it runs", async () => {
     await people();
     const start = () =>
@@ -278,11 +338,15 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
       Promise.all(Array.from({ length: n / 100 }, (_, k) => db.run(`INSERT INTO ${table} (${columns}) VALUES ${Array.from({ length: 100 }, (_, i) => row(k * 100 + i)).join(", ")}`)));
     await add("visitors", "site_id, id, first_seen, last_seen, email", (i) => `('${site.id}', 'visitor-l${i}', 0, 0, '${JANE}')`, 2000);
     await add("payments", "id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, email, created_at", (i) => `('${site.id}-${i}', '${site.id}', 'stripe', 'tx-l${i}', 'new', 1, 'USD', 1, 'USD', 0, '${JANE}', 0)`, 1600);
+    // A visitor without a name, that only one of the payments leads to.
+    await event("visitor-byhand");
+    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand' WHERE site_id = ?", [site.id]);
     let calls = 0;
     for (let more = true; more && calls < 10; calls++) more = !!(await erasePerson(rt, site, { visitorId: "visitor-l7" }, { confirmMany: true }))?.more;
     expect(calls).toBeLessThan(6);
     expect(await count("visitors")).toBe(0);
     expect(await count("payments", "email IS NOT NULL")).toBe(0);
+    expect(await count("sessions")).toBe(0);
   }, 30_000);
 
   it("doesn't let a later webhook, import or identify bring them back", async () => {
@@ -363,6 +427,15 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
       await pay("tx-only", { email: "only@example.com" });
       const answers = await Promise.all(["only@example.com", "none@example.com"].map(async (email) => (await post(url, "admin", { email, preview: true })).json()));
       expect(answers[0]).toEqual(answers[1]);
+      // Nor does the question whether it's one person: it's always asked. And a long list is done in one go.
+      for (const name of ["Ann", "Ben", "Cid", "Dan"]) await pay(`tx-${name}`, { email: "guest@example.com", name });
+      for (const email of ["guest@example.com", "none@example.com"]) expect((await post(url, "admin", { email })).status).toBe(409);
+      expect(await (await post(url, "admin", { email: "guest@example.com", preview: true })).json()).toEqual(answers[1]);
+      const rows = Array.from({ length: 1600 }, (_, i) => `('${site.id}-g${i}', '${site.id}', 'stripe', 'tx-g${i}', 'new', 1, 'USD', 1, 'USD', 0, 'guest@example.com', 0)`);
+      for (let i = 0; i < 1600; i += 100) await db.run(`INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, email, created_at) VALUES ${rows.slice(i, i + 100).join(", ")}`);
+      const [some, none] = await Promise.all(["guest@example.com", "none@example.com"].map(async (email) => (await post(url, "admin", { email, confirm_many: true })).json()));
+      expect(some).toEqual(none);
+      expect(await count("payments", "email = 'guest@example.com'")).toBe(0);
       for (const key of ["payments", "emails", "user_ids", "userIds", "others"]) expect(admin).not.toHaveProperty(key);
       expect(await count("visitors")).toBe(3);
       expect(await (await post(url, "owner", { visitor_id: "visitor-laptop" })).json()).toMatchObject({ erased: true });

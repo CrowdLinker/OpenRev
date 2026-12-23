@@ -389,20 +389,23 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
       params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],
     });
   }
-  await db.batch(statements);
-  // A link the provider sent before the payment (linkSubscription). Run once the payment is stored, not with it:
-  // whichever of the two writes is stored second then sees the other's.
-  if (!input.subscriptionId && input.type !== "refund" && !(existing?.subscription_id && existing.billing_interval)) {
-    await db.run(APPLY_LINK_SQL, [site.id, input.provider, txId]);
+  try {
+    await db.batch(statements);
+    // A link the provider sent before the payment (linkSubscription). Run once the payment is stored, not with it:
+    // whichever of the two writes is stored second then sees the other's.
+    if (!input.subscriptionId && input.type !== "refund" && !(existing?.subscription_id && existing.billing_interval)) {
+      await db.run(APPLY_LINK_SQL, [site.id, input.provider, txId]);
+    }
+    // A subscription's first renewal shows how often it bills: a first payment that waited for that is linked now.
+    if (!existing && input.subscriptionId && input.type === "renewal") {
+      await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
+    }
+    // An import does this once, at its end (settleTrials).
+    if (input.subscriptionId && input.type !== "refund" && opts.explain !== false) await settleTrials(db, site.id, input.provider, input.subscriptionId.slice(0, 200));
+  } finally {
+    // Also when one of these failed: the payment may be stored by then.
+    if (!opts.checked) await unnamePayments(db, site.id, [sent]);
   }
-  // A subscription's first renewal shows how often it bills: a first payment that waited for that is linked now.
-  if (!existing && input.subscriptionId && input.type === "renewal") {
-    await db.run(APPLY_SUBSCRIPTION_LINKS_SQL, [site.id, input.provider, site.id, input.provider, input.subscriptionId.slice(0, 200)]);
-  }
-  // An import does this once, at its end (settleTrials).
-  if (input.subscriptionId && input.type !== "refund" && opts.explain !== false) await settleTrials(db, site.id, input.provider, input.subscriptionId.slice(0, 200));
-
-  if (!opts.checked) await unnamePayments(db, site.id, [sent]);
 
   // Re-read by the unique key: a concurrent delivery of the same transaction may have inserted the row first.
   const payment = (await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?", [

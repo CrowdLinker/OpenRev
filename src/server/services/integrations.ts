@@ -206,16 +206,19 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   let tests = 0;
   const sent = page.payments.map((p) => ({ ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? ("api" as const) : ("import" as const) }));
   const allowed = await withoutErased(rt.db, site.id, sent);
-  for (const [i, p] of page.payments.entries()) {
-    if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
-      tests++;
-      continue;
+  try {
+    for (const [i, p] of page.payments.entries()) {
+      if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
+        tests++;
+        continue;
+      }
+      // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
+      await recordPayment(rt, site, allowed[i], { explain: false, checked: true });
+      imported++;
     }
-    // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
-    await recordPayment(rt, site, allowed[i], { explain: false, checked: true });
-    imported++;
+  } finally {
+    await unnamePayments(rt.db, site.id, sent);
   }
-  await unnamePayments(rt.db, site.id, sent);
   for (const l of page.links ?? []) {
     // A test payment that isn't counted leaves nothing behind for real ones.
     if ((l.test || row.test_mode) && !site.settings.countTestPayments) continue;

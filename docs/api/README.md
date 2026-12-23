@@ -232,7 +232,7 @@ The answer has `erased` (`false` for a preview) and what was found: `visitors`, 
 
 `others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
 
-`many: true` means that more than 20 visitors or customers, or more than 3 names, share the email or user id, so it may be a placeholder. Erasing answers `409` then, unless you send `"confirm_many": true`. `more: true` means that one call wasn't enough: send it again until it's `false` or the answer is `404`.
+`many: true` means that more than 20 visitors or customers, or more than 3 names, share the email or user id, so it may be a placeholder. Erasing answers `409` then, unless you send `"confirm_many": true`. Without access to revenue it's always `true`, because the difference would tell who paid. `more: true` means that one call wasn't enough: send it again until it's `false` or the answer is `404`.
 
 ## Payments
 

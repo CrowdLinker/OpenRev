@@ -78,10 +78,11 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
           more = (await api<Counts>(path, { body: { ...who, related, also, ...(sure && { confirm_many: true }) } })).more;
         } catch (err) {
           // The last call may have been the one that finished it.
-          if (i && err instanceof ApiError && err.status === 404) break;
-          throw err;
+          if (!i || !(err instanceof ApiError) || err.status !== 404) throw err;
+          more = false;
         }
       }
+      if (more) throw new Error("There's more to erase than fits in one go. Press Erase again to go on.");
       setOpen(false);
       onDone();
     } catch (err) {
@@ -138,7 +139,7 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
               </p>
               {offered.map(({ kind, id, label }) => (
                 <label key={kind + id} className="flex items-start gap-2 [overflow-wrap:anywhere]">
-                  <input type="checkbox" className="mt-0.5" checked={also[kind].includes(id)} disabled={!also[kind].includes(id) && also[kind].length >= MAX_ALSO} onChange={(e) => tick(kind, id, e.target.checked)} />
+                  <input type="checkbox" className="mt-0.5" checked={also[kind].includes(id)} disabled={busy || (!also[kind].includes(id) && also[kind].length >= MAX_ALSO)} onChange={(e) => tick(kind, id, e.target.checked)} />
                   {label}
                 </label>
               ))}
@@ -146,15 +147,18 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
           )}
           {counts?.many && (
             <div className="space-y-2 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/40">
-              <p>So many visitors, customers or names share this email or user id that it may not be one person.</p>
+              <p>
+                {counts.payments === undefined
+                  ? "You can't see revenue, so OpenRev can't tell you whether several people paid with the same email or user id. If this person may have paid with another email, ask someone who can see it to erase that too."
+                  : "So many visitors, customers or names share this email or user id that it may not be one person."}
+              </p>
               <label className="flex items-start gap-2">
-                <input type="checkbox" className="mt-0.5" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+                <input type="checkbox" className="mt-0.5" checked={sure} disabled={busy} onChange={(e) => setSure(e.target.checked)} />
                 It's one person, erase all of it
               </label>
             </div>
           )}
-          {counts && counts.payments === undefined && <p className="text-zinc-500">You can't see revenue. If this person may have paid with another email, ask someone who can to erase that too.</p>}
-          {"visitor_id" in who && <Toggle checked={related} onChange={setRelated} label="Also other visitors with the same email or user id" />}
+          {"visitor_id" in who && <Toggle checked={related} disabled={busy} onChange={setRelated} label="Also other visitors with the same email or user id" />}
           <p className="text-zinc-500">This can't be undone. It doesn't delete them at your payment provider, in alerts already sent, or in backups.</p>
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">

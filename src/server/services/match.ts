@@ -3,7 +3,7 @@ import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
 import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
-import { TOKEN as ERASED } from "./erase";
+import { isErasedToken } from "./erase";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -123,7 +123,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
  */
 export async function explainUntraced(rt: Runtime, site: Site, p: Explained, relatedTransactionId?: string | null): Promise<MatchReason | null> {
   const db = rt.db;
-  if (p.customer_id?.startsWith(ERASED)) return "erased";
+  if (isErasedToken(p.customer_id)) return "erased";
   if (p.type === "new" && p.origin && OUTSIDE.has(p.origin)) return "outside_website";
 
   const ts = Number(p.ts);

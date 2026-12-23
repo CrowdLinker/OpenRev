@@ -398,6 +398,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         visitorId,
       ]);
       let mergedProps: Record<string, string> | null = null;
+      const name = clampString(body.props?.name ?? (body as { name?: string }).name, 200);
       const custom = sanitizeProps(
         Object.fromEntries(
           Object.entries(body.props ?? {}).filter(([k]) => !["user_id", "name", "image", "email"].includes(k)),
@@ -411,7 +412,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
                 image = COALESCE(?, image), props = ? WHERE site_id = ? AND id = ?`,
         params: [
           userId,
-          clampString(body.props?.name ?? (body as { name?: string }).name, 200),
+          name,
           email,
           imageUrl(body.image ?? body.props?.image),
           mergedProps ? JSON.stringify(mergedProps) : null,
@@ -420,8 +421,11 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         ],
       });
       afterCommit = async () => {
-        if (email) await attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
-        await unnameErased(db, site.id, { visitorId, email, userId });
+        try {
+          if (email) await attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+        } finally {
+          await unnameErased(db, site.id, { visitorId, email, userId, name });
+        }
       };
       break;
     }
@@ -445,8 +449,11 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         });
       }
       afterCommit = async () => {
-        await attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
-        if (email) await unnameErased(db, site.id, { visitorId, email });
+        try {
+          await attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+        } finally {
+          if (email) await unnameErased(db, site.id, { visitorId, email });
+        }
       };
       break;
     }
@@ -511,8 +518,11 @@ export async function identifyVisitor(
       ],
     },
   ]);
-  if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
-  await unnameErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200) });
+  try {
+    if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  } finally {
+    await unnameErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200), name: clampString(input.name, 200) });
+  }
 }
 
 /** Records a goal on behalf of a visitor from the server (API, payment providers). */

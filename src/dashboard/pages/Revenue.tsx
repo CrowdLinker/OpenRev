@@ -176,7 +176,7 @@ export function RevenuePage() {
               </thead>
               <tbody>
                 {payments.data.payments.map((pay) => {
-                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || (String(pay.customer_id ?? "").startsWith("erased_") ? "Erased person" : "Unknown");
+                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || (pay.match_reason === "erased" ? "Erased person" : "Unknown");
                   return (
                     <tr key={String(pay.id)} className="border-t border-zinc-100 dark:border-zinc-800">
                       <td className="py-2 text-zinc-500">{dateTime(Number(pay.ts), meta?.site.timezone)}</td>
@@ -192,7 +192,7 @@ export function RevenuePage() {
                           <div className="flex items-center gap-1 text-xs text-zinc-500">
                             {pay.email}
                             {/* A visitor is erased on their own page. */}
-                            {!pay.visitor_id && <ErasePerson compact who={{ email: String(pay.email) }} name={who} onDone={payments.reload} />}
+                            {!pay.visitor_id && <ErasePerson compact who={{ email: String(pay.email) }} name={who} onDone={changed} />}
                           </div>
                         )}
                       </td>
