@@ -18,6 +18,7 @@ mkdir -p "$shots"
 e2e() { curl -sSf "$base/e2e/$1"; }
 shot() { adb exec-out screencap -p >"$shots/$1.png"; }
 goal_seen() { for _ in $(seq 120); do e2e "visitor?user=$user" | grep -q "\"$1\"" && return; sleep 0.5; done; echo "No goal $1" >&2; adb logcat -d -s OpenRev AndroidRuntime | tail -40 >&2; return 1; }
+done_offline() { for _ in $(seq 120); do e2e demo | grep -q "\"$user\"" && return; sleep 0.5; done; return 1; }
 
 adb uninstall "$app" >/dev/null 2>&1 || true
 adb install "$here/build/outputs/apk/release/sample-release.apk"
@@ -28,20 +29,22 @@ e2e "web-visit?visitor=web-$user" >/dev/null
 site=$(e2e site | python3 -c 'import json,sys; print(json.load(sys.stdin)["websiteId"])')
 # adb hands the command to the device's shell, which needs its own quotes.
 adb shell "am start -W -a android.intent.action.VIEW -d '$link' -n $app/.MainActivity --es host $from_device --es websiteId $site --es demoUser $user"
+shot 1-welcome
 goal_seen subscribed
-# Right away, before any screenshot: on a slow machine one takes longer than the app waits.
+shot 2-paywall
 e2e "network?mode=down" >/dev/null
-shot 1-paywall
-sleep 12 # the app tracks "read_offline" meanwhile
+# The app waits for the cut before it tracks "read_offline", and says when it has.
+done_offline || { echo "The app didn't say that it tracked read_offline" >&2; exit 1; }
+sleep 2 # for its disk
 # The network was down before the app tracked it, or this proves nothing about being offline.
-if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived before the network was cut: too slow" >&2; exit 1; fi
+if e2e "visitor?user=$user" | grep -q '"read_offline"'; then echo "read_offline arrived although the network was cut" >&2; exit 1; fi
 adb shell am force-stop "$app"
 e2e "network?mode=ok" >/dev/null
 adb shell am start -W -n "$app/.MainActivity"
 goal_seen read_offline
 e2e "pay?user=$user" >/dev/null
 sleep 3
-shot 2-library
+shot 3-library
 adb logcat -d -s OpenRev AndroidRuntime >"$shots/logcat.txt"
 
 result=$(e2e "check-sample?user=$user&os=Android&device=mobile")
