@@ -621,6 +621,21 @@ ALTER TABLE payment_links ADD COLUMN plan_interval TEXT;
 ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
 `,
   },
+  {
+    id: 31,
+    name: "other ids of payments",
+    // Another id that a provider's refunds use for a payment: a Stripe invoice's PaymentIntent.
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_refs (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, ref)
+);
+`,
+  },
 ];
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;

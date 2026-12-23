@@ -4,7 +4,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
-import { isKnownVisitor, linkSubscription, recordPayment, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { notifyPayment } from "./notify";
@@ -160,6 +160,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
     for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
+    for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of result.goals ?? []) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
       if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });

@@ -1,4 +1,4 @@
-import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink, PaymentRef } from "../services/payments";
 
 export interface ProviderField {
   key: string;
@@ -34,6 +34,8 @@ export interface ProviderResult {
   goals?: NormalizedGoal[];
   /** Payments that belong to a subscription, when the provider says so apart from the payment. */
   links?: PaymentLink[];
+  /** Other ids of payments, when refunds name a payment by one that the payment itself doesn't carry. */
+  refs?: PaymentRef[];
   /** Set when the event was valid but not relevant (shown in the integration log). */
   ignored?: string;
   /** The request was accepted without a signature (e.g. WooCommerce's setup ping), so it says nothing about the integration's health. */

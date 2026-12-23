@@ -221,6 +221,9 @@ export interface RecordResult {
  */
 export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
+  if (input.type === "refund" && input.relatedTransactionId) {
+    input = { ...input, relatedTransactionId: await refundedPayment(db, site.id, input.provider, input.relatedTransactionId) };
+  }
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
   if (!input.transactionId) throw new Error("transactionId is required");
@@ -384,6 +387,32 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   ])) as PaymentRow;
   if (!payment.last_session_id && opts.explain !== false) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
   return { payment, created: !existing && payment.id === id };
+}
+
+/** Another id of a payment, which its refunds use. */
+export interface PaymentRef {
+  ref: string;
+  transactionId: string;
+}
+
+/** Remembers another id of a payment. The first one stays, so a replay changes nothing. */
+export async function saveRef(db: Database, siteId: string, provider: string, r: PaymentRef): Promise<void> {
+  await db.run(
+    `INSERT INTO payment_refs (site_id, provider, ref, transaction_id, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (site_id, provider, ref) DO NOTHING`,
+    [siteId, provider, r.ref.slice(0, 200), r.transactionId.slice(0, 200), Date.now()],
+  );
+}
+
+/** The stored payment that a refund's id stands for, or the id itself when no stored payment has it as another id. */
+async function refundedPayment(db: Database, siteId: string, provider: string, id: string): Promise<string> {
+  const r = await db.first<{ transaction_id: string }>(
+    `SELECT r.transaction_id FROM payment_refs r
+       JOIN payments p ON p.site_id = r.site_id AND p.provider = r.provider AND p.transaction_id = r.transaction_id
+      WHERE r.site_id = ? AND r.provider = ? AND r.ref = ?`,
+    [siteId, provider, id.slice(0, 200)],
+  );
+  return r?.transaction_id ?? id;
 }
 
 /** A provider's statement that a payment belongs to a subscription, sent apart from the payment itself. */
