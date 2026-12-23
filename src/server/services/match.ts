@@ -115,8 +115,6 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
     visitor_sessions: number | null;
     visitor_visit: string | null;
     same_email: number;
-    recent_with_id: number | null;
-    recent: number;
   }>(
     // Emails are stored in lowercase, so these look-ups use the indexes on visitors.
     `SELECT
@@ -124,13 +122,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
       (SELECT sessions FROM visitors WHERE site_id = ? AND id = ?) AS visitor_sessions,
       (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1) AS visitor_visit,
       (SELECT COUNT(*) FROM (SELECT id FROM visitors WHERE site_id = ? AND email = ?
-                             UNION SELECT id FROM visitors WHERE site_id = ? AND user_id = ?) e) AS same_email,
-      r.recent, r.recent_with_id
-     FROM (SELECT COUNT(*) AS recent, SUM(CASE WHEN match_method = 'checkout' THEN 1 ELSE 0 END) AS recent_with_id
-             FROM (SELECT match_method FROM payments
-                    WHERE site_id = ? AND provider = ? AND type = 'new' AND id <> ? AND ts <= ? AND ts > ?
-                    ORDER BY ts DESC LIMIT ${RECENT_SALES}) s) r`,
-    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email, site.id, p.provider, p.id, ts, ts - 30 * DAY],
+                             UNION SELECT id FROM visitors WHERE site_id = ? AND user_id = ?) e) AS same_email`,
+    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email],
   );
   const known = facts?.visitor_sessions != null;
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
@@ -158,8 +151,12 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   if (p.visitor_id) return "unknown_visitor_id";
   if (site.settings.cookieless) return "cookieless";
   if (p.origin === "no_checkout") return "no_checkout";
-  const withId = Number(facts?.recent_with_id ?? 0);
-  return withId >= RECENT_WITH_ID && withId * 2 >= Number(facts?.recent) ? "script_blocked" : "no_visitor_id";
+  const recent = await db.all<{ match_method: MatchMethod | null }>(
+    `SELECT match_method FROM payments WHERE site_id = ? AND provider = ? AND type = 'new' AND id <> ? AND ts <= ? AND ts > ? ORDER BY ts DESC LIMIT ${RECENT_SALES}`,
+    [site.id, p.provider, p.id, ts, ts - 30 * DAY],
+  );
+  const withId = recent.filter((r) => r.match_method === "checkout").length;
+  return withId >= RECENT_WITH_ID && withId * 2 >= recent.length ? "script_blocked" : "no_visitor_id";
 }
 
 /**
@@ -178,6 +175,15 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
   }
 }
 
+/** After a provider's whole history was imported: renewals and refunds explained before it may have their first sale now. */
+export async function explainAgain(db: Database, siteId: string, provider: string): Promise<void> {
+  await db.run(
+    `UPDATE payments SET match_reason = NULL
+      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced')`,
+    [siteId, provider],
+  );
+}
+
 /** Payments looked at per run, and how many of them may need queries of their own (D1 runs about 1,000 per invocation). */
 const OLD_PAYMENTS = 500;
 const OLD_UNTRACED = 100;
@@ -185,8 +191,8 @@ const OLD_UNTRACED = 100;
 const IDS = 90;
 
 /**
- * Fills in payments that have neither a reason nor a visit and method: those stored before these were kept, oldest
- * first (a renewal's reason depends on the first sale). Every payment it looks at gets one or the other, so each run
+ * Fills in payments that have neither a reason nor a visit and method: imported ones, and those stored before these
+ * were kept. Oldest first, since a renewal's reason depends on the first sale. Every payment it looks at gets one or the other, so each run
  * gets further. Returns how many it did.
  */
 export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_PAYMENTS, untraced: OLD_UNTRACED }): Promise<number> {

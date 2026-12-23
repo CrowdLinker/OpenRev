@@ -2,10 +2,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { getProvider } from "../src/server/providers";
+import type { ImportPage } from "../src/server/providers/types";
 import { parseShopifyEvent } from "../src/server/providers/shopify";
 import { parseStripeEvent } from "../src/server/providers/stripe";
 import { parseWooOrder } from "../src/server/providers/woocommerce";
+import { encryptString } from "../src/server/lib/crypto";
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
+import { getSecret } from "../src/server/services/instance";
+import { importPage, type IntegrationRow } from "../src/server/services/integrations";
 import { explainOldPayments } from "../src/server/services/match";
 import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
@@ -184,7 +189,7 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     it("keeps the payment when the reason can't be found", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const first = rt.db.first.bind(rt.db);
-      const broken = vi.spyOn(rt.db, "first").mockImplementation((sql, params) => (sql.includes("recent_with_id") ? Promise.reject(new Error("too slow")) : first(sql, params)));
+      const broken = vi.spyOn(rt.db, "first").mockImplementation((sql, params) => (sql.includes("first_visit") ? Promise.reject(new Error("too slow")) : first(sql, params)));
       expect((await pay("broken")).match_reason).toBeNull();
       broken.mockRestore();
       await explainOldPayments(rt);
@@ -211,6 +216,38 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     expect(await why("none")).toEqual([null, "no_visitor_id"]);
     expect(await why("r1")).toEqual([null, "before_script"]);
     expect(await why("r2")).toEqual([null, "earlier_sale_untraced"]);
+  });
+
+  it("explains imported payments once their first sale is there too", async () => {
+    await visit("visitor-qqqq", 20 * DAY);
+    // Newest first, as Stripe lists them.
+    const page = (payments: Partial<NormalizedPayment>[], nextCursor: string | null): ImportPage => ({
+      payments: payments.map((p) => ({ transactionId: "", type: "renewal", amount: 1000, currency: "USD", customerId: "cus_6", ...p })) as ImportPage["payments"],
+      nextCursor,
+    });
+    const provider = vi
+      .spyOn(getProvider("stripe")!, "importHistory")
+      .mockResolvedValueOnce(page([{ transactionId: "i3", timestamp: now - DAY }], "next"))
+      .mockResolvedValueOnce(page([{ transactionId: "i2", timestamp: now - 5 * DAY }, { transactionId: "i1", type: "new", timestamp: now - 10 * DAY }], null));
+    const row = { id: `int-${n}`, site_id: site.id, provider: "stripe", config: await encryptString(await getSecret(rt), "{}") } as IntegrationRow;
+    await importPage(rt, row, null);
+    expect(await why("i3")).toEqual([null, null]);
+    // The job can come between two pages.
+    await explainOldPayments(rt);
+    expect(await why("i3")).toEqual([null, "earlier_sale_missing"]);
+    await importPage(rt, row, "next");
+    await explainOldPayments(rt);
+    expect(await why("i1")).toEqual([null, "no_visitor_id"]);
+    expect(await why("i2")).toEqual([null, "earlier_sale_untraced"]);
+    expect(await why("i3")).toEqual([null, "earlier_sale_untraced"]);
+    provider.mockRestore();
+  });
+
+  it("knows the checkout told when the visitor's first visit came in after the payment", async () => {
+    await pay("early", { visitorId: "visitor-rrrr" });
+    await visit("visitor-rrrr", HOUR);
+    await pay("early", { visitorId: "visitor-rrrr" });
+    expect(await why("early")).toEqual(["checkout", null]);
   });
 
   it("is in the API's payments, but not on share links", async () => {

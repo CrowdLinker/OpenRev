@@ -3,6 +3,7 @@ import { decryptString, encryptString } from "../lib/crypto";
 import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
+import { explainAgain } from "./match";
 import { isKnownVisitor, linkSubscription, recordPayment, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
@@ -185,10 +186,12 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   const page = await provider.importHistory(config, cursor);
   let imported = 0;
   for (const p of page.payments) {
-    await recordPayment(rt, site, { ...p, provider: provider.id });
+    // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
+    await recordPayment(rt, site, { ...p, provider: provider.id }, { explain: false });
     imported++;
   }
   for (const l of page.links ?? []) await linkSubscription(rt.db, site.id, provider.id, l);
+  if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
   return { imported, nextCursor: page.nextCursor };
 }
 

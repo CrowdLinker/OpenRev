@@ -34,11 +34,11 @@ For a payment that isn't credited to a visit, the API gives the reason as `match
 | `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce). | Nothing: no visit led to it. |
 | `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `openrev_visitor_id` in the subscription's metadata when your code creates it. |
 | `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
-| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have. | Import your payment history. |
+| `earlier_sale_missing` | A renewal or refund of a sale OpenRev doesn't have, or a charge that follows a free trial. | Import your payment history. For trials, put `openrev_visitor_id` in the subscription's metadata. |
 | `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
 | `unknown` | What's stored doesn't tell. | |
 
-Payments stored before OpenRev kept this are filled in after upgrading, in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
+Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
 
 ## Attribution models
 

@@ -186,8 +186,11 @@ export interface RecordResult {
   created: boolean;
 }
 
-/** Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id. */
-export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment): Promise<RecordResult> {
+/**
+ * Records (or merges) a payment and attributes it to the visitor's sessions. Idempotent per transaction id.
+ * `explain: false` leaves the reason of one without a source to `explainOldPayments`.
+ */
+export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPayment, opts: { explain?: boolean } = {}): Promise<RecordResult> {
   const db = rt.db;
   const currency = (input.currency || site.currency).toUpperCase();
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
@@ -209,6 +212,9 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     const found = await resolveVisitor(db, site, input);
     visitorId = found.visitorId ?? visitorId;
     method = found.method;
+  } else if (existing && !existing.last_session_id && visitorId === input.visitorId) {
+    // The website hadn't seen this visitor when the payment came first, and has since.
+    method = "checkout";
   }
   // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
   // (below). Sessions are credited from it, not from when the webhook was replayed.
@@ -343,7 +349,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
     input.provider,
     txId,
   ])) as PaymentRow;
-  if (!payment.last_session_id) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
+  if (!payment.last_session_id && opts.explain !== false) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
   return { payment, created: !existing && payment.id === id };
 }
 
