@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
-import { PAIRING_TTL } from "../src/server/services/auth";
+import { createPairing, PAIRING_TTL } from "../src/server/services/auth";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -90,6 +90,15 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
     for (const bad of [undefined, null, 42, "", "nope", "%", "a".repeat(40), "pair:" + "a".repeat(40)]) expect((await pair(bad)).status).toBe(400);
     expect((await call("/api/account/pairing", { body: {} })).status).toBe(401);
     expect(await tokens()).toEqual([]);
+  });
+
+  it("leaves one code when several are asked for at once", async () => {
+    await newCode();
+    const user = (await rt.db.all<{ id: string }>("SELECT id FROM users"))[0].id;
+    for (let round = 0; round < 5; round++) {
+      await Promise.all(Array.from({ length: 6 }, () => createPairing(rt.db, user)));
+      expect(await rt.db.all("SELECT id FROM api_keys")).toHaveLength(1);
+    }
   });
 
   it("never accepts the code itself as a key", async () => {

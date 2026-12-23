@@ -139,6 +139,8 @@ export async function createPairing(db: Database, userId: string): Promise<{ id:
   const code = randomToken(20);
   const now = Date.now();
   await db.batch([
+    // Changes nothing, but holds the user's row: two codes asked for at the same moment replace each other in turn.
+    { sql: "UPDATE users SET name = name WHERE id = ?", params: [userId] },
     { sql: `DELETE FROM api_keys WHERE user_id = ? AND key_hash LIKE '${PAIRING}%'`, params: [userId] },
     {
       sql: "INSERT INTO api_keys (id, key_hash, prefix, name, user_id, site_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",

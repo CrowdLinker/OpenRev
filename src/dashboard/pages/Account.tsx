@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Smartphone } from "lucide-react";
+import { useLocationProperty } from "wouter/use-browser-location";
 import { encode } from "uqr";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -23,6 +24,7 @@ export function AccountPage() {
 
   // Reloads the list of tokens once a phone has signed in.
   const [paired, setPaired] = useState(0);
+  const showsPhone = usePhoneSection();
 
   const proxy = instance?.proxyAuth;
 
@@ -122,7 +124,7 @@ export function AccountPage() {
           </Section>
         </>
       )}
-      {phoneSectionShown() && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
+      {showsPhone && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
         <KeysList version={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>
@@ -141,7 +143,7 @@ export function AccountPage() {
 
 /** An app's page in the App Store. While it's empty, the section only shows at /account#phone-app. */
 const APP_STORE_URL = "";
-const phoneSectionShown = () => !!APP_STORE_URL || window.location.hash === "#phone-app";
+const usePhoneSection = () => useLocationProperty(() => window.location.hash) === "#phone-app" || !!APP_STORE_URL;
 
 /** What the QR code says: where this instance is, and a one-time code to exchange at POST /api/v1/pair. */
 export const pairingLink = (base: string, code: string) => `openrev://connect?url=${encodeURIComponent(base)}&code=${code}`;
@@ -180,22 +182,26 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
   // While the code shows, look every 3 seconds whether it has become a phone's token, until it runs out.
   useEffect(() => {
     if (status !== "waiting" || !pairing) return;
-    let alive = true;
-    const timer = setInterval(async () => {
-      // Before looking: a phone that connects at the last moment still counts.
-      const isOver = Date.now() >= pairing.until;
-      const list = await api<{ tokens: Row[] }>("/api/account/tokens").catch(() => null);
-      if (!alive) return;
-      if (list?.tokens.some((token) => token.id === pairing.id)) {
-        setStatus("paired");
-        onPaired();
-      } else if (isOver) {
-        setStatus("expired");
-      }
-    }, 3000);
+    const looks = new AbortController();
+    const look = async () => {
+      const list = await api<{ tokens: Row[] }>("/api/account/tokens", { signal: looks.signal }).catch(() => null);
+      if (looks.signal.aborted || !list?.tokens.some((token) => token.id === pairing.id)) return;
+      setStatus("paired");
+      onPaired();
+    };
+    const every = setInterval(look, 3000);
+    // A phone that connects at the last moment still counts, but a server that doesn't answer can't keep a dead code here.
+    let giveUp: number | undefined;
+    const over = window.setTimeout(() => {
+      clearInterval(every);
+      giveUp = window.setTimeout(() => setStatus("expired"), 5000);
+      void look().then(() => !looks.signal.aborted && setStatus((now) => (now === "waiting" ? "expired" : now)));
+    }, pairing.until - Date.now());
     return () => {
-      alive = false;
-      clearInterval(timer);
+      looks.abort();
+      clearInterval(every);
+      clearTimeout(over);
+      clearTimeout(giveUp);
     };
   }, [status, pairing]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -216,7 +216,7 @@ export function v1Routes() {
     const q = await query(c, s);
     // `compare=elapsed`: a period that isn't over compares with the same part of the previous one, and says which.
     const elapsed = c.req.query("compare") === "elapsed";
-    if (elapsed) q.range = comparedSoFar(q.range);
+    if (elapsed) q.range = comparedSoFar(q.range, s.timezone);
     const { current, previous } = await stats.overview(c.get("rt").db, q, c.req.query("compare") !== "0");
     const extra = { previous, range: rangeInfo(q), ...(elapsed ? { previous_range: q.range.previous } : {}) };
     return ok(c, { ...current, currency: s.currency }, extra, { purchaseConversion: true });
