@@ -193,6 +193,7 @@ describe("stripe.parse", () => {
 
     it("marks the invoice that ends a trial, and nothing without a new invoice", () => {
       expect(links({ trial_end: 1790000000 }, { latest_invoice: "in_8", status: "trialing" })).toEqual([{ ...link, trialEndedAt: 1790000000000 }]);
+      expect(links({ trial_end: 1790000000, created: 1760000000, trial_start: 1789000000 }, { latest_invoice: "in_8", status: "trialing" })).toEqual([link]);
       expect(links({}, { latest_invoice: "in_8" })).toEqual([link]);
       expect(links({}, { cancel_at_period_end: false })).toEqual([]);
       expect(links({}, { items: {}, pending_update: { expires_at: 1 } })).toEqual([link]);

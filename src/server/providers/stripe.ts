@@ -66,7 +66,9 @@ function invoiceInterval(invoice: Obj): BillingInterval | null {
 function partialLink(invoice: Obj): PaymentLink | null {
   const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
   const subscriptionId = invoiceSubscription(invoice);
-  if (!subscriptionId || !lines.some(isProration) || invoiceInterval(invoice)) return null;
+  // A webhook carries the first lines only. A renewal can list a whole period of small changes before the plan itself.
+  if (!subscriptionId || !lines.length || !lines.every(isProration) || invoice.lines.has_more) return null;
+  if (invoice.billing_reason === "subscription_cycle" || invoiceInterval(invoice)) return null;
   const total = num(invoice.total) ?? 0;
   const taxes: Obj[] = invoice.total_taxes ?? invoice.total_tax_amounts ?? [];
   // The plan's price leaves out only tax that is added on top of it.
@@ -116,10 +118,12 @@ function invoiceLink(sub: Obj, previous: Obj, at: unknown): PaymentLink | null {
   const id = str(sub.id);
   // A change that waited for its payment is applied by a later update, without a new invoice.
   if (!invoice || !id || !("latest_invoice" in previous || previous.pending_update)) return null;
+  // A trial given long after the start only moves a paying subscription's billing date.
+  const firstTrial = !((num(sub.trial_start) ?? 0) - (num(sub.created) ?? Infinity) > 86_400);
   return {
     transactionId: invoice,
     subscriptionId: id,
-    trialEndedAt: previous.status === "trialing" && sub.status !== "canceled" ? (toMs(sub.trial_end) ?? toMs(at)) : null,
+    trialEndedAt: previous.status === "trialing" && sub.status !== "canceled" && firstTrial ? (toMs(sub.trial_end) ?? toMs(at)) : null,
     planAmount: planAmount(sub),
     planInterval: planInterval(sub),
   };

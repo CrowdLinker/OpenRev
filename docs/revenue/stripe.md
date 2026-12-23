@@ -93,7 +93,7 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 - A subscription's first payment arrives as both `checkout.session.completed` and `invoice.paid`; both use the invoice id as the transaction id, so it is counted once. `invoice.paid` with `billing_reason=subscription_cycle` is a **renewal**.
 - One-time Checkout payments are keyed by the PaymentIntent id, so `payment_intent.succeeded` for the same payment is not counted twice.
 - `charge.refunded` reports the cumulative refunded amount; OpenRev updates the refund instead of adding a new one. Refunds inherit the original payment's attribution; for subscriptions this needs `invoice_payment.paid`.
-- The first paid charge after a free trial counts as a **new** payment, when `customer.subscription.updated` told OpenRev that the trial ended. A trial given to a customer who already paid changes nothing.
+- The first paid charge after a free trial counts as a **new** payment, when `customer.subscription.updated` told OpenRev that the trial ended. A trial added later to a running subscription, to move its billing date, changes nothing.
 - With Managed Payments, Stripe sends the same events, and the amount includes the tax that Stripe adds.
 - Renewals without metadata are attributed through the Stripe customer id of the first payment.
 - Zero-amount subscription checkouts (free trials) record a `free_trial` goal instead of a payment.
