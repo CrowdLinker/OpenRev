@@ -6,6 +6,7 @@ import { useApi, useLocalStorage } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
+import { WhereFrom, type Sale } from "./ByHand";
 import { Card, CodeBlock, Modal } from "./ui";
 
 interface Sales {
@@ -21,7 +22,7 @@ interface TracedReport extends Share {
   first_payments: Share;
   renewals: Share;
   reasons: ({ reason: string; provider: string } & Sales)[];
-  left_out: { before_openrev: Sales; outside_website: Sales; not_checked: Sales };
+  left_out: { before_openrev: Sales; outside_website: Sales; set_by_hand: Sales; not_checked: Sales };
 }
 
 /** "Revenue traced" of the period, for members who see revenue. It doesn't follow filters. */
@@ -72,6 +73,7 @@ export function TracedCard() {
   const left = [
     { label: "From before OpenRev", ...t.left_out.before_openrev },
     { label: "Not sold on your website", ...t.left_out.outside_website },
+    { label: "Source set by hand", ...t.left_out.set_by_hand },
     { label: "Not checked yet", ...t.left_out.not_checked },
   ].filter((x) => x.payments > 0);
   if (!t.payments && !left.length) return null;
@@ -123,7 +125,7 @@ export function TracedCard() {
       )}
       {left.length > 0 && (
         <p className="mt-3 border-t border-zinc-100 pt-3 text-xs text-zinc-500 dark:border-zinc-800">
-          Left out, because it could never be traced or isn't checked yet: {left.map((x) => `${x.label} ${money(x.revenue, t.currency)} (${sales(x.payments)})`).join(" · ")}
+          Left out, because it doesn't say how well your set-up works: {left.map((x) => `${x.label} ${money(x.revenue, t.currency)} (${sales(x.payments)})`).join(" · ")}
         </p>
       )}
       {t.rate === null && t.left_out.before_openrev.payments > 0 && (
@@ -145,7 +147,7 @@ function checkoutName(provider: string) {
 }
 
 /** In the payments table, for a sale without a source: why, and a way to the fix. */
-export function NoSource({ reason, provider }: { reason: string | null; provider: string }) {
+export function NoSource({ reason, provider, sale, onChanged }: { reason: string | null; provider: string; sale: Sale; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -153,13 +155,26 @@ export function NoSource({ reason, provider }: { reason: string | null; provider
       <button onClick={() => setOpen(true)} className="block text-left text-xs text-brand-600 hover:underline dark:text-brand-400">
         {traceReason(reason, provider).label}
       </button>
-      {open && <ReasonModal reason={reason} provider={provider} onClose={() => setOpen(false)} />}
+      {sale.match_set_by && <span className="text-xs text-zinc-500">Set by hand</span>}
+      {open && (
+        <ReasonModal
+          reason={reason}
+          provider={provider}
+          sale={sale}
+          onChanged={() => {
+            setOpen(false);
+            onChanged();
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
 
-export function ReasonModal({ reason, provider, onClose }: { reason: string | null; provider: string; onClose: () => void }) {
-  const r = traceReason(reason, provider);
+/** With `sale`, it's about that one, and the person can say where it came from. */
+export function ReasonModal({ reason, provider, sale, onChanged, onClose }: { reason: string | null; provider: string; sale?: Sale; onChanged?: () => void; onClose: () => void }) {
+  const r = sale?.match_set_by && reason === "outside_website" ? { ...traceReason(reason, provider), why: "Someone on your team said that this sale wasn't made on your website." } : traceReason(reason, provider);
   return (
     <Modal open onClose={onClose} title={r.label} wide={!!r.checkout}>
       <div className="space-y-4 text-sm">
@@ -177,6 +192,7 @@ export function ReasonModal({ reason, provider, onClose }: { reason: string | nu
             {r.link.text} →
           </a>
         )}
+        {sale && onChanged && <WhereFrom sale={sale} onChanged={onChanged} />}
       </div>
     </Modal>
   );

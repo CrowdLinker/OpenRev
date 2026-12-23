@@ -16,7 +16,7 @@ An id from the checkout (steps 1 and 2) only counts when the tracker has seen th
 
 Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
 
-OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`. `unknown` means the payment was linked before OpenRev kept this.
+OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before OpenRev kept this.
 
 ## Why a payment has no source
 
@@ -42,16 +42,27 @@ A customer's payments follow each other. Once one of them is linked to a visit, 
 
 Imported payments, and those stored before OpenRev kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
 
+### Set a source by hand
+
+In **Revenue**, click the reason under a sale without a source. Admins who can see revenue can say where it came from:
+
+- **Use this visit**: OpenRev lists up to five visits the sale may have come from, and what speaks for each: the visitor gave the buyer's email, has the user id your checkout sent, or was on your website in the 20 minutes before the sale. It isn't sure about any of them, so nothing is linked until you pick one.
+- **Set source**: name the source yourself, such as a podcast. Your reports then show it like any other source, but not as a visit.
+- **It wasn't sold on my website**: the sale no longer lowers your percentage.
+
+The customer's renewals and refunds follow, and with a visit or a source also their other sales without one. The sale is marked **Set by hand**. **Undo** takes everything back.
+
 ## Revenue traced
 
 **Revenue traced** is the share of your revenue that OpenRev credits to a visit. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
 
 It covers first payments and renewals. Refunds don't count, and filters don't change it. A sale that came from a direct visit counts as traced: OpenRev knows the visit.
 
-Some sales could never be traced, so the share leaves them out and shows them apart:
+Some sales don't say how well your set-up works, so the share leaves them out and shows them apart:
 
 - **From before OpenRev**: sales made before the script saw its first visit, and renewals of subscriptions that started before it.
-- **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand.
+- **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand, and what you said wasn't sold there.
+- **Source set by hand**: you named the source, and OpenRev knows no visit. A visit you picked does count as traced.
 - **Not checked yet**: after upgrading, older payments that OpenRev hasn't looked at yet.
 
 Members who can't see revenue don't see it, and neither do share links.

@@ -25,6 +25,10 @@ export const MATCH_METHODS = [
   "earlier_sale",
   /** One identified visitor has the payment's email. */
   "email",
+  /** The owner picked the visit from OpenRev's suggestions. */
+  "chosen",
+  /** The owner named the source: there's no visit. */
+  "by_hand",
   /** Traced before OpenRev kept how. */
   "unknown",
 ] as const;

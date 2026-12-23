@@ -1090,7 +1090,7 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
     [q.site.id, q.range.from, q.range.to, ...f.params],
   );
   // The visit it was credited to is gone (RETENTION_DAYS), so it shows as unattributed.
-  return rows.map(({ visit_id, ...r }) => (r[attr] && !visit_id ? { ...r, match_reason: "visit_deleted" } : r));
+  return rows.map(({ visit_id, match_before: _, ...r }) => (r[attr] && !visit_id ? { ...r, match_reason: "visit_deleted" } : r));
 }
 
 /** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. Filters apply to that first session. */

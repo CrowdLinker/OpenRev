@@ -129,6 +129,9 @@ export async function isKnownVisitor(db: Database, siteId: string, visitorId: st
   return !!(await db.first("SELECT 1 AS ok FROM visitors WHERE site_id = ? AND id = ?", [siteId, visitorId]));
 }
 
+/** What the owner said about a payment only goes on to the customer's others where it can be undone (services/link.ts). */
+const NOT_BY_HAND = "match_set_by IS NULL";
+
 /** The visitor a payment belongs to and what told; without a method, the id is only what the provider sent. */
 interface Match {
   visitorId: string | null;
@@ -150,7 +153,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
   }
   if (p.relatedTransactionId) {
     const original = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${knownVisitorSql("payments")} LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} LIMIT 1`,
       [site.id, p.provider, p.relatedTransactionId, p.relatedTransactionId],
     );
     if (original?.visitor_id) return { visitorId: original.visitor_id, method: "refund" };
@@ -162,7 +165,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
     );
     if (c?.visitor_id) return { visitorId: c.visitor_id, method: "customer" };
     const prev = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND customer_id = ? AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.customerId],
     );
     if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "customer" };
@@ -172,7 +175,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
     // when several visitors claim the email, attribute to none of them rather than guess.
     const email = p.email.toLowerCase();
     const prev = await db.first<{ visitor_id: string | null }>(
-      `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND LOWER(email) = ? AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, email],
     );
     if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "earlier_sale" };
@@ -323,10 +326,10 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
               visitor_id = CASE WHEN ${knownVisitorSql("customers")} THEN customers.visitor_id ELSE COALESCE(excluded.visitor_id, customers.visitor_id) END,
               email = COALESCE(customers.email, excluded.email),
               name = COALESCE(customers.name, excluded.name)`,
-      params: [site.id, input.provider, input.customerId.slice(0, 200), visitorId, email, input.name ?? null, now],
+      params: [site.id, input.provider, input.customerId.slice(0, 200), existing?.match_set_by ? null : visitorId, email, input.name ?? null, now],
     });
   }
-  if (visitorId && (email || input.name)) {
+  if (visitorId && !existing?.match_set_by && (email || input.name)) {
     statements.push({
       sql: "UPDATE visitors SET email = COALESCE(email, ?), name = COALESCE(name, ?) WHERE site_id = ? AND id = ?",
       params: [email, input.name ?? null, site.id, visitorId],
@@ -358,7 +361,7 @@ export async function recordPayment(rt: Runtime, site: Site, input: NormalizedPa
   const created = !existing && payment.id === id;
   if (opts.explain === false || payment.match_set_by) return { payment, created };
   if (payment.last_session_id && existing?.last_session_id) return { payment, created };
-  if (await followCustomer(rt, site, payment)) {
+  if (await followCustomer(rt, site, payment, input.relatedTransactionId?.slice(0, 200))) {
     return { payment: (await db.first<PaymentRow>("SELECT * FROM payments WHERE id = ?", [payment.id])) ?? payment, created };
   }
   if (!payment.last_session_id) payment.match_reason = await keepReason(rt, site, payment, input.relatedTransactionId?.slice(0, 200));
