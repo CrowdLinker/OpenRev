@@ -20,6 +20,7 @@ import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
 import { recomputeRevenue, withoutBefore } from "../services/payments";
+import { deleteDrafts } from "../services/rollups";
 import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
 import {
@@ -1106,9 +1107,14 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
+    // First, so a day that's being added up right now isn't used (rollups.ts).
+    { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
     lockAdAccounts(siteId),
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    ...deleteDrafts(siteId),
+    { sql: "DELETE FROM instance WHERE key = ?", params: [`rollup-problem:${siteId}`] },
     { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
     deleteRefusal(siteId),
   ];
@@ -1116,6 +1122,8 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   // A reset keeps the Search Console connection but syncs its history again.
   else {
     out.push({ sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] });
+    // Daily totals start over with the new data.
+    out.push({ sql: "UPDATE sites SET rolled_until = NULL, raw_from = NULL WHERE id = ?", params: [siteId] });
     out.push(...resyncAdStatements(siteId));
     // Social monitoring stays set up and looks for posts again.
     out.push({ sql: "UPDATE social_config SET x_since_id = NULL, x_checked_at = NULL, x_users_checked_at = NULL, hn_checked_at = NULL WHERE site_id = ?", params: [siteId] });
