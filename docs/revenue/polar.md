@@ -25,7 +25,7 @@ OpenRev records Polar orders — one-time purchases, subscription first payments
 
 4. Copy the endpoint **secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration). Paste it exactly as shown; both Polar signing schemes (secrets created before and after 8 September 2026) are supported.
 
-Use a separate endpoint and OpenRev integration for the Polar sandbox.
+Use a separate endpoint and OpenRev integration for the Polar sandbox. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
 **Selling several products from one Polar organization?** Set **Products to count** on each website's integration, as
 described in [Several products in one organization](#several-products-in-one-organization).

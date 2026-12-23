@@ -30,7 +30,7 @@ Optional: add an **API key** (Lemon Squeezy → Settings → API) and click **Im
    | `subscription_created` | Puts a subscription's first payment in [MRR](../features/mrr.md); also the `trial_started` goal |
    | `subscription_cancelled`, `subscription_expired` | Goals: `subscription_cancel_scheduled`, `subscription_ended` (optional) |
 
-5. Save. Webhooks created in test mode only receive test-mode events — create a separate webhook (and OpenRev integration) for live mode.
+5. Save. Webhooks created in test mode only receive test-mode events — create a separate webhook (and OpenRev integration) for live mode. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
 
 ## 3. Pass the visitor id at checkout
 
