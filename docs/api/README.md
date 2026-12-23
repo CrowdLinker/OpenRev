@@ -229,6 +229,8 @@ curl -X POST "$OPENREV/api/v1/payments" \
 
 Payments in the range with the attributed session (`source`, `channel`, `country`, `utm_campaign`…). Params: date range, filters, `limit` (1–200, default 50), `offset`.
 
+Payments here and in the reply to `POST /payments` have a `received_via` field that says how OpenRev got them, from the strongest evidence to the weakest: `import` (read from the provider's API), `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's) or `api` (sent with this endpoint). It is `null` for payments from before OpenRev kept this. When the same payment comes in again, by webhook, import or API, stronger evidence replaces weaker if its type, amount, currency, date and subscription agree. If you add a subscription to a payment with this endpoint, the payment counts as `api`. Share links leave the field empty.
+
 Each payment also says how it was traced (`match_method`) and, when it has no source, why (`match_reason`). The values are listed under [Why a payment has no source](../revenue/README.md#why-a-payment-has-no-source). `origin` is where the provider says it was sold, when it tells: `checkout`, `no_checkout`, `invoice`, `pos` or `admin`.
 
 ### `DELETE /payments/{id}`
