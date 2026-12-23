@@ -1,10 +1,10 @@
 name: Code scanning
 
-# GitHub's default setup can't compile the Android SDK, so it can't read any Kotlin. It has to be off in the repository's
-# settings, or it refuses these results.
+# This and codeql-sdks.yml replace GitHub's default setup, which can't compile the Android SDK and so can't read any
+# Kotlin. The default setup has to stay off in the repository's settings, or GitHub refuses these results.
 on:
   push:
-    branches: [main, code-scanning]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "23 4 * * 1"
@@ -20,47 +20,21 @@ concurrency:
 jobs:
   analyze:
     name: Scan ${{ matrix.language }}
-    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { language: actions, build-mode: none }
-          - { language: javascript-typescript, build-mode: none }
-          - { language: java-kotlin, build-mode: manual }
-          - { language: swift, build-mode: manual, os: macos-15 }
+        language: [actions, javascript-typescript]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        if: matrix.language == 'java-kotlin'
-        with:
-          distribution: temurin
-          java-version: 21
-          cache: gradle
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
-      # CodeQL reads what the compiler compiles: nothing may come from a cache.
-      - name: Build the Android SDK
-        if: matrix.language == 'java-kotlin'
-        working-directory: packages/android
-        run: ./gradlew :openrev:assembleRelease :sample:assembleDebug --no-daemon --no-build-cache --stacktrace
-      - name: Build the Swift SDK
-        if: matrix.language == 'swift'
-        run: swift build
+          build-mode: none
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
-          upload: never
-      - name: What it read and found
-        run: |
-          for f in ../results/*.sarif; do
-            jq -r '.runs[] | (.properties.metricResults // [])[] | "\(.ruleId // .rule.id): \(.value)"' "$f"
-            jq -r '[.runs[].invocations[]?.toolExecutionNotifications[]? | select((.descriptor.id // "") | test("successfully-extracted")) | .locations[]?.physicalLocation.artifactLocation.uri] | unique | "files read: \(length)", .[]' "$f"
-            jq -r '.runs[].results | "findings: \(length)", (.[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text)")' "$f"
-          done
