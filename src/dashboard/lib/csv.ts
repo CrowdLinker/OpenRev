@@ -1,8 +1,5 @@
-/**
- * Parses CSV with a header row into objects (RFC 4180: quoted fields, "" for a quote, newlines inside quotes).
- * ClickHouse writes NULL as \N in CSV; it becomes an empty string.
- */
-export function parseCsv(text: string): Record<string, string>[] {
+/** The rows of a CSV as they are (RFC 4180: quoted fields, "" for a quote, newlines inside quotes). */
+export function csvRows(text: string, delimiter = ","): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -19,7 +16,7 @@ export function parseCsv(text: string): Record<string, string>[] {
         } else quoted = false;
       } else field += ch;
     } else if (ch === '"' && field === "") quoted = true;
-    else if (ch === ",") {
+    else if (ch === delimiter) {
       row.push(field);
       field = "";
     } else if (ch === "\n" || ch === "\r") {
@@ -34,6 +31,15 @@ export function parseCsv(text: string): Record<string, string>[] {
     row.push(field);
     rows.push(row);
   }
+  return rows;
+}
+
+/**
+ * Parses CSV with a header row into objects.
+ * ClickHouse writes NULL as \N in CSV; it becomes an empty string.
+ */
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows = csvRows(text);
   const header = rows.shift()?.map((h) => h.trim()) ?? [];
   return rows
     .filter((r) => r.length > 1 || r[0] !== "")

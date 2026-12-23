@@ -17,7 +17,7 @@ Every case starts on a new install of `com.example.app` with a virtual clock, an
 | `["link", url]`, `["installReferrer", text]` | A link opens the app, or Google Play hands over the referrer |
 | `["launchURL", url]` | Only as the first step, or right after `restart`: the link that launched the app |
 | `["wait", ms]` | Time passes |
-| `["background"]`, `["foreground"]` | The app leaves the screen, or comes back |
+| `["background"]`, `["foreground"]` | The app leaves the screen, or comes back. iOS also reports coming back after Control Center, without having left |
 | `["restart"]` | Android or iOS kills the app, and the user opens it again |
 | `["network", mode]` | `ok`, `offline` (nothing gets through), `lost` (the event arrives, the answer doesn't), `html` (a Wi-Fi sign-in page answers), or an HTTP status such as `503` |
 | `["poison", name, status]` | From now on the goal `name` gets an error page with this `status`, or `500` |
