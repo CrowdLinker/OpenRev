@@ -117,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [, navigate] = useLocation();
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/80 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80">
+      <header className="print:hidden sticky top-0 z-30 border-b border-zinc-200 bg-white/80 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
           <Link href="/" className="shrink-0">
             <Logo />
@@ -196,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
-      <footer className="mx-auto max-w-7xl px-4 pb-8 text-center text-xs text-zinc-400 sm:px-6">
+      <footer className="print:hidden mx-auto max-w-7xl px-4 pb-8 text-center text-xs text-zinc-400 sm:px-6">
         OpenRev is open source (MIT) ·{" "}
         <a className="hover:underline" href="https://github.com/CrowdLinker/OpenRev" target="_blank" rel="noreferrer">
           GitHub
