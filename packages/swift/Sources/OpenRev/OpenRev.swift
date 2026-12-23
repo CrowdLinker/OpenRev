@@ -39,6 +39,7 @@ public enum OpenRev {
                 store: Store(folder: Store.defaultFolder(app: Bundle.main.bundleIdentifier ?? appId)),
                 transport: HTTPTransport(endpoint: endpoint, userAgent: Device.userAgent(info)),
                 minEngaged: Device.minEngaged,
+                afterMainThread: { block in DispatchQueue.main.async(execute: block) },
                 log: debug ? log : nil
             )
         }
@@ -48,7 +49,7 @@ public enum OpenRev {
         }
         Lifecycle.observe(client)
         // iOS and macOS hand over the link that opened the app after its first screen appears.
-        client.start(hold: 1000)
+        client.start(hold: 2000)
     }
 
     /// Records a screen, like a pageview: "Home", "Settings/Billing" or "/pricing". Use names, not ids or titles, so

@@ -140,7 +140,7 @@ func application(_ application: NSApplication, open urls: [URL]) {
 ```
 
 - A link only sets the visitor of an install less than 24 hours old, so a shared link can't move someone to another
-  person's visitor. The SDK holds events until a second after the first screen, so the screen that opens before the link
+  person's visitor. The SDK holds events until two seconds after the first screen, so the screen that opens before the link
   arrives belongs to the right visitor too.
 - Campaign parameters (`utm_source`, `ref`, `gclid`…) start a new visit with that source, which then gets the credit for
   payments. Leave them out of links on your own website, so the credit stays with what brought the visitor there.

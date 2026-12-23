@@ -23,6 +23,8 @@ final class ClientTests: XCTestCase {
         app.launch(hold: 1000, inFront: false)
         app.client.identify(userId: "usr_1", email: nil, name: nil, image: nil, props: nil)
         app.wait(4000)
+        app.client.foreground()
+        app.wait(900)
         app.client.screen("Home")
         app.wait(500)
         XCTAssertEqual(app.server.requests, 0, "events wait for the link")

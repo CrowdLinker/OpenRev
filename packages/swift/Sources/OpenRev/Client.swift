@@ -48,6 +48,8 @@ final class Client: @unchecked Sendable {
     private let transport: any Transport
     private let clock: Clock
     private let minEngaged: Double
+    /// Runs a block once the main thread is done with what it has to do now.
+    private let afterMainThread: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let log: (@Sendable (String) -> Void)?
 
     private struct Event {
@@ -70,7 +72,7 @@ final class Client: @unchecked Sendable {
 
     private var holding = false
     private var holdTime: Double = 0
-    private var releaseIsDue = false
+    private var releaseTimer = 0
     private var drafts: [Draft] = []
     private var whenReady: [() -> Void] = []
 
@@ -90,8 +92,10 @@ final class Client: @unchecked Sendable {
 
     init(
         info: AppInfo, store: Store, transport: any Transport, clock: Clock = .system, minEngaged: Double = 1000,
+        afterMainThread: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
         log: (@Sendable (String) -> Void)? = nil
     ) {
+        self.afterMainThread = afterMainThread
         self.info = info
         self.store = store
         self.transport = transport
@@ -102,8 +106,8 @@ final class Client: @unchecked Sendable {
 
     // MARK: Calls, from any thread
 
-    /// Loads what the last launch left. With `hold`, events aren't sent until the app has been in front, or on its first
-    /// screen, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
+    /// Loads what the last launch left. With `hold`, events aren't sent until the app has been on its first screen, or in
+    /// front without one, for that long, so the link that opened it can still say which visitor they belong to. The wait doesn't
     /// start here: a slow launch can take longer than that.
     func start(hold: Double) {
         queue.async { [self] in
@@ -122,7 +126,7 @@ final class Client: @unchecked Sendable {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             path = String((trimmed.hasPrefix("/") ? trimmed : "/" + trimmed).prefix(300))
             // The SDK was started after the app came to the foreground.
-            if !seenForeground { enterForeground(time) }
+            if !seenForeground { enterForeground(time) } else if drafts.allSatisfy({ $0.type != "pageview" }) { releaseSoon() }
             record("pageview", [:], time)
         }
     }
@@ -313,14 +317,22 @@ final class Client: @unchecked Sendable {
         pump()
     }
 
+    /// The app is up, so the link that opened it comes about now.
+    private func releaseSoon() {
+        guard holding else { return }
+        releaseTimer += 1
+        let id = releaseTimer
+        clock.after(holdTime, queue) { [weak self] in
+            // A busy main thread may have the link waiting: it gets its turn first.
+            guard let self, self.releaseTimer == id else { return }
+            self.afterMainThread { [self] in queue.async { [self] in if releaseTimer == id { release() } } }
+        }
+    }
+
     private func enterForeground(_ time: Double) {
         seenForeground = true
         if foregroundAt == nil { foregroundAt = time }
-        if holding && !releaseIsDue {
-            // The app is up, so the link that opened it comes about now.
-            releaseIsDue = true
-            clock.after(holdTime, queue) { [weak self] in self?.release() }
-        }
+        releaseSoon()
     }
 
     // MARK: Events, on the queue
