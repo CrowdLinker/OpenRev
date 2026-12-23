@@ -16,8 +16,16 @@ const DAY = 86_400_000;
 const [command, file, ...rest] = process.argv.slice(2);
 const option = (name, fallback) => {
   const i = rest.indexOf(`--${name}`);
-  return i < 0 ? fallback : Number(rest[i + 1]);
+  if (i < 0) return fallback;
+  const value = Number(rest[i + 1]);
+  if (rest[i + 1] === undefined || rest[i + 1] === "" || !Number.isFinite(value)) throw new Error(`--${name} needs a number`);
+  return value;
 };
+
+// Read before anything is written, so a mistake leaves no half-made file behind.
+const perDay = option("pageviews", 1_000_000) / 30.4;
+const days = Math.round(option("months", 12) * 30.4);
+const end = option("end", Math.floor(Date.now() / DAY) * DAY);
 
 let seed = option("seed", 42);
 /** Mulberry32: small, fast and repeatable. */
@@ -85,9 +93,6 @@ async function fill() {
   await migrate(adapter);
   await adapter.close();
 
-  const perDay = option("pageviews", 1_000_000) / 30.4;
-  const days = Math.round(option("months", 12) * 30.4);
-  const end = option("end", Math.floor(Date.now() / DAY) * DAY);
   const site = "benchsite0000001";
   const db = new DatabaseSync(file);
   // Nothing here has to survive a power cut.

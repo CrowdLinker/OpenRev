@@ -3,7 +3,7 @@ import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { SESSION_DIMENSIONS } from "../src/server/lib/dimensions";
 import { recordServerGoal } from "../src/server/services/ingest";
-import { checkDay, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
+import { checkDay, draftId, GAPS, MAX_VALUES, nextMidnight, OTHER, PROP_SEPARATOR, rawMaxGbFromEnv, rawTotals, rollUp, rollUpDay } from "../src/server/services/rollups";
 import { pageviewUsage } from "../src/server/services/usage";
 import { runScheduled } from "../src/server/services/scheduler";
 import { offsetAt } from "../src/server/lib/time";
@@ -22,6 +22,33 @@ const END = Date.UTC(2026, 10, 1);
 const NOW = END + 5 * DAY;
 type Row = Record<string, string | number | null>;
 const num = (v: unknown) => Number(v ?? 0);
+/** Every total there is, also of a day that was never finished. */
+const dump = async (d: Database) => [
+  (await d.all<Row>("SELECT * FROM rollup_days ORDER BY site_id, ts")).map(({ created_at: _, ...r }) => r),
+  await d.all<Row>("SELECT * FROM rollup_hours ORDER BY site_id, ts"),
+  (await d.all<Row>("SELECT * FROM rollup_stats")).map((r) => JSON.stringify(r)).sort(),
+];
+/** The same totals, added up from the start. */
+async function rebuilt(db: Database) {
+  for (const table of ["rollup_days", "rollup_hours", "rollup_stats"]) await db.run(`DELETE FROM ${table}`);
+  await db.run("UPDATE sites SET rolled_until = NULL");
+  await rollUpAll(await fullRuntime(db), NOW);
+  return dump(db);
+}
+/** Runs `then` once, right before the day's totals are put in place. */
+function beforeKeeping(db: Database, then: () => Promise<unknown>): Database {
+  let done = false;
+  return {
+    ...db,
+    batch: async (list) => {
+      if (!done && list[0]?.sql.startsWith("UPDATE sites SET rollup_version = ?, rolled_until")) {
+        done = true;
+        await then();
+      }
+      return db.batch(list);
+    },
+  };
+}
 
 describe.each([
   ["sqlite", testDb],
@@ -146,11 +173,6 @@ describe.each([
   });
 
   it("can be cut short at every step, and still ends up with the same totals", async () => {
-    const dump = async (d: Database) => [
-      (await d.all<Row>("SELECT * FROM rollup_days ORDER BY ts")).map(({ created_at: _, ...r }) => r),
-      await d.all<Row>("SELECT * FROM rollup_hours ORDER BY ts"),
-      (await d.all<Row>("SELECT * FROM rollup_stats")).map((r) => JSON.stringify(r)).sort(),
-    ];
     const whole = await makeDb();
     await fillSite(whole, { end: END, days: 2 });
     await rollUpAll(await fullRuntime(whole), NOW);
@@ -193,6 +215,7 @@ describe.each([
 
     // A visit that changes while its day is added up: nothing is kept, and the next run gets it right.
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const table of ["rollup_days", "rollup_hours", "rollup_stats"]) await db.run(`DELETE FROM ${table}`);
     await db.run("UPDATE sites SET rolled_until = NULL");
     let changed = false;
     const racing: Database = {
@@ -236,7 +259,7 @@ describe.each([
     throws = true;
     await expect(rollUp(rt, NOW + 2000, { days: 4, until: Infinity })).rejects.toThrow("timed out");
     expect((await pageviewUsage(db, { now: NOW })).problems).toEqual([
-      { site: SITE, day: new Date(END - 3 * DAY).toISOString(), since: new Date(NOW).toISOString(), differs: ["failed: timed out"] },
+      { site: SITE, day: new Date(END - 3 * DAY).toISOString().slice(0, 10), since: new Date(NOW).toISOString(), differs: ["failed: timed out"] },
     ]);
     expect(error).toHaveBeenCalled();
     // Solved: the note goes too.
@@ -286,17 +309,123 @@ describe.each([
     expect((await recordServerGoal(rt, site, { name: "renewed", visitorId })).ok).toBe(true);
     expect((await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - 2.5 * DAY, props: { plan: "pro" } })).ok).toBe(true);
     expect((await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - 2.4 * DAY, props: { plan: "pro" } })).ok).toBe(true);
-    for (const day of await db.all<Row>("SELECT * FROM rollup_days")) {
-      const raw = await rawTotals(db, site.id, num(day.ts), num(day.ts_end));
-      expect([day.goals, day.bounces].map(num)).toEqual([raw.goals, raw.bounces]);
-      expect(await checkDay(db, site.id, num(day.ts), num(day.ts_end), raw)).toEqual([]);
-    }
-    expect(await db.all<Row>("SELECT dim, visitors, events FROM rollup_stats WHERE value IN ('renewed') OR (dim = 'prop' AND meta LIKE 'renewed%') ORDER BY dim").then((rows) => rows.map((r) => [r.dim, num(r.visitors), num(r.events)]))).toEqual([
-      ["goal", 1, 2],
-      ["goal_hour", 1, 1],
-      ["goal_hour", 1, 1],
-      ["prop", 1, 2],
+    expect((await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - 2.3 * DAY, props: { plan: "free" } })).ok).toBe(true);
+    await rollUpAll(rt, NOW);
+    expect(num((await db.first<Row>("SELECT SUM(redo) AS n FROM rollup_days"))?.n)).toBe(0);
+    expect(
+      (await db.all<Row>("SELECT dim, value, visitors, events FROM rollup_stats WHERE dim IN ('goal', 'prop') AND (value = 'renewed' OR meta LIKE 'renewed%') ORDER BY dim, value")).map((r) => [r.dim, r.value, num(r.visitors), num(r.events)]),
+    ).toEqual([
+      ["goal", "renewed", 1, 3],
+      ["prop", "free", 1, 1],
+      ["prop", "pro", 1, 2],
     ]);
+    const after = await dump(db);
+    expect(after).toEqual(await rebuilt(db));
+  });
+
+  it("adds up later days again when a goal of an earlier day changes how long ago the last one was", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 6 });
+    const rt = await fullRuntime(db);
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const visitorId = String((await db.first<Row>("SELECT visitor_id FROM sessions ORDER BY id LIMIT 1"))?.visitor_id);
+    await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - 1.5 * DAY });
+    await rollUpAll(rt, NOW);
+    const gap = async () => (await db.all<Row>("SELECT g1, g2 FROM rollup_stats WHERE dim = 'goal' AND value = 'renewed' AND ts = ?", [END - 2 * DAY])).map((r) => [num(r.g1), num(r.g2)]);
+    expect(await gap()).toEqual([[0, 0]]);
+    await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - 2.5 * DAY });
+    await rollUpAll(rt, NOW);
+    expect(await gap()).toEqual([[1, 0]]);
+    const after = await dump(db);
+    expect(after).toEqual(await rebuilt(db));
+  });
+
+  it("doesn't lose a goal that comes in while its day is being added up, the first time or again", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 1 });
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const visitorId = String((await db.first<Row>("SELECT visitor_id FROM sessions WHERE goals = 0 ORDER BY id LIMIT 1"))?.visitor_id);
+    const rt = await fullRuntime(db);
+    const goal = () => recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - DAY / 2 });
+    const stored = async () => (await db.all<Row>("SELECT events FROM rollup_stats WHERE dim = 'goal' AND value = 'renewed'")).map((r) => num(r.events));
+
+    expect(await rollUpAll(await fullRuntime(beforeKeeping(db, goal)), NOW)).toBe(0);
+    expect(num((await db.first<Row>("SELECT COUNT(*) AS n FROM rollup_days"))?.n)).toBe(0);
+    await rollUpAll(rt, NOW);
+    expect(await stored()).toEqual([1]);
+
+    // Two at once, and one more while the day is added up again: its old totals stay until the new ones are right.
+    await Promise.all([goal(), goal()]);
+    expect(await rollUpAll(await fullRuntime(beforeKeeping(db, goal)), NOW)).toBe(0);
+    expect(await stored()).toEqual([1]);
+    expect(num((await db.first<Row>("SELECT redo FROM rollup_days"))?.redo)).toBeGreaterThan(0);
+    expect(await rollUpAll(rt, NOW)).toBe(1);
+    expect(await stored()).toEqual([4]);
+    // Nothing went wrong, so nothing is reported.
+    expect(error).not.toHaveBeenCalled();
+    const after = await dump(db);
+    expect(after).toEqual(await rebuilt(db));
+  });
+
+  it("leaves nothing behind when the website is reset while a day is added up", async () => {
+    db = await makeDb();
+    await fillSite(db, { end: END, days: 1 });
+    const reset = () => db.batch(deleteSiteStatements(SITE, false));
+    expect(await rollUpAll(await fullRuntime(beforeKeeping(db, reset)), NOW)).toBe(0);
+    expect(await dump(db)).toEqual([[], [], []]);
+    expect((await getSite(db, SITE))?.rolled_until).toBeUndefined();
+    expect(await db.all("SELECT key FROM instance WHERE key LIKE 'rollup-problem:%'")).toEqual([]);
+  });
+
+  it("never adds a day up again from what's left of its visits", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 1 });
+    const rt = await fullRuntime(db);
+    await rollUpAll(rt, NOW);
+    const before = await dump(db);
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    await db.run("DELETE FROM events WHERE type = 'pageview' AND id LIKE '%-p0'");
+    const visitorId = String((await db.first<Row>("SELECT visitor_id FROM sessions ORDER BY id LIMIT 1"))?.visitor_id);
+    await recordServerGoal(rt, site, { name: "renewed", visitorId, timestamp: END - DAY / 2 });
+    expect(await rollUpAll(rt, NOW)).toBe(0);
+    expect(await dump(db)).toEqual(before);
+  });
+
+  it("adds up goals by the hour beyond the biggest ones per hour, and values that come later stay within the limit", async () => {
+    db = await makeDb();
+    const site = await fillSite(db, { end: END, days: 1, perDay: 5 });
+    const rows = Array.from({ length: MAX_VALUES + 50 }, (_, i) => i);
+    for (let i = 0; i < rows.length; i += 20)
+      await db.run(
+        `INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path) VALUES ${rows.slice(i, i + 20).map(() => "(?, ?, 's', 'v', ?, 'goal', ?, '/')").join(", ")}`,
+        rows.slice(i, i + 20).flatMap((k) => [`many-${k}`, site.id, END - DAY + (k % 24) * 3_600_000, `goal-${k}`]),
+      );
+    const rt = await fullRuntime(db);
+    expect(await rollUpAll(rt, NOW)).toBe(1);
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const visitorId = String((await db.first<Row>("SELECT visitor_id FROM sessions ORDER BY id LIMIT 1"))?.visitor_id);
+    await recordServerGoal(rt, site, { name: "zzz", visitorId, timestamp: END - DAY / 2 });
+    expect(await rollUpAll(rt, NOW)).toBe(1);
+    const goals = num((await db.first<Row>("SELECT COUNT(*) AS n FROM events WHERE type = 'goal'"))?.n);
+    for (const dim of ["goal", "goal_hour"]) {
+      const stored = await db.all<Row>("SELECT value, meta, events FROM rollup_stats WHERE dim = ?", [dim]);
+      expect(stored.filter((r) => r.value !== OTHER)).toHaveLength(MAX_VALUES);
+      expect(stored.filter((r) => r.value === OTHER).length).toBeGreaterThan(dim === "goal" ? 0 : 1);
+      expect(stored.reduce((n, r) => n + num(r.events), 0)).toBe(goals);
+    }
+  });
+
+  it("names the day that can't be added up by the website's own calendar", async () => {
+    db = await makeDb();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await fillSite(db, { end: END, days: 1, timezone: "Asia/Tokyo" });
+    await db.run("DELETE FROM sessions WHERE started_at < ?", [END - 9 * 3_600_000]);
+    await db.run("DELETE FROM events WHERE ts < ?", [END - 9 * 3_600_000]);
+    const failing: Database = { ...db, first: async <T>(sql: string, params?: never[]) => (sql.includes("COUNT(*) AS visits") ? Promise.reject(new Error("timed out")) : db.first<T>(sql, params)) };
+    for (let i = 0; i < 3; i++) await expect(rollUpAll(await fullRuntime(failing), NOW)).rejects.toThrow("timed out");
+    // 1 November in Tokyo starts at 15:00 on 31 October in UTC.
+    expect((await pageviewUsage(db, { now: NOW })).problems?.map((p) => p.day)).toEqual(["2026-11-01"]);
   });
 
   it("goes when the website is reset or deleted", async () => {
@@ -321,6 +450,19 @@ describe.each([
     // The room that deleted rows left doesn't count.
     expect(await db.size!()).toBeLessThan(full * 0.8);
   });
+});
+
+it("refuses a benchmark option without a number", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const file = `${tmpdir()}/openrev-bench-${process.pid}.db`;
+  for (const args of [["--pageviews"], ["--pageviews", "many"]]) {
+    const run = spawnSync(process.execPath, ["scripts/bench-rollups.mjs", "fill", file, ...args], { encoding: "utf8" });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("--pageviews needs a number");
+    expect(existsSync(file)).toBe(false);
+  }
 });
 
 it("reads RAW_MAX_GB", () => {

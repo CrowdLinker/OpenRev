@@ -1,3 +1,4 @@
+import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { getInstanceValue, setInstanceValue } from "./instance";
 
@@ -103,14 +104,41 @@ async function nextTurn(db: Database): Promise<number> {
 const TURN = "retention-turn";
 
 /**
+ * Raw rows stay at least this long after their day's totals were written. A backup that copies one table after the
+ * other can take hours: this way it always has a day's raw rows, its totals, or both.
+ */
+export const BACKUP_GAP = 2 * 86_400_000;
+/** How much longer than RETENTION_DAYS rows stay when their day can't be added up. */
+const MAX_WAIT = 3 * 86_400_000;
+
+/**
+ * For websites with daily totals (rollups.ts): moves `raw_from` past the days that RETENTION_DAYS deletes, so reports
+ * read their totals. Returns until when each website's rows may go: not before their day has been added up for a while.
+ * Null when there are no daily totals. A day that can't be added up only waits three days: RETENTION_DAYS is a promise to delete.
+ */
+export async function passDays(rt: Runtime, cutoff: number, now = Date.now()): Promise<((siteId: string) => number) | null> {
+  const db = rt.db;
+  if (!(await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1"))) return null;
+  // Everything before a website's first day whose totals are new.
+  const settled = `COALESCE((SELECT MIN(y.ts) FROM rollup_days y WHERE y.site_id = sites.id AND y.created_at > ? AND y.ts >= COALESCE(sites.raw_from, 0)), sites.rolled_until, 0)`;
+  const passed = `(SELECT MAX(d.ts_end) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts < ? AND d.ts_end <= ${settled})`;
+  const params = [cutoff, now - BACKUP_GAP];
+  await db.run(`UPDATE sites SET raw_from = ${passed} WHERE rolled_until IS NOT NULL AND COALESCE(raw_from, 0) < ${passed}`, [...params, ...params]);
+  if (!rt.config.rawMaxGb) return null;
+  const rows = await db.all<{ id: string; settled: number }>(`SELECT id, ${settled} AS settled FROM sites`, [now - BACKUP_GAP]);
+  const until = new Map(rows.map((s) => [s.id, Number(s.settled)]));
+  return (siteId) => Math.max(until.get(siteId) ?? Infinity, cutoff - MAX_WAIT);
+}
+
+/**
  * Deletes events and sessions older than `cutoff` (RETENTION_DAYS), oldest first, in small batches. A run that reaches
  * its budget returns false, and the next one goes on from there: each batch stands on its own, so it can stop anywhere.
  *
  * Nobody waits for ever, also when deletes are slow and time runs out before the batches do: the table that goes first
  * gets half of the batches and half of the time, and the other one goes first in the next run. Websites take turns batch
- * by batch, and each run starts at another one.
+ * by batch, and each run starts at another one. `keepFrom`: a website's rows from this time on stay for now (passDays).
  */
-export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget()): Promise<boolean> {
+export async function deleteOldRows(db: Database, cutoff: number, budget: DeleteBudget = deleteBudget(), keepFrom: ((siteId: string) => number) | null = null): Promise<boolean> {
   const turn = await nextTurn(db);
   const began = Date.now();
   const rows = budget.rows ?? BATCH_ROWS;
@@ -126,7 +154,7 @@ export async function deleteOldRows(db: Database, cutoff: number, budget: Delete
     for (const queue = waiting[table]; queue.length && batches > 0 && Date.now() < until; batches--) {
       if (!(await takeBatch(budget))) return;
       const id = queue.shift()!;
-      if (await deleteBatch(db, table, id, cutoff, rows)) queue.push(id);
+      if (await deleteBatch(db, table, id, Math.min(cutoff, keepFrom?.(id) ?? cutoff), rows)) queue.push(id);
     }
   };
   await work(order[0], half, began + (budget.until - began) / 2);

@@ -336,7 +336,7 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 ```
 
 With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, the answer has `problems` when a day of a website can't be
-added up after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "…", "since": "…", "differs": ["goal events: 11 instead of 12"] }]`.
+added up after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
 That website's later days wait for it, so the database keeps growing. It's a good thing to have an alert on. Without
 problems the field isn't there.
 
