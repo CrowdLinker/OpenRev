@@ -90,6 +90,7 @@ export function authRoutes() {
       passwordReset: !proxyAuth && emailEnabled(rt) && !!resetEmailBase(c),
       /** The instance has an OAuth client, so the dashboard offers "Connect with Google". */
       googleOAuth: !!oauthClient(rt.config),
+      googleAds: !!oauthClient(rt.config) && !!rt.config.googleAds,
       /** A demo instance (`DEMO_MODE`): its share links can also show the Visitors tab. */
       demoMode: !!rt.config.demoMode,
       /** TRACKER_URL: the base of the tracking script in the snippet. Null: the dashboard's own address. */

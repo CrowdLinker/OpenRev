@@ -15,6 +15,8 @@ export interface Instance {
   passwordReset: boolean;
   /** The instance has a Google OAuth client: "Connect with Google" is offered for GA4 and Search Console. */
   googleOAuth: boolean;
+  /** The same for Google Ads, which its operator turns on apart. */
+  googleAds?: boolean;
   /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */
   demoMode?: boolean;
   /** TRACKER_URL: where the tracking script is loaded from in snippets. Null: this instance's own address. */

@@ -4,6 +4,7 @@ import { convertMinor, currencyDigits, getRates, isValidCurrency, toMinor } from
 import { costBetween, dayNumber, daysOverlap, isDay, positionOf } from "../lib/cost-days";
 import { sha256Hex } from "../lib/crypto";
 import { ratesOn } from "../lib/fx-history";
+import { adAccounts, adCostsBetween, adNames, coveringAccount, uncoveredCost } from "./ads";
 import { uuid } from "../lib/ids";
 import { CHANNELS, classify, type Channel } from "../lib/referrers";
 import { formatLocalDate, type ResolvedRange } from "../lib/time";
@@ -504,7 +505,7 @@ export function publicCost(r: CostRow) {
 const FIRST_DAY = "2000-01-01";
 
 export async function hasCosts(db: Database, siteId: string): Promise<boolean> {
-  return !!(await db.first("SELECT 1 AS found FROM costs WHERE site_id = ? LIMIT 1", [siteId]));
+  return !!(await db.first("SELECT 1 AS found FROM costs WHERE site_id = ? UNION ALL SELECT 1 FROM ad_costs WHERE site_id = ? LIMIT 1", [siteId, siteId]));
 }
 
 /** A range as positions, up to the end of today: days that haven't come yet have no costs. */
@@ -528,13 +529,27 @@ export async function listCosts(db: Database, site: Site, range: ResolvedRange, 
   const offset = Math.max(Math.trunc(opts.offset ?? 0) || 0, 0);
   const span = costSpan(site.timezone, range, opts.now);
   let total = 0;
+  const accounts = await adAccounts(db, site.id);
+  const names = accounts.length ? await adNames(db, site.id) : new Map<string, string>();
   const all = (await costsInRange(db, site, range)).map((r) => {
-    const in_range = costBetween(r, r.cost, span.from, span.to);
+    // A connected ad account's own numbers count instead, on the days it has.
+    const account = coveringAccount(r, accounts, names);
+    const in_range = uncoveredCost(r, span.from, span.to, account);
     total += in_range;
-    return { r, in_range };
+    return { r, in_range, replaced_by: account && in_range !== costBetween(r, r.cost, span.from, span.to) ? account.ad_platform : null };
   });
+  // What connected ad accounts cost is one amount here: the profit report has it by campaign and ad group.
+  const connected = accounts.map((a) => ({ ad_platform: a.ad_platform, account_name: a.account_name, cost: 0 }));
+  if (accounts.length) {
+    for (const c of await adCostsBetween(db, site.id, "campaign", span.from, span.to, positionOf(site.timezone, opts.now ?? Date.now()))) {
+      const a = connected.find((x) => x.ad_platform === c.ad_platform);
+      if (a) a.cost += c.cost;
+      total += c.cost;
+    }
+  }
   return {
-    costs: all.slice(offset, offset + limit).map(({ r, in_range }) => ({ ...publicCost(r), in_range })),
+    connected,
+    costs: all.slice(offset, offset + limit).map(({ r, in_range, replaced_by }) => ({ ...publicCost(r), in_range, replaced_by })),
     count: all.length,
     total,
   };

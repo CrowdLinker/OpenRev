@@ -1,0 +1,86 @@
+import { Hono, type Context } from "hono";
+import type { AppEnv } from "../context";
+import { AD_PLATFORMS, type AdPlatform } from "../lib/ad-ids";
+import { GoogleError } from "../lib/google";
+import { AdError, adAccount, adAccounts, adMatching, disconnectAdStatements, publicAdAccount, saveAdAccount, syncAds, type AdAccount } from "../services/ads";
+import { GOOGLE_ADS_OAUTH, listGoogleAdsAccounts, newGoogleAdsCredentials } from "../services/google-ads";
+import { disconnectGoogle } from "../services/google-oauth";
+import { fail, readJson, requireRevenue, siteForUser } from "./helpers";
+
+/** The ad accounts a website reads its costs from. Like costs, they're only for admins who see revenue. */
+export function adRoutes() {
+  const app = new Hono<AppEnv>();
+
+  const load = async (c: Context<AppEnv>) => {
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!, "admin");
+    c.set("canSeeRevenue", canSeeRevenue);
+    requireRevenue(c);
+    return site;
+  };
+  const platformOf = (c: Context<AppEnv>): AdPlatform => {
+    const p = c.req.param("platform") as AdPlatform;
+    if (p !== "google_ads" || !AD_PLATFORMS.includes(p)) fail(404, "Unknown ad platform");
+    return p;
+  };
+  /** What went wrong at the platform, in words the admin can act on. */
+  const told = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof GoogleError && (err.status === 429 || err.status >= 500)) fail(429, `Google Ads can't answer right now (${err.message})`);
+      if (err instanceof GoogleError || err instanceof AdError) fail(400, err.message);
+      throw err;
+    }
+  };
+
+  app.get("/", async (c) => {
+    const site = await load(c);
+    const db = c.get("rt").db;
+    const [accounts, matching] = await Promise.all([adAccounts(db, site.id), adMatching(db, site)]);
+    return c.json({ currency: site.currency, accounts: accounts.map(publicAdAccount), ...matching });
+  });
+
+  /** Connects the account `account`, with a service account `key` or the website's Google connection. Without `account`, lists them. */
+  app.post("/:platform", async (c) => {
+    const site = await load(c);
+    const platform = platformOf(c);
+    const rt = c.get("rt");
+    const body = await readJson<{ key?: unknown; account?: unknown }>(c);
+    return told(async () => {
+      const signIn = await newGoogleAdsCredentials(rt, site.id, body.key);
+      if (!signIn) fail(400, "Connect with Google first.");
+      const accounts: AdAccount[] = await listGoogleAdsAccounts(signIn.creds);
+      if (!accounts.length) {
+        fail(400, signIn.creds.type === "service_account"
+          ? `The service account can't open any Google Ads account. In Google Ads, open Admin → Access and security and add ${signIn.creds.key.client_email}.`
+          : "The Google account you connected can't open any Google Ads account.");
+      }
+      const chosen = accounts.find((a) => a.id === body.account) ?? (body.account || accounts.length > 1 ? null : accounts[0]);
+      if (!chosen) return c.json({ account: null, accounts: accounts.map(({ id, name, currency }) => ({ id, name, currency })) });
+      const row = await saveAdAccount(rt, site, platform, chosen, signIn.config);
+      if (signIn.config !== GOOGLE_ADS_OAUTH) await disconnectGoogle(rt, site.id, "google-ads", undefined, { revoke: false });
+      return c.json({ account: publicAdAccount(row) });
+    });
+  });
+
+  /** Reads some more days. The settings page calls it until `done`. */
+  app.post("/:platform/sync", async (c) => {
+    const site = await load(c);
+    const rt = c.get("rt");
+    const row = await adAccount(rt.db, site.id, platformOf(c));
+    if (!row) fail(404, "That ad account isn't connected");
+    return told(async () => c.json(await syncAds(rt, site, row)));
+  });
+
+  /** Deletes the account with its numbers. Costs added by hand for the same days count again. */
+  app.delete("/:platform", async (c) => {
+    const site = await load(c);
+    const platform = platformOf(c);
+    const rt = c.get("rt");
+    await disconnectGoogle(rt, site.id, "google-ads");
+    await rt.db.batch(disconnectAdStatements(site.id, platform));
+    return c.json({ ok: true });
+  });
+
+  return app;
+}

@@ -17,6 +17,7 @@ import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { resyncAdStatements } from "../services/ads";
 import { recomputeCosts } from "../services/costs";
 import { recomputeRevenue } from "../services/payments";
 import { resyncStatements } from "../services/search-console";
@@ -48,6 +49,7 @@ import {
 } from "../services/sites";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
+import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
 import { importRoutes } from "./imports";
 import { searchConsoleRoutes } from "./search-console";
@@ -271,7 +273,7 @@ export function siteRoutes() {
         params: [site.id, timezone, ...(stored ? [stored.settings] : [])],
       };
       const results = await rt.db.batch([
-        ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone)] : []),
+        ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone), ...resyncAdStatements(site.id, changesTimezone)] : []),
         {
           sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
           params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
@@ -291,6 +293,7 @@ export function siteRoutes() {
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
       rt.waitUntil(recomputeCosts(rt, updated).catch(() => {}));
+      await rt.db.batch(resyncAdStatements(site.id));
     }
     return c.json({ site: memberSite(updated, canSeeRevenue) });
   });
@@ -362,6 +365,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/costs", costRoutes());
+  app.route("/sites/:siteId/ads", adRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -1058,8 +1062,8 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states"];
+  const analytics = ["events", "sessions", "visitors", "payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "costs", "ad_costs"];
+  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "ad_accounts", "ad_names"];
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
@@ -1069,6 +1073,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   // A reset keeps the Search Console connection but syncs its history again.
   else {
     out.push({ sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] });
+    out.push(...resyncAdStatements(siteId));
     // Social monitoring stays set up and looks for posts again.
     out.push({ sql: "UPDATE social_config SET x_since_id = NULL, x_checked_at = NULL, x_users_checked_at = NULL, hn_checked_at = NULL WHERE site_id = ?", params: [siteId] });
   }

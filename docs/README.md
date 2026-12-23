@@ -22,6 +22,7 @@
 ## Revenue
 - [How revenue attribution works](revenue/README.md)
 - [Marketing costs](revenue/costs.md): type them in, upload a file, or let an AI assistant copy them
+- [Google Ads](revenue/ad-accounts.md): read what each campaign costs, every day (beta)
 - Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md)
 - [Any other provider (custom webhook) & writing an adapter](revenue/custom-provider.md)
 

@@ -128,7 +128,7 @@ export function openApiSpec(base: string) {
             "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
           parameters: [
             ...rangeParams,
-            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"], default: "channel" }, description: "`ad_group` and `ad` are only for connected ad accounts." },
             { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
           ],
           responses: ok("Rows, with their totals in `totals`"),

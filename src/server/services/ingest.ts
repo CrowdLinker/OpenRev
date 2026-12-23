@@ -4,6 +4,7 @@ import { isBot } from "../lib/bots";
 import { sha256Hex } from "../lib/crypto";
 import { normalizeGeo, type GeoInfo } from "../lib/geo";
 import { isValidClientId, randomToken, uuid } from "../lib/ids";
+import { adIds } from "../lib/ad-ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
@@ -283,6 +284,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       content: clampString(params?.get("utm_content"), 200),
     };
     const ref = clampString(params?.get("ref") || params?.get("via") || params?.get("source"), 200);
+    const ad = adIds(params);
     const clickIds = CLICK_ID_PARAMS.filter((p) => params?.has(p));
     const attr = meta.trusted && !body.referrer
       ? classify({ utm, ref })
@@ -291,8 +293,9 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       sql: `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, duration, pageviews, goals, is_new,
               entry_page, exit_page, hostname, referrer, referrer_domain, source, channel,
               utm_source, utm_medium, utm_campaign, utm_term, utm_content, ref,
-              country, region, city, latitude, longitude, browser, browser_version, os, os_version, device, language)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              country, region, city, latitude, longitude, browser, browser_version, os, os_version, device, language,
+              ad_platform, campaign_id, ad_group_id, ad_id)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
               last_seen_at = excluded.last_seen_at,
               pageviews = sessions.pageviews + excluded.pageviews,
@@ -332,6 +335,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         ua.osVersion,
         ua.device,
         clampString(body.language, 20),
+        ad.ad_platform,
+        ad.campaign_id,
+        ad.ad_group_id,
+        ad.ad_id,
       ],
     });
     statements.push({

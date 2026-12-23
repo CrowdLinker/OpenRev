@@ -8,7 +8,7 @@ import type { AttributionModel, BreakdownRow } from "../lib/types";
 import { RowIcon, rowLabel } from "./Breakdown";
 import { Card, cx, Empty, ErrorBox, Spinner, Tabs } from "./ui";
 
-type Group = "channel" | "source" | "utm_campaign";
+type Group = "channel" | "source" | "utm_campaign" | "ad_group";
 interface Numbers {
   revenue: number;
   new_revenue: number;
@@ -28,6 +28,10 @@ interface ProfitRow extends Numbers {
   value: string;
   channel?: string | null;
   meta?: string | null;
+  campaign?: string;
+  campaign_id?: string;
+  ad_group_id?: string;
+  clicks?: number;
   visitors: number;
   note: "costs_without_visits" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
 }
@@ -35,6 +39,7 @@ interface Report {
   currency: string;
   attribution: AttributionModel;
   costs_included: boolean;
+  ad_platforms: string[];
   unmatched_filters: string[];
   costs_left_out: number;
   deleted_visits_revenue: number;
@@ -128,7 +133,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
   if (!meta?.showCosts) return null;
   const cur = data?.currency ?? meta.site.currency;
   const t = data?.totals;
-  const label = (r: ProfitRow) => rowLabel(group, { ...r, value: r.value } as unknown as BreakdownRow) || (group === "utm_campaign" ? "No campaign" : group === "source" ? "No source" : "No channel");
+  const label = (r: ProfitRow) => group === "ad_group" ? r.value || "No ad group" : rowLabel(group, { ...r, value: r.value } as unknown as BreakdownRow) || (group === "utm_campaign" ? "No campaign" : group === "source" ? "No source" : "No channel");
 
   return (
     <Card className="p-4">
@@ -147,6 +152,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
             { value: "channel", label: "Channel" },
             { value: "source", label: "Source" },
             { value: "utm_campaign", label: "Campaign" },
+            ...(data?.ad_platforms.length ? [{ value: "ad_group" as const, label: "Ad group" }] : []),
           ]}
           value={group}
           onChange={setGroup}
@@ -171,7 +177,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
           {/* Phones get two lines a row: seven columns don't fit. */}
           <ul className="divide-y divide-zinc-100 text-sm md:hidden dark:divide-zinc-800">
             {data.rows.map((r) => (
-              <li key={`${r.value}|${r.channel}`} className="py-2.5">
+              <li key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}`} className="py-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <Name r={r} group={group} label={label(r)} />
                   <RowProfit r={r} currency={cur} />
@@ -190,7 +196,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
           <table className="hidden w-full text-sm md:table">
             <thead className="text-xs text-zinc-500">
               <tr>
-                <th className="pb-2 text-left font-medium">{group === "utm_campaign" ? "Campaign" : group === "source" ? "Source" : "Channel"}</th>
+                <th className="pb-2 text-left font-medium">{group === "ad_group" ? "Ad group" : group === "utm_campaign" ? "Campaign" : group === "source" ? "Source" : "Channel"}</th>
                 <th className="pb-2 text-right font-medium">Cost</th>
                 <th className="pb-2 text-right font-medium">Revenue</th>
                 <th className="pb-2 text-right font-medium">Profit</th>
@@ -201,7 +207,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
             </thead>
             <tbody>
               {data.rows.map((r) => (
-                <tr key={`${r.value}|${r.channel}`} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+                <tr key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}`} className="border-t border-zinc-100 align-top dark:border-zinc-800">
                   <td className="max-w-72 py-2 pr-3">
                     <Name r={r} group={group} label={label(r)} />
                     {r.note && <div className="mt-0.5 text-xs text-zinc-500">{NOTES[r.note]}</div>}
@@ -234,6 +240,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
           <p className="mt-3 text-xs text-zinc-500">
             {data.count > data.rows.length && `The first ${data.rows.length} of ${num(data.count, false)}. `}
             Revenue is credited to {CREDIT[data.attribution]}. “Paid back” counts everything the customers won in this period have paid up to today.
+            {group === "ad_group" && " Ad groups have visits only when the ads' links are tagged with them."}
           </p>
           <LeftOut data={data} />
           {data.deleted_visits_revenue > 0 && (
@@ -253,8 +260,8 @@ const RowProfit = ({ r, currency }: { r: ProfitRow; currency: string }) => (
 
 const Name = ({ r, group, label }: { r: ProfitRow; group: Group; label: string }) => (
   <span className="flex min-w-0 items-center gap-2">
-    <RowIcon dim={group} row={r as unknown as BreakdownRow} />
+    {group !== "ad_group" && <RowIcon dim={group} row={r as unknown as BreakdownRow} />}
     <span className="truncate font-medium">{label}</span>
-    {r.channel && <span className="truncate text-xs text-zinc-500">{r.channel}</span>}
+    {(r.channel || group === "ad_group") && <span className="truncate text-xs text-zinc-500">{group === "ad_group" ? r.campaign : r.channel}</span>}
   </span>
 );

@@ -39,6 +39,7 @@ export interface Env {
   SHARE_CACHE_SECONDS?: string | number;
   ALERT_EMAILS_MEMBERS_ONLY?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_ADS_CONNECT?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_OAUTH_PROXY_URL?: string;
   GOOGLE_OAUTH_PROXY_CLIENT_ID?: string;

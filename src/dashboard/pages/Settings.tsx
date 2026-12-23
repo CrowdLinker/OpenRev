@@ -1,6 +1,7 @@
 import { AlertTriangle, Bell, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, RotateCcw, Trash2, Users, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
+import { AdAccounts } from "../components/AdAccounts";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { MobileAppsSettings } from "../components/MobileApps";
@@ -1481,6 +1482,7 @@ function DataSettings({ site }: { site: Site }) {
   return (
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
+      {(role === "owner" || role === "admin") && <AdAccounts />}
       <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
         <div className="flex flex-wrap gap-2">
           {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (

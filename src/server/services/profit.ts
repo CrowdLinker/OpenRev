@@ -1,5 +1,7 @@
 import type { Database } from "../db/types";
-import { costBetween } from "../lib/cost-days";
+import type { AdPlatform } from "../lib/ad-ids";
+import { positionOf } from "../lib/cost-days";
+import { adAccounts, adCostsBetween, adNames, coveringAccount, uncoveredCost, VISITS, type AdCost } from "./ads";
 import { costSpan, costsInRange, type CostRow } from "./costs";
 import { attributionColumn, breakdown, includesRevenue, sessionFilterSql, UNATTRIBUTED, type Filter, type StatsQuery } from "./stats";
 import type { AttributionModel } from "./sites";
@@ -14,8 +16,9 @@ import type { AttributionModel } from "./sites";
  * report says how much revenue that leaves without a row. Visitor counts come from the breakdown report.
  */
 
-export type ProfitGroup = "channel" | "source" | "utm_campaign";
-export const profitGroup = (v: unknown): ProfitGroup => (v === "source" || v === "utm_campaign" ? v : "channel");
+export type ProfitGroup = "channel" | "source" | "utm_campaign" | "ad_group" | "ad";
+export const PROFIT_GROUPS: ProfitGroup[] = ["channel", "source", "utm_campaign", "ad_group", "ad"];
+export const profitGroup = (v: unknown): ProfitGroup => (PROFIT_GROUPS.includes(v as ProfitGroup) ? (v as ProfitGroup) : "channel");
 
 export interface ProfitNumbers {
   /** Net revenue in the range: new sales and renewals, less refunds. */
@@ -47,6 +50,16 @@ export interface ProfitRow extends ProfitNumbers {
   /** With `source`: the channel the row is about. Null: every channel, as some of its costs name none. */
   channel?: string | null;
   meta?: string | null;
+  /** Which ad campaign, ad group or ad the row is, by the platform's ids. Only for connected ad accounts. */
+  ad_platform?: AdPlatform;
+  campaign_id?: string;
+  campaign?: string;
+  ad_group_id?: string;
+  ad_group?: string;
+  ad_id?: string;
+  /** Clicks and impressions the ad platform counted. */
+  clicks?: number;
+  impressions?: number;
   /** Visitors in the range. With `source`: of the source in all its channels. */
   visitors: number;
   /** What stops this row from being a comparison. */
@@ -58,6 +71,8 @@ export interface ProfitReport {
   attribution: AttributionModel;
   /** False when a filter is set that costs can't follow (a country, a page…): the costs are left out then. */
   costs_included: boolean;
+  /** The ad platforms whose costs are read from a connected account. */
+  ad_platforms: AdPlatform[];
   /** Costs in the range that don't name what's filtered by, so they aren't in the numbers. */
   costs_left_out: number;
   /** Net revenue whose visit has been deleted since (RETENTION_DAYS): no row can have it, so they look worse than they are. */
@@ -82,7 +97,7 @@ function matches(name: string | null, f: Filter): boolean {
 }
 
 /** Null when the cost doesn't name what the filter is about, so nobody can tell. Unless the filter asks for just that. */
-function costPasses(c: CostRow, f: Filter): boolean | null {
+function costPasses(c: Pick<CostRow, "channel" | "source" | "campaign">, f: Filter): boolean | null {
   const name = c[COST_FIELDS[f.dim]];
   return name === null && !f.values.includes("") ? null : matches(name, f);
 }
@@ -95,6 +110,7 @@ interface Sums {
   value: string;
   channel: string | null;
   meta: string | null;
+  ad: AdCost | null;
   first: number;
   renewal: number;
   refunds: number;
@@ -105,7 +121,7 @@ interface Sums {
 }
 
 const emptySums = (value: string, channel: string | null = null, meta: string | null = null): Sums => ({
-  value, channel, meta, first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, byAge: new Map(),
+  value, channel, meta, ad: null, first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, byAge: new Map(),
 });
 
 function numbersOf(s: Sums): ProfitNumbers {
@@ -154,6 +170,23 @@ async function visitFilters(db: Database, q: StatsQuery): Promise<Filter[]> {
   );
 }
 
+const adVisits = (platform: AdPlatform) => {
+  const { channel, source } = VISITS[platform];
+  return { channel, source };
+};
+
+function adFields(a: AdCost, level: "campaign" | "ad_group" | "ad") {
+  return {
+    ad_platform: a.ad_platform,
+    campaign_id: a.campaign_id,
+    campaign: a.campaign,
+    ...(level === "campaign" ? {} : { ad_group_id: a.ad_group_id, ad_group: a.ad_group }),
+    ...(level === "ad" ? { ad_id: a.ad_id } : {}),
+    clicks: a.clicks,
+    impressions: a.impressions,
+  };
+}
+
 export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number } = {}): Promise<ProfitReport> {
   if (!includesRevenue(q)) throw new Error("Costs are only for viewers who see revenue");
   const now = opts.now ?? Date.now();
@@ -165,31 +198,47 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const f = sessionFilterSql(others);
   const join = others.length ? "JOIN" : "LEFT JOIN";
   const span = costSpan(q.site.timezone, q.range, now);
-  const costs: CostRow[] = [];
-  let leftOut = 0;
-  for (const c of await costsInRange(db, q.site, q.range)) {
-    const fits = own.map((x) => costPasses(c, x));
-    if (fits.includes(false)) continue;
-    if (unmatched.length || fits.includes(null)) leftOut += costBetween(c, c.cost, span.from, span.to);
-    else costs.push(c);
-  }
+  const accounts = await adAccounts(db, q.site.id);
+  const names = accounts.length ? await adNames(db, q.site.id) : new Map<string, string>();
+  const level = group === "ad_group" || group === "ad" ? group : "campaign";
+  const ads = accounts.length ? await adCostsBetween(db, q.site.id, level, span.from, span.to, positionOf(q.site.timezone, now)) : [];
 
-  type Paid = { found: number; channel: string | null; source: string | null; campaign: string | null; meta: string | null };
-  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && own.every((x) => matches(r[COST_FIELDS[x.dim]], x)));
+  type Paid = {
+    found: number; channel: string | null; source: string | null; campaign: string | null; meta: string | null;
+    ad_platform: AdPlatform | null; campaign_id: string | null; ad_group_id: string | null; ad_id: string | null;
+    /** The campaign's tag, where the row now has its name at the ad platform. */
+    tag?: string | null;
+  };
+  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign").map(([k, name]) => [k.replace("|campaign|", "|"), name]));
+  const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
+  /** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
+  const named = <T extends Paid>(r: T): T => {
+    // Tagged with the campaign's id instead of its name
+    if (!r.campaign_id && r.campaign) for (const p of visitsOf.keys()) if (campaigns.has(`${p}|${r.campaign}`)) r = { ...r, ad_platform: p, campaign_id: r.campaign };
+    const name = r.campaign_id ? campaigns.get(`${r.ad_platform}|${r.campaign_id}`) : undefined;
+    return name === undefined ? r : { ...r, tag: r.campaign, campaign: name, ...visitsOf.get(r.ad_platform!)! };
+  };
+  const tagged = (r: Paid, x: Filter) => {
+    if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
+    const either = [matches(r.campaign, x), matches(r.tag ?? null, x)];
+    return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
+  };
+  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && own.every((x) => tagged(r, x)));
+  const ids = level === "campaign" ? "s.ad_platform, s.campaign_id" : `s.ad_platform, s.campaign_id, s.ad_group_id${level === "ad" ? ", s.ad_id" : ""}`;
   // found: 1 with its visit, 0 without one, -1 when the visit has been deleted since (RETENTION_DAYS)
   const paidRows = await db.all<Paid & { fresh: number; renewal: number; refunds: number }>(
     `SELECT CASE WHEN s.id IS NOT NULL THEN 1 WHEN p.${attr} IS NOT NULL THEN -1 ELSE 0 END AS found,
-            s.channel AS channel, s.source AS source, s.utm_campaign AS campaign, MAX(s.referrer_domain) AS meta,
+            s.channel AS channel, s.source AS source, s.utm_campaign AS campaign, ${ids}, MAX(s.referrer_domain) AS meta,
             SUM(CASE WHEN p.type = 'new' THEN p.revenue ELSE 0 END) AS fresh,
             SUM(CASE WHEN p.type = 'renewal' THEN p.revenue ELSE 0 END) AS renewal,
             SUM(CASE WHEN p.type NOT IN ('new', 'renewal') THEN -p.revenue ELSE 0 END) AS refunds
      FROM payments p ${join} sessions s ON s.id = p.${attr}
      WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql}
-     GROUP BY CASE WHEN s.id IS NOT NULL THEN 1 WHEN p.${attr} IS NOT NULL THEN -1 ELSE 0 END, s.channel, s.source, s.utm_campaign`,
+     GROUP BY CASE WHEN s.id IS NOT NULL THEN 1 WHEN p.${attr} IS NOT NULL THEN -1 ELSE 0 END, s.channel, s.source, s.utm_campaign, ${ids}`,
     [q.site.id, q.range.from, q.range.to, ...f.params],
   );
   const deleted = paidRows.filter((r) => Number(r.found) === -1).reduce((sum, r) => sum + n(r.fresh) + n(r.renewal) - n(r.refunds), 0);
-  const payments = paidRows.filter(kept);
+  const payments = paidRows.map(named).filter(kept);
   // The customers won in the range, credited to the visit behind their first payment, and all they've paid since.
   // A customer is the same person as in the lifetime value report (customerLtv in stats.ts). Whose first payment here
   // is a renewal or a refund was won before OpenRev knew the payments. `w` finds who bought in the range, so that only
@@ -216,18 +265,52 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
               FIRST_VALUE(h.session_id) OVER (PARTITION BY h.ck ORDER BY h.ts, h.id) AS session_id
        FROM h
      )
-     SELECT CASE WHEN s.id IS NULL THEN 0 ELSE 1 END AS found, s.channel AS channel, s.source AS source, s.utm_campaign AS campaign, MAX(s.referrer_domain) AS meta,
+     SELECT CASE WHEN s.id IS NULL THEN 0 ELSE 1 END AS found, s.channel AS channel, s.source AS source, s.utm_campaign AS campaign, ${ids}, MAX(s.referrer_domain) AS meta,
             (x.ts - x.first_ts) / 86400000 AS age, SUM(x.revenue) AS revenue, SUM(CASE WHEN x.nth = 1 THEN 1 ELSE 0 END) AS customers
      FROM x ${join} sessions s ON s.id = x.session_id
      WHERE x.first_type = 'new' AND x.first_ts >= ? AND x.first_ts < ?${f.sql}
-     GROUP BY CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, s.channel, s.source, s.utm_campaign, (x.ts - x.first_ts) / 86400000`,
+     GROUP BY CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, s.channel, s.source, s.utm_campaign, ${ids}, (x.ts - x.first_ts) / 86400000`,
     [q.site.id, q.range.from, q.range.to, q.site.id, q.site.id, q.site.id, q.range.from, q.range.to, ...f.params],
-  ).then((rows) => rows.filter(kept));
+  ).then((rows) => rows.map(named).filter(kept));
+
+  // A filter on a campaign's tag also means the costs of that campaign, whose name may be another one.
+  const tags = new Map<string, Set<string>>();
+  for (const r of [...paidRows.map(named), ...won]) if (r.tag) (tags.get(r.campaign!) ?? tags.set(r.campaign!, new Set()).get(r.campaign!)!).add(r.tag);
+  const costs: { target: Pick<CostRow, "channel" | "source" | "campaign">; ad: AdCost | null; cost: number }[] = [];
+  let leftOut = 0;
+  const count = (target: Pick<CostRow, "channel" | "source" | "campaign">, ad: AdCost | null, cost: number) => {
+    const fits = own.map((x) => {
+      if (!ad || x.dim !== "utm_campaign") return costPasses(target, x);
+      const either = [target.campaign, ...(tags.get(target.campaign!) ?? [])].map((t) => matches(t, x));
+      return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
+    });
+    if (fits.includes(false)) return;
+    if (unmatched.length || fits.includes(null)) leftOut += cost;
+    else costs.push({ target, ad, cost });
+  };
+  for (const c of await costsInRange(db, q.site, q.range)) count(c, null, uncoveredCost(c, span.from, span.to, coveringAccount(c, accounts, names)));
+  for (const a of ads) count(a, a, a.cost);
 
   // Sources with a cost that names no channel can only be compared as a whole.
-  const whole = new Set(group === "source" ? costs.filter((c) => c.source !== null && c.channel === null).map((c) => fold(c.source)) : []);
+  const whole = new Set(group === "source" ? costs.filter((c) => c.cost && c.target.source !== null && c.target.channel === null).map((c) => fold(c.target.source)) : []);
   const sums = new Map<string, Sums>();
-  const at = (r: { channel: string | null; source: string | null; campaign: string | null; found?: number | null; meta?: string | null }): Sums => {
+  /** Rows by ad group or ad: what they're called, by platform and ids. */
+  const adOf = new Map(ads.map((a) => [[a.ad_platform, a.campaign_id, a.ad_group_id, a.ad_id].join("|"), a]));
+  type Placed = { channel: string | null; source: string | null; campaign: string | null; found?: number | null; meta?: string | null };
+  const at = (r: Placed & Partial<Paid>, ad: AdCost | null = null): Sums[] => {
+    if (level !== "campaign") {
+      // Only what the ad platform tells apart has a row here. The rest is in the totals.
+      const key = [r.ad_platform, r.campaign_id, r.ad_group_id ?? "", level === "ad" ? (r.ad_id ?? "") : ""].join("|");
+      const a = ad ?? adOf.get(key);
+      if (!a) return [];
+      const k = ad ? [a.ad_platform, a.campaign_id, a.ad_group_id, a.ad_id].join("|") : key;
+      let s = sums.get(k);
+      if (!s) sums.set(k, (s = { ...emptySums((level === "ad" && a.ad_id ? a.ad : a.ad_group_id ? a.ad_group : "") || ""), ad: a }));
+      return [s];
+    }
+    return [row(r)];
+  };
+  const row = (r: Placed): Sums => {
     const lost = r.found !== undefined && Number(r.found) !== 1;
     const value = lost ? UNATTRIBUTED : ((group === "channel" ? r.channel : group === "source" ? r.source : r.campaign) ?? "");
     const channel = group === "source" && !lost && !whole.has(fold(value)) ? (r.channel ?? "") : null;
@@ -239,7 +322,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   };
   const total = emptySums("");
   for (const r of payments) {
-    for (const s of [at(r), total]) {
+    for (const s of [...at(r), total]) {
       s.first += n(r.fresh);
       s.renewal += n(r.renewal);
       s.refunds += n(r.refunds);
@@ -247,20 +330,33 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   }
   for (const r of won) {
     const age = Math.floor(n(r.age));
-    for (const s of [at(r), total]) {
+    for (const s of [...at(r), total]) {
       s.customers += n(r.customers);
       s.byAge.set(age, (s.byAge.get(age) ?? 0) + n(r.revenue));
     }
   }
-  for (const c of costs) {
-    const cost = costBetween(c, c.cost, span.from, span.to);
-    if (!cost) continue;
-    for (const s of [at(c), total]) s.cost += cost;
+  for (const { target, ad, cost } of costs) {
+    if (!cost && !ad) continue;
+    for (const s of at(target, ad)) {
+      s.cost += cost;
+      if (ad) s.ad = s.ad && s.ad !== ad ? { ...s.ad, clicks: s.ad.clicks + ad.clicks, impressions: s.ad.impressions + ad.impressions } : ad;
+    }
+    total.cost += cost;
   }
 
   const visits = new Map<string, number>();
   const seenBy = { ...q, filters: await visitFilters(db, q), revenue: false };
-  const seen = await breakdown(db, seenBy, group, { limit: 1000, sort: "visitors" });
+  const seen = level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
+  // Visits that carry a campaign's id, whatever they're tagged with
+  const byId = new Map<string, number>();
+  if (accounts.length && (level !== "campaign" || group === "utm_campaign")) {
+    const counted = await db.all<Record<string, string | number | null>>(
+      `SELECT ${ids}, COUNT(DISTINCT s.visitor_id) AS visitors FROM sessions s
+       WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ? AND s.campaign_id IS NOT NULL${f.sql} GROUP BY ${ids}`,
+      [q.site.id, q.range.from, q.range.to, ...f.params],
+    );
+    for (const v of counted) byId.set([v.ad_platform, v.campaign_id, v.ad_group_id ?? "", v.ad_id ?? ""].join("|"), n(v.visitors));
+  }
   for (const v of seen) visits.set(fold(v.value), (visits.get(fold(v.value)) ?? 0) + v.visitors);
   const hasPaid = (s: Sums) => s.first !== 0 || s.renewal !== 0 || s.refunds !== 0;
   // Untagged ads arrive as the same source's free visits, so a source with a channel needs visits in that channel.
@@ -271,17 +367,20 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     inChannel.set(s.channel, new Set(some.map((v) => fold(v.value))));
   }
   const rows = [...sums.values()].map((s): ProfitRow => {
-    const visitors = visits.get(fold(s.value)) ?? 0;
+    // The same visit may be counted by its tag and by its id.
+    const visitors = Math.max(level === "campaign" ? (visits.get(fold(s.value)) ?? 0) : 0, s.ad ? (byId.get([s.ad.ad_platform, s.ad.campaign_id, s.ad.ad_group_id, s.ad.ad_id].join("|")) ?? 0) : 0);
     const numbers = numbersOf(s);
     // Costs that name no campaign (source, channel) and revenue without one only have in common what they lack.
-    const unnamed = s.value === "" && s.cost > 0;
+    const unnamed = s.value === "" && s.cost > 0 && level === "campaign";
     if (unnamed) Object.assign(numbers, { roas: null, new_roas: null, cost_per_customer: null, paid_back: null, payback_days: null });
     // The breakdown stops at 1,000 rows: beyond that, no count doesn't mean no visits.
     const there = s.channel ? inChannel.get(s.channel) : undefined;
     const unseen = there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000;
     const paid = hasPaid(s);
     const note = unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen ? "costs_without_visits" : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
-    return { value: s.value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...numbers, note };
+    // The platform's own spelling, also when a link's tag came first
+    const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
+    return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? adFields(s.ad, level) : {}), ...numbers, note };
   });
   // Rows with costs first: they're what the report is about.
   rows.sort((a, b) => b.cost - a.cost || b.revenue - a.revenue || a.value.localeCompare(b.value));
@@ -290,6 +389,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     group,
     attribution: modelInUse(q),
     costs_included: !unmatched.length,
+    ad_platforms: accounts.map((a) => a.ad_platform),
     unmatched_filters: unmatched,
     costs_left_out: leftOut,
     deleted_visits_revenue: deleted,

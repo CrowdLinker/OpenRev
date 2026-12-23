@@ -15,7 +15,7 @@ import { getMembership, getSite, roleAtLeast } from "./sites";
  * once. Tokens never reach the browser: the callback redirects to a fixed dashboard page with a status code.
  */
 
-export const GOOGLE_PURPOSES = ["ga4", "search-console"] as const;
+export const GOOGLE_PURPOSES = ["ga4", "search-console", "google-ads"] as const;
 export type GooglePurpose = (typeof GOOGLE_PURPOSES)[number];
 export const isGooglePurpose = (v: unknown): v is GooglePurpose => (GOOGLE_PURPOSES as readonly unknown[]).includes(v);
 
@@ -33,7 +33,7 @@ export class GoogleOAuthError extends Error {}
 
 /** The dashboard page each purpose is set up on. The callback only ever redirects to these. */
 export function returnPath(siteId: string, purpose: GooglePurpose): string {
-  return `/sites/${encodeURIComponent(siteId)}/settings/${purpose === "ga4" ? "data" : "general"}`;
+  return `/sites/${encodeURIComponent(siteId)}/settings/${purpose === "search-console" ? "general" : "data"}`;
 }
 
 /** Whether `user` may connect or disconnect Google for the website: its admins and owners, as in `siteForUser`. */
@@ -51,6 +51,7 @@ export async function startGoogleAuthorization(
 ): Promise<string> {
   const client = oauthClient(rt.config);
   if (!client) throw new GoogleOAuthError("Connect with Google isn't set up on this instance: its operator needs to set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.");
+  if (opts.purpose === "google-ads" && !rt.config.googleAds) throw new GoogleOAuthError("Connect with Google isn't set up for Google Ads on this instance. Use a service account key, or ask its operator to set GOOGLE_ADS_CONNECT.");
   await rt.db.run("DELETE FROM google_oauth_states WHERE expires_at < ?", [now]);
   const pending = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM google_oauth_states WHERE user_id = ?", [opts.userId]);
   if (Number(pending?.n ?? 0) >= MAX_PENDING) throw new GoogleOAuthError("Too many Google sign-ins under way. Finish one, or try again in 10 minutes.");
@@ -230,7 +231,7 @@ export async function publicGoogleConnections(db: Database, siteId: string) {
     "SELECT g.purpose, g.created_at, u.email FROM google_connections g LEFT JOIN users u ON u.id = g.created_by WHERE g.site_id = ?",
     [siteId],
   );
-  const out: Record<GooglePurpose, { connected_by: string | null; created_at: number } | null> = { ga4: null, "search-console": null };
+  const out: Record<GooglePurpose, { connected_by: string | null; created_at: number } | null> = { ga4: null, "search-console": null, "google-ads": null };
   for (const r of rows) if (isGooglePurpose(r.purpose)) out[r.purpose] = { connected_by: r.email, created_at: Number(r.created_at) };
   return out;
 }

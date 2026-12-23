@@ -270,7 +270,7 @@ describe.each([
   it("builds Google's consent URL with the purpose's one scope, offline access and PKCE", async () => {
     const siteId = await newSite("authorize.example.com");
     expect((await call("/api/instance")).json.googleOAuth).toBe(true);
-    expect((await call(`/api/sites/${siteId}/google`)).json).toEqual({ available: true, connections: { ga4: null, "search-console": null } });
+    expect((await call(`/api/sites/${siteId}/google`)).json).toEqual({ available: true, connections: { ga4: null, "search-console": null, "google-ads": null } });
 
     for (const purpose of ["ga4", "search-console"] as const) {
       const url = await authorize(siteId, purpose);
@@ -341,7 +341,7 @@ describe.each([
     expect(await rt.db.first("SELECT COUNT(*) AS n FROM google_oauth_states WHERE site_id = ?", [siteId])).toEqual({ n: 0 });
 
     const status = await call(`/api/sites/${siteId}/google`);
-    expect(status.json.connections).toEqual({ ga4: { connected_by: "owner@example.com", created_at: expect.any(Number) }, "search-console": null });
+    expect(status.json.connections).toEqual({ ga4: { connected_by: "owner@example.com", created_at: expect.any(Number) }, "search-console": null, "google-ads": null });
     expect(JSON.stringify(status.json)).not.toContain("rt-secret");
   });
 
