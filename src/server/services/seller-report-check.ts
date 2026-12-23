@@ -55,6 +55,9 @@ export function providerMode(provider: string, config: ProviderConfig): Provider
   return "unknown";
 }
 
+/** The owner says that this connection is to a test or sandbox account. */
+const ownTest = (row: IntegrationRow) => !!Number((row as { test_mode?: number }).test_mode ?? 0);
+
 export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckState> {
   const provider = getProvider(row.provider);
   const config = await decryptConfig(rt, row);
@@ -62,7 +65,7 @@ export async function newCheck(rt: Runtime, row: IntegrationRow): Promise<CheckS
   return {
     provider: row.provider,
     name: provider?.name ?? row.provider,
-    mode: config ? providerMode(row.provider, config) : "unknown",
+    mode: ownTest(row) ? "test" : config ? providerMode(row.provider, config) : "unknown",
     ...(blocked ? { blocked } : {}),
     started: null,
     cursor: null,
@@ -124,7 +127,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   const foreign = [...stored.values()].some((r) => r.currency !== site.currency);
   const rates = foreign ? await getRates(rt.db) : {};
 
-  const keyMode = providerMode(row.provider, config);
+  const keyMode = ownTest(row) ? "test" : providerMode(row.provider, config);
   const isTest = (p: NormalizedPayment) => p.test || (keyMode === "unknown" ? p.test : keyMode === "test");
   // A key that doesn't tell the mode: one real payment makes it a live account. Its tests are still marked as tests.
   if (keyMode === "unknown") {
