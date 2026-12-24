@@ -15,6 +15,7 @@ import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
+import type { ArchiveStore } from "../server/services/archive";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
@@ -38,6 +39,8 @@ export interface Env {
   /** Optional R2 bucket for session recordings, or REPLAY_S3_* variables: see docs/features/session-replay.md. */
   REPLAY?: R2BucketBinding;
   RAW_MAX_GB?: string | number;
+  /** Optional R2 bucket for raw rows before RAW_MAX_GB deletes them. */
+  ARCHIVE?: ArchiveBucket;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -73,6 +76,26 @@ export interface Env {
   PROXY_LOGIN_URL?: string;
   PROXY_LOGOUT_URL?: string;
   PROXY_ACCOUNT_URL?: string;
+}
+
+/** The archive also has to find its files. */
+export interface ArchiveBucket extends R2BucketBinding {
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+}
+
+export function r2Archive(bucket: ArchiveBucket): ArchiveStore {
+  return {
+    ...r2Store(bucket),
+    async list(prefix) {
+      const keys: string[] = [];
+      for (let cursor: string | undefined; ; ) {
+        const page = await bucket.list({ prefix, cursor });
+        keys.push(...page.objects.map((o) => o.key));
+        if (!page.truncated) return keys;
+        cursor = page.cursor;
+      }
+    },
+  };
 }
 
 interface ExecutionContextLike {
@@ -132,6 +155,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    archive: env.ARCHIVE ? r2Archive(env.ARCHIVE) : undefined,
     responseCache: workersCache(),
     replay: replayStorage(env as unknown as Record<string, unknown>, env.REPLAY ? { store: r2Store(env.REPLAY), kind: "r2" } : null),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).

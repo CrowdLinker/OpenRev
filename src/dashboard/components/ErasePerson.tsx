@@ -159,7 +159,7 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
             </div>
           )}
           {"visitor_id" in who && <Toggle checked={related} disabled={busy} onChange={setRelated} label="Also other visitors with the same email or user id" />}
-          <p className="text-zinc-500">This can't be undone. It doesn't delete them at your payment provider, in alerts already sent, or in backups.</p>
+          <p className="text-zinc-500">This can't be undone. It doesn't delete them at your payment provider, in alerts already sent, in backups, or in an archive of old visits.</p>
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">
             <Button onClick={() => setOpen(false)} disabled={busy}>

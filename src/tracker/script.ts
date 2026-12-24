@@ -305,7 +305,15 @@ interface Payload {
     visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
     fired.clear();
     pages.push([loc.href, performance.now(), sessionId(), d.visibilityState]);
-    send("pageview");
+    let status: number | undefined;
+    // Only the page that was loaded has a status, not the ones a single-page app shows after it, or before this ran.
+    try {
+      const load = performance.getEntriesByType("navigation")[0] as PerformanceEntry & { responseStatus?: number };
+      if (pages.length < 2 && new URL(load.name).pathname === loc.pathname) status = load.responseStatus || undefined;
+    } catch {
+      /* the browser doesn't tell */
+    }
+    send("pageview", { status });
     scanScrollTargets();
     if (!disablePayments) detectPaymentReturn();
     tell("pageview", loc.href);
