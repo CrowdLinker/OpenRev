@@ -249,7 +249,7 @@ export function statsRoutes() {
     requireRevenue(c);
     if (!showsCosts(c)) fail(403, "This public dashboard doesn't share this.");
     const q = await statsQuery(c, c.get("site"));
-    const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, installs: !c.get("isPublic") });
     return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 
