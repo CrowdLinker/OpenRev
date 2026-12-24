@@ -113,9 +113,9 @@ interface PageState {
   status?: number | "circles" | null;
   /** Since when it gives a server error, or is gone, which was only seen once. */
   failing?: number;
-  /** When it gave OpenRev an error, but not visitors. */
+  /** Since OpenRev read it itself, it gave OpenRev an error, but not visitors: when that was seen last. */
   spared?: number;
-  /** When a sitemap last had it. */
+  /** At which look a sitemap last had it: see `map`. */
   listedAt?: number;
   tagsLost?: boolean;
   noindex?: boolean;
@@ -159,6 +159,8 @@ export interface CheckResult {
   /** Which of several sitemaps is next, and where in each the next pages without visits come from. */
   map?: number;
   places?: Record<string, number>;
+  /** How many sitemaps each of them lists, for those that are lists. */
+  parts?: number[];
   /** How many looks in a row it was gone. */
   sitemapGone?: number;
   certificateEnds?: number;
@@ -422,6 +424,7 @@ function pageFacts(site: Site, url: URL, f: PageFacts, truncated: boolean, heade
  */
 export async function openWebsite(rt: Runtime, site: Site, before: CheckResult | null, now: number, opts: LookOptions): Promise<CheckResult | null> {
   const http = checker(rt, site, opts);
+  const turn = before?.map ?? 0;
   const pages = new Map((before?.pages ?? []).map((p) => [p.path, p]));
   const retry: string[] = [];
   const result: CheckResult = {
@@ -438,6 +441,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     sitemapGone: before?.sitemapGone,
     map: before?.map,
     places: before?.places,
+    parts: before?.parts,
     certificateEnds: before?.certificateEnds,
     certificateFor: before?.certificateFor,
     certificateFailed: before?.certificateFailed,
@@ -529,16 +533,14 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     }
     if (c.path === "/" && !("facts" in seen) && !("error" in seen && others)) return seen;
     const listed = c.listed ?? old?.listed;
-    const page: PageState = { ...old, path: c.path, address: known, at: now, met: c.visits || listed ? now : (old?.met ?? now), visits: c.visits, listed, listedAt: old?.listedAt ?? (listed ? now : undefined), spared: undefined };
-    // An answer that didn't come says nothing about an error it gave before.
-    if (!("away" in seen && seen.away === "unreachable")) page.failing = undefined;
+    const page: PageState = { ...old, path: c.path, address: known, at: now, met: c.visits || listed ? now : (old?.met ?? now), visits: c.visits, listed, listedAt: old?.listedAt ?? (listed ? turn : undefined), failing: undefined };
     // The tag can't be sent any more, so there's no telling.
     if (page.tagsLost && !http.allowed(tagUrl(url))) page.tagsLost = undefined;
     // Nor whether it still gives an error, when it doesn't let OpenRev in.
     if ("away" in seen && seen.away === "refused" && page.status) page.status = undefined;
     const status = "error" in seen ? seen.error : "facts" in seen ? seen.facts.status : null;
     if (!status) {
-      if ("facts" in seen) Object.assign(page, seen.facts);
+      if ("facts" in seen) Object.assign(page, seen.facts, { spared: undefined });
     } else {
       // It failed before, long enough ago.
       const twice = (old?.failing !== undefined && now - old.failing >= APART_MS) || (!!old?.status && ("facts" in seen || (typeof old.status === "number" && old.status >= 500)));
@@ -628,7 +630,6 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     return "response" in res ? res.response : null;
   };
   // One a day where there are several, also when they're in a list of their own.
-  const turn = before?.map ?? 0;
   result.map = turn + 1;
   let which = `${turn % Math.max(1, maps.length)}`;
   let several = maps.length > 1;
@@ -638,15 +639,15 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     // All of them have to be gone, and one that was there twice.
     result.sitemapGone = (result.sitemapGone ?? 0) + 1;
     if (result.sitemapGone >= maps.length + (result.noSitemap === false ? 1 : 0)) result.noSitemap = true;
-  }
-  let round = maps.length;
+  } else result.sitemapGone = undefined;
   let sitemap = map?.status === 200 && readable(map) ? parseSitemap(map.body, MAX_SITEMAP) : null;
+  let counted = sitemap ? 1 : undefined;
   if (sitemap?.index) {
     const parts = sitemap.urls.map((u) => parseUrl(u)).filter((u): u is URL => !!u && isOwnHost(site, u.hostname));
     const part = Math.floor(turn / maps.length) % Math.max(1, parts.length);
     which += `.${part}`;
     several ||= parts.length > 1;
-    round *= Math.max(1, parts.length);
+    counted = parts.length;
     map = parts.length ? await readSitemap(parts[part]) : null;
     sitemap = map?.status === 200 && readable(map) ? parseSitemap(map.body, MAX_SITEMAP) : null;
   }
@@ -663,13 +664,18 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
       else listed.set(path, { path, address, visits: 0, landing: false, listed: true });
     }
   }
+  // Only the first hundred, since the numbers are kept.
+  const parts = Array.from({ length: Math.min(maps.length, 100) }, (_, k) => (k === turn % maps.length ? (counted ?? before?.parts?.[k]) : before?.parts?.[k]) ?? 1);
+  result.parts = parts.some((n) => n > 1) ? parts : undefined;
+  const round = maps.length * Math.max(1, ...parts);
+  several ||= round > 1;
   // Only a sitemap that was read to its end can say that a page isn't in it any more. With several, a page isn't in any
-  // when it wasn't seen for a whole round.
+  // when it wasn't seen for two rounds: once can be a hiccup.
   const whole = !several && !!sitemap && !sitemap.index && !map?.truncated && sitemap.urls.length < MAX_SITEMAP;
   for (const p of pages.values()) {
     const c = byPath.get(p.path) ?? listed.get(p.path);
-    const still = !!p.listed && !whole && (!several || (p.listedAt ?? now) > now - (round + 2) * DAY);
-    pages.set(p.path, { ...p, visits: c?.visits ?? 0, met: c ? now : p.met, listed: !!c?.listed || still, listedAt: c?.listed ? now : p.listedAt });
+    const still = !!p.listed && !whole && (!several || turn - (p.listedAt ?? turn) <= 2 * round);
+    pages.set(p.path, { ...p, visits: c?.visits ?? 0, met: c ? now : p.met, listed: !!c?.listed || still, listedAt: c?.listed ? turn : p.listedAt });
   }
 
   // Pages with a problem come next, also those nobody visits any more, so that a repair is seen soon.
@@ -715,7 +721,10 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const [sure, unknown] = [others.filter((c) => c.listed), others.filter((c) => !c.listed)];
   const mixed = Array.from({ length: Math.max(sure.length, unknown.length) }, (_, i) => [sure[i], unknown[i]]).flat().filter(Boolean);
   const left = Math.max(0, MAX_PAGES - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
-  for (const c of [...bad, ...unseen, ...mixed.slice(0, left)]) {
+  // Visited and unvisited ones by turns, or else the last kind gets nothing when there are few requests left.
+  const visitedOnes = mixed.slice(0, left);
+  const turns = Array.from({ length: Math.max(left, unseen.length) }, (_, i) => [visitedOnes[i], unseen[i]]).flat().filter(Boolean);
+  for (const c of [...bad, ...turns]) {
     // One there were no requests left for keeps its turn.
     if ((await look(c)) && next.has(c)) goOn(next.get(c)!);
   }
@@ -775,7 +784,7 @@ function isNews(f: Found, before: CheckResult | null): boolean {
   const p = before?.pages.find((x) => x.path === f.target);
   if (!p) return false;
   const fine: Partial<Record<HealthKind, boolean>> = {
-    broken_page: p.status === null,
+    broken_page: p.status === null && !p.spared,
     tags_lost: p.tagsLost === false,
     noindex: p.noindex === false,
     mixed_content: p.insecure === 0,
@@ -933,14 +942,17 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     }
     looked++;
     const claim = (at: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [domainJob(rest.domain), at] as SqlValue[] });
-    // Its turn is over whatever happens.
+    const spentNow = (n: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [spentJob(rest.domain), Math.floor(spent.from / 1000) * 100 + n] as SqlValue[] });
+    // Its turn is over whatever happens, and it counts as if it asked for all it may: Cloudflare can stop a run halfway,
+    // when it takes too much computing, and then nothing below is written.
     await rt.db.batch([
+      spentNow(Math.min(MAX_REQUESTS, spent.n + MAX_PER_LOOK)),
       { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, now] },
       ...(Number(soon) ? [] : [claim(now)]),
     ]);
     try {
       const site = parseSite(rest);
-      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() => rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [spentJob(site.domain), Math.floor(spent.from / 1000) * 100 + spent.n]));
+      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() => rt.db.batch([spentNow(spent.n)]));
       if (limit || (full && Number(soon))) await rt.db.batch([claim(limit ? now - DAY + limit : now)]);
       await tellNews(rt, site, news);
     } catch (err) {

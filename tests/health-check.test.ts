@@ -369,7 +369,8 @@ describe.each([
   });
 
   it("isn't held up by a robots.txt and a sitemap made to be slow", async () => {
-    const rules = Array.from({ length: 1900 }, (_, i) => `Disallow: /${"*a".repeat(100)}${i}z`).join("\n");
+    // As many rules and wildcards as are still followed.
+    const rules = Array.from({ length: 1900 }, (_, i) => `Disallow: /${i < 95 ? "*a".repeat(100) : "a/"}${i}z`).join("\n");
     const t = await setup({ "https://shop.test/robots.txt": { body: `User-agent: *\n${rules}` }, "https://shop.test/sitemap.xml": list(...Array.from({ length: 270 }, (_, i) => `/${i}${"/a".repeat(450)}`)) });
     const s = await site(db);
     t.web["https://shop.test/"] = good(s, "/");
@@ -912,6 +913,115 @@ describe.each([
     expect(Math.abs(na - nb)).toBeLessThanOrEqual(1);
     for (const p of [...a, ...b]) expect(t.asked, p).toContain(`https://www.shop.test${p}`);
   });
+
+  it("doesn't send the same doubtful news every week", async () => {
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
+    const s = await site(db);
+    await t.alert(s);
+    for (const p of ["/", "/p"]) t.web[`https://shop.test${p}`] = good(s, p);
+    await t.look();
+    t.web["https://shop.test/p"] = { status: 500 };
+    for (let d = 1; d < 40; d++) {
+      await visits(db, s, "/", 1, { ts: NOW + d * DAY - 1000 });
+      if (d % 7 === 3) await visits(db, s, "/p", 3, { ts: NOW + d * DAY - 1000 });
+      for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+    }
+    expect(t.sent.length).toBeLessThanOrEqual(1);
+    // Once OpenRev gets the page itself, it's news again when it breaks.
+    const before = t.sent.length;
+    t.web["https://shop.test/p"] = good(s, "/p");
+    for (const d of [40, 41, 42]) await t.look(NOW + d * DAY);
+    t.web["https://shop.test/p"] = { status: 500 };
+    for (const d of [43, 44, 45]) for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+    expect(t.sent.length).toBe(before + 1);
+  });
+
+  it("opens the other visited pages too when some never answer, or cost many requests", async () => {
+    const t = await setup({ "https://shop.test/sitemap.xml": list(...Array.from({ length: 20 }, (_, i) => `/s${i}`)) });
+    const s = await site(db);
+    const [silent, ads, fine] = [["/q0", "/q1", "/q2"], ["/ad0", "/ad1", "/ad2", "/ad3"], ["/v0", "/v1", "/v2", "/v3"]];
+    for (const p of ["/", ...silent, ...fine, ...Array.from({ length: 20 }, (_, i) => `/s${i}`)]) t.web[`https://shop.test${p}`] = good(s, p);
+    for (const p of ads) {
+      t.web[`https://shop.test${p}/`] = good(s, p);
+      for (const q of ["", "/"]) t.web[`https://shop.test${p}${q}?utm_source=openrev_check`] = moved(`${p}/`);
+    }
+    const day = async (d: number) => {
+      for (const p of [...silent, ...fine]) await visits(db, s, p, 5, { ts: NOW + d * DAY - 1000 });
+      for (const p of ads) await visits(db, s, p, 5, { ts: NOW + d * DAY - 1000, channel: "Paid Search" });
+      for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+    };
+    for (let d = 0; d < 5; d++) await day(d);
+    for (const p of silent) t.web[`https://shop.test${p}`] = { status: 504 };
+    await day(5);
+    for (const p of silent) t.web[`https://shop.test${p}`] = new Error("connect ETIMEDOUT");
+    t.asked.length = 0;
+    for (let d = 6; d < 30; d++) await day(d);
+    for (const p of fine) expect(t.asked.filter((u) => u === `https://shop.test${p}`).length, p).toBeGreaterThan(2);
+    expect(t.asked.filter((u) => /\/s\d+$/.test(u)).length).toBeGreaterThan(8);
+    expect(t.asked.filter((u) => /\/q\d$/.test(u)).length).toBeLessThan(40);
+  });
+
+  it("keeps a broken page listed for as long as one of many sitemaps has it", async () => {
+    const parts = Array.from({ length: 8 }, (_, i) => `https://shop.test/part${i}.xml`);
+    const t = await setup({
+      "https://shop.test/robots.txt": { body: "Sitemap: https://shop.test/news.xml\nSitemap: https://shop.test/index.xml" },
+      "https://shop.test/news.xml": list("/n"),
+      "https://shop.test/index.xml": { body: `<sitemapindex>${parts.map((p) => `<sitemap><loc>${p}</loc></sitemap>`).join("")}</sitemapindex>` },
+      ...Object.fromEntries(parts.map((p, i) => [p, i ? list(`/x${i}`) : list("/dead")])),
+    });
+    const s = await site(db);
+    for (const p of ["/", "/n", ...parts.map((_, i) => `/x${i}`)]) t.web[`https://shop.test${p}`] = good(s, p);
+    const days = async (from: number, to: number) => {
+      const seen: boolean[] = [];
+      for (let d = from; d < to; d++) {
+        await visits(db, s, "/", 1, { ts: NOW + d * DAY - 1000 });
+        for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+        seen.push((await t.kinds(s, NOW + d * DAY + 40 * MINUTE)).includes("broken_page /dead"));
+      }
+      return seen;
+    };
+    await days(0, 4);
+    expect(new Set(await days(4, 50))).toEqual(new Set([true]));
+    t.web["https://shop.test/part0.xml"] = list("/x0");
+    expect((await days(50, 90)).pop()).toBe(false);
+    // One that's only refused doesn't mean that there is none.
+    t.web["https://shop.test/news.xml"] = { status: 404 };
+    t.web["https://shop.test/index.xml"] = { status: 403 };
+    await days(90, 100);
+    expect(await t.kinds(s, NOW + 100 * DAY)).not.toContain("no_sitemap");
+  });
+
+  it("keeps to the requests, and to the other websites' turns, when a run is stopped halfway", async () => {
+    const t = await setup();
+    const s = await site(db);
+    const other = await site(db);
+    await db.run("UPDATE sites SET domain = 'other.test' WHERE id = ?", [other.id]);
+    for (const p of ["/", ...Array.from({ length: 6 }, (_, i) => `/v${i}`)]) {
+      t.web[`https://shop.test${p}`] = good(s, p);
+      await visits(db, s, p, 5);
+    }
+    t.web["https://other.test/"] = good(other, "/");
+    await visits(db, other, "/", 5, { host: "other.test" });
+    // Cloudflare stops a run without a word: nothing is written after that.
+    let asked = 0;
+    let dead = false;
+    const gone = () => new Promise<never>(() => {});
+    const stopped = (now: number) => {
+      [asked, dead] = [0, false];
+      const guard = <F extends (...a: never[]) => Promise<unknown>>(f: F) => ((...a: never[]) => (dead ? gone() : f(...a))) as F;
+      const rt = { ...t.rt, db: { ...db, all: guard(db.all), first: guard(db.first), run: guard(db.run), batch: guard(db.batch) } as Database, openPage: (async (u: URL, ...rest: unknown[]) => {
+        if (dead || (u.hostname === "shop.test" && ++asked > 7)) return ((dead = true), gone());
+        return (t.rt.openPage as unknown as (...a: unknown[]) => Promise<unknown>)(u, ...rest);
+      }) as unknown as Runtime["openPage"] };
+      return Promise.race([runSiteChecks(rt, now, { pauseMs: 0 }), new Promise((r) => setTimeout(r, 60))]);
+    };
+    for (let d = 0; d < 2; d++) {
+      t.asked.length = 0;
+      for (let m = 0; m < 24 * 60; m += 60) await stopped(NOW + d * DAY + m * MINUTE);
+      expect(t.asked.filter((u) => u.includes("//shop.test")).length, `day ${d}`).toBeLessThanOrEqual(24);
+      expect(t.asked.some((u) => u.includes("//other.test/")), `day ${d}`).toBe(true);
+    }
+  }, 30_000);
 
   it("reads pages behind a firewall that lets it in", async () => {
     const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });

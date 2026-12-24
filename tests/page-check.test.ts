@@ -68,6 +68,16 @@ Sitemap: https://shop.test/map.xml`);
     robotsAllow(parseRobots(`User-agent: *\n${`Disallow: /${"*a".repeat(400)}b\n`.repeat(2000)}`), "x", `/${"a".repeat(2000)}`);
     expect(performance.now() - start).toBeLessThan(2000);
   });
+  it("doesn't follow a robots.txt with more wildcards than any website needs", () => {
+    const slow = (n: number) => `User-agent: *\n${Array.from({ length: n }, (_, i) => `Disallow: /*a*a*a*a*a*a*a*a*a${i}`).join("\n")}`;
+    expect(parseRobots(slow(1999)).tooMany).toBe(true);
+    // The most that's followed, for as many addresses as a look can ask about.
+    const robots = parseRobots(slow(100));
+    expect(robots.tooMany).toBeUndefined();
+    const start = performance.now();
+    for (let i = 0; i < 1000; i++) robotsAllow(robots, "x", `/${"a".repeat(900)}${i}`);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });
 
 it("reads sitemaps and sitemap indexes", () => {

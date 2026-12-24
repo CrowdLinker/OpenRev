@@ -79,7 +79,9 @@ pages once a day and reads their status, headers and HTML. It finds:
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
 One instance looks at about 45 websites a day on Cloudflare's Free plan, up to 140 on Workers Paid, and up to 280
-elsewhere. With more, each has its turn less often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
+elsewhere. With more, each has its turn less often. A look takes about 15 ms of computing, and more with large pages. That's
+above the 10 ms Cloudflare's Free plan gives a scheduled run, so Cloudflare may stop it. That website's look is then lost
+for the day, and the other websites still have their turn. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
 ## What it can't see
