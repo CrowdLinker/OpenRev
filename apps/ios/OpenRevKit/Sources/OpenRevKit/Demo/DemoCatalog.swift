@@ -111,13 +111,20 @@ struct DemoCatalog: Sendable {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = .gmt
         let hour = utc.component(.hour, from: now)
-        let days = (15...21).map { late in
+        // Every 20 minutes from 15 to 22 o'clock.
+        let days = (0..<21).map { third in
             var other = self
-            // UTC-11 to UTC+12, which all exist.
-            other.timeZone = TimeZone(secondsFromGMT: ((late - hour + 35) % 24 - 11) * 3600) ?? .gmt
+            // Between UTC-11 and UTC+13.
+            other.timeZone = TimeZone(secondsFromGMT: ((15 + third / 3 - hour + 35) % 24 - 11) * 3600 + third % 3 * 1200) ?? .gmt
             return other
         }
-        return days.max { $0.progress(now) < $1.progress(now) } ?? self
+        var progress = [Double](repeating: 0, count: days.count)
+        progress.withUnsafeMutableBufferPointer { buffer in
+            // Each writes only its own place.
+            nonisolated(unsafe) let places = buffer
+            DispatchQueue.concurrentPerform(iterations: days.count) { places[$0] = days[$0].progress(now) }
+        }
+        return zip(days, progress).max { $0.1 < $1.1 }?.0 ?? self
     }
 
     /// How far today is ahead of yesterday by now, in whichever of the headline's figures is the furthest behind. Revenue, the

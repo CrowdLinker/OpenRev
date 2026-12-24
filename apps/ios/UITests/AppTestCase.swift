@@ -69,12 +69,12 @@ class AppTestCase: XCTestCase {
         }
     }
 
-    /// Scrolls down until it can be touched.
+    /// Scrolls until it can be touched: down, and back up when a swipe or a report that just arrived took it past the top.
     @discardableResult
     func scroll(to element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         for _ in 0..<14 {
             if element.waitForExistence(timeout: 1.5), element.isHittable { return element }
-            app.swipeUp(velocity: .slow)
+            if element.exists, !element.frame.isEmpty, element.frame.midY < app.frame.height * 0.3 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
         }
         XCTFail("\(element) didn't show up", file: file, line: line)
         return element
