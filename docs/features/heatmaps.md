@@ -73,4 +73,4 @@ also loads the recorder: [what that costs](session-replay.md#what-visitors-notic
 A picture is 12–120 KB for most pages. The database keeps at most 1,000 rows a day for a week, then the totals.
 
 If you [proxy](../tracking/proxy.md) the script, forward `script.heatmap.js`, `script.replay.js`, `/api/heat` and
-`/api/replay` too.
+`/api/replay` too, the last two with everything below them.
