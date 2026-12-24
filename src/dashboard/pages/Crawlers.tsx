@@ -122,7 +122,7 @@ export function CrawlersPage() {
                 />
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <Card className="p-4">
                   <h3 className="mb-3 text-sm font-semibold">Crawlers</h3>
                   {!d.crawlers.length ? (

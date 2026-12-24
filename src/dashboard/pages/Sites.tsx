@@ -39,7 +39,7 @@ export function SitesPage() {
           </Empty>
         </Card>
       )}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {data?.sites.map((s) => (
           <Link key={s.id} href={`/sites/${s.id}`} className="card group block p-5 transition hover:border-brand-300 hover:shadow-md dark:hover:border-brand-700">
             <div className="flex items-center gap-2.5">

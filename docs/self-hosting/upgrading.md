@@ -103,11 +103,13 @@ except posts that link to your website or that visits were credited to, and does
 
 [Session recordings](../features/session-replay.md#storage) aren't in the database: back up their folder or bucket separately if you want to keep them.
 
+With an [archive](busy-websites.md#archive) of deleted visits, back up its folder too.
+
 Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored payment-provider credentials (you can always re-enter them).
 
 ## Exporting data
 
-Every website can export raw sessions, events, payments and visitors as CSV from **Settings → Data**, or programmatically with the [API](../api/README.md). Text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas.
+Every website can export raw sessions, events, payments and visitors as CSV from **Settings → Data**, or programmatically with the [API](../api/README.md). Text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left; the archive has the rest.
 
 ## Moving between databases
 
