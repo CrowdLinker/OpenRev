@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
-import { limitQueries, queriesPerRunFromEnv, queriesLeft } from "../src/server/db/query-budget";
+import { limitQueries, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
@@ -22,7 +22,14 @@ function counted(db: Database) {
       seen.n++;
       return (db[k] as (...a: unknown[]) => unknown)(...args);
     }) as Database[K];
-  return { seen, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch") } as Database };
+  // As on D1: what's read at once is one query.
+  const reads = async (list: Statement[]) => {
+    seen.n++;
+    const rows = [];
+    for (const { sql, params } of list) rows.push(await db.all(sql, params));
+    return rows;
+  };
+  return { seen, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch"), reads } as Database };
 }
 
 async function fill(db: Database, websites: number) {
@@ -69,7 +76,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     return vi.spyOn(console, "error").mockImplementation(() => {});
   };
   const cloudflare = async (db: Database, limit: number, config: Partial<Runtime["config"]> = {}) => {
-    const rt = await testRuntime(db);
+    const rt = await testRuntime({ ...db, limitedQueries: true });
     return limitQueries({ ...rt, platform: "cloudflare", config: { ...rt.config, ...config } }, limit);
   };
 
@@ -89,12 +96,13 @@ describe("the scheduled jobs within D1's limit of queries", () => {
         for (const name of await runScheduled(await cloudflare(db, 50, { retentionDays: 30 }), at)) ran.add(name.replace(/:.*/, ""));
         counts.push(seen.n);
       };
-      for (let i = 0; i < 6; i++) await start(T + i * 10 * MIN);
-      // None starves: each had its turn within an hour.
+      // In a new database everything is due at once. None starves: each had its turn within a few hours.
+      const hours = websites === 1 ? 2 : 5;
+      for (let i = 0; i < hours * 6; i++) await start(T + i * 10 * MIN);
       expect([...ran].sort()).toEqual(
         ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
       );
-      for (let i = 6; i < 120; i++) await start(T + i * 10 * MIN);
+      for (let i = hours * 6; i < 144; i++) await start(T + i * 10 * MIN);
       expect(Math.max(...counts)).toBeLessThanOrEqual(50);
       // And what was cut short was finished.
       const left = async (sql: string) => Number((await base.first<{ n: number }>(sql))!.n);
@@ -112,9 +120,9 @@ describe("the scheduled jobs within D1's limit of queries", () => {
   /** D1 refuses what's above the limit. */
   function strict(db: Database) {
     const c = counted(db);
-    const guard = <K extends "all" | "first" | "run" | "batch">(k: K) =>
+    const guard = <K extends "all" | "first" | "run" | "batch" | "reads">(k: K) =>
       ((...args: unknown[]) => (c.seen.n >= 50 ? (c.seen.n++, Promise.reject(new Error("Too many API requests"))) : (c.db[k] as (...a: unknown[]) => unknown)(...args))) as Database[K];
-    return { seen: c.seen, db: { ...c.db, all: guard("all"), first: guard("first"), run: guard("run"), batch: guard("batch") } as Database };
+    return { seen: c.seen, db: { ...c.db, all: guard("all"), first: guard("first"), run: guard("run"), batch: guard("batch"), reads: guard("reads") } as Database };
   }
 
   it("sends every digest once a day, however many there are for one hour, and checks every website for spikes", async () => {
@@ -287,15 +295,74 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     offline();
     const base = await testDb();
     await fill(base, 1);
-    const first = await runScheduled(await cloudflare(base, 50), T);
+    // The digest takes what a run on the Free plan should take, so it stays alone.
+    expect(await runScheduled(await cloudflare(base, 50), T)).toEqual(["alerts:493352"]);
     const second = await runScheduled(await cloudflare(base, 50), T + 10 * MIN);
-    expect(first).not.toContain("cleanup");
-    expect(first).toContain("fx-rates");
-    // Skipped in the first run, so before anything that ran in it.
-    expect(second[0]).toBe("cleanup");
+    expect(second[0]).toBe("fx-rates");
+    expect(second).not.toContain("cleanup");
+    // Skipped until now, so before anything that ran in the others.
+    const order: string[] = [];
+    for (let i = 2; i < 9; i++) order.push(...(await runScheduled(await cloudflare(base, 50), T + i * 10 * MIN)));
+    expect(order).toContain("cleanup");
+    const heavy = order.filter((name) => ["cleanup", "health", "site-check"].includes(name));
+    expect(new Set(heavy).size).toBe(heavy.length);
     const [a, b] = await Promise.all([runScheduled(await cloudflare(base, 1000), T + 2 * DAY), runScheduled(await cloudflare(base, 1000), T + 2 * DAY)]);
     expect(a.filter((name) => b.includes(name))).toEqual([]);
     expect([...a, ...b]).toContain("cleanup");
+    await base.close?.();
+  });
+
+  it("keeps the runs of a small website short", async () => {
+    offline();
+    const base = await testDb();
+    await fill(base, 1);
+    await base.run("DELETE FROM payments WHERE ref IS NULL");
+    const { db, seen } = counted(base);
+    const trips: number[] = [];
+    for (let i = 0; i < 288; i++) {
+      seen.n = 0;
+      await runScheduled(await cloudflare(db, 50), T + i * 10 * MIN);
+      if (i >= 144) trips.push(seen.n);
+    }
+    // The second day: the digest, four health checks, the daily look, the clean-up.
+    expect(Math.max(...trips)).toBeLessThanOrEqual(16);
+    expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(12);
+    await base.close?.();
+  }, 60_000);
+
+  it("sends what is read at once as one query, and one that fails alone", async () => {
+    const base = await testDb();
+    const { db, seen } = counted(base);
+    const rt = await cloudflare(db, 50);
+    const left = queriesLeft(rt);
+    const one = async (n: number) => (await rt.db.first<{ n: number }>("SELECT ? AS n", [n]))!.n;
+    const deep = async () => [await one(4), await one(5)];
+    expect(await Promise.all([one(1), rt.db.all("SELECT 2 AS n"), deep(), rt.db.first("SELECT 1 AS n WHERE 1 = 0")])).toEqual([1, [{ n: 2 }], [4, 5], null]);
+    expect(seen.n).toBe(2);
+    expect(left - queriesLeft(rt)).toBe(2);
+    const some = await Promise.allSettled([one(1), rt.db.all("SELECT * FROM nothing"), one(3)]);
+    expect(some.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+    await base.close?.();
+  });
+
+  it("cleans up in one query, and the rest too when one part fails", async () => {
+    const base = await testDb();
+    const { db, seen } = counted({ ...base, limitedQueries: true });
+    const clean = (table: string) =>
+      writeTogether(db, async (d) => {
+        await d.run("DELETE FROM salts WHERE day < ?", ["2021"]);
+        await d.run(`DELETE FROM ${table}`);
+        await d.batch([{ sql: "DELETE FROM invite_sends WHERE ts < 5" }]);
+      });
+    await base.run("INSERT INTO salts (day, salt) VALUES ('2020-01-01', 'x')");
+    await clean("auth_sessions");
+    expect(seen.n).toBe(1);
+    expect(await base.all("SELECT day FROM salts")).toEqual([]);
+    await base.run("INSERT INTO salts (day, salt) VALUES ('2020-01-01', 'x')");
+    await base.run("INSERT INTO invite_sends (id, user_id, ts) VALUES ('i', 'u', 1)");
+    await expect(clean("nothing")).rejects.toThrow();
+    expect(await base.all("SELECT day FROM salts")).toEqual([]);
+    expect(await base.all("SELECT id FROM invite_sends")).toEqual([]);
     await base.close?.();
   });
 
@@ -319,9 +386,9 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     expect(said()).toBe(1);
     // Old visits don't wait for totals that nobody makes.
     expect(await db.all("SELECT id FROM sessions WHERE started_at < ?", [T - 30 * DAY])).toEqual([]);
-    await runScheduled(await cloudflare(db, 50, { rawMaxGb: 1 }), T + 25 * HOUR);
+    for (let i = 0; i < 6; i++) await runScheduled(await cloudflare(db, 50, { rawMaxGb: 1 }), T + 25 * HOUR + i * 10 * MIN);
     expect(said()).toBe(2);
-    expect(await runScheduled(await cloudflare(db, 1000, { rawMaxGb: 1 }), T + 26 * HOUR)).toEqual(expect.arrayContaining(["rollups", "make-room"]));
+    expect(await runScheduled(await cloudflare(db, 1000, { rawMaxGb: 1 }), T + 27 * HOUR)).toEqual(expect.arrayContaining(["rollups", "make-room"]));
     await db.close?.();
   });
 

@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
@@ -251,23 +252,20 @@ async function quietPages(db: Database, site: Site, known: ProblemRow[], ignored
   const w = web(site);
   const [week, quiet] = [now - 7 * DAY, now - 3 * DAY];
   const at = (t: number, weeks: number) => weeksAgo(site.timezone, t, weeks);
-  const totals = await db.first<{ views: number; known: number; quiet: number; before: number }>(
+  const earlier = known.filter((r) => isOpen(r, "page_quiet") && n(r.started_at) > now - 30 * DAY && !isExcludedPath(site, r.target)).slice(0, 70);
+  const [totals, alive, stopped] = await together(
+    db,
+    () => db.first<{ views: number; known: number; quiet: number; before: number }>(
     `SELECT SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS views, SUM(CASE WHEN e.ts >= ? AND e.status IS NOT NULL THEN 1 ELSE 0 END) AS known,
             SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS quiet, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS before
      FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql}`,
     [week, week, quiet, at(quiet, 1), at(now, 1), site.id, at(quiet, 1), ...w.params],
-  );
-  const result = { found: [] as Found[], known: n(totals?.known), views: n(totals?.views) };
-  const earlier = known.filter((r) => isOpen(r, "page_quiet") && n(r.started_at) > now - 30 * DAY && !isExcludedPath(site, r.target)).slice(0, 70);
-  if (earlier.length) {
-    const alive = await db.all<{ path: string }>(
+  ),
+    async () => earlier.length ? db.all<{ path: string }>(
       `SELECT DISTINCT e.path FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} AND e.path IN (${marks(earlier)})`,
       [site.id, quiet, ...w.params, ...earlier.map((r) => r.target)],
-    );
-    const back = new Set(alive.map((r) => r.path));
-    for (const r of earlier) if (!back.has(r.target)) result.found.push({ kind: "page_quiet", target: r.target, level: "medium", visits: 0, revenue: 0, detail: JSON.parse(r.detail) });
-  }
-  const stopped = await db.all<{ path: string; week2: number; week3: number; before: number }>(
+    ) : [],
+    () => db.all<{ path: string; week2: number; week3: number; before: number }>(
     `SELECT e.path, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS week2, SUM(CASE WHEN e.ts < ? THEN 1 ELSE 0 END) AS week3,
             SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS before
      FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} GROUP BY e.path
@@ -275,7 +273,11 @@ async function quietPages(db: Database, site: Site, known: ProblemRow[], ignored
         AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS} AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS}
      ORDER BY week2 DESC LIMIT 100`,
     [now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), site.id, now - 21 * DAY, ...w.params, quiet, now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), at(quiet, 2), at(now, 2)],
+  ),
   );
+  const result = { found: [] as Found[], known: n(totals?.known), views: n(totals?.views) };
+  const back = new Set(alive.map((r) => r.path));
+  for (const r of earlier) if (!back.has(r.target)) result.found.push({ kind: "page_quiet", target: r.target, level: "medium", visits: 0, revenue: 0, detail: JSON.parse(r.detail) });
   // Only while the rest of the website is about as busy as before: otherwise it isn't about these pages.
   const rest = n(totals?.before) - stopped.reduce((sum, r) => sum + n(r.before), 0);
   if (n(totals?.quiet) < Math.max(MIN_SAME_DAYS, rest / 2)) return result;
@@ -440,12 +442,18 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
     found.push(...(await paymentsUntraced(db, site, now)));
     result.views = 0;
   } else {
-    const q = await quietPages(db, site, open, ignored, now);
+    skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
+    const [q, script, broken, untraced, slow] = await together(
+      db,
+      () => quietPages(db, site, open, ignored, now),
+      () => scriptQuiet(db, site, last, now),
+      () => brokenPages(db, site, open, ignored, now),
+      () => paymentsUntraced(db, site, now),
+      async () => (skipSpeed ? [] : slowPages(db, site, open, ignored, now)),
+    );
     result.views = q.views;
     result.known = q.known;
-    found.push(...(await scriptQuiet(db, site, last, now)), ...(await brokenPages(db, site, open, ignored, now)), ...q.found, ...(await paymentsUntraced(db, site, now)));
-    skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
-    if (!skipSpeed) found.push(...(await slowPages(db, site, open, ignored, now)));
+    found.push(...script, ...broken, ...q.found, ...untraced, ...slow);
     result.speed_at = skipSpeed ? old.speed_at : now;
     await pageRevenue(db, site, found, now);
   }

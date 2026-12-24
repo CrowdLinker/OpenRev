@@ -1,5 +1,5 @@
 import type { PublicResponse, Runtime } from "../context";
-import { queriesLeft } from "../db/query-budget";
+import { queriesLeft, together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
@@ -38,6 +38,8 @@ const MIN_LEFT_MS = 12_000;
  * leaves some of the day's requests for looking again at what failed.
  */
 const MAX_PAGES = 8;
+/** Reading eight takes more than the 10 ms that a run may compute for on Cloudflare's Free plan. */
+const MAX_PAGES_FREE = 4;
 const MAX_REQUESTS = 24;
 const MAX_PER_LOOK = 18;
 const MAX_REDIRECTS = 5;
@@ -720,7 +722,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const others = oldest(seen.filter((c) => !taken.has(c.path) && addressOf(http, home, c.path)));
   const [sure, unknown] = [others.filter((c) => c.listed), others.filter((c) => !c.listed)];
   const mixed = Array.from({ length: Math.max(sure.length, unknown.length) }, (_, i) => [sure[i], unknown[i]]).flat().filter(Boolean);
-  const left = Math.max(0, MAX_PAGES - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
+  const left = Math.max(0, (rt.freePlan ? MAX_PAGES_FREE : MAX_PAGES) - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
   // Visited and unvisited ones by turns, or else the last kind gets nothing when there are few requests left.
   const visitedOnes = mixed.slice(0, left);
   const turns = Array.from({ length: Math.max(left, unseen.length) }, (_, i) => [visitedOnes[i], unseen[i]]).flat().filter(Boolean);
@@ -898,6 +900,9 @@ async function readSpent(db: Database, domain: string, now: number): Promise<Spe
   return from + DAY > now ? { from, n: value % 100 } : { from: now, n: 0 };
 }
 
+/** A look that was stopped is due again after this long, like the job itself (job-claims.ts). */
+const STOPPED_MS = 15 * 60_000;
+
 /** What looking at one website can take, alerts apart. */
 export const SITE_CHECK_QUERIES = 30;
 
@@ -927,7 +932,11 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     if (!row) return;
     const { ran_at: _ranAt, soon, result, ...rest } = row;
     // Anyone can add any domain. One without the tracking code gets no requests, nor does it take the domain's turn.
-    const visited = await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND hostname = ? LIMIT 1", [rest.id, now - 30 * DAY, rest.domain]);
+    const [visited, spent] = await together(
+      rt.db,
+      () => rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND hostname = ? LIMIT 1", [rest.id, now - 30 * DAY, rest.domain]),
+      () => readSpent(rt.db, rest.domain, now),
+    );
     if (!visited) {
       const idle = (result && (JSON.parse(result) as CheckResult).idle) || 0;
       const nothing: CheckResult = { at: now, pages: [], noVisits: true, idle: idle + 1 };
@@ -938,7 +947,6 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
       ]);
       continue;
     }
-    const spent = await readSpent(rt.db, rest.domain, now);
     if (usedUp(spent)) {
       const again = Math.min(now, spent.from + 1000);
       await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [rest.id, again]);
@@ -947,16 +955,24 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     looked++;
     const claim = (at: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [domainJob(rest.domain), at] as SqlValue[] });
     const spentNow = (n: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [spentJob(rest.domain), Math.floor(spent.from / 1000) * 100 + n] as SqlValue[] });
-    // Its turn is over whatever happens, and it counts as if it asked for all it may: Cloudflare can stop a run halfway,
-    // when it takes too much computing, and then nothing below is written.
+    // It counts as if it asked for all it may: Cloudflare can stop a run halfway, when it takes too much computing, and
+    // then nothing below is written. Then its turn comes again soon, but the requests it may send don't start again.
+    const back = now - DAY + STOPPED_MS;
     await rt.db.batch([
       spentNow(Math.min(MAX_REQUESTS, spent.n + MAX_PER_LOOK)),
-      { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, now] },
-      ...(Number(soon) ? [] : [claim(now)]),
+      { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, back] },
+      ...(Number(soon) ? [] : [claim(back)]),
     ]);
     try {
       const site = parseSite(rest);
-      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() => rt.db.batch([spentNow(spent.n)]));
+      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() =>
+        rt.db.batch([
+          spentNow(spent.n),
+          // Its turn is over, also when it failed.
+          { sql: "UPDATE health_runs SET ran_at = ? WHERE site_id = ? AND kind = 'check' AND ran_at = ?", params: [now, rest.id, back] },
+          ...(Number(soon) ? [] : [claim(now)]),
+        ]),
+      );
       if (limit || (full && Number(soon))) await rt.db.batch([claim(limit ? now - DAY + limit : now)]);
       await tellNews(rt, site, news);
     } catch (err) {

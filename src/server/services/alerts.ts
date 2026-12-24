@@ -730,14 +730,14 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
 // Scheduled: traffic spikes & digests
 // ---------------------------------------------------------------------------
 
-/** `now`: a time in the hour after the one it looks at. */
-async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now) {
+/** Looks for a spike, and returns what sends the alert if there is one. `now`: a time in the hour after the one it looks at. */
+async function findTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now): Promise<(() => Promise<unknown>) | null> {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const multiplier = cfg.multiplier && cfg.multiplier > 1 ? cfg.multiplier : 4;
   const minVisitors = cfg.minVisitors && cfg.minVisitors > 0 ? cfg.minVisitors : 20;
   const hourEnd = Math.floor(now / 3_600_000) * 3_600_000;
   const hourStart = hourEnd - 3_600_000;
-  if (alert.last_triggered_at && Number(alert.last_triggered_at) >= hourEnd - 60_000) return;
+  if (alert.last_triggered_at && Number(alert.last_triggered_at) >= hourEnd - 60_000) return null;
   const weekStart = hourStart - 7 * 24 * 3_600_000;
   const rows = await rt.db.all<{ source: string; recent: number; baseline: number; landing: string | null }>(
     `SELECT COALESCE(source, 'Direct') AS source,
@@ -752,23 +752,25 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
     const recent = Number(r.recent);
     const avgHourly = Number(r.baseline) / (7 * 24);
     if (recent >= minVisitors && recent >= Math.max(1, avgHourly) * multiplier) {
-      // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
-      const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
-      if (!claimed.changes) return;
-      await trigger(rt, alert, site, {
-        title: `🚀 Traffic spike from ${r.source}`,
-        lines: [
-          `${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${(recent / Math.max(avgHourly, 1)).toFixed(1)}×)`,
-          ...(r.landing ? [`🛬 Landing page: ${r.landing}`] : []),
-        ],
-        url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
-        event: "traffic.spike",
-        data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
-        // Sent late, it leaves the next hour a check of its own.
-      }, undefined, undefined, now !== sentAt ? now : undefined);
-      return;
+      return async () => {
+        // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
+        const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
+        if (!claimed.changes) return false;
+        return trigger(rt, alert, site, {
+          title: `🚀 Traffic spike from ${r.source}`,
+          lines: [
+            `${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${(recent / Math.max(avgHourly, 1)).toFixed(1)}×)`,
+            ...(r.landing ? [`🛬 Landing page: ${r.landing}`] : []),
+          ],
+          url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
+          event: "traffic.spike",
+          data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
+          // Sent late, it leaves the next hour a check of its own.
+        }, undefined, undefined, now !== sentAt ? now : undefined);
+      };
     }
   }
+  return null;
 }
 
 /** The daily or weekly summary. With `revenue: false` (for members who can't see it) it has visitors and sources only. */
@@ -934,7 +936,24 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   // A digest first and then the spikes, so that where queries are limited, neither has to wait for all of the others.
   if (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   const count = spikes.length;
-  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) await each(spikes.shift()!, checkTrafficSpike);
+  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) {
+    // On D1, looking for ten takes as many queries as looking for one. Sending takes some for each.
+    const some = spikes.slice(0, rt.queriesLeft ? 10 : 1);
+    const send = new Map<(typeof some)[number], () => Promise<unknown>>();
+    await Promise.all(
+      some.map((one) =>
+        each(one, async (...args) => {
+          const alert = await findTrafficSpike(...args);
+          if (alert) send.set(one, alert);
+        }),
+      ),
+    );
+    for (const one of some) {
+      if (send.has(one) && queriesLeft(rt) < SPIKE_QUERIES - 2) break;
+      await each(one, async () => send.get(one)?.());
+      spikes.shift();
+    }
+  }
   while (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   // Written also when they're done: the hour isn't over, and the digests bring this job back.
   if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {
