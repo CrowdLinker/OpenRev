@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
-import type { Statement } from "../db/types";
+import type { Database, Statement } from "../db/types";
+import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
@@ -7,7 +8,7 @@ import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
 import { withoutRevenue } from "../lib/revenue";
-import { formatLocalDate, localParts, resolveRange } from "../lib/time";
+import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail } from "./email";
 import type { PaymentRow } from "./payments";
 import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
@@ -668,6 +669,33 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
 // ---------------------------------------------------------------------------
 
 const MAX_HEALTH_LINES = 5;
+/** What sending one can take, and writing down which are left. */
+const HEALTH_ALERT_QUERIES = 8;
+/** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
+const HEALTH_WAITING = "health-alerts-waiting";
+
+async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message): Promise<string[]> {
+  // One by one where the queries of a run are limited.
+  const size = rt.queriesLeft ? 1 : alerts.length;
+  const left = [...alerts];
+  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) await Promise.allSettled(left.splice(0, size).map((a) => trigger(rt, a, site, msg)));
+  return left.map((a) => a.id);
+}
+
+/** Older news than this isn't sent any more. */
+const HEALTH_LATE_MS = 86_400_000;
+
+/** Sends what an earlier run couldn't. False when there was something: this run then has no queries for anything new. */
+export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Promise<boolean> {
+  const value = rt.queriesLeft && (await getInstanceValue(rt.db, HEALTH_WAITING));
+  if (!value) return true;
+  const { siteId, ids, msg, at } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message; at: number };
+  const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
+  const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
+  const left = site ? await deliverHealth(rt, site, alerts, msg) : [];
+  await setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
+  return false;
+}
 
 /** New problems of a website, worst first. They hold nothing about revenue, so everyone gets the same. */
 export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
@@ -685,14 +713,16 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
-  await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
+  const ids = await deliverHealth(rt, site, alerts, msg);
+  if (ids.length) await setInstanceValue(rt.db, HEALTH_WAITING, JSON.stringify({ siteId: site.id, ids, msg, at: Date.now() }));
 }
 
 // ---------------------------------------------------------------------------
 // Scheduled: traffic spikes & digests
 // ---------------------------------------------------------------------------
 
-async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number) {
+/** `now`: a time in the hour after the one it looks at. */
+async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now) {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const multiplier = cfg.multiplier && cfg.multiplier > 1 ? cfg.multiplier : 4;
   const minVisitors = cfg.minVisitors && cfg.minVisitors > 0 ? cfg.minVisitors : 20;
@@ -723,6 +753,8 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
         event: "traffic.spike",
         data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
       });
+      // Sent late: the next hour has a check of its own.
+      if (now !== sentAt) await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ?", [now, alert.id]);
       return;
     }
   }
@@ -769,46 +801,121 @@ export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" 
 /** The least time between two scheduled digests of one alert: under a day, so a clock change can't skip one. */
 const DIGEST_GAP_MS = 20 * 3_600_000;
 
-async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number) {
+/** How many hours late a digest may go out, where the queries of a run are limited and others were before it. */
+const DIGEST_LATE_HOURS = 12;
+
+type Scheduled = AlertRow & {
+  timezone: string;
+  /** When its last scheduled digest was sent, when one was begun, and when someone last changed the alert. */
+  digest_at: number | null;
+  tried_at: number | null;
+  changed_at: number | null;
+};
+
+/** The time an alert's digest is for when it's due: now, or its hour when that was missed. Null when it isn't due. */
+function digestSlot(rt: Runtime, alert: Scheduled, now: number): number | null {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const hour = Number.isFinite(cfg.hour) ? Number(cfg.hour) : 8;
-  const local = localParts(site.timezone, now);
-  if (local.hour !== hour) return;
-  const weekday = new Date(Date.UTC(local.year, local.month - 1, local.day)).getUTCDay();
-  if (cfg.frequency === "weekly" && weekday !== 1) return; // Mondays
+  const local = localParts(alert.timezone, now);
+  const late = (local.hour - hour + 24) % 24;
+  if (late > (rt.queriesLeft ? DIGEST_LATE_HOURS : 0)) return null;
+  // By the calendar, since an hour more or less on the day the clocks change could be another day.
+  const start = zonedTime(alert.timezone, local.year, local.month, local.day - (local.hour < hour ? 1 : 0), hour);
+  const slot = late ? start : now;
+  const day = localParts(alert.timezone, slot);
+  if (cfg.frequency === "weekly" && new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay() !== 1) return null; // Mondays
+  // Made, turned on or changed after its hour: that begins with the next one.
+  if (late && Math.max(Number(alert.created_at), Number(alert.changed_at ?? 0)) > start) return null;
   // One digest per day, counted by the scheduled sends themselves. `last_triggered_at` also moves when someone presses
-  // "Send test", which would otherwise cancel the next morning's digest. The claim is one statement, so two instances
-  // running the scheduler at once send one digest.
-  const job = `digest:${alert.id}`;
-  const before = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [job]);
+  // "Send test", which would otherwise cancel the next morning's digest.
+  if (alert.digest_at !== null) return Number(alert.digest_at) <= slot - DIGEST_GAP_MS ? slot : null;
   // A digest an earlier version sent earlier this hour is known from `last_triggered_at` only.
-  if (!before && alert.last_triggered_at && Number(alert.last_triggered_at) >= now - (local.minute * 60_000 + (now % 60_000))) return;
-  if (before && Number(before.last_run_at) > now - DIGEST_GAP_MS) return;
-  // The message is built before the claim: if its reports fail, nothing is claimed and the next run tries again.
-  const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
-  const message = await digestMessage(rt, site, frequency, now);
-  const claimed = await rt.db.run(
-    "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
-    [job, now, now - DIGEST_GAP_MS],
-  );
-  if (!claimed.changes) return;
-  await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, now, { revenue: false }));
+  return !late && alert.last_triggered_at && Number(alert.last_triggered_at) >= start ? null : slot;
 }
 
+async function sendDigest(rt: Runtime, alert: AlertRow, site: Site, slot: number, now: number) {
+  // One that fails goes behind the others, or it would take the queries of every run.
+  if (rt.queriesLeft) await setJobTime(rt.db, `digest-tried:${alert.id}`, now);
+  const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
+  // The message is built before the claim: if its reports fail, nothing is claimed and the next run tries again.
+  const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
+  const message = await digestMessage(rt, site, frequency, slot);
+  // One statement, so two instances running the scheduler at once send one digest.
+  const claimed = await rt.db.run(
+    "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
+    [`digest:${alert.id}`, slot, slot - DIGEST_GAP_MS],
+  );
+  if (!claimed.changes) return;
+  await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, slot, { revenue: false }));
+}
+
+const setJobTime = (db: Database, name: string, at: number) =>
+  db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [name, at]);
+
+/** After someone changed an alert, so that a digest whose hour has passed isn't taken for a late one. */
+export const alertChanged = (db: Database, id: string, now = Date.now()) => setJobTime(db, `digest-changed:${id}`, now);
+
+/** Where the checks for traffic spikes stopped for want of queries: the hour they're about, and the next alert (or "done"). */
+const SPIKES_STOPPED = "alerts-stopped";
+/** An hour that was cut short is finished as long as it's this recent. */
+const SPIKES_LATE_HOURS = 3;
+/** What one can take. A digest takes 30 with a KPI goal and a second email, for members who may not see revenue. */
+const DIGEST_QUERIES = 34;
+const SPIKE_QUERIES = 8;
+
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
-  const alerts = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE enabled = 1 AND type IN ('traffic_spike', 'digest')");
+  const job = (kind: string) => `LEFT JOIN jobs ${kind} ON ${kind}.name = 'digest-${kind}:' || a.id`;
+  const rows = await rt.db.all<Scheduled>(
+    `SELECT a.*, s.timezone, sent.last_run_at AS digest_at, tried.last_run_at AS tried_at, changed.last_run_at AS changed_at
+     FROM alerts a JOIN sites s ON s.id = a.site_id LEFT JOIN jobs sent ON sent.name = 'digest:' || a.id ${job("tried")} ${job("changed")}
+     WHERE a.enabled = 1 AND a.type IN ('traffic_spike', 'digest')`,
+  );
+  const digests = rows
+    .filter((a) => a.type === "digest")
+    .flatMap((alert) => {
+      try {
+        const slot = digestSlot(rt, alert, now);
+        return slot === null ? [] : [{ alert, at: slot }];
+      } catch (err) {
+        // A damaged one doesn't stop the others.
+        console.error(`[openrev] alert ${alert.id} can't be read:`, err);
+        return [];
+      }
+    })
+    .sort((a, b) => Number(a.alert.tried_at ?? 0) - Number(b.alert.tried_at ?? 0));
+  const hour = Math.floor(now / 3_600_000);
+  const all = rows.filter((a) => a.type === "traffic_spike").sort((a, b) => (a.id < b.id ? -1 : 1));
+  let spikes = all.map((alert) => ({ alert, at: now }));
+  const [was, next] = (rt.queriesLeft && all.length && (await getInstanceValue(rt.db, SPIKES_STOPPED))?.split(" ")) || [];
+  if (next) {
+    // What an hour still lacks comes first, and looks at that hour. When that's too long ago, those only come first.
+    const left = next === "done" ? [] : all.filter((a) => a.id >= next);
+    if (Number(was) === hour) spikes = left.map((alert) => ({ alert, at: now }));
+    else if (Number(was) < hour - SPIKES_LATE_HOURS) spikes = [...left, ...all.filter((a) => !left.includes(a))].map((alert) => ({ alert, at: now }));
+    else spikes.unshift(...left.map((alert) => ({ alert, at: Number(was) * 3_600_000 + 5 * 60_000 })));
+  }
+
   const sites = new Map<string, Site | null>();
-  for (const alert of alerts) {
+  const each = async ({ alert, at }: { alert: AlertRow; at: number }, fn: (rt: Runtime, alert: AlertRow, site: Site, at: number, now: number) => Promise<unknown>) => {
     if (!sites.has(alert.site_id)) sites.set(alert.site_id, await getSite(rt.db, alert.site_id));
     const site = sites.get(alert.site_id);
-    if (!site) continue;
+    if (!site) return;
     try {
-      if (alert.type === "traffic_spike") await checkTrafficSpike(rt, alert, site, now);
-      else await checkDigest(rt, alert, site, now);
+      await fn(rt, alert, site, at, now);
     } catch {
       /* recorded in alert_history by trigger() */
     }
+  };
+  // A digest first and then the spikes, so that where queries are limited, neither has to wait for all of the others.
+  if (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
+  const count = spikes.length;
+  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) await each(spikes.shift()!, checkTrafficSpike);
+  while (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
+  // Written also when they're done: the hour isn't over, and the digests bring this job back.
+  if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {
+    await setInstanceValue(rt.db, SPIKES_STOPPED, spikes.length ? `${Math.floor(spikes[0].at / 3_600_000)} ${spikes[0].alert.id}` : `${hour} done`);
   }
+  return spikes.length || digests.length ? UNFINISHED : undefined;
 }
 
 /** Sends a sample message so users can check their configuration. */
