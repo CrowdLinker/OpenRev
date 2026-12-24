@@ -7,10 +7,9 @@ It only repeats what a store, an ad platform or your own website says. When nobo
 **Unknown**. OpenRev never guesses, and it doesn't use the advertising id, anything that needs Apple's tracking
 prompt, the clipboard, or a device's fingerprint.
 
-The [Android](android.md#installs) and [Swift](ios-and-mac.md#installs) SDKs report installs by themselves.
-
-> **The React Native SDK doesn't send installs yet.** Its next version does. Until then, an app can
-> [send the event itself](#the-install-event).
+The SDKs report installs by themselves: [React Native and Expo](mobile-apps.md#installs) from version 0.3,
+[Android](android.md#installs) and [Swift](ios-and-mac.md#installs). Another app can
+[send the event itself](#the-install-event).
 
 ## What it can and can't know
 
@@ -55,7 +54,7 @@ tab) and ad.
 ## Apple Ads
 
 An iPhone app can ask Apple which of its own ads led to the install, without the tracking prompt. It's off until the
-app turns it on, in Swift with [`appleAds: true`](ios-and-mac.md#installs). The app then gets a code from Apple and hands it to OpenRev. Your OpenRev server asks Apple at
+app turns it on with `appleAds: true`, in [Swift](ios-and-mac.md#installs) or [React Native](mobile-apps.md#installs). The app then gets a code from Apple and hands it to OpenRev. Your OpenRev server asks Apple at
 `api-adservices.apple.com`, so it must be able to reach that address, and deletes the code after the answer.
 
 - Apple gives numbers, not names: the campaign shows as "Campaign 542370539".
@@ -111,7 +110,7 @@ To get them:
    Use a proxy or a rewrite, not a redirect: Apple doesn't say that iPhones follow redirects for these.
 4. The app has to set a "conversion value" at least once after the install, or the iPhone sends no report. Many ad
    networks' SDKs do that already. Leave it to them if you use one. Otherwise pass
-   [`applePostbacks: true`](ios-and-mac.md#installs).
+   `applePostbacks: true`, in [Swift](ios-and-mac.md#installs) or [React Native](mobile-apps.md#installs).
 
 ## The install event
 
@@ -139,8 +138,8 @@ What the SDKs send to `POST /api/events`, once per install:
 | Field of `install` | |
 | --- | --- |
 | `id` | Required. The same install counts once, however often it's sent. Send it again, with a new event `id`, when a link gave the app another visitor, or Google Play answered late: within two days. |
-| `installedAt`, `updatedAt` | When this app was installed and last updated, in milliseconds. If the update is more than 10 minutes later, it isn't counted. An app that checks this itself can leave them out, as the Swift SDK does. |
-| `reinstall` | `true` if this person had the app before. On an iPhone, Apple's original purchase date tells: the Swift SDK compares it with the time of the install, unless it was a pre-order. |
+| `installedAt`, `updatedAt` | When this app was installed and last updated, in milliseconds. If the update is more than 10 minutes later, it isn't counted. An app that checks this itself can leave them out, as the SDKs for iPhone do. |
+| `reinstall` | `true` if this person had the app before. On an iPhone, Apple's original purchase date tells: the SDKs compare it with the time of the install, unless it was a pre-order. |
 | `referrer`, `clickedAt` | Android: Google Play's install referrer as it is, and the time of the click. |
 | `appleToken` | iPhone: the token from `AAAttribution.attributionToken()`. |
 

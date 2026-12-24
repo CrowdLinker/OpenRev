@@ -11,6 +11,7 @@
 //   GET /e2e/web-visit?visitor=    a visit to the website from Hacker News that ends on /download
 //   GET /e2e/pay?user=             the payment a backend would record for a user the app identified
 //   GET /e2e/visitor?user= or ?id= what the reports show for that visitor
+//   GET /e2e/installs              the report of app installs
 //   GET /e2e/breakdown/<dimension> a report, as [name, visitors, revenue] rows
 //   GET /e2e/check-sample?user=&os=&device=  checks the events of the sample apps' demo (packages/*/sample)
 //   GET /e2e/screenshots?dir=      saves pictures of the dashboard (needs Playwright)
@@ -188,7 +189,9 @@ createServer(async (req, res) => {
     const [name, dimension] = url.pathname.slice(5).split("/");
     try {
       const answer =
-        name === "breakdown"
+        name === "installs"
+          ? await stats("installs")
+          : name === "breakdown"
           ? (await stats(`breakdown/${dimension}?limit=50`)).rows.map((r) => [r.value, r.visitors, r.revenue])
           : await routes[name](url.searchParams);
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer, null, 2));

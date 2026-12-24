@@ -1,0 +1,22 @@
+apply plugin: "com.android.library"
+
+def ofTheApp = { name, otherwise -> rootProject.ext.has(name) ? rootProject.ext.get(name) : otherwise }
+
+android {
+    namespace = "io.github.crowdlinker.openrev.reactnative"
+    compileSdk = ofTheApp("compileSdkVersion", 34)
+    defaultConfig {
+        minSdk = ofTheApp("minSdkVersion", 21)
+    }
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    // The app's own version: React Native's Gradle plugin sees to that.
+    implementation "com.facebook.react:react-native:+"
+    implementation "com.android.installreferrer:installreferrer:2.2"
+}

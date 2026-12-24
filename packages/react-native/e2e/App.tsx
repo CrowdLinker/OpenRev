@@ -26,6 +26,9 @@ OpenRev.init({
   appId: "com.example.openrev.sample",
   appVersion: "1.4.0",
   debug: true,
+  // A simulator can't get either from Apple, and must carry on without.
+  appleAds: true,
+  applePostbacks: true,
 });
 
 /** The smallest navigator: shows the current screen, and needs no native code of its own. */
