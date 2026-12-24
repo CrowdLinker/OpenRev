@@ -1,6 +1,7 @@
 import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Search, Target } from "lucide-react";
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { ErasePerson } from "../components/ErasePerson";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
 import { useApi } from "../lib/api";
@@ -131,6 +132,7 @@ interface Profile {
 
 export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
   const { statsBase, meta } = useSite();
+  const [, navigate] = useLocation();
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
@@ -183,6 +185,9 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
               <Info label="First seen" value={dateTime(Number(v.first_seen), meta?.site.timezone)} />
               <Info label="Last seen" value={timeAgo(Number(v.last_seen))} />
             </dl>
+            <div className="mt-3 -ml-2.5">
+              <ErasePerson who={{ visitor_id: String(v.id) }} name={name} onDone={() => navigate("/visitors")} />
+            </div>
           </Card>
           {first && (
             <Card className="p-5 text-sm">

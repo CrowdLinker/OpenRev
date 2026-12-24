@@ -25,12 +25,15 @@
 ## Revenue
 - [How revenue attribution works](revenue/README.md)
 - [Marketing costs](revenue/costs.md): type them in, upload a file, or let an AI assistant copy them
+- [Google Ads](revenue/ad-accounts.md): read what each campaign costs, every day (beta)
+- [Meta Ads](revenue/meta-ads.md): the same for Facebook and Instagram, by campaign, ad set and ad (beta)
 - Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md)
 - [Any other provider (custom webhook) & writing an adapter](revenue/custom-provider.md)
 
 ## Product
 - [Using the dashboard](features/dashboard.md)
 - [MRR and churn](features/mrr.md)
+- [Session replay](features/session-replay.md) (being built: storage, limits and deletion)
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)

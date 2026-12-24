@@ -586,6 +586,82 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
 `,
   },
   {
+    id: 17,
+    name: "daily totals",
+    // Totals per website and day, for websites too big to keep every visit for ever (services/rollups.ts). A row of
+    // rollup_days is written last, once the day's totals were checked against the raw rows. rollup_hours has the same
+    // totals per hour, and rollup_stats per value of a dimension (source, page, country...). g1 to g8 say how long ago
+    // the day's visitors came before, so visitors can be counted over many days without counting anyone twice.
+    // sites.rolled_until: every day before it has totals. sites.raw_from: raw rows before it may be gone.
+    // sites.rollup_version changes when a day that's being added up is out of date. rollup_days.redo: to be added up again.
+    // Rows are kept in the order of their key alone (WITHOUT ROWID), which halves their size; PostgreSQL has no such
+    // tables, so migrationSql leaves those words out there.
+    sql: `
+ALTER TABLE sites ADD COLUMN rolled_until BIGINT;
+ALTER TABLE sites ADD COLUMN raw_from BIGINT;
+ALTER TABLE sites ADD COLUMN rollup_version TEXT;
+CREATE TABLE IF NOT EXISTS rollup_days (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  ts_end BIGINT NOT NULL,
+  visitors INTEGER NOT NULL,
+  new_visitors INTEGER NOT NULL,
+  visits INTEGER NOT NULL,
+  pageviews INTEGER NOT NULL,
+  bounces INTEGER NOT NULL,
+  duration BIGINT NOT NULL,
+  views INTEGER NOT NULL,
+  goals INTEGER NOT NULL,
+  outbounds INTEGER NOT NULL,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  redo INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_hours (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  visitors INTEGER NOT NULL DEFAULT 0,
+  new_visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_stats (
+  site_id TEXT NOT NULL,
+  dim TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  value TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '',
+  visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  events INTEGER NOT NULL DEFAULT 0,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, dim, ts, value, meta)
+) WITHOUT ROWID;
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
@@ -769,6 +845,70 @@ CREATE TABLE IF NOT EXISTS cost_versions (
 `,
   },
   {
+    id: 25,
+    name: "ad accounts",
+    // ad_accounts: the ad account a website reads, one per platform (services/ads.ts). ad_costs: what each campaign and
+    // ad group or ad cost per day of the website; '' where the platform has none. `amount` is in the account's
+    // currency, `cost` in the website's. ad_names: their latest names. ad_tags: the utm_campaign visits of a campaign
+    // carried, '' for none. ad_accounts.version changes with every write, so that a slow sync can't undo a later one. On visits:
+    // which ad they came from, by the platform's own ids (lib/ad-ids.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS ad_accounts (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT,
+  login_id TEXT,
+  currency TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  config TEXT NOT NULL,
+  auto_tagging INTEGER,
+  oldest TEXT,
+  newest TEXT,
+  recent_synced_at BIGINT,
+  settled_at BIGINT,
+  last_error TEXT,
+  retry_at BIGINT,
+  version TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform)
+);
+CREATE TABLE IF NOT EXISTS ad_costs (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  day TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  ad_group_id TEXT NOT NULL DEFAULT '',
+  ad_id TEXT NOT NULL DEFAULT '',
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  cost BIGINT NOT NULL,
+  clicks BIGINT NOT NULL DEFAULT 0,
+  impressions BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ad_platform, day, campaign_id, ad_group_id, ad_id)
+);
+CREATE TABLE IF NOT EXISTS ad_names (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  level TEXT NOT NULL,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform, level, id)
+);
+CREATE TABLE IF NOT EXISTS ad_tags (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform, campaign_id, tag)
+);
+ALTER TABLE sessions ADD COLUMN ad_platform TEXT;
+ALTER TABLE sessions ADD COLUMN campaign_id TEXT;
+ALTER TABLE sessions ADD COLUMN ad_group_id TEXT;
+ALTER TABLE sessions ADD COLUMN ad_id TEXT;
+`,
+  },
+  {
     id: 27,
     name: "how payments came in",
     // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
@@ -825,6 +965,50 @@ CREATE TABLE IF NOT EXISTS payment_refs (
   transaction_id TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   PRIMARY KEY (site_id, provider, ref)
+);
+`,
+  },
+  {
+    id: 32,
+    name: "session recordings",
+    // One row per recorded visit; the recording itself is in object storage, in `parts` files (services/replay.ts).
+    // `goals`, `checkout` and `paid` are kept up to date by a scheduled job. A row with `deleted_at` is hidden, and goes
+    // a day after its files. replay_days counts the recordings started per day (UTC), for the limits: `matters` those
+    // of visits that had reached a goal or a checkout, `ordinary` the others, and `removed` those that no longer count
+    // towards the month. `bytes` is what was uploaded that day.
+    sql: `
+CREATE TABLE IF NOT EXISTS replay_recordings (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  last_at BIGINT NOT NULL,
+  entry_page TEXT,
+  parts INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  rage INTEGER NOT NULL DEFAULT 0,
+  dead INTEGER NOT NULL DEFAULT 0,
+  goals INTEGER NOT NULL DEFAULT 0,
+  checkout INTEGER NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  deleted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS replay_recordings_session ON replay_recordings (site_id, session_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_started ON replay_recordings (site_id, started_at);
+CREATE INDEX IF NOT EXISTS replay_recordings_visitor ON replay_recordings (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_deleted ON replay_recordings (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS replay_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ordinary INTEGER NOT NULL DEFAULT 0,
+  matters INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
 );
 `,
   },
@@ -934,6 +1118,23 @@ CREATE TABLE IF NOT EXISTS seller_reports (
 CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
 ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
 `,
   },
 ];

@@ -9,11 +9,15 @@ import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
+import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
+import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 
 export interface Env {
@@ -31,6 +35,9 @@ export interface Env {
   SMTP_PASSWORD?: string;
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
+  /** Optional R2 bucket for session recordings, or REPLAY_S3_* variables: see docs/features/session-replay.md. */
+  REPLAY?: R2BucketBinding;
+  RAW_MAX_GB?: string | number;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -39,6 +46,8 @@ export interface Env {
   SHARE_CACHE_SECONDS?: string | number;
   ALERT_EMAILS_MEMBERS_ONLY?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_ADS_CONNECT?: string;
+  META_ADS?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_OAUTH_PROXY_URL?: string;
   GOOGLE_OAUTH_PROXY_CLIENT_ID?: string;
@@ -99,11 +108,13 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+      rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
       demoMode: env.DEMO_MODE === "true",
       // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
       shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
       ...googleOAuthConfigFromEnv(env as unknown as Record<string, unknown>),
+      ...adsConfigFromEnv(env as unknown as Record<string, unknown>),
       provisioningSecret: env.PROVISIONING_SECRET || undefined,
       ...basePathConfigFromEnv(env as unknown as Record<string, string | undefined>),
       proxyAuth: proxyAuthConfigFromEnv(env as unknown as Record<string, string | undefined>),
@@ -122,6 +133,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
     },
     waitUntil: (p) => ctx.waitUntil(p),
     responseCache: workersCache(),
+    replay: replayStorage(env as unknown as Record<string, unknown>, env.REPLAY ? { store: r2Store(env.REPLAY), kind: "r2" } : null),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };

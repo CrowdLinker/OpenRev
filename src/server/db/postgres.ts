@@ -16,6 +16,22 @@ export function toPostgresPlaceholders(sql: string): string {
   return out;
 }
 
+/** What a row takes in PostgreSQL with its indexes, measured on a website with 300,000 events. Other tables stay small. */
+export const ROW_BYTES = { events: 600, sessions: 700, visitors: 300, payments: 1000, rollup_stats: 300, rollup_hours: 200, rollup_days: 300 } as const;
+
+/**
+ * About how many bytes the data takes. PostgreSQL keeps the room of deleted rows for new ones, so its files don't get
+ * smaller, and it can't say cheaply how much of them is in use. Its own count of the rows can: that's kept up to date
+ * as rows come and go. It starts again at 0 after a crash, until the next vacuum: the size is then too low for a while.
+ */
+export async function postgresSize(db: Pick<Database, "all">): Promise<number> {
+  const rows = await db.all<{ name: string; n: number }>(
+    `SELECT relname AS name, n_live_tup AS n FROM pg_stat_user_tables
+     WHERE schemaname = current_schema() AND relname IN (${Object.keys(ROW_BYTES).map((t) => `'${t}'`).join(", ")})`,
+  );
+  return rows.reduce((sum, r) => sum + Number(r.n) * ROW_BYTES[r.name as keyof typeof ROW_BYTES], 0);
+}
+
 /** Seconds a read may run before it's cancelled, when DATABASE_STATEMENT_TIMEOUT isn't set. */
 export const DEFAULT_STATEMENT_TIMEOUT = 30;
 
@@ -297,6 +313,9 @@ export async function postgresDatabase(
     },
     async exec(text: string) {
       await sql.unsafe(text);
+    },
+    size() {
+      return postgresSize(this);
     },
     async transaction<T>(fn: (tx: Database) => Promise<T>) {
       return (await sql.begin((tx) => fn(inTransaction(tx as never)))) as T;

@@ -4,6 +4,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
+import { unnamePayments, withoutErased } from "./erase";
 import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
@@ -203,14 +204,20 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   const page = await provider.importHistory(config, cursor);
   let imported = 0;
   let tests = 0;
-  for (const p of page.payments) {
-    if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
-      tests++;
-      continue;
+  const sent = page.payments.map((p) => ({ ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? ("api" as const) : ("import" as const) }));
+  const allowed = await withoutErased(rt.db, site.id, sent);
+  try {
+    for (const [i, p] of page.payments.entries()) {
+      if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
+        tests++;
+        continue;
+      }
+      // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
+      await recordPayment(rt, site, allowed[i], { explain: false, checked: true });
+      imported++;
     }
-    // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
-    await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? "api" : "import" }, { explain: false });
-    imported++;
+  } finally {
+    await unnamePayments(rt.db, site.id, sent);
   }
   for (const l of page.links ?? []) {
     // A test payment that isn't counted leaves nothing behind for real ones.

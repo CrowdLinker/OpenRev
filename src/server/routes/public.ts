@@ -5,7 +5,7 @@ import { geoFromHeaders } from "../lib/geo";
 import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
-import { ingestEvent, type IncomingEvent } from "../services/ingest";
+import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
@@ -25,6 +25,15 @@ const corsHeaders = {
 
 const RASTER_TYPES = new Set(["image/x-icon", "image/vnd.microsoft.icon", "image/png", "image/gif", "image/jpeg", "image/webp"]);
 
+/** The visitor's address, browser and place, as exclusion rules and visit counting use them. */
+export async function requestMeta(c: Context<AppEnv>): Promise<RequestMeta> {
+  const rt = c.get("rt");
+  const { ip, proxied } = getClientIpInfo(c);
+  const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
+  const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
+  return { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo };
+}
+
 export function publicRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -40,10 +49,7 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const { ip, proxied } = getClientIpInfo(c);
-    const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
-    const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
-    const result = await ingestEvent(rt, body, { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo });
+    const result = await ingestEvent(rt, body, await requestMeta(c));
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
     return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
   };
