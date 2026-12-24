@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// openrev: OpenRev analytics in the terminal. No dependencies; Node.js 18 or later.
+// openrev: OpenRev analytics in the terminal. No dependencies; Node.js 18.3 or later.
 import { createReadStream, realpathSync } from "node:fs";
 import { access, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -22,13 +22,21 @@ Commands
   sites                 Websites the key can read
   stats                 Visitors, revenue and conversion, with a chart (default)
   top <report>          Top pages, referrers, channels, countries, campaigns, devices,
-                        browsers, os, goals, entry-pages, exit-pages, hostnames
+                        browsers, os, goals, entry-pages, exit-pages, hostnames,
+                        exit-clicks
   live                  Visitors online now and their sessions (--watch to refresh)
   mrr                   MRR, churn and net revenue retention
   payments              Recent payments and what brought them
+  profit [group]        Costs next to the revenue they brought in, by channels (default),
+                        sources, campaigns, ad-groups or ads
+  traced                How much revenue has a source, and why the rest has none
   keywords              Google search keywords (Search Console)
   social                Posts on X and Hacker News and what they brought
   crawlers              AI crawler and search engine requests
+  installs [group]      App installs and what those people paid, by campaigns (default),
+                        ad-groups or ads
+  speed                 How fast pages load for visitors, and which to fix first
+  health                What's wrong with the website, and what to do about it
   crawls send <log...>  Send the crawler requests in access logs (nginx or Apache
                         "combined" format) to OpenRev
 
@@ -50,6 +58,7 @@ Options
 
 Create an API key in OpenRev: Settings → API & MCP.
 Docs: https://github.com/CrowdLinker/OpenRev/blob/main/docs/guides/cli.md
+The newest reports need a newer server: profit, traced, installs, speed and health came with OpenRev 0.3.0.
 `;
 
 const OPTIONS = {
@@ -88,6 +97,29 @@ const REPORTS = {
   hostnames: "Hostname",
   "exit-clicks": "Exit link",
 };
+
+const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs";
+
+/** Why a sale has no source, as the dashboard says it (src/shared/trace-reasons.ts; a test compares the two). */
+export const TRACE_REASONS = {
+  before_script: "Before OpenRev",
+  no_visitor_id: "Checkout didn't say who bought",
+  script_blocked: "Script probably blocked",
+  unknown_visitor_id: "Checkout sent another id",
+  no_visit: "No visit before the sale",
+  visit_deleted: "Visit deleted",
+  erased: "Erased person",
+  shared_email: "Several visitors share the email",
+  outside_website: "Not sold on your website",
+  no_checkout: "Subscription made without a checkout",
+  earlier_sale_untraced: "First sale has no source",
+  earlier_sale_missing: "First sale unknown",
+  cookieless: "Cookieless mode",
+  unknown: "Reason unknown",
+};
+const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments" };
+const providerName = (id) => PROVIDERS[id] ?? String(id).charAt(0).toUpperCase() + String(id).slice(1);
+const AD_PLATFORMS = { google_ads: "Google Ads", meta_ads: "Meta Ads", apple_ads: "Apple Ads", tiktok_ads: "TikTok Ads" };
 
 class CliError extends Error {
   constructor(message, status) {
@@ -179,6 +211,20 @@ function delta(out, current, previous, invert = false) {
   const good = invert ? change < 0 : change > 0;
   const s = `${change > 0 ? "▲" : "▼"} ${Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0)}%`;
   return good ? out.c.green(s) : out.c.red(s);
+}
+/** A return: 2.68×. */
+const times = (x) => (x === null || x === undefined ? "—" : `${x >= 100 ? Math.round(x) : Number(x).toFixed(x >= 10 ? 1 : 2)}×`);
+const count = (n, one, many = `${one}s`) => `${num(n)} ${Number(n) === 1 ? one : many}`;
+const day = (ts) => new Date(Number(ts)).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+/** Breaks text into lines of at most `width` characters, each after `indent` spaces. Longer words stay whole. */
+function wrap(text, width, indent = 0) {
+  const lines = [""];
+  for (const word of String(text ?? "").split(/\s+/)) {
+    const line = lines.at(-1);
+    if (line && line.length + 1 + word.length > width - indent) lines.push(word);
+    else lines[lines.length - 1] = line ? `${line} ${word}` : word;
+  }
+  return lines.map((l) => " ".repeat(indent) + l).join("\n");
 }
 const bar = (share, width = 12) => "█".repeat(Math.round(Math.max(0, Math.min(1, share)) * width)).padEnd(width, " ");
 
@@ -318,6 +364,37 @@ async function revenueReport(site, request) {
     }
     throw err;
   }
+}
+
+/** For reports a server older than `version` doesn't have: it takes their names for a breakdown it doesn't know. */
+async function newIn(version, request) {
+  try {
+    return await request;
+  } catch (err) {
+    if (err instanceof CliError && err.status === 404 && err.message.startsWith("Unknown breakdown")) {
+      throw new CliError(`This report needs OpenRev ${version} or later, and your server is older. How to update: ${DOCS}/self-hosting/upgrading.md`, 404);
+    }
+    throw err;
+  }
+}
+
+/** The report's grouping from its second word: `groups` maps what people type to what the API calls it. */
+function groupOf(ctx, groups) {
+  const word = (ctx.positionals[1] ?? Object.keys(groups)[0]).toLowerCase();
+  if (!Object.hasOwn(groups, word)) throw new CliError(`Group by ${Object.keys(groups).join(", ")}`);
+  return { word, group: groups[word] };
+}
+
+/** Label, value and note, one line each. */
+function figures(out, rows) {
+  const first = Math.max(...rows.map(([label]) => label.length)) + 2;
+  const second = Math.max(14, ...rows.map(([, value]) => visibleLength(value)));
+  for (const [label, value, note] of rows) out.print(`  ${pad(out.c.dim(label), first)}${pad(value, second, true)}${note ? `  ${note}` : ""}`);
+}
+
+/** "The first 10 of 34", when --limit cut the list. */
+function more(ctx, shown, all) {
+  if (all > shown) ctx.out.print(ctx.out.c.dim(`  The first ${num(shown)} of ${num(all)}. For more, add --limit.`));
 }
 
 function header(ctx, site, range, title) {
@@ -487,6 +564,261 @@ async function cmdPayments(ctx) {
     { label: "Campaign", value: (p) => p.utm_campaign ?? "" },
     { label: "Country", value: (p) => p.country ?? "" },
   ]);
+}
+
+/** What stops a row of the profit report from being a comparison. */
+const PROFIT_NOTES = {
+  costs_without_visits: "No visits like these costs: check that the links are tagged like them",
+  ad_groups_not_tagged: "The ads' links don't say which one it was: Settings → Data in OpenRev has what to add",
+  costs_without_revenue: "Visits, but no payments in this period",
+};
+const PROFIT_GROUPS = { channels: "channel", sources: "source", campaigns: "utm_campaign", "ad-groups": "ad_group", ads: "ad" };
+/** What a group is called for one row: "ad-groups" is "ad group". */
+const single = (word) => word.replace("-", " ").replace(/s$/, "");
+
+async function cmdProfit(ctx) {
+  const { word, group } = groupOf(ctx, PROFIT_GROUPS);
+  const site = await resolveSite(ctx);
+  const res = await revenueReport(site, newIn("0.3.0", ctx.api("/analytics/profit", { query: { websiteId: site.id, ...rangeQuery(ctx.values), group, limit: ctx.limit } })));
+  if (ctx.values.json) return printJson(ctx.out, res);
+  const cur = res.currency ?? site.currency;
+  const { c, print } = ctx.out;
+  const t = res.totals;
+  header(ctx, site, res.range, `Profit by ${single(word)}`);
+  if (!t.cost) return print(c.dim("  No costs in this period. Add them in OpenRev under Revenue, or connect an ad account in Settings → Data."));
+  const profit = (v) => (Number(v) < 0 ? c.red(money(v, cur)) : c.green(money(v, cur)));
+  const paidBack = (r) => {
+    if (r.paid_back === null) return c.dim("—");
+    if (r.payback_days !== null) return r.payback_days === 0 ? "First day" : count(r.payback_days, "day");
+    return r.new_customers ? `${pct(Math.max(0, r.paid_back), 0)} so far` : c.dim("—");
+  };
+  figures(ctx.out, [
+    ["Costs", money(t.cost, cur)],
+    ["Revenue", money(t.revenue, cur), c.dim("after refunds")],
+    ["Profit", c.bold(profit(t.profit))],
+    ["Return", times(t.roas), c.dim(`${times(t.new_roas)} without renewals`)],
+    ["Cost per new customer", t.cost_per_customer === null ? "—" : money(t.cost_per_customer, cur), c.dim(`${num(t.new_customers)} new`)],
+    ["Paid back", paidBack(t), c.dim("by all new customers")],
+  ]);
+  print();
+  const rows = res.data ?? [];
+  // Ads and ad groups can share a name, so their campaign goes with it.
+  const label = (r) => {
+    if (r.value === "__unattributed__") return "(not linked to a visit)";
+    const name = r.value || "(none)";
+    if (r.ad_group_id !== undefined) return `${name} · ${group === "ad" && r.ad_id ? `${r.campaign} · ${r.ad_group}` : r.campaign}`;
+    return r.channel && r.channel !== name ? `${name} · ${r.channel}` : name;
+  };
+  const installs = (a) => (a.installs === null ? "unknown" : `${a.complete ? "" : "≥ "}${num(a.installs)}`);
+  if (rows.length) {
+    table(ctx.out, rows, [
+      { label: { channel: "Channel", source: "Source", utm_campaign: "Campaign", ad_group: "Ad group", ad: "Ad" }[group], value: label, flex: true },
+      { label: "Costs", value: (r) => (r.cost ? money(r.cost, cur) : c.dim("—")), right: true },
+      { label: "Revenue", value: (r) => money(r.revenue, cur), right: true },
+      { label: "Profit", value: (r) => (r.note === "not_comparable" ? c.dim("—") : profit(r.profit)), right: true },
+      { label: "Return", value: (r) => (r.roas === null ? c.dim("—") : times(r.roas)), right: true },
+      { label: "Per customer", value: (r) => (r.cost_per_customer === null ? c.dim("—") : money(r.cost_per_customer, cur)), right: true },
+      { label: "Paid back", value: paidBack, right: true },
+      ...(rows.some((r) => r.app_installs) ? [{ label: "Installs", value: (r) => (r.app_installs ? installs(r.app_installs) : c.dim("—")), right: true }] : []),
+    ]);
+  } else print(c.dim(`  No ${word.replace("-", " ")} in this period. OpenRev reads them from a connected ad account.`));
+  more(ctx, rows.length, res.count);
+  const notes = Object.entries(PROFIT_NOTES)
+    .map(([note, text]) => [text, rows.filter((r) => r.note === note).map(label)])
+    .filter(([, names]) => names.length);
+  const unmatched = (res.unmatched_installs ?? []).filter((u) => u.installs);
+  const nameless = rows.some((r) => r.note === "not_comparable");
+  if (nameless || notes.length || unmatched.length || res.deleted_visits_revenue > 0) print();
+  if (nameless) print(c.dim(`  Costs that name no ${single(word)} can't be compared with revenue, so they have no return.`));
+  for (const [text, names] of notes) print(c.dim(wrap(`${text}: ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`, ctx.out.width(), 2)));
+  if (unmatched.length) {
+    const from = unmatched.map((u) => `${num(u.installs)} from ${AD_PLATFORMS[u.ad_platform] ?? u.ad_platform}`).join(", ");
+    print(c.dim(wrap(`App installs in no row, as their campaign isn't known: ${from}`, ctx.out.width(), 2)));
+  }
+  if (res.deleted_visits_revenue > 0) print(c.dim(wrap(`${money(res.deleted_visits_revenue, cur)} came from visits that have been deleted since. It's in the totals but in no row.`, ctx.out.width(), 2)));
+}
+
+/** Rounded down, so it only says 100% when nothing is missing. From the whole numbers, as 0.29 * 100 is 28.999…. */
+function tracedPct(s) {
+  if (s.rate === null) return "—";
+  const of = (parts) => Math.floor((s.traced_revenue * parts) / s.revenue);
+  return `${of(100) === 99 ? of(1000) / 10 : of(100)}%`;
+}
+
+async function cmdTraced(ctx) {
+  const site = await resolveSite(ctx);
+  const res = await revenueReport(site, newIn("0.3.0", ctx.api("/analytics/traced", { query: { websiteId: site.id, ...rangeQuery(ctx.values) } })));
+  if (ctx.values.json) return printJson(ctx.out, res);
+  const cur = res.currency ?? site.currency;
+  const { c, print } = ctx.out;
+  const d = res.data;
+  header(ctx, site, res.range, "Revenue traced");
+  const left = [
+    ["from before OpenRev", d.left_out.before_openrev],
+    ["not sold on your website", d.left_out.outside_website],
+    ["with a source set by hand", d.left_out.set_by_hand],
+    ["not checked yet", d.left_out.not_checked],
+  ].filter(([, s]) => s.payments > 0);
+  if (d.rate === null && !left.length) return print(c.dim("  No sales in this period"));
+  if (d.rate === null) print(c.dim("  No sales in this period that a visit could have led to"));
+  else {
+    figures(ctx.out, [
+      ["Traced", c.bold(tracedPct(d)), `${c.cyan(bar(d.rate))} ${money(d.traced_revenue, cur)} of ${money(d.revenue, cur)}`],
+      ...[["First payments", d.first_payments], ["Renewals", d.renewals]].filter(([, s]) => s.rate !== null).map(([label, s]) => [label, tracedPct(s), c.dim(`of ${money(s.revenue, cur)}`)]),
+    ]);
+  }
+  if (d.reasons.length) {
+    print();
+    table(ctx.out, d.reasons.slice(0, ctx.limit), [
+      { label: "Why the rest has no source", value: (r) => TRACE_REASONS[r.reason] ?? r.reason, flex: true },
+      { label: "Provider", value: (r) => providerName(r.provider) },
+      { label: "Sales", value: (r) => num(r.payments), right: true },
+      { label: "Revenue", value: (r) => money(r.revenue, cur), right: true },
+    ]);
+    more(ctx, Math.min(ctx.limit, d.reasons.length), d.reasons.length);
+    print();
+    print(c.dim(`  How to fix each: Revenue in OpenRev, or ${DOCS}/revenue/README.md#why-a-payment-has-no-source`));
+  }
+  if (left.length) {
+    print();
+    print(c.dim(wrap(`Left out: ${left.map(([what, s]) => `${money(s.revenue, cur)} ${what}`).join(", ")}`, ctx.out.width(), 2)));
+  }
+}
+
+const INSTALL_GROUPS = { campaigns: "campaign", "ad-groups": "ad_group", ads: "ad" };
+
+async function cmdInstalls(ctx) {
+  const { word, group } = groupOf(ctx, INSTALL_GROUPS);
+  const site = await resolveSite(ctx);
+  const res = await newIn("0.3.0", ctx.api("/analytics/installs", { query: { websiteId: site.id, ...rangeQuery(ctx.values), group } }));
+  if (ctx.values.json) return printJson(ctx.out, res);
+  const cur = res.currency ?? site.currency;
+  const { c, print } = ctx.out;
+  const d = res.data;
+  header(ctx, site, res.range, `App installs by ${single(word)}`);
+  if (!d.rows.length && !d.apple_totals.length) return print(c.dim(`  No app installs in this period. Apps report them with an OpenRev SDK: ${DOCS}/tracking/app-installs.md`));
+  // The API leaves both out when the key can't see revenue.
+  const revenue = "revenue" in d;
+  figures(ctx.out, [
+    ["Installs", c.bold(num(d.installs)), d.unknown ? c.dim(`${num(d.unknown)} from an unknown source`) : ""],
+    ...(d.reinstalls ? [["Reinstalls", num(d.reinstalls), c.dim("not in the installs")]] : []),
+    ...(revenue ? [["Paid since", c.green(money(d.revenue, cur)), c.dim(`by ${count(d.customers, "customer")}, up to today`)]] : []),
+  ]);
+  if (d.rows.length) {
+    print();
+    // The ad as far as it's known: its name, else its number.
+    const ad = (r) => {
+      const levels = [["Campaign", r.campaign, r.campaign_id], ["Ad group", r.ad_group, r.ad_group_id], ["Ad", r.ad, r.ad_id]].slice(0, Object.values(INSTALL_GROUPS).indexOf(group) + 1);
+      return levels.map(([label, name, id]) => name ?? (id ? `${label} ${id}` : null)).filter(Boolean).join(" › ") || (r.basis === "meta_sealed" ? "(encrypted by Meta)" : "");
+    };
+    table(ctx.out, d.rows.slice(0, ctx.limit), [
+      { label: "Source", value: (r) => (r.basis === "none" ? "(unknown)" : r.source ?? AD_PLATFORMS[r.ad_platform] ?? "(none)") },
+      { label: { campaign: "Campaign", ad_group: "Ad group", ad: "Ad" }[group], value: ad, flex: true },
+      { label: "Installs", value: (r) => num(r.installs), right: true },
+      { label: "After a view", value: (r) => (r.views ? num(r.views) : c.dim("—")), right: true },
+      ...(revenue
+        ? [
+            { label: "Customers", value: (r) => (r.customers ? num(r.customers) : c.dim("—")), right: true },
+            { label: "Paid since", value: (r) => (r.revenue ? money(r.revenue, cur) : c.dim("—")), right: true },
+          ]
+        : []),
+    ]);
+    more(ctx, Math.min(ctx.limit, d.rows.length), d.rows.length);
+  }
+  if (d.apple_totals.length) {
+    print();
+    print(c.dim("  Apple's own totals. Some are the same installs, so don't add them up."));
+    table(ctx.out, d.apple_totals.slice(0, ctx.limit), [
+      { label: "Ad network", value: (r) => r.network, flex: true },
+      { label: "Campaign number", value: (r) => r.source_identifier ?? "" },
+      { label: "Installs", value: (r) => num(r.installs), right: true },
+      { label: "Redownloads", value: (r) => num(r.redownloads), right: true },
+    ]);
+  }
+}
+
+const SPEED_METRICS = { lcp: "Main content", inp: "Reacts to a click", cls: "Jumps around", fcp: "First thing shown", ttfb: "Server answers" };
+const RATINGS = { good: "Good", needs_work: "Needs work", poor: "Poor" };
+
+async function cmdSpeed(ctx) {
+  const site = await resolveSite(ctx);
+  const res = await newIn("0.3.0", ctx.api("/analytics/speed", { query: { websiteId: site.id, ...rangeQuery(ctx.values), limit: ctx.limit } }));
+  if (ctx.values.json) return printJson(ctx.out, res);
+  const cur = res.currency ?? site.currency;
+  const { c, print } = ctx.out;
+  const d = res.data;
+  header(ctx, site, res.range, "Page speed");
+  const measured = Object.keys(SPEED_METRICS).filter((m) => d.summary[m]);
+  const off = "Page speed is off. An admin of the website can turn it on in OpenRev, under Speed.";
+  if (!measured.length) return print(c.dim(`  ${d.enabled ? "Nothing measured in this period" : off}`));
+  const paint = { good: c.green, needs_work: c.yellow, poor: c.red };
+  const value = (m, p75) => (m === "cls" ? Number(p75).toFixed(2) : p75 < 1000 ? `${Math.round(p75)} ms` : `${(p75 / 1000).toFixed(1)} s`);
+  const cell = (m, s) => (!s ? c.dim("—") : s.few ? c.dim(value(m, s.p75)) : paint[s.rating](value(m, s.p75)));
+  for (const m of measured) {
+    const s = d.summary[m];
+    print(`  ${pad(c.dim(SPEED_METRICS[m]), 19)}${pad(c.dim(m.toUpperCase()), 6)}${pad(cell(m, s), 8, true)}  ${pad(s.few ? c.dim("Too few to tell") : paint[s.rating](RATINGS[s.rating]), 16)}${c.dim(`${pct(s.good, 0)} of ${num(s.samples)} loads good`)}`);
+  }
+  print(c.dim("  Three out of four page loads were this fast or faster."));
+  if (d.fix_first.length) {
+    print();
+    table(ctx.out, d.fix_first, [
+      { label: "Fix first", value: (r) => r.page, flex: true },
+      { label: "Slow at", value: (r) => SPEED_METRICS[r.metric] ?? r.metric },
+      { label: "Now", value: (r) => (paint[r.rating] ?? c.dim)(value(r.metric, r.p75)), right: true },
+      { label: "Not good for", value: (r) => pct(r.share, 0), right: true },
+      { label: "Visitors", value: (r) => num(r.visitors), right: true },
+    ]);
+  }
+  if (d.pages.length) {
+    print();
+    table(ctx.out, d.pages, [
+      { label: "Page", value: (r) => r.page, flex: true },
+      { label: "Visitors", value: (r) => num(r.visitors), right: true },
+      ...["lcp", "inp", "cls"].map((m) => ({ label: m.toUpperCase(), value: (r) => cell(m, r[m]), right: true })),
+      ...("revenue" in d.pages[0] ? [{ label: "Revenue", value: (r) => (Number(r.revenue) ? money(r.revenue, cur, true) : c.dim("—")), right: true }] : []),
+    ]);
+  }
+  const v = d.visits;
+  const said = { fast: "Visits with fast pages converted more often", slow: "Visits with slow pages converted more often", none: "No clear difference between fast and slow visits" }[v?.verdict];
+  const notes = [
+    // A conversion is a purchase, or the #1 KPI goal without purchases to count.
+    said && `${said} (${d.converted_by === "goal" ? `goal ${d.goal}` : "purchases"}): ${pct(v.fast.conversion_rate, 2)} of the fast ones and ${pct(v.slow.conversion_rate, 2)} of the slow ones.`,
+    d.enabled && d.sample_rate < 1 && `Measured on ${pct(d.sample_rate, 0)} of visits.`,
+    !d.enabled && off,
+  ].filter(Boolean);
+  if (notes.length) print();
+  for (const note of notes) print(wrap(note, ctx.out.width(), 2));
+}
+
+async function cmdHealth(ctx) {
+  const site = await resolveSite(ctx);
+  const res = await newIn("0.3.0", ctx.api("/analytics/health", { query: { websiteId: site.id } }));
+  if (ctx.values.json) return printJson(ctx.out, res);
+  const cur = res.currency ?? site.currency;
+  const { c, print, width } = ctx.out;
+  const d = res.data;
+  header(ctx, site, null, `Site Health${d.checked_at ? ` · checked ${ago(d.checked_at)}` : ""}`);
+  const levels = { high: c.red("● Fix now"), medium: c.yellow("● Worth fixing"), low: c.dim("● Nice to have") };
+  if (!d.checked_at) print(c.dim("  Not checked yet. OpenRev checks a few hours after the first visits come in."));
+  else if (!d.problems.length && !d.enough) print(c.dim(`  Too few visits to tell what's normal: ${count(d.pageviews, "pageview")} in the last 7 days`));
+  else if (!d.problems.length) print(`  ${c.green("✓")} No problems found`);
+  for (const [i, p] of d.problems.slice(0, ctx.limit).entries()) {
+    if (i) print();
+    // For untraced payments it's the sales themselves, else what people who saw the page paid.
+    const facts = [`since ${day(p.started_at)}`, p.visits > 0 && count(p.visits, "visit"), p.revenue > 0 && `${money(p.revenue, cur)} ${p.kind === "payments_untraced" ? "without a source" : "from visitors who saw it"}`];
+    print(`  ${levels[p.level] ?? p.level}  ${c.dim(facts.filter(Boolean).join(" · "))}`);
+    print(c.bold(wrap(p.title, width(), 2)));
+    if (p.text) print(wrap(p.text, width(), 2));
+    if (p.fix) print(c.cyan(wrap(`→ ${p.fix}`, width(), 2)));
+  }
+  more(ctx, Math.min(ctx.limit, d.problems.length), d.problems.length);
+  const notes = [
+    d.ended.length && `${count(d.ended.length, "problem")} ended in the last 30 days.`,
+    d.ignored.length && `${num(d.ignored.length)} ignored.`,
+    !d.site_check.on && "OpenRev doesn't open the website itself: an admin can turn on the daily look under Health.",
+  ].filter(Boolean);
+  if (notes.length) print();
+  if (notes.length) print(c.dim(wrap(notes.join(" "), width(), 2)));
 }
 
 async function cmdKeywords(ctx) {
@@ -660,6 +992,11 @@ const COMMANDS = {
   realtime: cmdLive,
   mrr: cmdMrr,
   payments: cmdPayments,
+  profit: cmdProfit,
+  traced: cmdTraced,
+  installs: cmdInstalls,
+  speed: cmdSpeed,
+  health: cmdHealth,
   keywords: cmdKeywords,
   social: cmdSocial,
   crawlers: cmdCrawlers,

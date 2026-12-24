@@ -1,8 +1,8 @@
 # openrev-cli
 
-[OpenRev](https://github.com/CrowdLinker/OpenRev) analytics in your terminal: visitors and revenue, top pages and
-sources, live visitors, MRR, payments, search keywords, social posts and AI crawlers. No dependencies; Node.js 18.3
-or later. Needs OpenRev 0.2.0 or later.
+[OpenRev](https://github.com/CrowdLinker/OpenRev) analytics in your terminal: visitors, revenue and profit, top pages
+and sources, live visitors, MRR, payments, app installs, page speed and what to fix on your website. No dependencies;
+Node.js 18.3 or later. Needs OpenRev 0.2.0 or later, and the commands with a star need 0.3.0.
 
 ```bash
 npx openrev-cli login     # your OpenRev address and an API key (Settings → API & MCP)
@@ -35,9 +35,14 @@ lumen.app  Overview · 2026-09-27 → 2026-10-26
 | `openrev live [--watch]` | Visitors online now |
 | `openrev mrr` | MRR, churn and net revenue retention |
 | `openrev payments` | Recent payments and what brought them |
+| `openrev profit [group]` * | Costs next to the revenue they brought in, by `channels`, `sources`, `campaigns`, `ad-groups` or `ads` |
+| `openrev traced` * | How much revenue has a source, and why the rest has none |
 | `openrev keywords` | Google search keywords and their revenue |
 | `openrev social` | Posts on 𝕏 and Hacker News and what they brought |
 | `openrev crawlers` | AI crawler requests |
+| `openrev installs [group]` * | App installs and what those people paid, by `campaigns`, `ad-groups` or `ads` |
+| `openrev speed` * | How fast pages load for visitors, and which to fix first |
+| `openrev health` * | What's wrong with the website, and what to do about it |
 | `openrev crawls send <log>` | Send the crawler requests in nginx or Apache access logs |
 | `openrev sites` | Websites the key can read |
 
@@ -45,4 +50,5 @@ Options: `-p 30d` (or `today`, `mtd`, `12m`…), `--from`/`--to`, `-s <site>`, `
 `OPENREV_URL` and `OPENREV_API_KEY` instead of logging in. A key whose member can't see revenue gets the reports without
 it.
 
-Full guide: [docs/guides/cli.md](https://github.com/CrowdLinker/OpenRev/blob/main/docs/guides/cli.md). MIT license.
+Full guide: [docs/guides/cli.md](https://github.com/CrowdLinker/OpenRev/blob/main/docs/guides/cli.md). What's new:
+[CHANGELOG.md](https://github.com/CrowdLinker/OpenRev/blob/main/packages/openrev/CHANGELOG.md). MIT license.

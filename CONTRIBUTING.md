@@ -83,7 +83,8 @@ They are published by the **Publish an npm package** workflow through npm truste
 stored anywhere, and every release needs a maintainer's 2FA:
 
 1. Bump `version` in `packages/<package>/package.json` and merge the PR. For `openrev-react-native`, also `VERSION` in
-   `core.js`, and write what changed in its `CHANGELOG.md`. A version may be left out: the workflow publishes what's there.
+   `core.js`. Write what changed in the `CHANGELOG.md` of `react-native` or `openrev`. A version may be left out: the
+   workflow publishes what's there.
 2. Run the workflow from the Actions tab on `main`, picking the package's folder. It stages the release with
    `npm stage publish`. It doesn't run on tags, so an OpenRev release (`v0.1.0`, ...) never republishes them.
 3. A package maintainer approves the staged version on npmjs.com (package → Staged Packages) with 2FA. It goes
