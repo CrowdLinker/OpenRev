@@ -65,6 +65,7 @@ async function waiting(rt: Runtime, jobs: Job[], now: number): Promise<(Job & { 
  * requests on Vercel. Safe to call as often as you like: every job tracks its own last run.
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
+  const began = Date.now();
   const jobs: Job[] = [];
   const work = scheduledWork(rt, now);
   const job = (name: string, everyMs: number, needs: number, fn: () => Promise<unknown>) => jobs.push({ name, everyMs, needs, fn, work: work[name.replace(/:.*/, "")] });
@@ -177,7 +178,6 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   const ran: string[] = [];
   // The end of a job is written with the claim of the next one, in one trip to the database.
   let ended: Statement[] = [];
-  const began = Date.now();
   for (const { name, everyMs, needs, fn, last, stops } of await waiting(rt, jobs, now)) {
     // It stays due, and comes before the jobs of this run in the next one.
     if (queriesLeft(rt) < needs) continue;
@@ -189,8 +189,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
         }
         continue;
       }
-      const after = Math.floor((Date.now() - began) / 60_000) * 60_000;
-      const claim = claimJob(name, everyMs, now, rt.queriesLeft ? HOLD_MS : SHORT_HOLD_MS, after);
+      const claim = claimJob(name, everyMs, now, rt.queriesLeft ? HOLD_MS : SHORT_HOLD_MS, () => now + Date.now() - began);
       const changes = (await rt.db.batch([...ended, claim.take])).at(-1)!.changes;
       ended = [];
       if (!changes) continue;

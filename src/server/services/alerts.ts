@@ -915,9 +915,10 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
 
   // The hour before, if its last run was stopped (its claim never ended, job-claims.ts). After this hour's own checks: if
   // it's an alert here that stops the run, it must not keep the others from being checked.
-  if (rt.queriesLeft && Number(rows[0]?.hour_before ?? 0) < 0 && Number(was) !== hour) {
-    spikes.push(...all.filter((a) => !spikes.some((s) => s.alert === a && s.at !== now)).map((alert) => ({ alert, at: (hour - 1) * 3_600_000 + 5 * 60_000 })));
-  }
+  const before = rt.queriesLeft && Number(rows[0]?.hour_before ?? 0) < 0
+    ? all.filter((a) => !spikes.some((s) => s.alert === a && s.at !== now)).map((alert) => ({ alert, at: (hour - 1) * 3_600_000 + 5 * 60_000 }))
+    : [];
+  spikes.push(...before);
 
   const sites = new Map<string, Site | null>();
   const each = async ({ alert, at }: { alert: AlertRow; at: number }, fn: (rt: Runtime, alert: AlertRow, site: Site, at: number, now: number) => Promise<unknown>) => {
@@ -939,6 +940,8 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {
     await setInstanceValue(rt.db, SPIKES_STOPPED, spikes.length ? `${Math.floor(spikes[0].at / 3_600_000)} ${spikes[0].alert.id}` : `${hour} done`);
   }
+  // Reached: from here on, what's noted above says how far it got.
+  if (before.length && spikes.length <= before.length) await rt.db.run("UPDATE jobs SET last_run_at = ? WHERE name = ? AND last_run_at < 0", [now, alertsJob(now - 3_600_000)]);
   return spikes.length || digests.length ? UNFINISHED : undefined;
 }
 

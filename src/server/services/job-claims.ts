@@ -12,7 +12,7 @@ import type { Database, Statement } from "../db/types";
 /** A bit less than 20 minutes: runs that are 10 minutes apart aren't so to the second, and it should be the second one. */
 export const HOLD_MS = 19 * 60_000;
 /** Where nothing ends a run, a job may take longer than any claim: it holds a short one, and renews it this often. */
-export const SHORT_HOLD_MS = 2 * 60_000;
+export const SHORT_HOLD_MS = 3 * 60_000;
 const RENEW_MS = 30_000;
 /** Begun and stopped this often in a row, a job waits its usual time, so that it can't stop the others in every run. */
 export const MAX_STOPS = 3;
@@ -38,10 +38,12 @@ export interface Claim {
   renew(db: Database): () => Promise<void>;
 }
 
-/** `after`: how long the run that began at `now` has been going. */
-export function claimJob(name: string, everyMs: number, now: number, holdMs = HOLD_MS, after = 0): Claim {
-  let until = now + after + holdMs;
-  const mine = () => [name, -(until * 10 + 9), -(until * 10)];
+/** `clock` is the time as it goes on, where `now` is when the run began. */
+export function claimJob(name: string, everyMs: number, now: number, holdMs = HOLD_MS, clock = () => now): Claim {
+  let until = clock() + holdMs;
+  /** What a renewal set it to that failed: it may have been written all the same. */
+  let tried = until;
+  const mine = () => [name, -(tried * 10 + 9), -(until * 10)];
   return {
     take: {
       sql: `INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at =
@@ -55,10 +57,14 @@ export function claimJob(name: string, everyMs: number, now: number, holdMs = HO
       const timer = setInterval(() => {
         last = last
           .then(async () => {
-            const res = await db.run("UPDATE jobs SET last_run_at = last_run_at - ? WHERE name = ? AND last_run_at BETWEEN ? AND ?", [RENEW_MS * 10, ...mine()]);
-            if (res.changes) until += RENEW_MS;
+            const ours = mine();
+            // From the time it is now, so that one that failed or came late takes nothing from the next.
+            tried = Math.max(tried, clock() + holdMs);
+            const to = tried;
+            const res = await db.run("UPDATE jobs SET last_run_at = -(? + (-last_run_at) % 10) WHERE name = ? AND last_run_at BETWEEN ? AND ?", [to * 10, ...ours]);
+            if (res.changes) until = to;
           })
-          // It has time for more tries.
+          // The claim holds for several more tries.
           .catch(() => {});
       }, RENEW_MS);
       (timer as { unref?: () => void }).unref?.();

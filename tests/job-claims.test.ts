@@ -101,22 +101,35 @@ describe.each([
 
   it("keeps the claim of a job that takes long, where nothing ends a run", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const claim = claimJob("job", 10 * MIN, T, SHORT_HOLD_MS);
+    let time = T;
+    const claim = claimJob("job", 10 * MIN, T, SHORT_HOLD_MS, () => time);
     await db.batch([claim.take]);
-    const release = claim.renew(db);
-    for (let i = 1; i <= 60; i++) {
+    // Every third renewal fails, half of those after it was written.
+    let n = 0;
+    const flaky = { ...db, run: async (...args: Parameters<Database["run"]>) => {
+      n++;
+      if (n % 6 === 0) throw new Error("connection lost");
+      const res = await db.run(...args);
+      if (n % 6 === 3) throw new Error("connection lost");
+      return res;
+    } } as Database;
+    const release = claim.renew(flaky);
+    for (let i = 1; i <= 120; i++) {
+      time += 30_000;
       await vi.advanceTimersByTimeAsync(30_000);
-      await vi.waitFor(async () => expect(readJob(await last("job"), 0).dueAt).toBe(T + SHORT_HOLD_MS + i * 30_000));
-      expect((await db.batch([claimJob("job", 10 * MIN, T + i * 30_000).take]))[0].changes).toBe(0);
+      await vi.waitFor(() => expect(n).toBe(i));
+      if (i % 6) await vi.waitFor(async () => expect(readJob(await last("job"), 0)).toEqual({ dueAt: time + SHORT_HOLD_MS, stops: 1 }));
+      expect((await db.batch([claimJob("job", 10 * MIN, time).take]))[0].changes).toBe(0);
     }
     await release();
     await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(n).toBe(120);
     expect((await db.batch([claim.finish(T)]))[0].changes).toBe(1);
     expect(await last("job")).toBe(T);
   });
 
   it("holds a claim from when the job begins, also late in a run", async () => {
-    const claim = claimJob("job", DAY, T, SHORT_HOLD_MS, 30 * MIN);
+    const claim = claimJob("job", DAY, T, SHORT_HOLD_MS, () => T + 30 * MIN);
     await db.batch([claim.take]);
     expect((await db.batch([claimJob("job", DAY, T + 31 * MIN).take]))[0].changes).toBe(0);
   });
@@ -137,7 +150,10 @@ describe.each([
     for (const [i, stop] of stops.entries()) {
       const day = T + i * 2 * DAY;
       await stoppedRun(day, stop);
-      expect(readJob(await last("cleanup"), DAY), String(i)).toEqual({ dueAt: day + HOLD_MS, stops: 1 });
+      const { dueAt, stops: count } = readJob(await last("cleanup"), DAY);
+      expect(count, String(i)).toBe(1);
+      expect(dueAt).toBeGreaterThanOrEqual(day + HOLD_MS);
+      expect(dueAt).toBeLessThan(day + HOLD_MS + MIN);
       expect(await runScheduled(await cloudflare(db), day + 10 * MIN)).not.toContain("cleanup");
       expect(await runScheduled(await cloudflare(db), day + 20 * MIN)).toContain("cleanup");
       expect(await last("cleanup")).toBe(day + 20 * MIN);
@@ -247,11 +263,11 @@ describe.each([
     expect(await started(T + 21 * MIN)).toContain("health");
   });
 
-  it("begins a job again two minutes later when a server restarted", async () => {
+  it("begins a job again a few minutes later when a server restarted", async () => {
     await giveWork(db);
     await stoppedRun(T, (sql) => (/FROM search_console ORDER/.test(sql) ? "before" : null), false);
     expect(await runScheduled(await testRuntime(db), T + MIN)).not.toContain("search-console");
-    expect(await runScheduled(await testRuntime(db), T + 2 * MIN)).toContain("search-console");
+    expect(await runScheduled(await testRuntime(db), T + 4 * MIN)).toContain("search-console");
   });
 
   it.each([2, 3])("checks the alerts before the one that stops every run (the %sth), hour after hour", async (nth) => {
@@ -271,6 +287,28 @@ describe.each([
       }
       expect(sent.filter((x) => x.includes(`src${h}`)).length, String(h)).toBeGreaterThanOrEqual(nth - 1);
     }
+  }, 60_000);
+
+  it.each([20, 36])("checks an hour that was stopped to its end, and once, with %s alerts", async (count) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await addSite();
+    for (let i = 10; i < 10 + count; i++) await addAlert(`a${i}`, "traffic_spike", { minVisitors: 5 });
+    vi.setSystemTime(T + 50 * MIN);
+    await stoppedRun(T + 50 * MIN, (sql) => (/COUNT\(DISTINCT CASE/.test(sql) ? "before" : null));
+    // Between 7 and 8 o'clock, so only the check of the stopped hour finds it.
+    await addSpike();
+    let checks = 0;
+    // 36 alerts that all have something to send need more runs than an hour has.
+    for (let i = 6; i < (count > 20 ? 18 : 12); i++) {
+      vi.setSystemTime(T + i * 10 * MIN);
+      const w = watched(db);
+      await runScheduled(await cloudflare(w.db), T + i * 10 * MIN);
+      checks += w.trips.filter((sql) => /COUNT\(DISTINCT CASE/.test(sql)).length;
+    }
+    expect(sent).toHaveLength(count);
+    // This hour's checks run again when the hour before took more than one run.
+    if (count === 20) expect(checks).toBeLessThanOrEqual(3 * count + 10);
+    expect(await db.all("SELECT name FROM jobs WHERE last_run_at < 0")).toEqual([]);
   }, 60_000);
 
   it("sends an alert for an hour that had to wait, and one for the next hour", async () => {

@@ -121,12 +121,12 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   // Scheduled jobs (alerts, digests, syncs, cleanup): Vercel Cron calls /api/cron, once a day on the Hobby plan, and
   // requests start a run too. Every job records its last run, so extra runs don't repeat work.
   let lastRun = 0;
-  const startRun = (rt: Runtime, t: number) => ensureMigrated(rt.db).then(() => runScheduled(rt, t));
+  const startRun = (rt: Runtime) => ensureMigrated(rt.db).then(() => runScheduled(rt, now()));
   const maybeRun = (rt: Runtime) => {
     const t = now();
     if (t - lastRun < SCHEDULE_EVERY_MS) return null;
     lastRun = t;
-    return startRun(rt, t);
+    return startRun(rt);
   };
 
   async function cron(request: Request, rt: Runtime): Promise<Response> {
@@ -136,7 +136,8 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
     // Without a secret anyone can call it, so it's limited like the runs requests start.
-    const run = secret ? startRun(rt, (lastRun = now())) : maybeRun(rt);
+    if (secret) lastRun = now();
+    const run = secret ? startRun(rt) : maybeRun(rt);
     return Response.json({ ok: true, ran: run ? await run : [] });
   }
 
