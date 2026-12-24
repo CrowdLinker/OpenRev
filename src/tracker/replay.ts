@@ -360,6 +360,8 @@ const SETTLE_MS = 1000;
   function fail(err?: unknown) {
     if (err instanceof BadSelector) console.warn(`[OpenRev] Session replay is off: "${err.message}" can't be used as a selector`);
     stop();
+    // The masker stopped halfway: the next recording gets a new one.
+    rules = "";
     reason = "failed";
   }
 

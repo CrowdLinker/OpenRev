@@ -613,4 +613,23 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     await v.page.waitForTimeout(1000);
     expect(await v.leave()).toContain("fourth page");
   });
+
+  test.concurrent("shows the fields of the next recording as they are when the masking broke in a change of one", async ({ v }) => {
+    v.more = `<input id="field" class="wide" type="email" placeholder="Your address">`;
+    await v.open();
+    // Breaks halfway through the change, and only there.
+    await v.page.evaluate(`window.set = WeakMap.prototype.set; WeakMap.prototype.set = function (key, value) { if (value && value.class === "narrow") { window.broke = true; throw new Error("broken"); } return set.call(this, key, value); }; document.getElementById("field").className = "narrow"`);
+    await v.page.waitForFunction("window.broke", undefined, { timeout: 5000 });
+    await v.page.evaluate(`WeakMap.prototype.set = set; document.getElementById("field").className = "wide"`);
+    v.answer = { ...ON, id: "rec-00000002" };
+    await v.page.evaluate(`visit = "session-2"; go("/two", "second page")`);
+    await v.asks(2);
+    await v.page.waitForTimeout(1000);
+    await v.leave();
+    // Nothing of the one that failed.
+    expect(new Set(v.parts.map((p) => p.id))).toEqual(new Set(["rec-00000002"]));
+    const copy = JSON.stringify(v.parts[0].events.find((e) => e.type === 2));
+    expect(copy).toContain('"class":"wide"');
+    expect(copy).toContain('"type":"email"');
+  });
 });
