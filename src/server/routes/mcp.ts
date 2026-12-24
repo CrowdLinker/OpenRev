@@ -281,7 +281,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...report };
     }
     case "get_site_health":
-      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue })) };
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, checksOff: rt.config.siteChecksOff })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));

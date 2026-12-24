@@ -99,7 +99,7 @@ const n = (v: unknown) => Number(v ?? 0);
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 /** Leaves out screens of the website's apps: they come in whatever happens to the website. */
-export function web(site: Site): { sql: string; params: SqlValue[] } {
+function web(site: Site): { sql: string; params: SqlValue[] } {
   const ids = (site.settings.appIds ?? []).slice(0, 20);
   return ids.length ? { sql: ` AND COALESCE(e.hostname, '') NOT IN (${marks(ids)})`, params: ids } : { sql: "", params: [] };
 }
@@ -455,7 +455,9 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   statements.push({ sql: "UPDATE health_runs SET result = ? WHERE site_id = ? AND kind = 'data'", params: [JSON.stringify(result), site.id] });
   await db.batch(statements);
   // The first time there are visits, what was already wrong isn't news.
-  return old.last_pageview ? news : [];
+  // Nor what the daily look at the website already told.
+  const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
+  return old.last_pageview ? news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))) : [];
 }
 
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
@@ -479,7 +481,10 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
 
 export function deleteOldHealth(db: Database, now = Date.now()) {
   // An ignored one is how OpenRev knows to stay quiet about it.
-  return db.run("DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", [now - KEEP_MS]);
+  return db.batch([
+    { sql: "DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", params: [now - KEEP_MS] },
+    { sql: "DELETE FROM jobs WHERE name LIKE 'site-check:%' AND last_run_at < ?", params: [now - 2 * DAY] },
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -579,8 +584,8 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
           );
     case "certificate":
       return say(
-        n(d.ends) > n(d.now) ? "Your website's certificate ends soon" : "Your website's certificate has ended",
-        `It's valid until ${new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric" }).format(n(d.ends))}. After that, browsers warn visitors before they open your website.`,
+        d.ended ? "Your website's certificate has ended" : "Your website's certificate ends soon",
+        `It ${d.ended ? "was" : "is"} valid until ${new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric" }).format(n(d.ends))}. ${d.ended ? "Browsers now" : "After that, browsers"} warn visitors before they open your website.`,
         "Most hosts renew it by themselves about a month ahead, so that probably failed. Renew it at your host.",
       );
     case "no_https":
@@ -629,16 +634,18 @@ export interface CheckState {
   refused?: boolean;
   notAllowed?: boolean;
   down?: unknown;
+  /** When it last looked at everything. */
+  full?: number;
   pages?: { at: number }[];
 }
 
 function checkSummary(on: boolean, r: CheckState) {
   const at = r.at ?? null;
-  return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at === at).length : 0 };
+  return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at >= (r.full ?? at)).length : 0 };
 }
 
 /** What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments. */
-export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; now?: number }) {
+export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; now?: number; checksOff?: boolean }) {
   const now = opts.now ?? Date.now();
   const visible = opts.revenue ? "" : " AND kind <> 'payments_untraced'";
   const [runs, open, over] = await Promise.all([
@@ -655,8 +662,10 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     ignored: !!r.ignored,
   });
   // Turned off just while it was looking, the last look may have left some.
-  const looks = !!site.settings.siteCheck;
-  const current = open.filter((r) => looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)).map(problem).sort(worstFirst);
+  const looks = !!site.settings.siteCheck && !opts.checksOff;
+  // And a broken page that visitors' browsers told of is listed once, as that.
+  const told = new Set(open.filter((r) => r.kind === "not_found" || r.kind === "page_error").map((r) => r.target));
+  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target))).map(problem).sort(worstFirst);
   const report = {
     checked_at: result.at ?? null,
     last_pageview: result.last_pageview ?? null,

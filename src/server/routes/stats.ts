@@ -229,7 +229,7 @@ export function statsRoutes() {
   app.get("/health", async (c) => {
     if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
     const site = c.get("site");
-    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue") })) });
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff })) });
   });
 
   app.get("/search-keywords", async (c) => {

@@ -101,7 +101,7 @@ describe.each([
     const t = await setup({
       "https://shop.test/robots.txt": { body: "User-agent: Googlebot\nDisallow: /\nUser-agent: *\nAllow: /", certificateEnds: NOW + 5 * DAY },
       "http://shop.test/": { status: 200 },
-      "https://shop.test/sitemap.xml": { body: "<urlset><url><loc>https://shop.test/order/thank-you</loc></url><url><loc>https://shop.test/lost</loc></url></urlset>" },
+      "https://shop.test/sitemap.xml": { body: "<urlset><url><loc>https://shop.test/order/thank-you</loc></url><url><loc>https://shop.test/lost</loc></url><url><loc>https://shop.test/loop</loc></url></urlset>" },
       "https://shop.test/ad?utm_source=openrev_check": moved("/ad/"),
       "https://shop.test/loop": moved("/loop"),
     });
@@ -140,9 +140,13 @@ describe.each([
     await visits(db, s, "/", 1, { ts: later + 20 * MINUTE });
     await t.look(later + 30 * MINUTE);
     expect(await t.report(s, later + 30 * MINUTE)).toMatchObject({ problems: [], site_check: { outcome: "refused" } });
+    // It works again, and fails some days later.
+    t.web["https://shop.test/robots.txt"] = { status: 404 };
+    await t.look(later + DAY);
+    for (const h of ["https://shop.test", "https://www.shop.test"]) t.web[`${h}/robots.txt`] = refused;
     const next = later + 3 * DAY;
     // At this time there usually are visits.
-    for (const week of [7, 14]) await visits(db, s, "/", 6, { ts: next - week * DAY });
+    for (const week of [7, 14]) await visits(db, s, "/", 6, { ts: next - week * DAY + MINUTE });
     // Those just before it failed say nothing.
     await visits(db, s, "/", 1, { ts: next - MINUTE });
     await t.look(next);
@@ -167,6 +171,7 @@ describe.each([
     }
     await t.look();
     // Those whose turn wasn't yesterday are opened today.
+    t.web["https://shop.test/sitemap.xml"] = { body: "<urlset><url><loc>https://shop.test/p9</loc></url></urlset>" };
     delete t.web["https://shop.test/p9"];
     await t.look(NOW + DAY);
     expect(await t.kinds(s, NOW + DAY)).toEqual(["broken_page /p9"]);
@@ -189,11 +194,14 @@ describe.each([
     const t = await setup({ "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /private/\nDisallow: /*?utm" } });
     const s = await site(db);
     t.web["https://shop.test/"] = good(s, "/");
-    t.web["https://shop.test/ok"] = good(s, "/ok");
-    for (const p of ["/private/x", "/private", "/logout", "/%256cogout", "/%6cogout/%FF", "/log%09out", "/pri%0Avate/x", "/x%5C..%5Cprivate/y", "/%2570rivate/x", "/u/ann%40shop.test", "/confirm/abc", "/approve/12", "/s/V1StGXR8_Z5jdHi6B-myT", "/unsubscribe/me", "/u/ann@shop.test", "/reset/abc", "/i/9f8e7d6c5b4a39281706f5e4d3c2b1a0", "/ok"]) await visits(db, s, p, 3);
+    for (const p of ["/ok", "/Black-Friday-2024"]) {
+      t.web[`https://shop.test${p}`] = good(s, p);
+      await visits(db, s, p, 3);
+    }
+    for (const p of ["/private/x", "/private", "/logout", "/%256cogout", "/%6cogout/%FF", "/log%09out", "/pri%0Avate/x", "/x%5C..%5Cprivate/y", "/%2570rivate/x", "/u/ann%40shop.test", "/confirm/abc", "/approve/12", "/users/sign_out", "/log_out", "/logoff", "/add_to_cart/5", "/disable/2fa", "/redeem/AB12CD34", "/s/7k2m9x4q1w8z5n3b", "/r/9f8e7d6c5b4a", "/s/V1StGXR8_Z5jdHi6B-myT", "/unsubscribe/me", "/u/ann@shop.test", "/reset/abc", "/i/9f8e7d6c5b4a39281706f5e4d3c2b1a0"]) await visits(db, s, p, 3);
     await visits(db, s, "/", 3, { host: "evil.example" });
     await t.look();
-    expect(t.asked.slice(3)).toEqual(["https://shop.test/", "https://shop.test/ok"]);
+    expect(t.asked.slice(3)).toEqual(["https://shop.test/", "https://shop.test/Black-Friday-2024", "https://shop.test/ok"]);
     expect(t.asked[2]).toBe("https://shop.test/sitemap.xml");
     t.web["https://shop.test/robots.txt"] = { body: "User-agent: OpenRevBot\nDisallow: /" };
     t.asked.length = 0;
@@ -213,7 +221,8 @@ describe.each([
     for (const p of ["/go", "/out", "/café"]) await visits(db, s, p, 3);
     await visits(db, s, "/ad", 3, { channel: "Paid Search" });
     await t.look();
-    expect(t.asked.slice(3).sort()).toEqual(["https://shop.test/", "https://shop.test/go", "https://shop.test/out"]);
+    // Without its tag it may be opened.
+    expect(t.asked.slice(3).sort()).toEqual(["https://shop.test/", "https://shop.test/ad", "https://shop.test/ad/", "https://shop.test/go", "https://shop.test/out"]);
     expect(await t.kinds(s)).toEqual([]);
   });
 
@@ -248,31 +257,212 @@ describe.each([
     expect(await t.kinds(s, NOW + DAY)).toEqual([]);
   });
 
+  const list = (...paths: string[]) => ({ body: `<urlset>${paths.map((p) => `<url><loc>https://shop.test${p}</loc></url>`).join("")}</urlset>` });
+
   it("waits half an hour before it calls a server error a problem", async () => {
-    const t = await setup();
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
+    const s = await site(db);
+    await t.alert(s);
+    t.web["https://shop.test/"] = good(s, "/");
+    t.web["https://shop.test/p"] = good(s, "/p");
+    await t.look();
+    t.web["https://shop.test/p"] = { status: 502 };
+    await t.look(NOW + DAY);
+    expect(await t.kinds(s, NOW + DAY)).toEqual([]);
+    // A deploy: it's over by then.
+    t.web["https://shop.test/p"] = good(s, "/p");
+    t.asked.length = 0;
+    await t.look(NOW + DAY + 30 * MINUTE);
+    expect(t.asked).toEqual(["https://shop.test/robots.txt", "https://shop.test/p"]);
+    expect(await t.kinds(s, NOW + DAY + 30 * MINUTE)).toEqual([]);
+    t.web["https://shop.test/p"] = { status: 502 };
+    await t.look(NOW + 2 * DAY);
+    expect(t.sent).toEqual([]);
+    await t.look(NOW + 2 * DAY + 30 * MINUTE);
+    expect(await t.kinds(s, NOW + 2 * DAY + 30 * MINUTE)).toEqual(["broken_page /p"]);
+    expect(t.sent).toHaveLength(1);
+    // Then once a day again.
+    t.asked.length = 0;
+    for (let m = 40; m < 24 * 60; m += 10) await t.look(NOW + 2 * DAY + m * MINUTE);
+    expect(t.asked).toEqual([]);
+    await t.look(NOW + 3 * DAY);
+    expect(await t.kinds(s, NOW + 3 * DAY)).toEqual(["broken_page /p"]);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("looks again only once, also when it isn't let in then", async () => {
+    for (const then of [{ body: "User-agent: *\nDisallow: /p" }, { body: "User-agent: OpenRevBot\nDisallow: /" }, { status: 429 }]) {
+      const t = await setup({ "https://shop.test/sitemap.xml": list("/p"), "https://shop.test/p": { status: 500 } });
+      const s = await site(db);
+      t.web["https://shop.test/"] = good(s, "/");
+      await t.look();
+      t.web["https://shop.test/robots.txt"] = then;
+      t.asked.length = 0;
+      for (let m = 10; m < 24 * 60; m += 10) await t.look(NOW + m * MINUTE);
+      expect(t.asked).toEqual(["https://shop.test/robots.txt"]);
+      if (then.status !== 429) await db.close?.();
+    }
+  });
+
+  it("keeps a problem until the page is read without it, and doesn't call it new when it's back in sight", async () => {
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/p"), "https://www.shop.test/robots.txt": moved("https://shop.test/robots.txt") });
+    const s = await site(db);
+    await t.alert(s);
+    const hidden = (path: string) => ({ ...good(s, path), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } });
+    t.web["https://shop.test/"] = hidden("/");
+    t.web["https://shop.test/p"] = hidden("/p");
+    t.web["https://shop.test/robots.txt"] = { body: "User-agent: Googlebot\nDisallow: /" };
+    await t.look();
+    const all = ["noindex /", "noindex /p", "robots_blocked"];
+    expect(await t.kinds(s)).toEqual(all);
+    let day = 1;
+    for (const answer of [{ status: 403 }, { status: 429 }, { status: 500 }, new Error("timeout"), html("x", { headers: { "content-type": "text/html", "content-encoding": "br" } }), html("_Incapsula_Resource")] as Answer[]) {
+      for (const where of ["https://shop.test/p", "https://shop.test/", "https://shop.test/robots.txt"]) {
+        const was = t.web[where];
+        t.web[where] = answer;
+        await t.look(NOW + day * DAY);
+        expect(await t.kinds(s, NOW + day * DAY), `${where} ${JSON.stringify(answer)}`).toEqual(all);
+        t.web[where] = was;
+        await t.look(NOW + ++day * DAY);
+        expect(await t.kinds(s, NOW + day * DAY)).toEqual(all);
+        day++;
+      }
+    }
+    expect(t.sent).toEqual([]);
+    t.web["https://shop.test/p"] = good(s, "/p");
+    await t.look(NOW + day * DAY);
+    expect(await t.kinds(s, NOW + day * DAY)).toEqual(["noindex /", "robots_blocked"]);
+  });
+
+  it("only calls new what it saw to be fine before", async () => {
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/p"), "https://shop.test/p": { status: 403 }, "http://shop.test/": new Error("timeout") });
     const s = await site(db);
     await t.alert(s);
     t.web["https://shop.test/"] = good(s, "/");
     await t.look();
-    t.web["https://shop.test/"] = { status: 502 };
+    t.web["https://shop.test/p"] = { ...good(s, "/p"), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } };
+    t.web["http://shop.test/"] = { status: 200 };
     await t.look(NOW + DAY);
-    expect(await t.kinds(s, NOW + DAY)).toEqual([]);
-    // A deploy: it's over by then.
-    t.web["https://shop.test/"] = good(s, "/");
-    t.asked.length = 0;
-    await t.look(NOW + DAY + 30 * MINUTE);
-    expect(t.asked).toEqual(["https://shop.test/robots.txt", "https://shop.test/"]);
-    expect(await t.kinds(s, NOW + DAY + 30 * MINUTE)).toEqual([]);
-    t.web["https://shop.test/"] = { status: 502 };
-    await t.look(NOW + 2 * DAY);
+    expect(await t.kinds(s, NOW + DAY)).toEqual(["no_https", "noindex /p"]);
     expect(t.sent).toEqual([]);
-    await t.look(NOW + 2 * DAY + 30 * MINUTE);
-    expect(await t.kinds(s, NOW + 2 * DAY + 30 * MINUTE)).toEqual(["broken_page /"]);
-    expect(t.sent).toHaveLength(1);
-    // Then once a day again.
+    // Port 80 closed: there's nothing to redirect any more.
+    t.web["http://shop.test/"] = new Error("refused");
+    for (let d = 2; d < 5; d++) await t.look(NOW + d * DAY);
+    expect(await t.kinds(s, NOW + 4 * DAY)).toEqual(["noindex /p"]);
+  });
+
+  it("opens the home page when robots.txt doesn't want tags, and real pages among made-up ones", async () => {
+    const t = await setup({ "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /*?" }, "https://shop.test/sitemap.xml": list("/pricing") });
+    const s = await site(db);
+    for (const p of ["/", "/pricing"]) t.web[`https://shop.test${p}`] = good(s, p);
+    await visits(db, s, "/", 3, { channel: "Paid Search" });
+    for (let i = 0; i < 35; i++) await visits(db, s, `/made-up-${i}`, 8);
+    await visits(db, s, "/pricing", 7);
+    await t.look();
+    expect(await t.report(s)).toMatchObject({ problems: [], site_check: { outcome: "ok" } });
+    expect(t.asked).toEqual(expect.arrayContaining(["https://shop.test/", "https://shop.test/pricing"]));
+    for (let d = 1; d < 4; d++) await t.look(NOW + d * DAY);
+    expect(await t.kinds(s, NOW + 3 * DAY)).toEqual([]);
+  });
+
+  it("isn't held up by a robots.txt and a sitemap made to be slow", async () => {
+    const rules = Array.from({ length: 1900 }, (_, i) => `Disallow: /${"*a".repeat(100)}${i}z`).join("\n");
+    const t = await setup({ "https://shop.test/robots.txt": { body: `User-agent: *\n${rules}` }, "https://shop.test/sitemap.xml": list(...Array.from({ length: 270 }, (_, i) => `/${i}${"/a".repeat(450)}`)) });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    const start = performance.now();
+    await t.look();
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(t.asked.length).toBeGreaterThan(3);
+  });
+
+  it("isn't fooled by a few pageviews during an outage, or those of other hosts", async () => {
+    const t = await setup();
+    const s = await site(db);
+    t.web["https://shop.test/"] = new Error("timeout");
+    for (const week of [7, 14]) await visits(db, s, "/", 30, { ts: NOW - week * DAY + MINUTE });
+    await t.look();
+    await visits(db, s, "/", 2, { ts: NOW + MINUTE });
+    await visits(db, s, "/", 30, { ts: NOW + MINUTE, host: "app.shop.test" });
+    await t.look(NOW + 30 * MINUTE);
+    expect(await t.kinds(s, NOW + 30 * MINUTE)).toEqual(["site_down"]);
+    // Every half hour, then less often.
     t.asked.length = 0;
-    await t.look(NOW + 2 * DAY + 60 * MINUTE);
+    for (let m = 40; m <= 10 * 60; m += 10) await t.look(NOW + m * MINUTE);
+    expect(t.asked.filter((u) => u.endsWith("robots.txt")).length).toBeLessThan(7);
+    t.web["https://shop.test/"] = good(s, "/");
+    await t.look(NOW + 12 * 60 * MINUTE);
+    expect(await t.kinds(s, NOW + 12 * 60 * MINUTE)).toEqual([]);
+  });
+
+  it("says that a certificate has ended", async () => {
+    const t = await setup({ "https://shop.test/robots.txt": { certificateEnds: NOW + DAY / 2 } });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    await t.look();
+    for (const h of ["https://shop.test", "https://www.shop.test"]) t.web[`${h}/robots.txt`] = Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" });
+    for (const m of [0, 30, 90]) {
+      await t.look(NOW + DAY + m * MINUTE);
+      expect(await t.kinds(s, NOW + DAY + m * MINUTE)).toEqual(["certificate"]);
+    }
+    expect((await t.report(s, NOW + DAY)) as object).toMatchObject({ problems: [{ title: "Your website's certificate has ended" }] });
+  });
+
+  it("tells of a broken page once, whoever found it", async () => {
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
+    const s = await site(db);
+    await t.alert(s);
+    for (const p of ["/", "/p"]) t.web[`https://shop.test${p}`] = good(s, p);
+    await visits(db, s, "/", 30);
+    await runHealthChecks(t.rt, NOW);
+    await t.look();
+    t.web["https://shop.test/p"] = { status: 404 };
+    await t.look(NOW + DAY);
+    expect(t.sent).toHaveLength(1);
+    await visits(db, s, "/p", 3, { ts: NOW + DAY + MINUTE, status: 404 });
+    await runHealthChecks(t.rt, NOW + DAY + 10 * MINUTE);
+    expect(t.sent).toHaveLength(1);
+    expect(await t.kinds(s, NOW + DAY + 10 * MINUTE)).toEqual(["not_found /p"]);
+    await t.look(NOW + 2 * DAY);
+    expect(await t.report(s, NOW + 2 * DAY)).toMatchObject({ ended: [] });
+  });
+
+  it("keeps a domain's turn when a website is emptied, deleted or added again", async () => {
+    const t = await setup();
+    const real = await site(db);
+    t.web["https://shop.test/"] = good(real, "/");
+    await t.look();
+    t.asked.length = 0;
+    await db.run("DELETE FROM health_runs WHERE site_id = ?", [real.id]);
+    await t.look(NOW + 60 * MINUTE);
     expect(t.asked).toEqual([]);
+    let turns = 0;
+    for (let d = 1; d <= 5; d++) {
+      const other = await site(db);
+      await db.run("UPDATE sites SET created_at = ? WHERE id = ?", [NOW + d * DAY - MINUTE, other.id]);
+      await t.look(NOW + d * DAY);
+      turns += (await db.all("SELECT 1 FROM health_runs WHERE site_id = ? AND ran_at = ?", [real.id, NOW + d * DAY])).length;
+      await db.batch([{ sql: "DELETE FROM health_runs WHERE site_id = ?", params: [other.id] }, { sql: "DELETE FROM sites WHERE id = ?", params: [other.id] }]);
+    }
+    expect(turns).toBe(5);
+  });
+
+  it("needs few queries, also with many problems and sales", async () => {
+    const pages = Array.from({ length: 60 }, (_, i) => `/p${i}`);
+    const t = await setup({ "https://shop.test/sitemap.xml": list(...pages) });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    for (const p of pages) t.web[`https://shop.test${p}`] = html('<head><meta name="robots" content="noindex"><link rel="canonical" href="https://other.test/"></head><img src="http://x.test/a.png">');
+    for (const p of pages.slice(0, 25)) await visits(db, s, p, 4);
+    let count = 0;
+    const counted: Database = { ...db, all: (...a) => (count++, db.all(...a)), first: (...a) => (count++, db.first(...a)), run: (...a) => (count++, db.run(...a)), batch: (b) => ((count += b.length), db.batch(b)) } as Database;
+    for (let d = 0; d < 12; d++) {
+      await db.run("INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id) SELECT CAST(? AS TEXT), site_id, 'stripe', id, CAST(? AS BIGINT), 'new', 100, 'USD', 100, 'USD', 0, visitor_id FROM events WHERE site_id = ? AND path = ? LIMIT 1", [`pay${s.id}${d}`, NOW + d * DAY - 1, s.id, `/p${d}`]);
+      count = 0;
+      await runSiteChecks({ ...t.rt, db: counted, platform: "cloudflare" }, NOW + d * DAY, { pauseMs: 0 });
+      expect(count).toBeLessThanOrEqual(35);
+    }
+    expect((await t.kinds(s, NOW + 11 * DAY)).length).toBeGreaterThan(60);
   });
 
   it("opens addresses as they are, and doesn't judge what it can't see", async () => {

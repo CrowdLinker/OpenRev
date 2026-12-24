@@ -113,6 +113,17 @@ interface Rule {
 export interface Robots {
   groups: { agents: string[]; rules: Rule[] }[];
   sitemaps: string[];
+  /** More rules than any website needs: it isn't followed, and so nothing is opened. */
+  tooMany?: boolean;
+}
+
+const MAX_RULES = 2000;
+
+/** A rule with few enough wildcards to be quick. A shorter one covers more, so that's only right for what's forbidden. */
+function ruleOf(allow: boolean, path: string): Rule | null {
+  const stars = path.replace(/\*{2,}/g, "*").split("*");
+  if (stars.length <= 11 && path.length <= 300) return { allow, path: comparable(stars.join("*")) };
+  return allow ? null : { allow, path: comparable(stars.slice(0, 11).join("*").slice(0, 300).replace(/%[^%]?$/, "")) };
 }
 
 /** The same address can be written in several ways: letters that needn't be encoded aren't, and others are. */
@@ -135,6 +146,7 @@ export function parseRobots(text: string): Robots {
   const out: Robots = { groups: [], sitemaps: [] };
   let group: Robots["groups"][number] | null = null;
   let naming = false;
+  let rules = 0;
   for (const raw of text.split(/\r?\n|\r/).slice(0, 5000)) {
     const line = raw.split("#", 1)[0];
     const colon = line.indexOf(":");
@@ -149,7 +161,9 @@ export function parseRobots(text: string): Robots {
       naming = true;
     } else if (key === "allow" || key === "disallow") {
       naming = false;
-      if (group && value) group.rules.push({ allow: key === "allow", path: comparable(value) });
+      const rule = group && value ? ruleOf(key === "allow", value) : null;
+      if (rule && ++rules > MAX_RULES) return { ...out, tooMany: true };
+      if (rule) group!.rules.push(rule);
     }
   }
   return out;
