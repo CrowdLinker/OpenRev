@@ -6,6 +6,8 @@ import { replayWanted } from "./replay";
 import { getSiteCached } from "./sites";
 import { speedSampled } from "./speed";
 
+const log = (err: unknown) => console.error("[openrev] choosing the tracker's optional files failed:", err);
+
 /**
  * Optional parts of the tracker, each in its own file: /js/script.<name>.js (src/tracker/<name>.ts). The answer to a
  * pageview, or to a later event, names the ones this visit needs, and the tracker loads them once the page is done. So
@@ -22,10 +24,10 @@ export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: 
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
   if (!optedOut) {
     // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
-    const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch(() => ({ heat: false, picture: false }));
+    const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch((err) => (log(err), { heat: false, picture: false }));
     if (heat) load.push("heatmap");
     // The recorder also takes the pictures heatmaps are drawn on.
-    if ((await replayWanted(rt, site, body).catch(() => false)) || picture) load.push("replay");
+    if ((await replayWanted(rt, site, body).catch((err) => (log(err), false))) || picture) load.push("replay");
   }
   return load.length ? { load } : {};
 }
