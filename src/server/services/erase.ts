@@ -6,6 +6,7 @@ import { forgetBefore, handSessionId, handSiteId } from "./by-hand";
 import { getInstanceValue } from "./instance";
 import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
+import { eraseStatements } from "./rollups";
 import type { Site } from "./sites";
 
 /**
@@ -311,7 +312,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     await deleteVisitorRecordings(rt, site.id, part);
     const own = (table: string): Statement => ({ sql: `DELETE FROM ${table} WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] });
     await db.batch([
-      // Everything stored per visitor is in this list. Totals made from visits have to be marked first, before the visits go.
+      // Everything stored per visitor is in this list. First the daily totals: the days are found through the visits.
+      ...eraseStatements(site.id, part),
       // Payments that arrived while this ran. Someone else's from the same browser keeps its name and loses the visit.
       { sql: `UPDATE payments SET ${NAMELESS} WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [token, site.id, ...part, ...ownEmails] },
       { sql: `UPDATE payments SET ${NO_VISIT}, match_reason = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },

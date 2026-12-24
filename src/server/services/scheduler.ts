@@ -6,6 +6,8 @@ import { forgetSealed, settleInstalls } from "./installs";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
+import { deleteArchivedDays, deleteOldArchives } from "./archive";
+import { makeRoom } from "./raw-rows";
 import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
@@ -103,14 +105,25 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
-  // Daily totals of a database that's filling up. Before old rows go, so that their days are added up first.
-  if (rt.config.rawMaxGb) await run("rollups", 60_000, () => rollUp(rt, now));
+  // Daily totals of a database that's filling up, then the raw rows of its oldest days once it's too big. Before old
+  // rows go, so that their days are added up first.
+  if (rt.config.rawMaxGb) {
+    await run("rollups", 60_000, () => rollUp(rt, now));
+    await run("make-room", 60_000, () => makeRoom(rt, now));
+  }
 
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
   if (days && days > 0) {
     const cutoff = now - days * 86_400_000;
     await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
+  }
+
+  // The archive follows the database: it goes with a deleted website, and with RETENTION_DAYS.
+  const archive = rt.archive;
+  if (archive) {
+    await run("archive-delete", 60_000, () => deleteOldArchives(rt.db, archive));
+    if (days && days > 0) await run("archive-retention", 24 * 3_600_000, () => deleteArchivedDays(rt.db, archive, now - days * 86_400_000));
   }
 
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.

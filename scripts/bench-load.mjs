@@ -16,6 +16,8 @@ export async function load() {
                    export { migrate } from "./src/server/db/migrations";
                    export { postgresDatabase } from "./src/server/db/postgres";
                    export { rollUp, rollUpDay } from "./src/server/services/rollups";
+                   export { makeRoom } from "./src/server/services/raw-rows";
+                   export { folderArchive } from "./src/runtime/archive-node";
                    export * as stats from "./src/server/services/stats";
                    export { getSite } from "./src/server/services/sites";
                    export { buildStatsQuery } from "./src/server/routes/helpers";`,
