@@ -166,5 +166,5 @@ jobs:
       - name: Rehearse signing and uploading
         run: |
           xcrun altool --help > "$RUNNER_TEMP/altool.txt" 2>&1 || true
-          for option in --upload-package --api-key --api-issuer --p8-file-path; do grep -q -e "$option" "$RUNNER_TEMP/altool.txt" || { echo "::error::altool has no $option anymore"; exit 1; }; done
+          for option in --upload-package --api-key --api-issuer --p8-file-path --wait; do grep -q -e "$option" "$RUNNER_TEMP/altool.txt" || { echo "::error::altool has no $option anymore"; exit 1; }; done
           apps/ios/scripts/signing.sh rehearse

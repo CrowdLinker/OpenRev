@@ -1,8 +1,12 @@
 name: TestFlight
 
-# Signs the iPhone and iPad app and uploads it to App Store Connect. Only by hand, only from main, and only with the
-# secrets of the "app-store" environment: apps/ios/AppStore/testflight.md says how to set that up for your own account.
+# Signs the iPhone and iPad app and uploads it to App Store Connect. It starts by hand from main, or with a push to ios-app
+# that changes apps/ios/AppStore/upload, and only with the secrets of the "app-store" environment:
+# apps/ios/AppStore/testflight.md says how to set that up for your own account.
 on:
+  push:
+    branches: [ios-app]
+    paths: [apps/ios/AppStore/upload]
   workflow_dispatch:
     inputs:
       commit:
@@ -22,18 +26,21 @@ concurrency:
 
 jobs:
   upload:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/ios-app')
     runs-on: macos-26
     timeout-minutes: 45
     environment: app-store
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          ref: main
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Choose the commit
+        if: github.event_name == 'workflow_dispatch'
         env:
           COMMIT: ${{ inputs.commit }}
         run: |
@@ -42,7 +49,15 @@ jobs:
             if ! git merge-base --is-ancestor "$COMMIT" HEAD; then echo "::error::That commit isn't in main."; exit 1; fi
             git checkout --quiet --detach "$COMMIT"
           fi
+
+      - name: Say what is uploaded
+        env:
+          PUSHED: ${{ github.event_name == 'push' && github.sha || '' }}
+        run: |
+          if [ -n "$PUSHED" ] && [ "$(git rev-parse HEAD)" != "$PUSHED" ]; then echo "::error::This isn't the commit that was pushed."; exit 1; fi
+          if [ -n "$PUSHED" ] && [ ! -s apps/ios/AppStore/upload ]; then echo "::error::apps/ios/AppStore/upload is gone or empty, so nothing is uploaded."; exit 1; fi
           git log -1 --format="%h %s" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -f apps/ios/AppStore/upload ]; then cat apps/ios/AppStore/upload | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Get the certificate and profiles ready
         env:
@@ -50,78 +65,10 @@ jobs:
           CERTIFICATE_KEY: ${{ secrets.DISTRIBUTION_KEY }}
           APP_PROFILE: ${{ secrets.APP_PROFILE }}
           WIDGETS_PROFILE: ${{ secrets.WIDGETS_PROFILE }}
-        run: |
-          for name in CERTIFICATE CERTIFICATE_KEY APP_PROFILE WIDGETS_PROFILE; do
-            if [ -z "${!name}" ]; then echo "::error::A secret of the app-store environment is missing: $name"; exit 1; fi
-          done
-          umask 077
-          keys="$RUNNER_TEMP/signing"; mkdir -p "$keys"
-          base64 --decode <<< "$CERTIFICATE" > "$keys/certificate.cer"
-          printf '%s\n' "$CERTIFICATE_KEY" > "$keys/key.pem"
-          # The keychain takes the two together, as a file with a password that only this run knows.
-          password=$(uuidgen); echo "::add-mask::$password"
-          /usr/bin/openssl x509 -inform DER -in "$keys/certificate.cer" -out "$keys/certificate.pem"
-          /usr/bin/openssl pkcs12 -export -inkey "$keys/key.pem" -in "$keys/certificate.pem" -out "$keys/identity.p12" -passout "pass:$password"
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$keys/identity.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign > /dev/null
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
-
-          # Team, app id and App Group are what the profiles say, so nothing has to be typed twice.
-          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; mkdir -p "$profiles"
-          read_profile() { /usr/libexec/PlistBuddy -c "Print :$2" "$keys/$1.plist"; }
-          for profile in APP WIDGETS; do
-            variable="${profile}_PROFILE"
-            base64 --decode <<< "${!variable}" > "$keys/$profile.mobileprovision"
-            security cms -D -i "$keys/$profile.mobileprovision" > "$keys/$profile.plist" 2> /dev/null
-            installed="$profiles/$(read_profile $profile UUID).mobileprovision"
-            cp "$keys/$profile.mobileprovision" "$installed"
-            echo "$installed" >> "$keys/installed.txt"
-          done
-          team=$(read_profile APP TeamIdentifier:0); echo "::add-mask::$team"
-          app=$(read_profile APP Entitlements:application-identifier); app="${app#*.}"
-          widgets=$(read_profile WIDGETS Entitlements:application-identifier); widgets="${widgets#*.}"
-          group=$(read_profile APP Entitlements:com.apple.security.application-groups:0)
-          if [ "$widgets" != "$app.widgets" ]; then echo "::error::The widgets' profile must be for $app.widgets, not $widgets."; exit 1; fi
-
-          {
-            echo "DEVELOPMENT_TEAM = $team"
-            echo "APP_ID = $app"
-            echo "APP_GROUP = $group"
-            # Every run has a higher number than the one before, and so has every new attempt.
-            echo "CURRENT_PROJECT_VERSION = $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-            echo "CODE_SIGN_STYLE = Manual"
-            echo "CODE_SIGN_IDENTITY = Apple Distribution"
-            echo "PROFILE_OpenRev = $(read_profile APP UUID)"
-            echo "PROFILE_OpenRevWidgets = $(read_profile WIDGETS UUID)"
-            echo 'PROVISIONING_PROFILE_SPECIFIER = $(PROFILE_$(TARGET_NAME))'
-          } > apps/ios/Config/Local.xcconfig
-
-          options="$RUNNER_TEMP/export.plist"
-          plutil -create xml1 "$options"
-          plutil -insert method -string app-store-connect "$options"
-          plutil -insert destination -string export "$options"
-          plutil -insert signingStyle -string manual "$options"
-          plutil -insert signingCertificate -string "Apple Distribution" "$options"
-          plutil -insert teamID -string "$team" "$options"
-          plutil -insert manageAppVersionAndBuildNumber -bool false "$options"
-          # Dots in an id would be read as a path by plutil, not by PlistBuddy.
-          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles dict" \
-            -c "Add :provisioningProfiles:$app string $(read_profile APP UUID)" \
-            -c "Add :provisioningProfiles:$widgets string $(read_profile WIDGETS UUID)" "$options"
+        run: apps/ios/scripts/signing.sh prepare
 
       - name: Archive
-        run: |
-          xcodebuild archive -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" > "$RUNNER_TEMP/archive.log" 2>&1 ||
-            { grep "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -40 || true; tail -20 "$RUNNER_TEMP/archive.log"; exit 1; }
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
-            -exportPath "$RUNNER_TEMP/export" > "$RUNNER_TEMP/export.log" 2>&1 ||
-            { grep "error:" "$RUNNER_TEMP/export.log" | sort -u | head -40 || true; tail -20 "$RUNNER_TEMP/export.log"; exit 1; }
-          ls -l "$RUNNER_TEMP/export"/*.ipa
+        run: apps/ios/scripts/signing.sh archive
 
       # The key that can upload exists only from here on, after everything that runs code of this repository.
       - name: Upload
@@ -136,12 +83,10 @@ jobs:
           umask 077
           file="$RUNNER_TEMP/signing/AuthKey_$KEY_ID.p8"
           printf '%s\n' "$KEY" > "$file"
-          xcrun altool --upload-package "$(ls "$RUNNER_TEMP/export"/*.ipa)" --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$file"
-          echo "Uploaded build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT. App Store Connect needs some minutes to process it." | tee -a "$GITHUB_STEP_SUMMARY"
+          # It waits until Apple has processed the build, so that what Apple refuses shows here too.
+          xcrun altool --upload-package "$(ls "$RUNNER_TEMP/export"/*.ipa)" --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$file" --wait
+          echo "Uploaded build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT, and App Store Connect has processed it." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove the keys
         if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          if [ -f "$RUNNER_TEMP/signing/installed.txt" ]; then while read -r profile; do rm -f "$profile"; done < "$RUNNER_TEMP/signing/installed.txt"; fi
-          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/export.plist" "$RUNNER_TEMP/export" "$RUNNER_TEMP/OpenRev.xcarchive" apps/ios/Config/Local.xcconfig
+        run: apps/ios/scripts/signing.sh clean

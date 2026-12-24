@@ -1,8 +1,8 @@
 # TestFlight without a Mac
 
-The workflow `.github/workflows/testflight.yml` builds the app on GitHub's Mac, signs it and uploads it. It runs only when someone starts it, only from `main`, and works in a fork with your own Apple account.
+The workflow `.github/workflows/testflight.yml` builds the app on GitHub's Mac, signs it and uploads it. It starts in two ways only: by hand from `main`, or with a push to the branch `ios-app` that changes the file [`upload`](#upload) next to this guide. It works in a fork with your own Apple account.
 
-**It has never run with real keys yet.** CI builds the same archive without signing it, but signing and uploading are untested. Remove this line after the first upload that worked.
+**It has never run with real keys yet.** CI rehearses signing with a made-up certificate and made-up profiles (`apps/ios/scripts/signing.sh rehearse`), but Xcode takes only profiles from Apple, so its own signing and the upload are untested. Remove this line after the first upload that worked.
 
 It uses a distribution certificate and two profiles that you make once, and a key that only uploads. Apple can also sign in the cloud, but [only the Admin role can by default](https://developer.apple.com/videos/play/wwdc2021/10204/), and an Admin key can do nearly everything in the account.
 
@@ -51,8 +51,8 @@ In App Store Connect: [Users and Access, Integrations](https://appstoreconnect.a
 
 In the repository: Settings, Environments, New environment, `app-store`.
 
-1. **Deployment branches and tags**: Selected branches and tags, add `main`.
-2. **Required reviewers**: tick it and add yourself, so every upload waits for your OK.
+1. **Deployment branches and tags**: Selected branches and tags, add the branch you upload from: `ios-app` or `main`.
+2. **Required reviewers**: tick it and add yourself, so every upload waits for your OK. GitHub offers this in every public repository, but in a private one only [on some plans](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments). Without it, whoever can push to that branch can upload, so check this before you move the app to a private repository.
 3. Under **Environment secrets**, add these. Paste them only here, never in an issue, a chat or a commit.
 
 | Secret | What to paste |
@@ -65,13 +65,17 @@ In the repository: Settings, Environments, New environment, `app-store`.
 | `APP_STORE_CONNECT_KEY_ID` | the Key ID |
 | `APP_STORE_CONNECT_ISSUER_ID` | the Issuer ID |
 
+Set all of this up before the first upload. If the environment doesn't exist yet, GitHub makes one without any protection; the run then stops because the secrets are missing.
+
 Then put `distribution.key` and the `.p8` file into a password manager, and delete the folder.
 
 ## Upload
 
-1. In the repository: Actions, TestFlight, Run workflow. Leave the commit empty for the newest one of `main`.
-2. Approve it under Review deployments.
-3. After some minutes the build is in App Store Connect under TestFlight. Add yourself under Internal Testing; that needs no review by Apple.
+1. Start it in one of two ways:
+   - From `main`: Actions, TestFlight, Run workflow. Leave the commit empty for the newest one of `main`. GitHub shows this button only when the workflow is in `main`.
+   - From `ios-app`: change the file `apps/ios/AppStore/upload` and push it. It has one line, a number and what's new, for example `1 First build for TestFlight`. Exactly the pushed commit is built.
+2. Open the run under Actions and approve it under Review deployments.
+3. The run ends when Apple has processed the build, usually after some minutes. It is then in App Store Connect under TestFlight. Add yourself under Internal Testing; that needs no review by Apple.
 
 If the upload says that the key isn't allowed to, make a new one with **App Manager**, change the two secrets and revoke the old one. An App Manager key can also change and submit apps.
 
