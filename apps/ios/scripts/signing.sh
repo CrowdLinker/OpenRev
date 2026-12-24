@@ -5,7 +5,8 @@
 #   signing.sh prepare   puts the certificate and the profiles where Xcode finds them
 #   signing.sh archive   builds, signs and exports $RUNNER_TEMP/export/OpenRev.ipa
 #   signing.sh clean     removes what the two made
-#   signing.sh rehearse  all three, with made-up keys that Apple would refuse
+#   signing.sh rehearse  does the same with made-up keys and the unsigned $RUNNER_TEMP/OpenRev.xcarchive. Xcode takes only
+#                        profiles that Apple signed, so codesign signs the app here instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${RUNNER_TEMP:?This script is for GitHub\'s Macs: it changes the keychains.}"
@@ -104,7 +105,12 @@ archive() {
   xcodebuild -version
   run archive xcodebuild archive -project OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/OpenRev.xcarchive"
   run export xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/OpenRev.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export"
-  # What is uploaded: signed, and with the App Group in both parts. Without it, widgets would find no accounts.
+  check
+  ls -l "$RUNNER_TEMP/export"/*.ipa
+}
+
+# What is uploaded: signed, and with the App Group in both parts. Without it, widgets would find no accounts.
+check() {
   rm -rf "$RUNNER_TEMP/unpacked"; ditto -x -k "$RUNNER_TEMP/export/OpenRev.ipa" "$RUNNER_TEMP/unpacked"
   bundle="$RUNNER_TEMP/unpacked/Payload/OpenRev.app"
   codesign --verify --strict --deep "$bundle"
@@ -112,7 +118,6 @@ archive() {
     codesign -d --entitlements - --xml "$part" 2> /dev/null | plutil -convert xml1 -o "$RUNNER_TEMP/unpacked/entitlements.plist" -
     /usr/libexec/PlistBuddy -c "Print :com.apple.security.application-groups:0" "$RUNNER_TEMP/unpacked/entitlements.plist"
   done
-  ls -l "$RUNNER_TEMP/export"/*.ipa
 }
 
 clean() {
@@ -178,8 +183,25 @@ CONFIG
   APP_PROFILE=$(made_up_profile com.crowdlinker.openrev)
   WIDGETS_PROFILE=$(made_up_profile com.crowdlinker.openrev.widgets)
   prepare
-  archive
+  for target in OpenRev OpenRevWidgets; do
+    settings=$(xcodebuild -project OpenRev.xcodeproj -target $target -configuration Release -sdk iphoneos -showBuildSettings 2> /dev/null)
+    if [ $target = OpenRev ]; then profile=APP; else profile=WIDGETS; fi
+    for line in "PROVISIONING_PROFILE_SPECIFIER = $(read_profile $profile UUID)" "CODE_SIGN_IDENTITY = Apple Distribution" "CODE_SIGN_STYLE = Manual" \
+      "DEVELOPMENT_TEAM = REHEARSAL1" "CURRENT_PROJECT_VERSION = $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"; do
+      grep -qxF "    $line" <<< "$settings" || fail "$target isn't built with $line"
+    done
+  done
+  plutil -lint "$RUNNER_TEMP/export.plist"
+  mkdir -p "$RUNNER_TEMP/export/Payload"
+  ditto "$RUNNER_TEMP/OpenRev.xcarchive/Products/Applications/OpenRev.app" "$RUNNER_TEMP/export/Payload/OpenRev.app"
+  sed 's/\$(APP_GROUP)/group.com.crowdlinker.openrev/' Config/App.entitlements > "$fake/entitlements.plist"
+  for part in Payload/OpenRev.app/PlugIns/OpenRevWidgets.appex Payload/OpenRev.app; do
+    codesign --force --sign "Apple Distribution" --keychain "$keychain" --timestamp=none --entitlements "$fake/entitlements.plist" "$RUNNER_TEMP/export/$part"
+  done
+  ditto -c -k --keepParent "$RUNNER_TEMP/export/Payload" "$RUNNER_TEMP/export/OpenRev.ipa"
+  check
   clean
+  if [ -e Config/Local.xcconfig ] || [ -e "$keys" ] || [ -e "$keychain" ]; then fail "Something of the keys is left."; fi
 }
 
 case "${1:-}" in
