@@ -16,15 +16,17 @@ Most of it works from what OpenRev already has, and there's nothing to turn on. 
 | A page gets no visits any more | It had 50 pageviews or more in each of two weeks, also on the same days, and none in the last 3 days, while the rest of the website went on |
 | A page is slow | [Page speed](../tracking/page-speed.md) is on and the page's LCP, INP or CLS is poor by Google's limits. The ten with the most visitors are listed |
 
-A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits and 10 slow ones are listed at a time.
+A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits
+and 10 slow ones are listed at a time.
 
-Each website is checked every 6 hours (less often on an instance with more than about 280 websites). A problem ends by
-itself and is then listed for 30 days under **No longer there**. A broken page ends when OpenRev sees it working, or when
-nobody met it broken for 30 days. A page without visits ends when they return, or after 30 days. Admins can **Ignore** a
-problem that isn't one, and it stays ignored when it comes back.
+Each website is checked every 6 hours. With more than about 36 websites on Cloudflare, or 280 elsewhere, each has its
+turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
+when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
+after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
 
 Screens of your [mobile apps](../tracking/mobile-apps.md) don't count here. A broken page on another host than your
-website's domain is named with that host; slow pages and those without visits are by path only. In cookieless mode a visitor is new every day, so the same person on 3 days counts as 3.
+website's domain is named with that host; slow pages and those without visits are by path only. In cookieless mode a
+visitor is new every day, so the same person on 3 days counts as 3.
 
 ## A daily look at your website
 
@@ -33,14 +35,14 @@ pages once a day and reads their status, headers and HTML. It finds:
 
 | Problem | When it's listed |
 |---|---|
-| Your website doesn't answer | It failed twice, half an hour apart, and no pageviews came in during the last hour |
+| Your website doesn't answer | It failed twice, half an hour apart, and no pageviews came in since, at a time when there usually are some. With few visits, after 6 hours |
 | The certificate ends soon | Within 14 days (Node.js and Vercel; Cloudflare Workers can't see it) |
 | It also opens without https | The http address isn't redirected to https |
 | robots.txt keeps Google out | It doesn't allow Google to open the home page |
-| A page is broken | It's gone, gives a server error or redirects in circles. Also pages from your sitemap that nobody visited |
+| A page is broken | It's gone, redirects in circles, or gives a server error twice, half an hour apart. Also pages from your sitemap that nobody visited |
 | A page loses campaign tags | A page that ads or campaigns lead to redirects, and drops `utm_source` on the way |
 | A page is hidden from search engines | `noindex` in its HTML or headers. Not said for pages like the cart, the checkout or a sign-in |
-| A page has no tracking code | Most other pages have it in their HTML, this one doesn't, and it never had a visit |
+| A page has no tracking code | Most other pages have it in their HTML, this one doesn't, and it had no visit for a month |
 | Files without https | An https page loads scripts, styles, images or frames from `http://` addresses |
 | The canonical link leads to another website | |
 | No title, description or canonical link | |
@@ -49,8 +51,9 @@ pages once a day and reads their status, headers and HTML. It finds:
 **What it does to your website**
 
 - It asks for robots.txt, the sitemap and up to 8 pages: your home page, those with a problem, the most visited, those
-  ads lead to, and pages from the sitemap without visits. The others take their turn on later days. That's 24 requests at most, redirects included, half a
-  second apart. A website that doesn't answer is tried again every half hour.
+  ads lead to, and pages from the sitemap without visits. The others take their turn on later days. That's 24 requests
+  at most, redirects included, half a second apart. After an error it tries again half an hour later, then less often.
+- A domain that several websites on one instance have is looked at once a day for all of them, in turns.
 - It calls itself `OpenRevBot` and follows robots.txt. To keep it out:
 
   ```
@@ -58,36 +61,40 @@ pages once a day and reads their status, headers and HTML. It finds:
   Disallow: /
   ```
 
-- It only opens your website's own domains (those in **Settings**) and their subdomains, follows at most 3 redirects between them, and
-  never connects to private addresses. It reads up to 512 kB of a page and keeps only the facts in the table above.
-- It leaves out addresses that look like they do something or belong to one person, such as signing out, unsubscribing or
-  a reset link. It sends nothing about your visitors. To pages that campaigns lead to it adds `utm_source=openrev_check`.
+- It only opens your website's own domain, with or without `www.`, and never another subdomain or website, also when a
+  page redirects there. On Node.js and Vercel it refuses names that lead to private addresses; Cloudflare Workers can't
+  reach those. It reads up to 512 kB of a page and keeps only the facts in the table above.
+- It leaves out addresses that look like they do something or belong to one person, such as signing out, confirming,
+  unsubscribing or a reset link. It sends nothing about your visitors. To pages that campaigns lead to it adds
+  `utm_source=openrev_check`.
 - It doesn't run scripts, so it isn't counted as a visit. What a script adds to a page later, such as a title or a
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
-Up to about 280 websites are looked at per day on one instance; with more, each has its turn less often. Turning it off
-removes its problems from the list.
+One instance looks at up to about 140 websites a day on Cloudflare, and 280 elsewhere; with more, each has its turn less
+often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
+[`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
 ## What it can't see
 
-- **Not every browser tells whether a page exists.** Chrome and browsers built on it do; others may not. The page says for what
-  share of your pageviews OpenRev knows it, and broken pages are found among those.
+- **Not every browser tells whether a page exists.** Chrome and browsers built on it do; others may not. The page says
+  for what share of your pageviews OpenRev knows it, and broken pages are found among those.
 - A page **without the tracking code** can't report itself. If your 404 page doesn't have it, broken links to it stay
   unseen, so put the code on that page too.
 - In a **single-page app**, only the page that was loaded has a status, not the ones shown after it. Many such apps
   answer 200 for pages that don't exist, which looks like a normal page. Some hosts do the opposite and answer 404 for
   pages the app then shows, such as GitHub Pages with a `404.html`: **Ignore** those.
 - Pages that ask to sign in (401, 403) aren't counted as broken.
-- With `RETENTION_DAYS` under 21, OpenRev can't tell what's normal, so pages that lose their visits aren't found (under 14, nor is a whole website that does).
+- With `RETENTION_DAYS` under 21, OpenRev can't tell what's normal, so pages that lose their visits aren't found (under
+  14, nor is a whole website that does).
 - Pageviews come from browsers, and anyone can send some. Made-up ones can add a problem that isn't there, or end one.
 - With fewer than 20 pageviews in a week, the page says there are **too few visits to tell**.
 
 ## Alerts
 
 Add an alert of the type **New problem (Site Health)** under **Settings → Alerts** to hear about new problems on Slack,
-Discord, Telegram, email or a webhook. What was already wrong when OpenRev first checked isn't sent, and neither is a
-problem that comes back within 3 days or one marked **Nice to have**. Alerts never mention payments or revenue, and web addresses in them can't be clicked, since anyone's browser can send them. So payments that aren't linked to
-visits only show on the page.
+Discord, Telegram, email or a webhook. What was already wrong when OpenRev first checked a page isn't sent, and neither is a
+problem that comes back within 3 days or one marked **Nice to have**. Alerts never mention payments or revenue, and web addresses in them can't be
+clicked, since anyone's browser can send them. So payments that aren't linked to visits only show on the page.
 
 A webhook gets `"event": "health.problems"`, with `kind`, `target`, `level`, `visits`, `title`, `text` and `fix` for up
 to 5 problems in `data.problems`, and how many there are in `data.total`.

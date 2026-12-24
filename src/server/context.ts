@@ -53,6 +53,13 @@ export interface AppConfig extends BasePathConfig {
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
   /**
+   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts).
+   * 0 / unset = every visit is kept for ever.
+   */
+  rawMaxGb?: number;
+  /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
+  siteChecksOff?: boolean;
+  /**
    * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
    * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
    */

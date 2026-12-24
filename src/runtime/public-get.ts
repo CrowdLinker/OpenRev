@@ -50,6 +50,8 @@ export function openPage(raw: URL, headers: Record<string, string>, opts: { time
       },
     );
     req.on("error", reject);
+    // An answer that Node drops without an error, such as "101 Switching Protocols". After an answer this does nothing.
+    req.on("close", () => reject(new Error("The connection closed without an answer")));
     req.end();
   });
 }

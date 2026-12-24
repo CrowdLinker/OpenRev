@@ -3,7 +3,8 @@
   "name": "openrev",
   "main": "src/runtime/cloudflare.ts",
   "compatibility_date": "2026-10-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // The second: requests to a host in the Worker's own zone go through its front door (firewall, Access), not past it.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
   // The dashboard (SPA) and the tracking script are served as static assets. Everything but the asset folders runs
   // the Worker first: the API, the MCP server, and the dashboard's HTML, which gets the <base href> for the path

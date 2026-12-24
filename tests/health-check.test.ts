@@ -136,19 +136,23 @@ describe.each([
     expect(await t.report(s, later)).toMatchObject({ site_check: { outcome: "no_answer" } });
     await t.look(later + 29 * MINUTE);
     expect(await t.report(s, later)).toMatchObject({ site_check: { checked_at: later } });
-    // A visit came in: it's OpenRev that isn't let in.
+    // A visit came in after it failed: it's OpenRev that isn't let in.
     await visits(db, s, "/", 1, { ts: later + 20 * MINUTE });
     await t.look(later + 30 * MINUTE);
     expect(await t.report(s, later + 30 * MINUTE)).toMatchObject({ problems: [], site_check: { outcome: "refused" } });
-    const next = later + 2 * DAY;
+    const next = later + 3 * DAY;
+    // At this time there usually are visits.
+    for (const week of [7, 14]) await visits(db, s, "/", 6, { ts: next - week * DAY });
+    // Those just before it failed say nothing.
+    await visits(db, s, "/", 1, { ts: next - MINUTE });
     await t.look(next);
     expect(t.sent).toEqual([]);
     await t.look(next + 30 * MINUTE);
     expect(await t.kinds(s, next + 30 * MINUTE)).toEqual(["site_down"]);
     expect(t.sent.map((x) => x.title).join()).toContain("doesn't answer");
     t.web["https://shop.test/robots.txt"] = { status: 404 };
-    await t.look(next + 60 * MINUTE);
-    expect(await t.kinds(s, next + 60 * MINUTE)).toEqual([]);
+    await t.look(next + 90 * MINUTE);
+    expect(await t.kinds(s, next + 90 * MINUTE)).toEqual([]);
     expect(t.sent).toHaveLength(1);
   });
 
@@ -166,7 +170,8 @@ describe.each([
     delete t.web["https://shop.test/p9"];
     await t.look(NOW + DAY);
     expect(await t.kinds(s, NOW + DAY)).toEqual(["broken_page /p9"]);
-    expect(t.sent).toHaveLength(1);
+    // Opened for the first time: it may have been broken for years.
+    expect(t.sent).toHaveLength(0);
     t.web["https://shop.test/"] = { status: 403 };
     await t.look(NOW + 2 * DAY);
     expect(await t.kinds(s, NOW + 2 * DAY)).toEqual(["broken_page /p9"]);
@@ -181,18 +186,186 @@ describe.each([
   });
 
   it("follows robots.txt, and leaves out addresses that do something", async () => {
-    const t = await setup({ "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /private" } });
+    const t = await setup({ "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /private/\nDisallow: /*?utm" } });
     const s = await site(db);
     t.web["https://shop.test/"] = good(s, "/");
-    for (const p of ["/private/x", "/logout", "/unsubscribe/me", "/u/ann@shop.test", "/reset/abc", "/i/9f8e7d6c5b4a39281706f5e4d3c2b1a0", "/ok"]) await visits(db, s, p, 3);
+    t.web["https://shop.test/ok"] = good(s, "/ok");
+    for (const p of ["/private/x", "/private", "/logout", "/%256cogout", "/%6cogout/%FF", "/log%09out", "/pri%0Avate/x", "/x%5C..%5Cprivate/y", "/%2570rivate/x", "/u/ann%40shop.test", "/confirm/abc", "/approve/12", "/s/V1StGXR8_Z5jdHi6B-myT", "/unsubscribe/me", "/u/ann@shop.test", "/reset/abc", "/i/9f8e7d6c5b4a39281706f5e4d3c2b1a0", "/ok"]) await visits(db, s, p, 3);
     await visits(db, s, "/", 3, { host: "evil.example" });
     await t.look();
     expect(t.asked.slice(3)).toEqual(["https://shop.test/", "https://shop.test/ok"]);
+    expect(t.asked[2]).toBe("https://shop.test/sitemap.xml");
     t.web["https://shop.test/robots.txt"] = { body: "User-agent: OpenRevBot\nDisallow: /" };
     t.asked.length = 0;
     await t.look(NOW + DAY);
     expect(t.asked).toEqual(["https://shop.test/robots.txt"]);
     expect(await t.report(s, NOW + DAY)).toMatchObject({ site_check: { outcome: "not_allowed" } });
+  });
+
+  it("checks every redirect against robots.txt and what looks like it does something", async () => {
+    const t = await setup({
+      "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /secret\nDisallow: /*?utm\nDisallow: /caf%C3%A9" },
+      "https://shop.test/go": moved("/secret/x"),
+      "https://shop.test/out": moved("/logout"),
+    });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    for (const p of ["/go", "/out", "/café"]) await visits(db, s, p, 3);
+    await visits(db, s, "/ad", 3, { channel: "Paid Search" });
+    await t.look();
+    expect(t.asked.slice(3).sort()).toEqual(["https://shop.test/", "https://shop.test/go", "https://shop.test/out"]);
+    expect(await t.kinds(s)).toEqual([]);
+  });
+
+  it("goes on after a page it can't open, whoever sent its address", async () => {
+    const t = await setup({ "https://shop.test/app": moved("whatsapp://send"), "https://shop.test/in": moved("https://intranet.shop.test/x") });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    await visits(db, s, "/app", 9);
+    await visits(db, s, "/in", 8);
+    await visits(db, s, "/x", 9, { host: "intranet.shop.test" });
+    for (const p of ["/a", "/b"]) {
+      t.web[`https://shop.test${p}`] = good(s, p);
+      await visits(db, s, p, 3);
+    }
+    for (const day of [0, 1]) {
+      t.asked.length = 0;
+      await t.look(NOW + day * DAY);
+      expect(t.asked).toEqual(expect.arrayContaining(["https://shop.test/a", "https://shop.test/b"]));
+      expect(t.asked.join()).not.toContain("intranet");
+    }
+    expect(await t.kinds(s, NOW + DAY)).toEqual([]);
+  });
+
+  it("says that robots.txt keeps Google out, also when it keeps OpenRev out", async () => {
+    const t = await setup({ "https://shop.test/robots.txt": { body: "User-agent: *\nDisallow: /" } });
+    const s = await site(db);
+    await t.look();
+    expect(await t.kinds(s)).toEqual(["robots_blocked"]);
+    expect(await t.report(s)).toMatchObject({ site_check: { outcome: "not_allowed" } });
+    t.web["https://shop.test/robots.txt"] = { body: "User-agent: OpenRevBot\nDisallow: /" };
+    await t.look(NOW + DAY);
+    expect(await t.kinds(s, NOW + DAY)).toEqual([]);
+  });
+
+  it("waits half an hour before it calls a server error a problem", async () => {
+    const t = await setup();
+    const s = await site(db);
+    await t.alert(s);
+    t.web["https://shop.test/"] = good(s, "/");
+    await t.look();
+    t.web["https://shop.test/"] = { status: 502 };
+    await t.look(NOW + DAY);
+    expect(await t.kinds(s, NOW + DAY)).toEqual([]);
+    // A deploy: it's over by then.
+    t.web["https://shop.test/"] = good(s, "/");
+    t.asked.length = 0;
+    await t.look(NOW + DAY + 30 * MINUTE);
+    expect(t.asked).toEqual(["https://shop.test/robots.txt", "https://shop.test/"]);
+    expect(await t.kinds(s, NOW + DAY + 30 * MINUTE)).toEqual([]);
+    t.web["https://shop.test/"] = { status: 502 };
+    await t.look(NOW + 2 * DAY);
+    expect(t.sent).toEqual([]);
+    await t.look(NOW + 2 * DAY + 30 * MINUTE);
+    expect(await t.kinds(s, NOW + 2 * DAY + 30 * MINUTE)).toEqual(["broken_page /"]);
+    expect(t.sent).toHaveLength(1);
+    // Then once a day again.
+    t.asked.length = 0;
+    await t.look(NOW + 2 * DAY + 60 * MINUTE);
+    expect(t.asked).toEqual([]);
+  });
+
+  it("opens addresses as they are, and doesn't judge what it can't see", async () => {
+    const t = await setup({
+      "https://shop.test/sitemap.xml": { body: "<urlset><url><loc>https://shop.test/product?id=5</loc></url><url><loc>https://shop.test/listed/</loc></url></urlset>" },
+      "https://shop.test/ad?utm_source=openrev_check": moved("/ad/"),
+      "https://shop.test/cookie": { status: 302, headers: { location: "/cookie", "set-cookie": "a=1" } },
+      "https://shop.test/projects": moved("/login"),
+      "https://shop.test/login": html('<head><meta name="robots" content="noindex"></head>'),
+      "https://shop.test/robot": html('<head><meta name="robots" content="noindex"></head><script src="/_Incapsula_Resource?x"></script>'),
+    });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/", "<title>İİİİ</title>");
+    t.web["https://shop.test/listed/"] = good(s, "/listed/");
+    t.web["https://shop.test/about/"] = good(s, "/about/");
+    t.web["https://shop.test/ad/?utm_source=openrev_check"] = good(s, "/ad/");
+    for (const p of ["/cookie", "/projects", "/robot", "/about"]) await visits(db, s, p, 3);
+    await visits(db, s, "/ad", 3, { channel: "Paid Search" });
+    await t.look();
+    expect(await t.kinds(s)).toEqual([]);
+    expect(t.asked).not.toContain("https://shop.test/product");
+  });
+
+  it("follows http to its end, and keeps what it knew when there was no answer", async () => {
+    const t = await setup({ "http://shop.test/": moved("http://www.shop.test/"), "http://www.shop.test/": moved("https://www.shop.test/") });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    await t.look();
+    expect(await t.kinds(s)).toEqual([]);
+    t.web["http://shop.test/"] = { status: 200 };
+    t.web["https://shop.test/sitemap.xml"] = { status: 404 };
+    await t.look(NOW + DAY);
+    expect(await t.kinds(s, NOW + DAY)).toEqual(["no_https", "no_sitemap"]);
+    t.web["http://shop.test/"] = new Error("reset");
+    t.web["https://shop.test/sitemap.xml"] = { status: 503 };
+    await t.look(NOW + 2 * DAY);
+    expect(await t.kinds(s, NOW + 2 * DAY)).toEqual(["no_https", "no_sitemap"]);
+  });
+
+  it("takes the certificate's new date, also when the pages turn it away", async () => {
+    const t = await setup({ "https://shop.test/robots.txt": { certificateEnds: NOW + 5 * DAY } });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    await t.look();
+    expect(await t.kinds(s)).toEqual(["certificate"]);
+    t.web["https://shop.test/robots.txt"] = { certificateEnds: NOW + 90 * DAY };
+    t.web["https://shop.test/"] = { status: 403 };
+    await t.look(NOW + 7 * DAY);
+    expect(await t.kinds(s, NOW + 7 * DAY)).toEqual([]);
+  });
+
+  it("doesn't call a website down for its own network's fault, and does without visits after 6 hours", async () => {
+    const t = await setup();
+    const s = await site(db);
+    const fail = (code: string) => {
+      for (const h of ["https://shop.test", "https://www.shop.test"]) t.web[`${h}/robots.txt`] = Object.assign(new Error(code), { code });
+    };
+    fail("EAI_AGAIN");
+    for (const h of [0, 1, 2, 8]) await t.look(NOW + h * 60 * MINUTE);
+    expect(await t.report(s)).toMatchObject({ problems: [], site_check: { checked_at: null } });
+    // The same words for a name that doesn't exist and one that leads to a private address.
+    const start = NOW + 9 * 60 * MINUTE;
+    fail("EPRIVATEADDR");
+    await t.look(start);
+    expect(await t.report(s, start)).toMatchObject({ site_check: { outcome: "no_answer" } });
+    await t.look(start + 30 * MINUTE);
+    expect(await t.kinds(s, start + 30 * MINUTE)).toEqual([]);
+    for (let m = 60; m <= 9 * 60; m += 30) await t.look(start + m * MINUTE);
+    expect(await t.kinds(s, start + 9 * 60 * MINUTE)).toEqual(["site_down"]);
+    expect(t.asked.length).toBeLessThan(60);
+  });
+
+  it("looks at a domain once a day, however many websites have it, and at one website per run on Cloudflare", async () => {
+    const t = await setup();
+    const [a, b] = [await site(db), await site(db)];
+    t.web["https://shop.test/"] = good(a, "/");
+    for (let m = 0; m < 24 * 60; m += 10) await t.look(NOW + m * MINUTE);
+    expect(t.asked).toHaveLength(4);
+    await t.look(NOW + DAY);
+    expect(t.asked).toHaveLength(8);
+    const looked = await db.all<{ site_id: string }>("SELECT site_id FROM health_runs WHERE kind = 'check' AND site_id IN (?, ?)", [a.id, b.id]);
+    expect(looked).toHaveLength(2);
+    for (const d of ["one.test", "two.test"]) {
+      const s = await site(db);
+      await db.run("UPDATE sites SET domain = ? WHERE id = ?", [d, s.id]);
+    }
+    t.asked.length = 0;
+    await runSiteChecks({ ...t.rt, platform: "cloudflare" }, NOW + DAY, { pauseMs: 0 });
+    expect(new Set(t.asked.map((u) => new URL(u).hostname.replace("www.", ""))).size).toBe(1);
+    t.rt.config.siteChecksOff = true;
+    t.asked.length = 0;
+    await t.look(NOW + 5 * DAY);
+    expect(t.asked).toEqual([]);
   });
 
   it("asks nothing off Cloudflare without the guarded fetcher, and takes Workers' request limit for what it is", async () => {
@@ -208,7 +381,7 @@ describe.each([
   });
 
   it("drops its problems when it's turned off, also while it was looking", async () => {
-    const t = await setup({ "https://shop.test/": { status: 500 } });
+    const t = await setup({ "https://shop.test/": { status: 404 } });
     const s = await site(db);
     await t.look();
     expect(await t.kinds(s)).toEqual(["broken_page /"]);
@@ -242,7 +415,11 @@ it("is turned on and off by admins only", async () => {
   expect((await call(`/api/sites/${id}`, "PATCH", { settings: { siteCheck: true } })).json.site.settings.siteCheck).toBe(true);
   await db.run("INSERT INTO health_runs (site_id, kind, ran_at, result) VALUES (?, 'check', 1, '{}')", [id]);
   await call(`/api/sites/${id}`, "PATCH", { settings: { siteCheck: false } });
-  expect(await db.all("SELECT 1 FROM health_runs WHERE site_id = ? AND kind = 'check'", [id])).toEqual([]);
+  // When it looked last stays, so that switching it off and on doesn't ask the website more often.
+  expect(await db.all("SELECT ran_at, result FROM health_runs WHERE site_id = ? AND kind = 'check'", [id])).toEqual([{ ran_at: 1, result: null }]);
+  rt.config.siteChecksOff = true;
+  expect((await call(`/api/sites/${id}`, "PATCH", { settings: { siteCheck: true } })).status).toBe(400);
+  rt.config.siteChecksOff = false;
   await db.run("UPDATE site_members SET role = 'viewer' WHERE site_id = ?", [id]);
   expect((await call(`/api/sites/${id}`, "PATCH", { settings: { siteCheck: true } })).status).toBe(403);
   await db.close?.();

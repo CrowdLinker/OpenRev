@@ -61,12 +61,18 @@ export interface Site {
   share_token: string | null;
   created_by: string | null;
   created_at: number;
+  /** Every day before this has daily totals (services/rollups.ts). Absent when the website has none. */
+  rolled_until?: number;
+  /** Raw visits before this may be gone: their days are known by their totals only. Absent when every visit is kept. */
+  raw_from?: number;
   /** The share of visits whose page speed is measured (services/speed.ts). Null: all. */
   speed_rate?: number | null;
 }
 
-interface SiteRow extends Omit<Site, "settings"> {
+interface SiteRow extends Omit<Site, "settings" | "rolled_until" | "raw_from"> {
   settings: string;
+  rolled_until?: number | null;
+  raw_from?: number | null;
 }
 
 /** A website's stored settings (JSON); empty if they can't be read. */
@@ -79,7 +85,14 @@ export function parseSettings(raw: string | null | undefined): SiteSettings {
 }
 
 export function parseSite(row: SiteRow): Site {
-  return { ...row, created_at: Number(row.created_at), settings: parseSettings(row.settings) };
+  const { rolled_until, raw_from, ...rest } = row;
+  return {
+    ...rest,
+    created_at: Number(row.created_at),
+    settings: parseSettings(row.settings),
+    ...(rolled_until ? { rolled_until: Number(rolled_until) } : {}),
+    ...(raw_from ? { raw_from: Number(raw_from) } : {}),
+  };
 }
 
 const cache = new Map<string, { site: Site | null; at: number }>();

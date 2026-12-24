@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { migrate } from "../src/server/db/migrations";
-import { toPostgresPlaceholders } from "../src/server/db/postgres";
+import { postgresSize, toPostgresPlaceholders } from "../src/server/db/postgres";
 import { normalizeParams, type Database, type SqlValue, type Statement } from "../src/server/db/types";
 
 /**
@@ -60,6 +60,9 @@ export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Databa
           },
         });
       });
+    },
+    size() {
+      return postgresSize(this);
     },
     async close() {
       await pg.close();

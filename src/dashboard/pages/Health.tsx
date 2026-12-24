@@ -138,12 +138,12 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
   const said = !check.on
     ? null
     : !check.checked_at
-      ? "The first look is within about 10 minutes, later when many websites wait."
+      ? "The first look is usually within 10 minutes. It can take a day when it was on before, or many websites wait."
       : {
           ok: `Last looked ${timeAgo(check.checked_at)}, at ${check.pages} ${check.pages === 1 ? "page" : "pages"}.`,
           refused: `Your website turned OpenRev away (${timeAgo(check.checked_at)}), so this can't tell much. If you use a firewall or bot protection, allow "OpenRevBot".`,
           not_allowed: `Your robots.txt asks OpenRevBot to stay away (${timeAgo(check.checked_at)}), so OpenRev doesn't look.`,
-          no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again every half hour.`,
+          no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again soon.`,
         }[check.outcome ?? "ok"];
   return (
     <Card className="space-y-2 p-4">

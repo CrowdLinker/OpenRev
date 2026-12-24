@@ -59,9 +59,12 @@ export interface HealthProblem extends Found {
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** Each website is checked this often, and a few per run: D1 allows about 1,000 statements per Worker invocation. */
+/**
+ * Each website is checked this often, and a few per run. On Cloudflare one: its free plan allows 50 queries per run, for
+ * all scheduled jobs together, and a website takes 15 to 20.
+ */
 const EVERY_MS = 6 * HOUR;
-const SITES_PER_RUN = 8;
+const sitesPerRun = (rt: Runtime) => (rt.platform === "cloudflare" ? 1 : 8);
 /** The speed report reads the most, and speed changes slowly. */
 const SPEED_EVERY_MS = DAY;
 /** A problem that comes back this soon goes on: it isn't new, and sends no new alert. */
@@ -96,7 +99,7 @@ const n = (v: unknown) => Number(v ?? 0);
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 /** Leaves out screens of the website's apps: they come in whatever happens to the website. */
-function web(site: Site): { sql: string; params: SqlValue[] } {
+export function web(site: Site): { sql: string; params: SqlValue[] } {
   const ids = (site.settings.appIds ?? []).slice(0, 20);
   return ids.length ? { sql: ` AND COALESCE(e.hostname, '') NOT IN (${marks(ids)})`, params: ids } : { sql: "", params: [] };
 }
@@ -107,7 +110,7 @@ const isExcludedPath = (site: Site, path: string) => !!site.settings.excludedPat
 const pathOf = (target: string) => target.slice(Math.max(0, target.indexOf("/")));
 
 /** The same time of day so many weeks ago, also when the clocks changed in between. */
-function weeksAgo(tz: string, t: number, weeks: number): number {
+export function weeksAgo(tz: string, t: number, weeks: number): number {
   const then = t - weeks * 7 * DAY;
   return then + offsetAt(tz, t) - offsetAt(tz, then);
 }
@@ -459,7 +462,7 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
   const rows = await rt.db.all<Parameters<typeof parseSite>[0] & { ran_at: number | null }>(
     `SELECT s.*, r.ran_at FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data'
-     WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${SITES_PER_RUN}`,
+     WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${sitesPerRun(rt)}`,
     [now - EVERY_MS],
   );
   for (const { ran_at: _ranAt, ...row } of rows) {
@@ -571,7 +574,7 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
         ? say("Browsers may refuse to open your website", "Its certificate isn't valid, so browsers warn visitors and most turn back. OpenRev saw it twice, and no pageviews came in meanwhile.", "Renew the certificate at your host, and check that it covers your domain, also with www.")
         : say(
             "Your website doesn't answer",
-            `${typeof d.status === "number" ? `It answers with an error (${d.status}).` : "OpenRev couldn't reach it."} It tried at least twice, half an hour apart, and no pageviews came in meanwhile.`,
+            `${typeof d.status === "number" ? `It answers with an error (${d.status}).` : "OpenRev couldn't reach it."} It tried at least twice, half an hour apart or more, and no pageviews came in meanwhile.`,
             "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
           );
     case "certificate":
@@ -585,11 +588,11 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
     case "robots_blocked":
       return say("robots.txt keeps Google out", "It asks Google not to open your home page, so your website can disappear from the results.", 'Look for "Disallow: /" in your robots.txt. It\'s often left over from before the website was public.');
     case "broken_page": {
-      const why = d.status === "too_many_redirects" ? "redirects in circles" : n(d.status) >= 500 ? `gives an error (${n(d.status)})` : `doesn't exist (${n(d.status)})`;
+      const why = d.status === "circles" ? "redirects in circles" : n(d.status) >= 500 ? `gives an error (${n(d.status)})` : `doesn't exist (${n(d.status)})`;
       return say(
         `${page} ${why}`,
-        f.visits ? `OpenRev opened it and got no page. It had ${count(f.visits, "pageview")} in the last 7 days.` : "OpenRev opened it and got no page. It's in your sitemap, so search engines send people there.",
-        f.visits ? "Open it to check. Put the page back, or redirect its address to the right one." : "Put the page back, or take it out of your sitemap.",
+        `OpenRev opened it and got no page.${f.visits ? ` It had ${count(f.visits, "pageview")} in the last 7 days.` : d.listed ? " It's in your sitemap, so search engines send people there." : ""}`,
+        f.visits || !d.listed ? "Open it to check. Put the page back, or redirect its address to the right one." : "Put the page back, or take it out of your sitemap.",
       );
     }
     case "tags_lost":
@@ -601,7 +604,7 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
     case "noindex":
       return say(`${page} is hidden from search engines`, `The page asks search engines to leave it out of their results (noindex). It had ${count(f.visits, "pageview")} in the last 7 days.`, "Fine if you meant it: then ignore this. Otherwise remove the noindex tag or header.");
     case "no_script":
-      return say(`${page} has no tracking code`, "Your other pages have it in their HTML, and no visit to this one ever came in.", "Add the tracking code to this page. On a page after checkout, OpenRev needs it to link the payment to the visit.");
+      return say(`${page} has no tracking code`, "Your other pages have it in their HTML, and no visit to this one came in for a month.", "Add the tracking code to this page. On a page after checkout, OpenRev needs it to link the payment to the visit.");
     case "mixed_content":
       return say(`${page} loads files without https`, `${count(d.count, "file")} on it ${n(d.count) === 1 ? "has an address" : "have addresses"} that ${n(d.count) === 1 ? "starts" : "start"} with http://. Browsers block some of those, so parts of the page can be missing.`, "Change these addresses to https://.");
     case "canonical_away":
@@ -651,7 +654,9 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     ended_at: r.ended_at === null ? null : n(r.ended_at),
     ignored: !!r.ignored,
   });
-  const current = open.map(problem).sort(worstFirst);
+  // Turned off just while it was looking, the last look may have left some.
+  const looks = !!site.settings.siteCheck;
+  const current = open.filter((r) => looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)).map(problem).sort(worstFirst);
   const report = {
     checked_at: result.at ?? null,
     last_pageview: result.last_pageview ?? null,
@@ -662,7 +667,7 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     /** The share of those pageviews whose page's status is known: broken pages rest on these. */
     status_share: result.views ? n(result.known) / result.views : null,
     /** The daily look at the website itself. */
-    site_check: checkSummary(!!site.settings.siteCheck, resultOf("check") as CheckState),
+    site_check: checkSummary(looks, resultOf("check") as CheckState),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
     ended: over.map(problem),

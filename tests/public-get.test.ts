@@ -48,3 +48,9 @@ it("gives up on a server that drips", async () => {
   await expect(openPage(url, {}, { timeoutMs: 400, maxBytes: 50_000 })).rejects.toThrow();
   expect(Date.now() - start).toBeLessThan(2000);
 });
+
+it("doesn't wait for ever when a server switches protocols", async () => {
+  const url = await listen(() => {});
+  server!.on("connection", (c) => c.on("error", () => {}).once("data", () => c.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")));
+  await expect(openPage(url, {}, { timeoutMs: 1000, maxBytes: 100 })).rejects.toThrow();
+});

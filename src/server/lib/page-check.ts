@@ -29,7 +29,8 @@ function attributes(tag: string): Map<string, string> {
 
 export function readPage(html: string, siteId: string, truncated: boolean): PageFacts {
   const facts: PageFacts = { headRead: !truncated, title: false, description: false, canonical: null, noindex: false, script: false, insecure: 0 };
-  const lower = html.toLowerCase();
+  // Only A to Z: other letters can change length, and the positions have to match.
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const http = (v: string | undefined) => !!v && v.trim().toLowerCase().startsWith("http://");
   /** Where a tag ends: a ">" inside quotes doesn't end it. After a quote that never closes, quotes aren't looked at any more. */
   let quotes = true;
@@ -114,6 +115,22 @@ export interface Robots {
   sitemaps: string[];
 }
 
+/** The same address can be written in several ways: letters that needn't be encoded aren't, and others are. */
+function comparable(path: string): string {
+  return path
+    .replace(/[^\x00-\x7f]+/g, (m) => {
+      try {
+        return encodeURIComponent(m);
+      } catch {
+        return m;
+      }
+    })
+    .replace(/%([0-9a-f]{2})/gi, (m, hex: string) => {
+      const c = String.fromCharCode(parseInt(hex, 16));
+      return /[\w.~-]/.test(c) ? c : m.toUpperCase();
+    });
+}
+
 export function parseRobots(text: string): Robots {
   const out: Robots = { groups: [], sitemaps: [] };
   let group: Robots["groups"][number] | null = null;
@@ -132,7 +149,7 @@ export function parseRobots(text: string): Robots {
       naming = true;
     } else if (key === "allow" || key === "disallow") {
       naming = false;
-      if (group && value) group.rules.push({ allow: key === "allow", path: value });
+      if (group && value) group.rules.push({ allow: key === "allow", path: comparable(value) });
     }
   }
   return out;
@@ -154,7 +171,8 @@ function matches(rule: string, path: string): boolean {
 }
 
 /** Whether robots.txt lets a crawler open a path: its own group's rules or else those for everyone; the longest rule wins. */
-export function robotsAllow(robots: Robots, agent: string, path: string): boolean {
+export function robotsAllow(robots: Robots, agent: string, address: string): boolean {
+  const path = comparable(address);
   const named = robots.groups.filter((g) => g.agents.includes(agent.toLowerCase()));
   const rules = (named.length ? named : robots.groups.filter((g) => g.agents.includes("*"))).flatMap((g) => g.rules);
   let best: Rule | null = null;

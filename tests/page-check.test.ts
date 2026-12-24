@@ -91,10 +91,10 @@ describe("where the check may go", () => {
     return { asked, headers, http: checker({ openPage, platform: "node" }, s, { deadline: Date.now() + 60_000, pauseMs: 0 }) };
   }
 
-  it("is the website's own domains, whatever hosts it accepts visits from", () => {
+  it("is the website's own domain, whatever hosts it accepts visits from", () => {
     const s = site({ allowedHostnames: ["shop.example"], strictHostnames: false });
-    for (const h of ["shop.test", "www.shop.test", "a.b.shop.test", "SHOP.example"]) expect(isOwnHost(s, h), h).toBe(true);
-    for (const h of ["evilshop.test", "shop.test.evil.example", "localhost", "169.254.169.254", ""]) expect(isOwnHost(s, h), h).toBe(false);
+    for (const h of ["shop.test", "www.shop.test", "WWW.Shop.test"]) expect(isOwnHost(s, h), h).toBe(true);
+    for (const h of ["a.b.shop.test", "shop.example", "evilshop.test", "shop.test.evil.example", "localhost", "169.254.169.254", ""]) expect(isOwnHost(s, h), h).toBe(false);
     expect(isOwnHost(site({ allowLocalhost: true }, "localhost"), "localhost")).toBe(false);
   });
 
@@ -102,13 +102,13 @@ describe("where the check may go", () => {
     for (const location of ["https://evil.example/", "http://169.254.169.254/latest/meta-data/", "https://shop.test:8443/", "https://user:pw@shop.test/", "//evil.example/x", "ftp://shop.test/", "http://[::1]/", "http://2130706433/", "file:///etc/passwd", "https://shop.test@evil.example/"]) {
       const { asked, http } = client({ "https://shop.test/": { status: 302, headers: { location } } });
       const res = await http.open(new URL("https://shop.test/"));
-      expect("failed" in res && ["other_host", "private"].includes(res.failed), location).toBe(true);
+      expect("failed" in res && res.failed === "elsewhere", location).toBe(true);
       expect(asked, location).toEqual(["https://shop.test/"]);
     }
     // Nor when the website's own domain is such a place.
     for (const domain of ["127.0.0.1", "10.0.0.1", "printer.local", "db.internal"]) {
       const { asked, http } = client({}, site({}, domain));
-      expect(await http.open(new URL(`https://${domain}/`))).toHaveProperty("failed");
+      expect(await http.open(new URL(`https://${domain}/`))).toHaveProperty("failed", "elsewhere");
       expect(asked, domain).toEqual([]);
     }
   });
@@ -118,13 +118,21 @@ describe("where the check may go", () => {
     expect(await chain.http.open(new URL("https://shop.test/"))).toMatchObject({ response: { body: "hi" }, url: new URL("https://www.shop.test/home") });
     expect(chain.headers[0]["User-Agent"]).toContain("OpenRevBot/1.0; +https://github.com/");
     const loop = client({ "https://shop.test/": { status: 302, headers: { location: "/" } } });
-    expect(await loop.http.open(new URL("https://shop.test/"))).toMatchObject({ failed: "too_many_redirects" });
-    expect(loop.asked).toHaveLength(4);
+    expect(await loop.http.open(new URL("https://shop.test/"))).toMatchObject({ failed: "circles" });
+    expect(loop.asked).toHaveLength(1);
+    const long = client(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`https://shop.test/${i}`, { status: 302, headers: { location: `/${i + 1}` } }])));
+    expect(await long.http.open(new URL("https://shop.test/0"))).toMatchObject({ failed: "unsure" });
+    expect(long.asked).toHaveLength(6);
     const down = client({ "https://shop.test/": new Error("connect ECONNREFUSED") });
     expect(await down.http.open(new URL("https://shop.test/"))).toMatchObject({ failed: "unreachable" });
     expect(down.asked).toHaveLength(2);
     const expired = client({ "https://shop.test/": Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" }) });
     expect(await expired.http.open(new URL("https://shop.test/"))).toMatchObject({ failed: "certificate" });
+  });
+
+  it("goes on when an answer never comes, whatever the fetcher does", async () => {
+    const http = checker({ openPage: () => new Promise(() => {}), platform: "node" }, site(), { deadline: Date.now() + 1200, pauseMs: 0 });
+    expect(await http.get(new URL("https://shop.test/"))).toMatchObject({ failed: "unreachable" });
   });
 
   it("stops after a number of requests, and when its time is up", async () => {

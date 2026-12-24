@@ -462,6 +462,10 @@ describe.each([
     expect(await ran()).toBe(8);
     await runHealthChecks(rt, NOW + 600_000);
     expect(await ran()).toBe(11);
+    // Cloudflare's free plan allows few queries per run.
+    await db.run("DELETE FROM health_runs");
+    await runHealthChecks({ ...rt, platform: "cloudflare" }, NOW);
+    expect(await ran()).toBe(1);
     await db.close?.();
   });
 });
