@@ -69,6 +69,22 @@ What to know when you read them:
 - **Filters** by channel, source and campaign also apply to costs. Other filters, such as a country or a page, don't: nobody knows what a country cost, so the costs are left out while such a filter is on. A cost that doesn't name what you filter by, such as one without a channel, is left out too, and the card says how much that is.
 - **Old visits that were deleted** ([`RETENTION_DAYS`](../self-hosting/configuration.md)) take their source with them. Revenue credited to them is in the totals but in no row, so return and payback look worse there than they are. The card says how much revenue that is. Costs and payments themselves are never deleted.
 
+### App installs
+
+When your ads lead to [installs of your app](../tracking/app-installs.md), the card also shows them by campaign, ad group and ad, for ad accounts [Google Ads](ad-accounts.md) and [Meta Ads](meta-ads.md) that OpenRev reads itself:
+
+- **App installs**: how many came from that ad, counted on the day the app was first opened. That can be days after the click that cost money, so look at longer periods.
+- **Each**: the costs of the row ÷ its installs. A campaign that also brings people to your website has a higher number than the installs alone cost.
+- **Paid since**: what these people have paid since the install, up to today. It isn't a part of **Revenue**, **Profit** or **Return**, which follow the visit a payment is credited to. Don't add the two: the same payment can be in both.
+
+Only installs that name the ad's campaign are counted there. Those from your website, from unknown sources and [Apple's totals](../tracking/app-installs.md#totals-from-apple) aren't. Below the table, the card says how many installs came from an ad platform without saying which campaign:
+
+- **Meta Ads**: Meta encrypts the name. [Add your app's key](../tracking/app-installs.md#meta-ads-on-android). Installs of the last 90 days get their names too.
+- **Google Ads**: Google's app campaigns don't say which campaign it was.
+- **iPhones**: they never say it for ads from Meta or Google. If you get Apple's totals, the card reminds you that such installs are missing. If you don't, OpenRev can't know, and a row can have had more installs than it shows.
+
+While there are such installs, a row can have had more than it shows, so it says "at least" for the installs and "up to" for what each cost. Share links don't show installs.
+
 ## Over the API
 
 See [Costs](../api/README.md#costs) and [Profit](../api/README.md#get-analyticsprofit) in the API reference. Over MCP, the tool is `get_profit`.
