@@ -95,7 +95,7 @@ const TOOLS = [
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
-      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came.",
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came. By utm_campaign, ad_group and ad, their rows also have app_installs: installs, cost_per_install, and the revenue from those people since, which is no part of the row's revenue, so don't add the two. When complete is false, some installs don't say which ad it was: there may be more, and each may have cost less. unmatched_installs says how many and why.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
   },
   {
@@ -260,7 +260,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_profit":
-      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":

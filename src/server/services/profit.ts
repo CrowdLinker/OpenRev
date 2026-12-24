@@ -2,6 +2,7 @@ import type { Database } from "../db/types";
 import { isAdId, type AdPlatform } from "../lib/ad-ids";
 import { dayOf, positionOf } from "../lib/cost-days";
 import { adAccounts, adCostsBetween, adNames, adTags, coveringAccount, uncoveredCost, VISITS, type AdCost } from "./ads";
+import { adInstalls, type UnmatchedInstalls } from "./ad-installs";
 import { costSpan, costsInRange, type CostRow } from "./costs";
 import { UNLISTED } from "./meta-ads";
 import { attributionColumn, breakdown, includesRevenue, sessionFilterSql, UNATTRIBUTED, type Filter, type StatsQuery } from "./stats";
@@ -63,8 +64,23 @@ export interface ProfitRow extends ProfitNumbers {
   impressions?: number;
   /** Visitors in the range. With `source`: of the source in all its channels. */
   visitors: number;
+  /** App installs these ads led to. Only for connected ad accounts, once there are any. */
+  app_installs?: RowInstalls;
   /** What stops this row from being a comparison. */
   note: "costs_without_visits" | "ad_groups_not_tagged" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
+}
+
+export interface RowInstalls {
+  /** Null when none is known, but the platform led to installs that don't say which campaign or ad it was. */
+  installs: number | null;
+  /** Null without costs or installs. */
+  cost_per_install: number | null;
+  /** What these people have paid since the install, up to today. Not a part of the row's `revenue`. */
+  revenue: number;
+  /** How many of them paid. */
+  customers: number;
+  /** False when some installs don't say which one it was: there may be more, and each may have cost less. */
+  complete: boolean;
 }
 
 export interface ProfitReport {
@@ -84,6 +100,8 @@ export interface ProfitReport {
   rows: ProfitRow[];
   /** Rows before `limit`. */
   count: number;
+  /** App installs from the connected ad platforms that are in no row, and why. Null when installs aren't in the report. */
+  unmatched_installs: UnmatchedInstalls[] | null;
 }
 
 /** What costs know about themselves, by filter dimension. */
@@ -122,12 +140,13 @@ interface Sums {
   refunds: number;
   cost: number;
   customers: number;
+  app: { installs: number; revenue: number; customers: number };
   /** What the new customers paid, by days since their first payment. */
   byAge: Map<number, number>;
 }
 
 const emptySums = (value: string, channel: string | null = null, meta: string | null = null): Sums => ({
-  value, channel, meta, ad: null, campaigns: new Set(), first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, byAge: new Map(),
+  value, channel, meta, ad: null, campaigns: new Set(), first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, app: { installs: 0, revenue: 0, customers: 0 }, byAge: new Map(),
 });
 
 function numbersOf(s: Sums): ProfitNumbers {
@@ -193,7 +212,7 @@ function adFields(a: AdCost, level: "campaign" | "ad_group" | "ad") {
   };
 }
 
-export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number } = {}): Promise<ProfitReport> {
+export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean } = {}): Promise<ProfitReport> {
   if (!includesRevenue(q)) throw new Error("Costs are only for viewers who see revenue");
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
@@ -308,12 +327,14 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   for (const [id, set] of stored) tags.set(id, new Set([...(tags.get(id) ?? []), ...set]));
   const costs: { target: Pick<CostRow, "channel" | "source" | "campaign">; ad: AdCost | null; cost: number }[] = [];
   let leftOut = 0;
-  const count = (target: Pick<CostRow, "channel" | "source" | "campaign">, ad: AdCost | null, cost: number) => {
-    const fits = own.map((x) => {
+  const fitting = (target: Pick<CostRow, "channel" | "source" | "campaign">, ad: Pick<AdCost, "ad_platform" | "campaign_id"> | null) =>
+    own.map((x) => {
       if (!ad || x.dim !== "utm_campaign") return costPasses(target, x);
       const either = [target.campaign, ...(tags.get(`${ad.ad_platform}|${ad.campaign_id}`) ?? [])].map((t) => matches(t, x));
       return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
     });
+  const count = (target: Pick<CostRow, "channel" | "source" | "campaign">, ad: AdCost | null, cost: number) => {
+    const fits = fitting(target, ad);
     if (fits.includes(false)) return;
     if (unmatched.length || fits.includes(null)) leftOut += cost;
     else costs.push({ target, ad, cost });
@@ -387,6 +408,36 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     total.cost += cost;
   }
 
+  // App installs stand next to costs by the platforms' ids, so only where there are campaigns to tell apart.
+  const withInstalls = !!opts.installs && accounts.length > 0 && !unmatched.length && group !== "channel" && group !== "source";
+  const fromAds = withInstalls ? await adInstalls(db, q, [...visitsOf.keys()]) : null;
+  /** Campaigns and ad groups with installs that go no further down: their ad groups or ads may have had more. */
+  const loose = new Set<string>();
+  for (const i of fromAds?.matched ?? []) {
+    const campaign = campaigns.get(`${i.ad_platform}|${i.campaign_id}`);
+    if (campaign === undefined) continue;
+    const target = { ...i, ...visitsOf.get(i.ad_platform)!, campaign };
+    if (fitting(target, i).includes(false)) continue;
+    for (const s of at(target)) {
+      s.app.installs += i.installs;
+      s.app.revenue += i.revenue;
+      s.app.customers += i.customers;
+      if (level !== "campaign" && !s.ad!.ad_group_id) loose.add(`${i.ad_platform}|${i.campaign_id}`);
+      else if (level === "ad" && !s.ad!.ad_id) loose.add(`${i.ad_platform}|${i.campaign_id}|${s.ad!.ad_group_id}`);
+    }
+  }
+  const unmatchedInstalls = (fromAds?.unmatched ?? []).filter((u) => own.every((x) => x.dim === "utm_campaign" || costPasses({ ...visitsOf.get(u.ad_platform)!, campaign: null }, x) !== false));
+  const nameless = new Set(unmatchedInstalls.filter((u) => u.reason !== "unknown_campaign").map((u) => u.ad_platform as string));
+  const anyInstalls = !!fromAds && fromAds.matched.length + fromAds.unmatched.length > 0;
+  const installsOf = (s: Sums): { app_installs?: RowInstalls } => {
+    const ids = [...s.campaigns, ...(s.ad ? [`${s.ad.ad_platform}|${s.ad.campaign_id}`] : [])];
+    if (!anyInstalls || !ids.length || s.ad?.campaign_id === UNLISTED) return {};
+    const { installs, revenue, customers } = s.app;
+    const above = s.ad && level !== "campaign" ? [...(s.ad.ad_group_id ? [ids[0]] : []), ...(s.ad.ad_id ? [`${ids[0]}|${s.ad.ad_group_id}`] : [])] : [];
+    const complete = !ids.some((id) => nameless.has(id.split("|")[0])) && !above.some((id) => loose.has(id));
+    return { app_installs: { installs: installs || complete ? installs : null, cost_per_install: s.cost > 0 && installs ? Math.round(s.cost / installs) : null, revenue, customers, complete } };
+  };
+
   const visits = new Map<string, number>();
   const seenBy = { ...q, filters: await visitFilters(db, q), revenue: false };
   const seen = level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
@@ -454,10 +505,11 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     const untagged = level !== "campaign" && !!s.ad?.ad_group_id && !grouped.has(s.ad.ad_platform);
     const paid = hasPaid(s);
     const unlisted = s.ad?.campaign_id === UNLISTED && (level !== "campaign" || group === "utm_campaign");
-    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !gone ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
+    // An app's ads lead to the store, not to the website.
+    const note = unlisted || (!paid && unseen && s.app.installs) ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !gone ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
     // The platform's own spelling, also when a link's tag came first
     const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
-    return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? (s.campaigns.size > 1 ? { clicks: s.ad.clicks, impressions: s.ad.impressions } : adFields(s.ad, level)) : {}), ...numbers, note };
+    return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? (s.campaigns.size > 1 ? { clicks: s.ad.clicks, impressions: s.ad.impressions } : adFields(s.ad, level)) : {}), ...installsOf(s), ...numbers, note };
   });
   // Rows with costs first: they're what the report is about.
   rows.sort((a, b) => b.cost - a.cost || b.revenue - a.revenue || a.value.localeCompare(b.value));
@@ -473,5 +525,6 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     totals: numbersOf(total),
     rows: rows.slice(0, limit),
     count: rows.length,
+    unmatched_installs: withInstalls ? unmatchedInstalls : null,
   };
 }

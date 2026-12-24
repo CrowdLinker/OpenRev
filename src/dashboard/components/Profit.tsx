@@ -35,6 +35,7 @@ interface ProfitRow extends Numbers {
   ad_id?: string;
   clicks?: number;
   visitors: number;
+  app_installs?: { installs: number | null; cost_per_install: number | null; revenue: number; customers: number; complete: boolean };
   note: "costs_without_visits" | "ad_groups_not_tagged" | "costs_without_revenue" | "revenue_without_costs" | "not_comparable" | null;
 }
 interface Report {
@@ -49,6 +50,7 @@ interface Report {
   totals: Numbers;
   rows: ProfitRow[];
   count: number;
+  unmatched_installs: { ad_platform: string; reason: "meta_sealed" | "no_campaign" | "unknown_campaign"; installs: number }[] | null;
 }
 
 const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/costs.md#profit-and-return";
@@ -150,6 +152,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
   const t = data?.totals;
   // Meta calls an ad group an ad set. With both platforms, one word has to do.
   const adGroup = data?.ad_platforms.every((p) => p === "meta_ads") ? "Ad set" : "Ad group";
+  const withInstalls = !!data?.rows.some((r) => r.app_installs);
   const byAd = group === "ad_group" || group === "ad";
   const label = (r: ProfitRow) => byAd ? r.value || `No ${adGroup.toLowerCase()}` : rowLabel(group, { ...r, value: r.value } as unknown as BreakdownRow) || (group === "utm_campaign" ? "No campaign" : group === "source" ? "No source" : "No channel");
 
@@ -212,13 +215,20 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                       <span>Revenue {money(r.revenue, cur)}</span>
                       {r.roas !== null && <span>Return {times(r.roas)}</span>}
                       {r.cost_per_customer !== null && <span>{money(r.cost_per_customer, cur)} per customer</span>}
+                      {r.app_installs && (r.app_installs.installs !== 0 || r.cost > 0) && (
+                        <span>
+                          App installs: {installs(r.app_installs).toLowerCase()}
+                          {each(r.app_installs, cur) && `, ${each(r.app_installs, cur)}`}
+                          {!!r.app_installs.installs && `, paid ${money(r.app_installs.revenue, cur)} since`}
+                        </span>
+                      )}
                       {r.paid_back !== null && r.new_customers > 0 && <span>Paid back: {payback(r).toLowerCase()}</span>}
                     </div>
                     {r.note && <div className="mt-1 text-xs text-zinc-500">{NOTES[r.note]}</div>}
                   </li>
                 ))}
               </ul>
-              <table className="hidden w-full text-sm md:table">
+              <table className="hidden w-full text-sm md:table [&_td+td]:pl-3 [&_th+th]:pl-3">
                 <thead className="text-xs text-zinc-500">
                   <tr>
                     <th className="pb-2 text-left font-medium">{group === "ad" ? "Ad" : group === "ad_group" ? adGroup : group === "utm_campaign" ? "Campaign" : group === "source" ? "Source" : "Channel"}</th>
@@ -228,6 +238,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                     <th className="pb-2 text-right font-medium" title="Net revenue for each unit of costs">Return</th>
                     <th className="pb-2 text-right font-medium" title="Costs ÷ customers who paid for the first time">Cost per customer</th>
                     <th className="pb-2 text-right font-medium" title="How long after their first payment the customers won in this period had paid the costs back">Paid back</th>
+                    {withInstalls && <th className="pb-2 text-right font-medium" title="People who first opened your app in this period after one of these ads, and what they have paid since">App installs</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -258,6 +269,17 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                         {r.cost_per_customer !== null && <div className="text-xs text-zinc-500">{num(r.new_customers, false)} new</div>}
                       </td>
                       <td className="py-2 text-right tabular">{payback(r)}</td>
+                      {withInstalls && (
+                        <td className="py-2 text-right tabular">
+                          {r.app_installs ? <span className="first-letter:uppercase inline-block">{installs(r.app_installs)}</span> : "–"}
+                          {r.app_installs && (
+                            <div className="text-xs text-zinc-500">
+                              {each(r.app_installs, cur) && <div>{each(r.app_installs, cur)}</div>}
+                              {!!r.app_installs.installs && <div>{money(r.app_installs.revenue, cur)} paid since</div>}
+                            </div>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -269,6 +291,10 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
             Revenue is credited to {CREDIT[data.attribution]}. “Paid back” counts everything the customers won in this period have paid up to today.
             {byAd && ` ${group === "ad" ? "Ads" : `${adGroup}s`} have visits only when the ads' links are tagged with them.`}
           </p>
+          {data.group === group && withInstalls && (
+            <p className="mt-1 text-xs text-zinc-500">What people paid since installing the app isn&apos;t added to revenue or profit: the same payment can be in both.</p>
+          )}
+          {data.group === group && <UnmatchedInstalls data={data} />}
           <LeftOut data={data} />
           {data.deleted_visits_revenue > 0 && (
             <p className="mt-1 text-xs text-zinc-500">
@@ -278,6 +304,41 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
         </>
       )}
     </Card>
+  );
+}
+
+/** "At least 12", as some installs don't say which ad it was. */
+const installs = (a: NonNullable<ProfitRow["app_installs"]>) => (a.installs === null ? "Unknown" : `${a.complete ? "" : "at least "}${num(a.installs, false)}`);
+const each = (a: NonNullable<ProfitRow["app_installs"]>, cur: string) => (a.cost_per_install === null ? null : `${a.complete ? "" : "up to "}${money(a.cost_per_install, cur)} each`);
+
+const PLATFORMS: Record<string, string> = { google_ads: "Google Ads", meta_ads: "Meta Ads" };
+
+/** Installs the ads led to that no row can have, and why. */
+function UnmatchedInstalls({ data }: { data: Report }) {
+  if (!data.unmatched_installs?.length) return null;
+  return (
+    <>
+      {data.unmatched_installs.map((u) => {
+        const some = `${num(u.installs, false)} more app ${u.installs === 1 ? "install" : "installs"} came from ${PLATFORMS[u.ad_platform] ?? u.ad_platform}`;
+        return (
+          <p key={`${u.ad_platform}|${u.reason}`} className="mt-1 text-xs text-zinc-500">
+            {u.reason === "meta_sealed" ? (
+              <>
+                {some}, but Meta encrypts which campaign it was.{" "}
+                <Link href="/settings/tracking" className="text-brand-600 hover:underline">
+                  Add your app&apos;s key
+                </Link>{" "}
+                to read it.
+              </>
+            ) : u.reason === "no_campaign" ? (
+              `${some}, which didn't say which campaign it was.`
+            ) : (
+              `${some}, from campaigns that aren't in the connected account.`
+            )}
+          </p>
+        );
+      })}
+    </>
   );
 }
 
