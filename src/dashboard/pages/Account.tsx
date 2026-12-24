@@ -381,6 +381,7 @@ interface UsageReport {
   months: UsageMonth[];
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
   problems?: { site: string; day: string; since: string; differs: string[] }[];
+  full?: { since: string; size: number; max: number };
   waitingDays?: number;
 }
 
@@ -435,12 +436,17 @@ function UsageSection() {
           {data?.problems?.map((p) => (
             <div key={p.site} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
               <p>
-                The visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on {p.day} can't be added up since {p.since.slice(0, 10)}. Until that's
-                solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, deletes a day that keeps failing for three days, without keeping its totals.
+                Since {p.since.slice(0, 10)}, OpenRev fails to add up, archive or delete the visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on{" "}
+                {p.day}. Until that's solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, deletes a day that can't be added up for three days, without keeping its totals.
               </p>
               <p className="mt-1 break-words text-xs">{p.differs.join("; ")}</p>
             </div>
           ))}
+          {data?.full ? (
+            <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              The database is {(data.full.size / 1e9).toFixed(1)} GB, more than <code>RAW_MAX_GB</code>, and since {data.full.since.slice(0, 10)} there are no more old visits to delete. It keeps growing.
+            </p>
+          ) : null}
           {!!data?.waitingDays && (
             <p className="text-sm text-zinc-500">
               {num(data.waitingDays, false)} {data.waitingDays === 1 ? "day is" : "days are"} older than RETENTION_DAYS, and will be deleted once {data.waitingDays === 1 ? "it's" : "they're"} added up.

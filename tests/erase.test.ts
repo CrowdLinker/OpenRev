@@ -9,9 +9,10 @@ import { erasePerson, MANY, MaybePlaceholder, previewErase, unnameErased } from 
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
 import { explainUntraced } from "../src/server/services/match";
 import { recordPayment, saveRef, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
-import { getSite, type Site } from "../src/server/services/sites";
+import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { fullRuntime, rollUpAll } from "./rollup-data";
 
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const DATABASES: [string, () => Promise<Database>][] = [
@@ -19,6 +20,8 @@ const DATABASES: [string, () => Promise<Database>][] = [
   ["pglite", pgliteDb],
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const JANE = "jane@example.com";
 
 describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
@@ -64,6 +67,27 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await pay("tx-1", { visitorId: "visitor-laptop", customerId: "cus_jane", email: JANE, name: "Jane Doe", description: "Plan for Jane", ref: "cs_jane", subscriptionId: "sub_1" });
     await pay("tx-bob", { visitorId: "visitor-bob", customerId: "cus_bob", email: "bob@example.com", name: "Bob" });
   };
+
+  it("takes them out of the daily totals of days that still have all visits, and leaves older days alone", async () => {
+    await people();
+    const today = Math.floor(Date.now() / DAY) * DAY;
+    const [old, recent] = [today - 60 * DAY, today - 10 * DAY];
+    // A day whose visits are gone, but for those of someone who paid, and a day that has them all.
+    await db.run("UPDATE sessions SET started_at = ?, last_seen_at = ? WHERE site_id = ?", [recent + HOUR, recent + HOUR, site.id]);
+    await db.run("UPDATE sessions SET started_at = ?, last_seen_at = ? WHERE site_id = ? AND visitor_id = 'visitor-phone'", [old + HOUR, old + HOUR, site.id]);
+    await db.run("UPDATE events SET ts = (SELECT s.started_at FROM sessions s WHERE s.id = events.session_id) WHERE site_id = ?", [site.id]);
+    const full = await fullRuntime(db);
+    const totals = async () => (await db.all<{ ts: number; visits: number }>("SELECT ts, visits FROM rollup_days WHERE site_id = ? ORDER BY ts", [site.id])).map((r) => [Number(r.ts), Number(r.visits)]);
+    await rollUpAll(full, Date.now());
+    expect(await totals()).toEqual([[old, 1], [recent, 2]]);
+    await db.run("UPDATE rollup_days SET visits = 7 WHERE site_id = ? AND ts = ?", [site.id, old]);
+    await db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [recent, site.id]);
+    invalidateSite(site.id);
+    expect(await erasePerson(rt, site, { visitorId: "visitor-laptop" })).toMatchObject({ visitors: 2, visits: 2 });
+    await rollUpAll(full, Date.now());
+    expect(await totals()).toEqual([[old, 7], [recent, 1]]);
+    expect(await count("rollup_days", "redo > 0 OR erased > 0")).toBe(0);
+  });
 
   it("deletes everything about them, keeps the amounts, and leaves others alone", async () => {
     await people();
@@ -374,6 +398,22 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await count("payments", "name IS NOT NULL")).toBe(4);
   });
 
+  it("erases a visitor that only a payment without an email leads to, and offers one with another name", async () => {
+    await event("visitor-byhand");
+    await event("visitor-ann");
+    await identify("visitor-ann", { name: "Ann", email: "ann@example.com" });
+    await pay("tx-1", { customerId: "cus_jane", email: JANE, name: "Jane Doe" });
+    await pay("tx-2", { type: "renewal", customerId: "cus_jane" });
+    await pay("tx-3", { type: "renewal", customerId: "cus_jane" });
+    // As a source set by hand leaves them.
+    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand', email = NULL WHERE site_id = ? AND transaction_id = 'tx-2'", [site.id]);
+    await db.run("UPDATE payments SET visitor_id = 'visitor-ann', email = NULL WHERE site_id = ? AND transaction_id = 'tx-3'", [site.id]);
+    const counts = await erasePerson(rt, site, { email: JANE });
+    expect(counts).toMatchObject({ visitors: 1, visits: 1, payments: 3, others: { visitors: [{ id: "visitor-ann" }] } });
+    expect(await count("sessions", "visitor_id = 'visitor-byhand'")).toBe(0);
+    expect(await count("visitors", "id = 'visitor-ann' AND name = 'Ann'")).toBe(1);
+  });
+
   it("takes several calls for a very long history, and gets to the end", async () => {
     const add = (table: string, columns: string, row: (i: number) => string, n: number) =>
       Promise.all(Array.from({ length: n / 100 }, (_, k) => db.run(`INSERT INTO ${table} (${columns}) VALUES ${Array.from({ length: 100 }, (_, i) => row(k * 100 + i)).join(", ")}`)));
@@ -381,13 +421,17 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await add("payments", "id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, email, created_at", (i) => `('${site.id}-${i}', '${site.id}', 'stripe', 'tx-l${i}', 'new', 1, 'USD', 1, 'USD', 0, '${JANE}', 0)`, 1600);
     // A visitor without a name, that only one of the payments leads to.
     await event("visitor-byhand");
-    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand' WHERE site_id = ?", [site.id]);
+    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand' WHERE site_id = ? AND transaction_id = 'tx-l3'", [site.id]);
+    // Each payment with a customer of its own, and a test payment for one that the first call takes.
+    await db.run("UPDATE payments SET customer_id = 'cus-' || transaction_id WHERE site_id = ?", [site.id]);
+    for (const i of [0, 800, 1599]) await db.run("INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, customer_id) VALUES (?, 'stripe', ?, 'int', 'new', 0, 0, ?)", [site.id, `test-${i}`, `cus-tx-l${i}`]);
     let calls = 0;
     for (let more = true; more && calls < 10; calls++) more = !!(await erasePerson(rt, site, { visitorId: "visitor-l7" }, { confirmMany: true }))?.more;
     expect(calls).toBeLessThan(6);
     expect(await count("visitors")).toBe(0);
     expect(await count("payments", "email IS NOT NULL")).toBe(0);
     expect(await count("sessions")).toBe(0);
+    expect(await count("test_payments")).toBe(0);
   }, 30_000);
 
   it("doesn't let a later webhook, import or identify bring them back", async () => {
