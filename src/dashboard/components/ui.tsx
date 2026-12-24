@@ -264,10 +264,11 @@ export function Avatar({ name, size = 32 }: { name: string; image?: string | nul
   );
 }
 
+/** On white in dark mode: many icons are black on nothing (GitHub). */
 export function Favicon({ domain, size = 16 }: { domain?: string | null; size?: number }) {
   const [failed, setFailed] = useState(false);
   if (!domain || failed) return <Globe2 className="shrink-0 text-zinc-400" style={{ width: size, height: size }} />;
-  return <img src={url(`/api/favicon/${encodeURIComponent(domain)}`)} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm" loading="lazy" />;
+  return <img src={url(`/api/favicon/${encodeURIComponent(domain)}`)} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm dark:bg-white" loading="lazy" />;
 }
 
 export function Flag({ country, className }: { country?: string | null; className?: string }) {
