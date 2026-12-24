@@ -485,6 +485,8 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
   return db.batch([
     { sql: "DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", params: [now - KEEP_MS] },
     { sql: "DELETE FROM jobs WHERE name LIKE 'site-check:%' AND last_run_at < ?", params: [now - 2 * DAY] },
+    // This one isn't a time: see readSpent.
+    { sql: "DELETE FROM jobs WHERE name LIKE 'site-asked:%' AND last_run_at < ?", params: [Math.floor((now - 2 * DAY) / 1000) * 100] },
   ]);
 }
 
@@ -584,6 +586,8 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
             "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
           );
     case "certificate":
+      if (d.apex)
+        return say("Browsers refuse your address without www", "The certificate there isn't valid for it. Visitors who type your domain without www get a warning, and most turn back.", "Get a certificate for both addresses, with and without www, at your host.");
       return say(
         d.ended ? "Your website's certificate has ended" : "Your website's certificate ends soon",
         `It ${d.ended ? "was" : "is"} valid until ${new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric" }).format(n(d.ends))}. ${d.ended ? "Browsers now" : "After that, browsers"} warn visitors before they open your website.`,
