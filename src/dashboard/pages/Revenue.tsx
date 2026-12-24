@@ -7,6 +7,7 @@ import { SetByHand, type Sale } from "../components/ByHand";
 import { ErasePerson } from "../components/ErasePerson";
 import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { NoSource, TracedCard } from "../components/Traced";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
 import { Profit } from "../components/Profit";
@@ -68,6 +69,7 @@ export function RevenuePage() {
         <Tile label="Customers" value={num(c?.customers ?? 0, false)} delta={d(c?.customers, p?.customers)} />
       </div>
 
+      {overview.data?.range.limitedFrom && <RangeNote range={overview.data.range} what="With filters, revenue by source" />}
       <Profit version={costsVersion + version} />
       <TracedCard key={`traced-${version}`} />
 

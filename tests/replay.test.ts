@@ -364,6 +364,32 @@ describe.each([
     await db.run("DELETE FROM sites WHERE id LIKE 'rotate-%'");
   });
 
+  it("looks at 4 websites per run on Cloudflare, and gets to all 25", async () => {
+    await db.run("DELETE FROM sites WHERE id = ?", [siteId]);
+    for (let i = 0; i < 25; i++) await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.org', 'x', 'UTC', 'USD', ?, 0)", [`many-${i}`, JSON.stringify({ replay: { enabled: true } })]);
+    const reached: unknown[] = [];
+    let queries = 0;
+    const counting = Object.create(db) as Database;
+    for (const key of ["run", "all", "first"] as const) {
+      Object.assign(counting, { [key]: (sql: string, params: unknown[] = []) => {
+        queries++;
+        if (sql.startsWith("UPDATE replay_recordings") && sql.includes("started_at < ?")) reached.push(params[1]);
+        return db[key](sql, params as never[]);
+      } });
+    }
+    for (let k = 0; k < 7; k++) {
+      queries = 0;
+      await maintainRecordings({ ...rt, platform: "cloudflare", db: counting }, NOW + k * DAY);
+      expect(reached).toHaveLength(4 * (k + 1));
+      expect(queries).toBeLessThanOrEqual(22);
+    }
+    expect(new Set(reached).size).toBe(25);
+    // Elsewhere there's no such limit.
+    await maintainRecordings({ ...rt, platform: "node", db: counting }, NOW);
+    expect(reached).toHaveLength(7 * 4 + 25);
+    await db.run("DELETE FROM sites WHERE id LIKE 'many-%'");
+  });
+
   it("at the monthly limit, replaces the oldest ordinary recording and keeps those that matter", async () => {
     await configure({ monthlyLimit: 10 });
     const ids: string[] = [];

@@ -1,17 +1,18 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Button, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { toSearch, useDashQuery } from "../lib/query";
-import type { Funnel, FunnelResult, FunnelStep } from "../lib/types";
+import type { Funnel, FunnelResult, FunnelStep, RangeInfo } from "../lib/types";
 import { FunnelBars, PaymentStepsHidden } from "./Dashboard";
 
 function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () => void; onDelete?: () => void }) {
   const { statsBase, meta, canSeeRevenue } = useSite();
   const [q] = useDashQuery();
-  const { data, loading, error } = useApi<{ results: FunnelResult[] }>(`${statsBase}/funnels/${funnel.id}?${toSearch(q)}`);
+  const { data, loading, error } = useApi<{ range?: RangeInfo; results: FunnelResult[] }>(`${statsBase}/funnels/${funnel.id}?${toSearch(q)}`);
   const overall = data?.results.length ? data.results[data.results.length - 1].conversion_rate : 0;
   // Without revenue the results stop before the first payment step, so the last one isn't the funnel's conversion.
   const truncated = !canSeeRevenue && funnel.steps.some((s) => s.type === "payment");
@@ -40,6 +41,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
       </div>
       <ErrorBox error={error} />
       {data && <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} funnelId={funnel.id} />}
+      <RangeNote range={data?.range} what="The funnel" />
       {data && <PaymentStepsHidden steps={funnel.steps} />}
     </Card>
   );

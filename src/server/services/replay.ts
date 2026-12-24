@@ -645,8 +645,10 @@ export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<nu
   return whole.length;
 }
 
-/** Counts the runs, to begin each with another website. */
+/** The website the next run begins with: its place in the list. */
 const TURN = "replay-turn";
+/** A Worker on Cloudflare's free plan has 50 queries for all jobs of a run. This takes 6, and 4 per website. */
+const SITES_PER_RUN = 4;
 
 /**
  * Marks recent visits, and recordings older than their website keeps them (or than RETENTION_DAYS), and deletes the
@@ -656,13 +658,15 @@ export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise
   await rt.db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
   await rt.db.run("DELETE FROM jobs WHERE name LIKE 'replay-full:%' AND last_run_at < ?", [now - FULL_MS]);
   await rt.db.run("DELETE FROM replay_days WHERE day < ?", [dayOf(now - 62 * 86_400_000)]);
-  // Only websites that ever saved replay settings can have recordings. Each run begins with another one, so that all
-  // get their turn when there are more than the queries D1 allows per run.
-  const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%' ORDER BY id`);
-  if (sites.length > 1) {
-    const turn = (Number(await getInstanceValue(rt.db, TURN)) || 0) + 1;
-    await setInstanceValue(rt.db, TURN, String(turn));
-    sites.push(...sites.splice(0, turn % sites.length));
+  // Only websites that ever saved replay settings can have recordings. On Cloudflare some per run, and elsewhere all,
+  // beginning with another one each time, so that all get their turn when a run is cut short.
+  const all = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%' ORDER BY id`);
+  let sites = all;
+  if (all.length > 1) {
+    const start = (Number(await getInstanceValue(rt.db, TURN)) || 0) % all.length;
+    const some = rt.platform === "cloudflare" && all.length > SITES_PER_RUN;
+    await setInstanceValue(rt.db, TURN, String((start + (some ? SITES_PER_RUN : 1)) % all.length));
+    sites = [...all.slice(start), ...all.slice(0, start)].slice(0, some ? SITES_PER_RUN : all.length);
   }
   for (const row of sites) {
     const settings = replaySettings(parseSettings(row.settings));
