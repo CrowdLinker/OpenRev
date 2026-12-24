@@ -22,8 +22,14 @@ public enum OpenRev {
     ///   - websiteId: The website's id (Settings → General).
     ///   - appId: The id listed in Settings → Tracking code → Mobile apps. The app's bundle id if you leave it out.
     ///   - appVersion: Shown in the Browsers report. The app's version if you leave it out.
+    ///   - appleAds: Asks Apple which of its own ads (Apple Ads) led to an install. Needs no tracking prompt.
+    ///   - applePostbacks: Tells iOS that an advertised app was opened, so it reports installs from ads. Leave it out if
+    ///     your app or an ad network's SDK sets conversion values.
     ///   - debug: Prints what the SDK does to the console.
-    public static func start(host: String, websiteId: String, appId: String? = nil, appVersion: String? = nil, debug: Bool = false) {
+    public static func start(
+        host: String, websiteId: String, appId: String? = nil, appVersion: String? = nil, appleAds: Bool = false, applePostbacks: Bool = false,
+        debug: Bool = false
+    ) {
         guard let appId = appId ?? Bundle.main.bundleIdentifier, !appId.isEmpty else {
             return complain("Not started: this app has no bundle id. Pass appId.")
         }
@@ -34,9 +40,11 @@ public enum OpenRev {
         let info = Device.info(websiteId: websiteId, appId: appId.lowercased(), version: appVersion)
         let log: @Sendable (String) -> Void = { message in complain(message) }
         let made = current.set {
+            let store = Store(folder: Store.defaultFolder(app: Bundle.main.bundleIdentifier ?? appId))
+            if applePostbacks, store.isNew { Install.registerForPostbacks() }
             let client = Client(
                 info: info,
-                store: Store(folder: Store.defaultFolder(app: Bundle.main.bundleIdentifier ?? appId)),
+                store: store,
                 transport: HTTPTransport(endpoint: endpoint, userAgent: Device.userAgent(info)),
                 minEngaged: Device.minEngaged,
                 afterMainThread: { block in DispatchQueue.main.async(execute: block) },
@@ -44,7 +52,7 @@ public enum OpenRev {
             )
             // Before anyone can use it. iOS and macOS hand over the link that opened the app after its first screen
             // appears.
-            client.start(hold: 2000)
+            client.start(hold: 2000, install: Install.source(appleAds: appleAds), installedAt: Install.date)
             return client
         }
         guard let client = made else {
