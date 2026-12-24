@@ -116,7 +116,8 @@ Every 10 minutes, OpenRev checks alerts, syncs connected services, cleans up and
 50 queries to D1 on the Free plan and 1,000 on Workers Paid. OpenRev counts them and stops in time. What's left is done
 in the next runs, and what waited longest goes first. So with many websites on the Free plan, things come later: a sync
 every 20 to 40 minutes instead of every 10, for example. Each run sends one or two daily or weekly summaries, so with
-more than about 5 for the same hour, some come hours later, up to 12. With more than about 30, some are left out.
+more than about 5 for the same hour, some come hours later, up to 12. With more than about 30, some are left out that day. Checks for traffic spikes can
+come up to 3 hours late, and with more than about 20 such alerts an hour may be left out.
 
 **On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
 OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the

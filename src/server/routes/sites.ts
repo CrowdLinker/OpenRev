@@ -12,7 +12,7 @@ import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
@@ -1036,6 +1036,7 @@ export function siteRoutes() {
       if (!row) fail(404, "Alert not found");
       if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
     }
+    if (row.type === "digest") await alertChanged(db, row.id);
     invalidateAlerts(site.id);
     return c.json({ alert: await publicAlert(c.get("rt"), (await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
   });
@@ -1043,8 +1044,8 @@ export function siteRoutes() {
   app.delete("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
-    // The record of a digest's last scheduled send goes with it.
-    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name = ?", [`digest:${c.req.param("alertId")}`]);
+    // The records of a digest's last scheduled send go with it.
+    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });

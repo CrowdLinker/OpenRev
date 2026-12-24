@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../src/server/context";
 import { limitQueries, queriesPerRunFromEnv, queriesLeft } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
+import { alertChanged, runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 
@@ -134,10 +135,62 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     expect(sent.filter((r) => r.status !== "sent")).toEqual([]);
     expect(sent.map((r) => r.alert_id).filter((id) => id.startsWith("d")).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `d${i}`).sort());
     expect(sent.map((r) => r.alert_id)).not.toContain("new");
-    // All within the hour they're about, or they'd find nothing.
-    expect(sent.filter((r) => r.alert_id.startsWith("t")).length).toBeGreaterThan(8);
+    // A check that comes later still looks at its own hour.
+    expect(new Set(sent.map((r) => r.alert_id).filter((id) => id.startsWith("t"))).size).toBe(20);
     await base.close?.();
   }, 120_000);
+
+  it("sends evening digests after midnight if need be, about the day they're for, and once", async () => {
+    offline();
+    const base = await testDb();
+    await fill(base, 8);
+    await base.run("UPDATE alerts SET config = ? WHERE type = 'digest'", [JSON.stringify({ url: "https://hooks.test/x", hour: 23 })]);
+    const { db, seen } = strict(base);
+    for (let i = 0; i < 6 * 40; i++) {
+      seen.n = 0;
+      await runScheduled(await cloudflare(db, 50), T + 14 * HOUR + i * 10 * MIN);
+    }
+    // Two evenings, the 13th and the 14th; both are about the day before.
+    const sent = await base.all<{ alert_id: string; message: string }>("SELECT alert_id, message FROM alert_history WHERE alert_id LIKE 'd%'");
+    expect(sent.filter((r) => r.message.includes("2026-04-12"))).toHaveLength(8);
+    expect(sent.filter((r) => r.message.includes("2026-04-13"))).toHaveLength(8);
+    expect(sent).toHaveLength(16);
+    await base.close?.();
+  }, 60_000);
+
+  it("isn't stopped by a damaged alert, nor by a digest whose reports fail every time", async () => {
+    offline();
+    for (const limit of [50, Infinity]) {
+      const base = await testDb();
+      await fill(base, 6);
+      await base.run("UPDATE alerts SET config = '{' WHERE id = 'd1'");
+      await base.run("UPDATE sites SET timezone = 'Mars/Base' WHERE id = 's2'");
+      // Costly first, and then it fails.
+      await base.run("UPDATE sites SET settings = ? WHERE id = 's0'", [JSON.stringify({ kpiGoal: "signup" })]);
+      const { db, seen } = strict(base);
+      const failing = { ...db, all: (sql: string, params?: never[]) => (params?.includes("s0" as never) && /GROUP BY/.test(sql) ? (seen.n += 10, Promise.reject(new Error("exceeded its CPU time limit"))) : db.all(sql, params)) } as Database;
+      for (let i = 0; i < 18; i++) {
+        seen.n = limit === 50 ? 0 : -1e9;
+        await runScheduled(limit === 50 ? await cloudflare(failing, 50) : { ...(await testRuntime(failing)), platform: "node" }, T + i * 10 * MIN);
+      }
+      const sent = await base.all<{ alert_id: string }>("SELECT alert_id FROM alert_history WHERE status = 'sent' AND alert_id LIKE 'd%' ORDER BY alert_id");
+      expect(sent.map((r) => r.alert_id), String(limit)).toEqual(["d3", "d4", "d5"]);
+      await base.close?.();
+    }
+  }, 60_000);
+
+  it("doesn't take a digest for late that was turned on or changed after its hour", async () => {
+    offline();
+    const db = await testDb();
+    await fill(db, 1);
+    await alertChanged(db, "d0", T + 3 * HOUR);
+    const sent = async () => (await db.all("SELECT id FROM alert_history WHERE alert_id = 'd0'")).length;
+    await runScheduledAlerts(await cloudflare(db, 50), T + 4 * HOUR);
+    expect(await sent()).toBe(0);
+    await runScheduledAlerts(await cloudflare(db, 50), T + DAY);
+    expect(await sent()).toBe(1);
+    await db.close?.();
+  });
 
   it("sends news from Site Health to everyone, in the next runs if need be", async () => {
     offline();
