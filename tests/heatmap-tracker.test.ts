@@ -404,7 +404,15 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
 
   /** Goes to a page of an app that needs a picture: the tracker says so when its page view was counted. */
   const next = (path: string, text: string) =>
-    page.evaluate(`go("${path}"); setTimeout(() => tell("picture", 1), 50); setTimeout(() => (document.getElementById("app").innerHTML = ${JSON.stringify(text)}), 500)`);
+    page.evaluate(
+      ([path, text]) => {
+        const { go, tell } = window as unknown as { go: (path: string) => void; tell: (type: string, value: number) => void };
+        go(path);
+        setTimeout(() => tell("picture", 1), 50);
+        setTimeout(() => (document.getElementById("app")!.innerHTML = text), 500);
+      },
+      [path, text],
+    );
   const PICTURE = "11111111-0000-4000-8000-000000000003";
   const OFF = { ok: false, reason: "off", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] as string[] };
 
