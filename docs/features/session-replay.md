@@ -106,6 +106,9 @@ recorded. Without it, nothing changes: the tracking code stays small.
 - Pages under "Pages never to record" stay out. In a single-page app the old page can still be on the screen when the
   address is already the next one, so after such a page nothing more is recorded until a page loads anew. If your app
   shows such a page more than a second before the address changes, add `data-openrev-block` to it.
+- If your app's addresses look like `/#/account`, use [`script.hash.js`](../tracking/spa-and-hash-routing.md) before you
+  exclude one of them. With the ordinary script, the recorder can't know about such a page if the visitor left it before
+  the recorder loaded, and what it showed can get into the recording.
 - It works in single-page apps, and under a strict Content Security Policy that allows the tracking script. With Trusted
   Types, allow a policy named `openrev-replay` if you list the names.
 - If you [proxy](../tracking/proxy.md) the script, forward `script.replay.js` and `/api/replay` too.

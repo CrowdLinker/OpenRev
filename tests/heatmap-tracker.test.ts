@@ -49,6 +49,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   let html = "";
   let sent: Summary[] = [];
   let pictures: string[] = [];
+  let asked: string[] = [];
   /** Parts of recordings. */
   let parts: string[] = [];
   let answer: unknown = null;
@@ -71,7 +72,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
         if (summary && summary.view) sent.push(summary);
         if (summary && !summary.view) return void (res.writeHead(200, { "Content-Type": "application/json" }), res.end(JSON.stringify(rules)));
         if (pathname.startsWith("/api/heat/")) pictures.push(`${pathname.slice(10)} ${gunzipSync(body).toString()}`);
-        if (pathname.startsWith("/api/replay/")) parts.push(pathname);
+        if (pathname.startsWith("/api/replay/")) parts.push(`${req.url} ${(body[0] === 0x1f ? gunzipSync(body) : body).toString()}`);
+        if (pathname === "/api/replay") asked.push(JSON.parse(body.toString()).href);
         const file = files[pathname];
         res.writeHead(200, { "Content-Type": file ? "text/javascript" : pathname.startsWith("/api/") ? "application/json" : "text/html" });
         res.end(file ?? (pathname === "/api/replay" ? JSON.stringify(answer) : pathname.startsWith("/api/") ? "{}" : html));
@@ -87,7 +89,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   });
   afterEach(async () => {
     await page?.context().close();
-    [sent, pictures, parts, answer, rules] = [[], [], [], null, RULES];
+    [sent, pictures, asked, parts, answer, rules] = [[], [], [], [], null, RULES];
   });
 
   const open = async (body: string, opts: { path?: string; init?: string; file?: string; head?: string } = {}) => {
@@ -95,7 +97,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     page = await (await browser.newContext({ viewport: { width: 800, height: 500 } })).newPage();
     await page.addInitScript(`window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, "session-1", "visible"]] };
       window.tell = (type, value) => { if (type === "consent" && !value) openrev.dropped = openrev.pages.length; if (type === "consent") openrev.denied = !value; dispatchEvent(new CustomEvent("openrev", { detail: { type, value } })); };
-      window.go = (path) => { history.pushState(null, "", path); openrev.pages.push([location.href, 1, "session-1", "visible"]); tell("pageview", location.href); };
+      window.go = (path) => { history.pushState(null, "", path); openrev.pages.push([location.href, performance.now(), "session-1", "visible"]); tell("pageview", location.href); };
       ${opts.init ?? ""}`);
     await page.goto(base + (opts.path ?? "/"));
     const ready = opts.file ? null : page.waitForResponse((res) => res.url().endsWith("/api/heat"), { timeout: 1500 }).catch(() => null);
@@ -394,9 +396,154 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     await page.waitForTimeout(300);
     answer = { ...(answer as object), picture: "11111111-0000-4000-8000-000000000002" };
     // A new visit begins with the next page, which takes a moment to draw.
-    await page.evaluate(`history.pushState(null, "", "/two"); openrev.pages.push([location.href, 1, "session-2", "visible"]); tell("pageview", location.href); setTimeout(() => (document.getElementById("app").textContent = "new page"), 600)`);
+    await page.evaluate(`history.pushState(null, "", "/two"); openrev.pages.push([location.href, performance.now(), "session-2", "visible"]); tell("pageview", location.href); setTimeout(() => (document.getElementById("app").textContent = "new page"), 600)`);
     await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 8000 });
     expect(pictures[0]).toContain("new page");
     expect(pictures[0]).not.toContain("old page");
   }, 20_000);
+
+  /** Goes to a page of an app that needs a picture: the tracker says so when its page view was counted. */
+  const next = (path: string, text: string) =>
+    page.evaluate(`go("${path}"); setTimeout(() => tell("picture", 1), 50); setTimeout(() => (document.getElementById("app").innerHTML = ${JSON.stringify(text)}), 500)`);
+  const PICTURE = "11111111-0000-4000-8000-000000000003";
+  const OFF = { ok: false, reason: "off", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] as string[] };
+
+  it("takes pictures of pages inside an app, in the same visit, and asks only for those", async () => {
+    answer = OFF;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(300);
+    await page.evaluate(`go("/one")`);
+    await page.waitForTimeout(300);
+    expect(asked).toEqual([`${base}/`]);
+    answer = { ...OFF, picture: PICTURE };
+    await next("/two", "second page");
+    await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 8000 });
+    await next("/three", "third page");
+    await vi.waitFor(() => expect(pictures).toHaveLength(2), { timeout: 8000 });
+    expect(asked).toEqual([`${base}/`, `${base}/two`, `${base}/three`]);
+    expect([pictures[0], pictures[1]]).toEqual([expect.stringContaining("second page"), expect.stringContaining("third page")]);
+    // One that was left before it could be copied isn't.
+    await next("/four", "fourth page");
+    await page.waitForTimeout(400);
+    await page.evaluate(`go("/five")`);
+    await page.waitForTimeout(3500);
+    expect([pictures.length, parts]).toEqual([2, []]);
+    // Nor was the server asked, which would have asked nobody else for a while.
+    expect(asked).toHaveLength(3);
+    // The next page wants one while the last is under way.
+    await next("/six", "sixth page");
+    await page.waitForTimeout(500);
+    await next("/seven", "seventh page");
+    await vi.waitFor(() => expect(pictures).toHaveLength(3), { timeout: 8000 });
+    expect(pictures[2]).toContain("seventh page");
+    expect(asked.slice(3)).toEqual([`${base}/seven`]);
+  }, 40_000);
+
+  it("takes them while the visit is recorded, and the recording goes on with the newest rules", async () => {
+    const on = { ...OFF, ok: true, id: "rec-00000001" };
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ...on, picture: PICTURE, mask: [".name"] };
+    await next("/two", `second page <p class="name">Marigold</p><p id="late"></p>`);
+    await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 8000 });
+    await page.evaluate(`document.getElementById("late").textContent = "still recorded"; const p = document.createElement("p"); p.className = "name"; p.textContent = "Petunia"; document.body.append(p)`);
+    await page.waitForTimeout(300);
+    await page.goto("about:blank");
+    await vi.waitFor(() => expect(parts.join()).toContain("still recorded"), { timeout: 5000 });
+    expect(pictures[0]).toContain("second page");
+    expect(pictures[0] + parts.slice(-1)).not.toContain("Petunia");
+    expect(pictures[0]).not.toContain("Marigold");
+    // Two pages, not three: going on isn't another one.
+    expect(parts.reduce((n, p) => n + Number(/[?&]p=(-?\d+)/.exec(p)?.[1] ?? 0), 0)).toBe(2);
+  }, 30_000);
+
+  it("ends a recording when the page turned out to be excluded, and takes no picture", async () => {
+    const on = { ...OFF, ok: true, id: "rec-00000001" };
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ...on, picture: PICTURE, excludedPaths: ["/two"] };
+    await next("/two", "second page");
+    await page.waitForTimeout(3500);
+    await page.evaluate(`document.body.append("after it")`);
+    await page.goto("about:blank");
+    await page.waitForTimeout(500);
+    expect(pictures).toEqual([]);
+    expect(parts.join()).not.toContain("after it");
+    // The same when the server only says that it is.
+    await page.context().close();
+    parts = [];
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ok: false, reason: "excluded" };
+    await next("/two", "second page");
+    await page.waitForTimeout(3500);
+    await page.evaluate(`document.body.append("after it")`);
+    await page.goto("about:blank");
+    await page.waitForTimeout(500);
+    expect([pictures, parts.join().includes("after it")]).toEqual([[], false]);
+  }, 40_000);
+
+  it("sends nothing it kept under older rules, once a page turned out to be excluded", async () => {
+    const on = { ...OFF, ok: true, id: "rec-00000001" };
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await vi.waitFor(() => expect(parts).toHaveLength(1), { timeout: 8000 });
+    await page.evaluate(`go("/one"); document.getElementById("app").textContent = "page one"`);
+    await page.waitForTimeout(2500);
+    answer = { ...on, picture: PICTURE, excludedPaths: ["/one"] };
+    await next("/two", "second page");
+    await page.waitForTimeout(3500);
+    await page.goto("about:blank");
+    await page.waitForTimeout(500);
+    expect([pictures, parts.join().includes("page one")]).toEqual([[], false]);
+  }, 30_000);
+
+  it("takes the picture also when the visit can't be recorded any longer", async () => {
+    const on = { ...OFF, ok: true, id: "rec-00000001" };
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ...OFF, reason: "too_long", picture: PICTURE };
+    await next("/two", "second page");
+    await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 8000 });
+  }, 20_000);
+
+  it("begins the recording a goal asked for while a picture was under way, and still takes the picture", async () => {
+    answer = { ...OFF, reason: "not_sampled" };
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js", init: `const ask = fetch; fetch = async (...a) => { const r = await ask(...a); if (location.pathname === "/two" && String(a[0]).endsWith("/replay") && !window.slow) { window.slow = 1; await new Promise((done) => setTimeout(done, 2500)); } return r; };` });
+    await page.waitForTimeout(300);
+    answer = { ...OFF, reason: "not_sampled", picture: PICTURE };
+    await next("/two", "second page");
+    await vi.waitFor(() => expect(asked).toHaveLength(2), { timeout: 8000 });
+    answer = { ...OFF, ok: true, id: "rec-00000001" };
+    await page.evaluate(`tell("goal", "signup")`);
+    await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(parts.join()).toContain("second page"), { timeout: 10_000 });
+  }, 40_000);
+
+  it("begins nothing for a picture after consent was withdrawn, or once masking failed", async () => {
+    const on = { ...OFF, ok: true, id: "rec-00000001" };
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ...on, picture: PICTURE };
+    await page.evaluate(`go("/two"); openrev.dropped = openrev.pages.length; tell("consent", false); tell("picture", 1)`);
+    await page.waitForTimeout(2500);
+    await page.evaluate(`document.body.append("after it")`);
+    await page.goto("about:blank");
+    await page.waitForTimeout(500);
+    expect([asked.length, pictures, parts.join().includes("after it")]).toEqual([1, [], false]);
+    await page.context().close();
+    asked = [];
+    answer = on;
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(500);
+    answer = { ...on, picture: PICTURE };
+    await page.evaluate(`const text = JSON.stringify; JSON.stringify = (v, ...a) => { if (v && v.type === 3) throw new Error("broken"); return text(v, ...a); }; document.body.append("x"); setTimeout(() => { JSON.stringify = text; go("/two"); tell("picture", 1); }, 200)`);
+    await page.waitForTimeout(3500);
+    expect([asked.length, pictures]).toEqual([1, []]);
+  }, 40_000);
 });

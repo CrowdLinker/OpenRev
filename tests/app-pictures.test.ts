@@ -1,4 +1,5 @@
-// The recorder in a single-page app, in a real browser: what happens on other pages or goes wrong while it starts.
+// The recorder in a single-page app, in a real browser: it takes pictures of pages while it records, and whatever goes
+// wrong or changes meanwhile, nothing gets out that the owner's newest rules hide.
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -17,6 +18,7 @@ const ON = { ...OFF, ok: true, id: "rec-00000001", reason: undefined };
 const picture = "11111111-0000-4000-8000-000000000003";
 interface Part {
   id: string;
+  pages: number;
   text: string;
   query: string;
   events: { type: number; data: { source?: number } }[];
@@ -31,10 +33,18 @@ async function newVisitor(browser: Browser) {
     delay: 0,
     /** Runs in the page before the recorder loads. */
     early: "",
+    /** More of the page. */
+    more: "",
+    /** How many parts it fails to take. */
+    failing: 0,
+    /** How many times the recorder gets no answer it can read. */
+    silent: 0,
     /** Paths and visits it was asked about. */
     asked: [] as string[],
     parts: [] as Part[],
     pictures: [] as string[],
+    /** How often a part arrived, taken or not. */
+    tries: 0,
   };
   let html = "";
   const server = createServer((req, res) => {
@@ -44,15 +54,18 @@ async function newVisitor(browser: Browser) {
       const url = new URL(req.url!, "http://x");
       const raw = Buffer.concat(chunks);
       const text = (raw[0] === 0x1f ? gunzipSync(raw) : raw).toString();
-      const json = (value: unknown) => void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+      const json = (value: unknown, status = 200) => void res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
       if (url.pathname === "/recorder.js") return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(recorder);
       if (url.pathname === "/api/replay") {
         const { href, sessionId } = JSON.parse(text);
         v.asked.push(`${new URL(href).pathname} ${sessionId}`);
+        if (v.silent-- > 0) return void res.writeHead(502).end("Bad gateway");
         return void setTimeout(json, v.delay, v.answer);
       }
       if (url.pathname.startsWith("/api/replay/")) {
-        v.parts.push({ id: url.pathname.slice(12), text, query: url.search, events: JSON.parse(text).events });
+        v.tries++;
+        if (v.failing-- > 0) return json({}, 500);
+        v.parts.push({ id: url.pathname.slice(12), pages: Number(url.searchParams.get("p") ?? 0), text, query: url.search, events: JSON.parse(text).events });
         return json({ ok: true });
       }
       if (url.pathname.startsWith("/api/heat/")) return v.pictures.push(text), json({ ok: true });
@@ -67,12 +80,12 @@ async function newVisitor(browser: Browser) {
   };
 
   const open = async (path = "/", wait = 500, first?: () => Promise<unknown>) => {
-    html = `<!doctype html><title>Shop</title><div id="app">first page</div>`;
+    html = `<!doctype html><title>Shop</title><div id="app">first page</div>${v.more}`;
     v.page = await (await browser.newContext()).newPage();
     await v.page.addInitScript(`window.visit = "session-1"; window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, visit, "visible"]] };
       window.tell = (type, value) => { if (type === "consent" && !value) openrev.dropped = openrev.pages.length; if (type === "consent") openrev.denied = !value; dispatchEvent(new CustomEvent("openrev", { detail: { type, value } })); };
       window.app = (html) => { document.getElementById("app").innerHTML = html; };
-      window.go = (path, html) => { history.pushState(null, "", path); openrev.pages.push([location.href, performance.now(), visit, "visible"]); tell("pageview", location.href); if (html) app(html); };`);
+      window.go = (path, html, wanted) => { history.pushState(null, "", path); openrev.pages.push([location.href, performance.now(), visit, "visible"]); tell("pageview", location.href); if (html) app(html); if (wanted) tell("picture", 1); };`);
     await v.page.goto(base + path);
     await first?.();
     if (v.early) {
@@ -84,13 +97,17 @@ async function newVisitor(browser: Browser) {
     await v.page.waitForTimeout(wait);
   };
   const asks = (n: number) => vi.waitFor(() => expect(v.asked).toHaveLength(n), { timeout: 8000, interval: 20 });
+  /** Opens another page of the app. The tracker says that it needs a picture. */
+  const next = (path: string, content: string) => v.page.evaluate(([path, content]) => (window as unknown as { go: (...a: unknown[]) => void }).go(path, content, true), [path, content]);
   /** Leaves the website, and gives everything that was ever sent. */
   const leave = async () => {
     await v.page.goto("about:blank");
     await v.page.waitForTimeout(500);
     return [...v.parts.map((p) => p.text), ...v.pictures].join("\n");
   };
-  return Object.assign(v, { end, open, asks, leave });
+  /** The kinds of events of a recording, in order: 4 and 2 are a copy of the whole page. */
+  const kinds = () => v.parts.flatMap((p) => p.events.map((e) => e.type));
+  return Object.assign(v, { end, open, asks, next, leave, kinds });
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
@@ -282,5 +299,230 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     expect(v.parts.map((p) => [p.id, p.query])).toEqual([["rec-00000002", "?p=1"]]);
     // It begins with a copy of the page.
     expect(v.parts[0].events.slice(0, 2).map((e) => e.type)).toEqual([4, 2]);
+  });
+
+  // A rule that can't be used stops everything. It must not look like the rules in use the next time.
+  const BROKEN = { mask: ["a:::b"], block: [".secret"], maskText: "all", excludedPaths: ["/account"] };
+  test.concurrent.for([
+    ["a recording", ON],
+    ["a picture", { ...OFF, picture }],
+  ] as [string, object][])("sends nothing with a selector the browser can't use, however often it's asked for %s", async ([, answer], { v }) => {
+    v.answer = { ...answer, ...BROKEN };
+    v.more = `<p class="secret">Marigold</p>`;
+    await v.open();
+    await v.page.evaluate(`tell("consent", true)`);
+    await v.asks(2);
+    await v.page.waitForTimeout(1500);
+    await v.page.evaluate(`visit = "session-2"; go("/two", "second page")`);
+    await v.asks(3);
+    await v.page.waitForTimeout(1500);
+    await v.page.evaluate(`go("/account", "Balance")`);
+    await v.page.waitForTimeout(1500);
+    expect(await v.leave()).toBe("");
+  });
+
+  test.concurrent.for(["session-1", "session-2"])("ends the recording when such a selector arrives with a picture, also on the next page: %s", async (visit, { v }) => {
+    v.more = `<p class="secret">Marigold</p>`;
+    await v.open();
+    // Not sent yet when the rules change.
+    v.answer = { ...ON, ...BROKEN, picture };
+    await v.next("/two", "second page");
+    await v.asks(2);
+    await v.page.waitForTimeout(300);
+    await v.page.evaluate(`visit = "${visit}"; go("/three", "third page")`);
+    await v.page.waitForTimeout(2000);
+    expect(await v.leave()).toBe("");
+    // The next visit may ask, as the rules can be others by then.
+    expect(v.asked).toHaveLength(visit === "session-1" ? 2 : 3);
+  });
+
+  test.concurrent("sends nothing of a page of which the server says that it's excluded, also not what it drew before", async ({ v }) => {
+    await v.open();
+    v.answer = { ok: false, reason: "excluded" };
+    v.delay = 700;
+    await v.next("/two", `Balance <i id="clock"></i>`);
+    // The page goes on changing, so the last event is always a new one.
+    await v.page.evaluate(`setInterval(() => (document.getElementById("clock").textContent = "tick " + Math.random()), 100); 0`);
+    await v.asks(2);
+    await v.page.waitForTimeout(1500);
+    expect(await v.leave()).not.toMatch(/Balance|tick/);
+    expect(v.pictures).toEqual([]);
+  });
+
+  test.concurrent("doesn't try a part again that was kept under older rules", async ({ v }) => {
+    v.failing = 1;
+    v.more = `<p class="name">Marigold</p>`;
+    await v.open();
+    await vi.waitFor(() => expect(v.tries).toBe(1), { timeout: 8000 });
+    v.answer = { ...ON, picture, mask: [".name"] };
+    await v.next("/two", "second page");
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    // The next part, which would have taken the other one along.
+    await vi.waitFor(() => expect(v.parts.length).toBeGreaterThan(0), { timeout: 8000 });
+    const text = await v.leave();
+    expect(text).toContain("second page");
+    expect(text).not.toContain("Marigold");
+  });
+
+  test.concurrent("follows newer rules also when no picture is needed any more", async ({ v }) => {
+    await v.open();
+    v.answer = { ...ON, mask: [".name"], excludedPaths: ["/three"] };
+    await v.next("/two", `second page <p class="name">Marigold</p>`);
+    await v.asks(2);
+    await v.page.waitForTimeout(300);
+    await v.page.evaluate(`document.body.insertAdjacentHTML("beforeend", "<p class=name>Petunia</p><p>and more</p>")`);
+    await v.page.waitForTimeout(1300);
+    // What the page did in the last second before an excluded one isn't sent either.
+    await v.page.evaluate(`document.body.append("the last"); setTimeout(() => go("/three", "Balance"), 100)`);
+    await v.page.waitForTimeout(1300);
+    const text = await v.leave();
+    expect(text).toContain("and more");
+    expect(text).not.toMatch(/Marigold|Petunia|Balance/);
+  });
+
+  test.concurrent("goes on recording as it is when nothing is needed and the rules stay", async ({ v }) => {
+    await v.open();
+    await v.next("/two", "second page");
+    await v.asks(2);
+    await v.page.waitForTimeout(300);
+    await v.page.evaluate(`document.body.append("and more")`);
+    expect(await v.leave()).toContain("and more");
+    expect(v.kinds().filter((type) => type === 2)).toHaveLength(1);
+  });
+
+  test.concurrent("begins the recording anew after each picture, and counts every page once", async ({ v }) => {
+    await v.open();
+    v.answer = { ...ON, picture };
+    for (const [i, name] of ["shoes", "hats"].entries()) {
+      await v.next(`/${name}`, `All our ${name}`);
+      await vi.waitFor(() => expect(v.pictures).toHaveLength(i + 1), { timeout: 8000 });
+      await v.page.evaluate((name) => document.body.append(`after the ${name}`), name);
+    }
+    const text = await v.leave();
+    expect(text).toContain("after the shoes");
+    expect(text).toContain("after the hats");
+    expect(v.kinds().filter((type) => type === 2)).toHaveLength(3);
+    expect(v.parts.reduce((n, p) => n + p.pages, 0)).toBe(3);
+  });
+
+  test.concurrent("takes no picture when another page was open while the server is asked", async ({ v }) => {
+    await v.open();
+    v.answer = { ...ON, picture };
+    v.delay = 600;
+    await v.next("/one", "page one");
+    await v.asks(2);
+    await v.page.evaluate(`go("/two", "Marigold"); go("/one")`);
+    await v.page.waitForTimeout(3000);
+    expect(v.pictures).toEqual([]);
+  });
+
+  test.concurrent("starts for the new visit when one begins while it waits", async ({ v }) => {
+    v.answer = OFF;
+    await v.open();
+    v.answer = { ...ON, picture };
+    await v.page.evaluate(`visit = "session-2"; go("/one", "page one")`);
+    await v.asks(2);
+    v.answer = { ...ON, id: "rec-00000003" };
+    await v.page.evaluate(`visit = "session-3"; go("/two", "page two")`);
+    await v.asks(3);
+    await v.page.waitForTimeout(1500);
+    await v.leave();
+    expect(v.asked.slice(1)).toEqual(["/one session-2", "/two session-3"]);
+    expect(new Set(v.parts.map((p) => p.id))).toEqual(new Set(["rec-00000003"]));
+  });
+
+  test.concurrent("stops when the masking fails as the recording begins, and the next visit's begins whole", async ({ v }) => {
+    await v.open();
+    v.answer = { ...ON, picture };
+    // The second copy of the page is the one the recording goes on with. The first is the picture.
+    await v.page.evaluate(`const text = JSON.stringify; let n = 0; JSON.stringify = (v, ...a) => { if (v && v.type === 2 && ++n === 2) throw new Error("broken"); return text(v, ...a); }; 0`);
+    await v.next("/two", "second page");
+    await v.asks(2);
+    await v.page.waitForTimeout(1500);
+    await v.page.evaluate(`document.body.append("Marigold"); document.body.lastChild.remove()`);
+    await v.page.waitForTimeout(200);
+    // Nor is it tried again in this visit.
+    await v.next("/three", "third page");
+    await v.page.waitForTimeout(1800);
+    expect(v.asked).toHaveLength(2);
+    v.answer = { ...ON, id: "rec-00000002" };
+    await v.page.evaluate(`visit = "session-2"; go("/four", "fourth page")`);
+    await v.asks(3);
+    await v.page.waitForTimeout(1000);
+    expect(await v.leave()).not.toContain("Marigold");
+    expect(v.parts.filter((p) => p.id === "rec-00000002")[0].events.slice(0, 2).map((e) => e.type)).toEqual([4, 2]);
+  });
+
+  test.concurrent("asks for no more pictures once the masking failed in one", async ({ v }) => {
+    v.answer = OFF;
+    await v.open();
+    v.answer = { ...OFF, picture };
+    await v.page.evaluate(`const text = JSON.stringify; JSON.stringify = (v, ...a) => { if (v && v.type === 2) throw new Error("broken"); return text(v, ...a); }; 0`);
+    await v.next("/two", "second page");
+    await v.asks(2);
+    await v.page.waitForTimeout(500);
+    await v.next("/three", "third page");
+    await v.page.waitForTimeout(2500);
+    expect([v.asked.length, v.pictures]).toEqual([2, []]);
+  });
+
+  test.concurrent("asks once for a page a new visit begins with", async ({ v }) => {
+    v.answer = OFF;
+    await v.open();
+    v.answer = { ...OFF, picture };
+    await v.page.evaluate(`visit = "session-2"`);
+    await v.next("/two", "second page");
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    await v.page.waitForTimeout(2000);
+    expect([v.asked.length, v.pictures.length]).toEqual([2, 1]);
+  });
+
+  test.concurrent("doesn't lose the pages and clicks of a part it leaves out for newer rules", async ({ v }) => {
+    v.failing = 1;
+    await v.open();
+    await v.page.click("#app");
+    await v.page.click("#app");
+    await vi.waitFor(() => expect(v.tries).toBe(1), { timeout: 8000 });
+    v.answer = { ...ON, picture, mask: [".name"] };
+    await v.next("/two", "second page");
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    await v.leave();
+    const total = (name: string) => v.parts.reduce((n, p) => n + Number(new URLSearchParams(p.query).get(name) ?? 0), 0);
+    expect([total("p"), total("c")]).toEqual([2, 2]);
+  });
+
+  test.concurrent("doesn't send a part that is being compressed when newer rules arrive", async ({ v }) => {
+    v.more = `<p class="name">Marigold</p>`;
+    // The first part takes long to compress, as on a slow phone.
+    v.early = `const blob = Response.prototype.blob; let n = 0; Response.prototype.blob = async function () { const first = !n++; const b = await blob.call(this); if (first) { window.packing = true; await new Promise((done) => setTimeout(done, 3000)); } return b; }; 0`;
+    await v.open();
+    await v.page.waitForFunction("window.packing", undefined, { timeout: 8000 });
+    v.answer = { ...ON, picture, mask: [".name"] };
+    await v.next("/two", "second page");
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    await v.page.waitForTimeout(2000);
+    const text = await v.leave();
+    expect(text).toContain("second page");
+    expect(text).not.toContain("Marigold");
+    expect(v.parts.reduce((n, p) => n + p.pages, 0)).toBe(2);
+  });
+
+  test.concurrent("asks once for a new visit that begins while it asks for the last one", async ({ v }) => {
+    v.answer = OFF;
+    await v.open();
+    v.delay = 500;
+    await v.page.evaluate(`visit = "session-2"; go("/one", "page one"); setTimeout(() => { visit = "session-3"; go("/two", "page two"); }, 200)`);
+    await v.page.waitForTimeout(2500);
+    expect(v.asked.slice(1)).toEqual(["/one session-2", "/two session-3"]);
+  });
+
+  test.concurrent("asks again on a later page when it got no answer the first time", async ({ v }) => {
+    v.silent = 1;
+    v.answer = { ...ON, picture };
+    await v.open();
+    await v.next("/two", "second page");
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    expect(await v.leave()).toContain("second page");
+    expect(v.parts.length).toBeGreaterThan(0);
   });
 });

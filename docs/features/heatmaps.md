@@ -25,10 +25,9 @@ time, and desktop, phone or tablet.
   this.
 - The page is shown as it was when the picture was made. A new picture is made after two weeks. Clicks on something that
   isn't on the picture, such as a closed menu, count as "elsewhere". An owner or admin can delete a picture; the next
-  visitor who opens the page directly or reloads it makes a new one.
-- **In a single-page app**, a page gets its picture only from a visit that opens it directly or reloads it, not from one
-  that reaches it inside the app. Until then the list has the numbers, without a picture. To get one, open the page's
-  address yourself, in a browser that isn't excluded and that allows tracking.
+  visitor who opens the page makes a new one.
+- In a single-page app, a page is copied for its picture a second after it was opened. One that takes longer to
+  load can be missing parts, or still show the page before it: delete the picture to get another.
 - Pictures and styles come from your website, as in [recordings](session-replay.md#watching).
 
 Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links and API keys can't.
@@ -45,6 +44,9 @@ Owners and admins can see heatmaps. Viewers can if you allow it in the settings.
 - Measuring starts when the page is done loading. A click before that is missing.
 - In a single-page app, each page counts on its own. Pages you exclude, and those under "Pages never to record", are
   left out.
+- If your app's addresses look like `/#/account`, use [`script.hash.js`](../tracking/spa-and-hash-routing.md) before you
+  exclude one of them. With the ordinary script, OpenRev can't know about such a page if the visitor left it before the
+  recorder loaded, and what it showed can get into a picture.
 - Visits are counted as always, also when nothing is measured.
 - **On Cloudflare with 50 queries per run** (the Free plan), OpenRev adds up about 3,000 page views a day, for all your
   websites together. With three or more busy ones it falls behind, and page views that wait for 14 days are deleted

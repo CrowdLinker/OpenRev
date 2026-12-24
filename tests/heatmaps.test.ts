@@ -119,7 +119,7 @@ describe.each([
     // Recording stays off.
     expect([on.settings.heatmaps, on.settings.enabled]).toEqual([true, false]);
     forgetRates();
-    expect(await open("a")).toEqual({ ok: true, load: ["heatmap", "replay"] });
+    expect(await open("a")).toEqual({ ok: true, load: ["heatmap", "replay"], picture: true });
   });
 
   it("keeps the last version of a page view, and nothing that isn't one", async () => {
@@ -524,7 +524,7 @@ describe.each([
     // The visit itself isn't recorded.
     expect(json).toMatchObject({ ok: false, reason: "off", maskText: "personal", excludedPaths: [] });
     expect(json.id).toBeUndefined();
-    expect((await open("b")).load).toEqual(["heatmap"]);
+    expect(await open("b")).toEqual({ ok: true, load: ["heatmap"] });
     expect((await start("b")).json).toEqual({ ok: false, reason: "off" });
     expect((await post(`/api/heat/${json.picture}`, "not zipped")).json).toEqual({ ok: false });
     expect((await post("/api/heat/11111111-0000-4000-8000-000000000000", await zipped("x"))).json).toEqual({ ok: false });
