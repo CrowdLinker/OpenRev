@@ -25,6 +25,7 @@ import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
+import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
 /** Breakdown names used by DataFast's API, mapped to OpenRev dimensions. */
@@ -338,6 +339,12 @@ export function v1Routes() {
     const profile = await stats.visitorProfile(c.get("rt").db, s, c.req.param("visitorId"), { revenue: c.get("canSeeRevenue") });
     if (!profile) fail(404, "Visitor not found");
     return ok(c, profile, { currency: s.currency });
+  });
+
+  /** Erases a person: their visits and identity go, their payments stay as amounts. */
+  app.post("/erase", async (c) => {
+    const s = await site(c, "admin");
+    return ok(c, await eraseRoute(c, { site: s, canSeeRevenue: c.get("canSeeRevenue") }));
   });
 
   app.get("/payments", async (c) => {

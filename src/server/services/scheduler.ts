@@ -4,6 +4,7 @@ import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
+import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
 import { syncAllAds } from "./ads";
@@ -90,6 +91,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
     await deleteOldSpeed(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
+    await deleteLeftoverRecordings(rt.db, now);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
@@ -102,6 +104,10 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     const cutoff = now - days * 86_400_000;
     await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
   }
+
+  // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
+  await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));
+  if (rt.replay?.store) await run("replay-delete", 60_000, () => purgeRecordings(rt, now));
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
