@@ -336,7 +336,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 | Alerts | Slack, Discord, Telegram, email, webhooks | Email | Telegram |
 | API, CLI and MCP server | ✅ | ✅ | ✅ read-only, plus a Payments API |
 
-**Where they do more:** DataFast has phone apps, watches Reddit as well as 𝕏, and there's no server to look after. DataBull reports the hours people buy, and how far buyers read compared with everyone else.
+**Where they do more:** DataFast has phone apps, watches Reddit as well as 𝕏, and there's no server to look after. DataBull reports the hours people buy, and how long buyers read compared with everyone else.
 
 <sub>From each product's own website in December 2026. "Not listed" means we didn't find it there; it may still exist. The [full comparison](https://openrev.si/compare) covers Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Moving over? OpenRev understands <code>window.datafast()</code>, <code>data-fast-goal</code> and <code>datafast_visitor_id</code>: follow the [DataFast migration guide](docs/guides/migrate-from-datafast.md).</sub>
 
