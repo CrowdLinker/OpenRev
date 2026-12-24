@@ -24,6 +24,15 @@ struct AppTests {
         return false
     }
 
+    /// The words themselves, as the lists of visitors and of what happened say them, for a server's clock that's ahead.
+    @Test func neverSaysThatSomethingIsStillToCome() {
+        let date = Formats.past(.now.addingTimeInterval(120)), english = Locale(identifier: "en_US")
+        for style in [Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow, locale: english), .init(presentation: .named, unitsStyle: .abbreviated, locale: english)] {
+            let text = date.formatted(style)
+            #expect(text.hasSuffix("ago"), "\(text)")
+        }
+    }
+
     /// Whoever may no longer see revenue has none of it left on their device: not in reports, nor in widgets.
     @Test func forgetsAmountsWithThePermission() async throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), suite = "tests-\(UUID().uuidString)"

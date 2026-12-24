@@ -14,7 +14,7 @@ struct StatusBanner<Value: Decodable & Sendable>: View {
                 Image(systemName: problem.symbol)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(problem.title).fontWeight(.medium)
-                    if let date = reading.loaded?.date { Text("Saved \(date, format: .relative(presentation: .named))").foregroundStyle(.secondary) }
+                    if let date = reading.loaded?.date { Text("Saved \(Formats.past(date), format: .relative(presentation: .named))").foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 8)
                 Button("Try again") { window.refresh() }.buttonStyle(.bordered).controlSize(.small)
@@ -28,7 +28,7 @@ struct StatusBanner<Value: Decodable & Sendable>: View {
                 ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Still waiting for the server…")
-                    if reading.isSaved, let date = reading.loaded?.date { Text("Saved \(date, format: .relative(presentation: .named))") }
+                    if reading.isSaved, let date = reading.loaded?.date { Text("Saved \(Formats.past(date), format: .relative(presentation: .named))") }
                 }
                 .foregroundStyle(.secondary)
                 Spacer()

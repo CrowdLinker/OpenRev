@@ -90,6 +90,13 @@ private let egypt = Formats(locale: Locale(identifier: "ar_EG"))
         #expect(plain(us.days(from: .init(year: 2026, month: 11, day: 23), to: .init(year: 2026, month: 12, day: 22))) == "Nov 23 – Dec 22, 2026")
     }
 
+    @Test func whatHappenedIsNeverStillToCome() {
+        let now = Date(timeIntervalSince1970: 1_798_000_000)
+        #expect(Formats.past(now.addingTimeInterval(120), at: now) == now.addingTimeInterval(-1))
+        #expect(Formats.past(now, at: now) == now.addingTimeInterval(-1))
+        #expect(Formats.past(now.addingTimeInterval(-120), at: now) == now.addingTimeInterval(-120))
+    }
+
     @Test func places() {
         #expect(us.country("DE") == "Germany")
         #expect(germany.country("DE") == "Deutschland")

@@ -90,7 +90,7 @@ struct VisitorScreen: View {
         add("First came from", first.map { $0.source ?? $0.channel ?? String(localized: "Direct / None") })
         add("Campaign", first?.campaign)
         add("First visit", visitor.firstSeen.map { formats.dateAndTime($0, in: site.timeZone) })
-        add("Last seen", visitor.lastSeen.map { formats.dateAndTime($0, in: site.timeZone) })
+        add("Last seen", visitor.lastSeen.map { formats.dateAndTime(Formats.past($0), in: site.timeZone) })
         add("Device", last.map { [$0.device.map(DeviceName.of), $0.os, $0.browser].compactMap { $0 }.joined(separator: ", ") })
         add("User id", visitor.userID)
         for (key, value) in visitor.properties.sorted(by: { $0.key < $1.key }) { rows.append((key, value)) }

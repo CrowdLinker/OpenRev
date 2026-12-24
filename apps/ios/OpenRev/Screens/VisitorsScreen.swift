@@ -180,7 +180,7 @@ struct ActivityRow: View {
                 Text([activity.who, activity.origin.source].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text(activity.date, format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
+            Text(Formats.past(activity.date), format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
         }
         .accessibilityElement(children: .combine)
     }
@@ -240,7 +240,7 @@ struct VisitorRow: View {
                 if let revenue = visitor.revenue, revenue != 0 {
                     Text(formats.money(revenue, currency ?? site.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money)
                 }
-                if let date = visitor.lastSeen { Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated)).font(.footnote).foregroundStyle(.secondary) }
+                if let date = visitor.lastSeen { Text(Formats.past(date), format: .relative(presentation: .named, unitsStyle: .abbreviated)).font(.footnote).foregroundStyle(.secondary) }
             }
             .layoutPriority(1)
         }

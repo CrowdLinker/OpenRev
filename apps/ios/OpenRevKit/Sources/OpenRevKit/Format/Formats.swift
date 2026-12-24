@@ -140,6 +140,10 @@ public struct Formats: Sendable, Hashable {
         date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).day().month(.abbreviated))
     }
 
+    /// For "2 min. ago": something that happened is never still to come. A server's clock can be ahead of this device's.
+    /// A second, because the words for no time at all begin with "in".
+    public static func past(_ date: Date, at now: Date = .now) -> Date { min(date, now.addingTimeInterval(-1)) }
+
     public func dateAndTime(_ date: Date, in timeZone: TimeZone) -> String {
         date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).day().month(.abbreviated).year().hour().minute())
     }
