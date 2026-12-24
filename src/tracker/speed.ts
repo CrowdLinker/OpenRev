@@ -17,6 +17,8 @@ interface OptionalApi {
   pages: [string, number, string, string][];
   /** How many of the pages were viewed before consent was withdrawn. */
   dropped?: number;
+  /** Notices a consent that was withdrawn in another tab. Only in the consent build. */
+  check?: () => void;
   sessionId: () => string;
 }
 
@@ -149,6 +151,7 @@ const REPORTED_FROM = 40;
 
     /** Sends the views that weren't sent yet. */
     function report() {
+      api.check?.();
       observers.forEach(([o, take]) => (o.takeRecords() as Entry[]).forEach(take));
       while (sent < views.length) reportVisit(views[sent][2]);
     }
@@ -183,9 +186,9 @@ const REPORTED_FROM = 40;
     }
 
     addEventListener("openrev", (e) => {
-      const { type, value } = (e as CustomEvent<{ type: string; value: unknown }>).detail;
+      const { type } = (e as CustomEvent<{ type: string }>).detail;
       // The visitor took their consent back: what's left of the visit so far is dropped.
-      if (type === "consent" && !value) sent = views.length;
+      if (type === "consent") sent = Math.max(sent, api.dropped || 0);
       if (type !== "pageview") return;
       const i = views.length - 1;
       (live[i] = live[i] || blank()).before = perf.interactionCount;

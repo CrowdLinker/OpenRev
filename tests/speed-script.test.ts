@@ -269,7 +269,10 @@ function browser(entries: Entry[], opts: { pages?: [string, number][]; backgroun
       pages.push([`https://shop.test${path}`, at, state.session, "visible"]);
       on.openrev({ detail: { type: "pageview", value: pages.at(-1)![0] } });
     },
-    withdraw: () => on.openrev({ detail: { type: "consent", value: false } }),
+    withdraw() {
+      (g.openrev as { dropped?: number }).dropped = pages.length;
+      on.openrev({ detail: { type: "consent", value: false } });
+    },
     hide() {
       state.visibilityState = "hidden";
       on.visibilitychange({});

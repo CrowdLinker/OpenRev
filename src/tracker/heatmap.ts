@@ -12,8 +12,10 @@ interface OptionalApi {
   pages: [string, number, string, string][];
   /** How many of the pages were viewed before consent was withdrawn. */
   dropped?: number;
-  /** Consent was withdrawn, and not given again. */
+  /** The visitor said no, and not yes since. */
   denied?: boolean;
+  /** Notices a consent that was withdrawn in another tab. Only in the consent build. */
+  check?: () => void;
   /** Set when this runs, so that a page that loads it twice isn't counted twice. */
   heatmap?: boolean;
 }
@@ -185,6 +187,7 @@ const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
 
   /** Sent when the page is hidden, and again if more happens after: the server keeps the last. */
   function send() {
+    tracker!.check?.();
     const v = now;
     if (!v || !v.changed || !v.shown) return;
     v.changed = false;

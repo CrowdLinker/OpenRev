@@ -116,14 +116,21 @@ interface Payload {
   let cookieless = __CONSENT__ ? alwaysCookieless || getCookie(CONSENT_COOKIE) !== "1" : alwaysCookieless;
   /** The consent flag is in a cookie. (Not where the browser blocks cookies: then its absence says nothing.) */
   let flagged = __CONSENT__ ? !cookieless : undefined;
-  /** Consent can be withdrawn in another tab, or on a later page before the visitor comes back to this one. */
+  /**
+   * Consent can be withdrawn in another tab, or on a later page before the visitor comes back to this one. Given again
+   * there, the visitor has another id: then this tab goes on with that one.
+   */
   const checkConsent = __CONSENT__
     ? () => {
-        if (flagged && getCookie(CONSENT_COOKIE) !== "1") setConsent!(false);
+        if (!flagged) return;
+        const id = getCookie(VISITOR_COOKIE);
+        if (getCookie(CONSENT_COOKIE) !== "1") setConsent!(false);
+        else if (mem.v && validId(id) && id !== mem.v) {
+          endVisit!();
+          tell("consent", false);
+        }
       }
     : null;
-  /** Links with the visitor's ids in them: the link, its address before and after. */
-  const tagged: [HTMLAnchorElement, string, string][] = [];
 
   // In-memory ids keep events of this page consistent even if cookies are blocked.
   const mem: { v: string | null; s: string | null } = { v: null, s: null };
@@ -413,9 +420,7 @@ interface Payload {
         changed = true;
       }
     }
-    if (!changed) return;
-    if (__CONSENT__ && vid) tagged.push([a, a.href, url.toString()]);
-    a.href = url.toString();
+    if (changed) a.href = url.toString();
   }
 
   function onClick(e: Event) {
@@ -535,9 +540,41 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Consent mode (consent build only)
   // ---------------------------------------------------------------------------
+  /** The visit that had consent is over: nothing measured in it is sent any more, and its ids are gone from the page. */
+  const endVisit = __CONSENT__
+    ? () => {
+        const ids = [mem.v, mem.s, ...pages.map((p) => p[2])];
+        mem.v = mem.s = null;
+        engaged = 0;
+        if (visibleSince) visibleSince = Date.now();
+        // For the optional files, also those that load only now.
+        api$.dropped = pages.length;
+        for (const a of Array.from(d.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+          try {
+            const url = new URL(a.href);
+            const ours = Array.from(url.searchParams.entries()).filter(([name, value]) => /^_or_[vs]id$|^client_reference_id$|openrev_(visitor|session)_id/.test(name) && ids.indexOf(value) >= 0);
+            ours.forEach(([name]) => url.searchParams.delete(name));
+            if (ours.length) a.href = url.toString();
+          } catch {
+            /* not an address */
+          }
+        }
+        try {
+          sessionStorage.removeItem("openrev_cart");
+        } catch {
+          /* storage unavailable */
+        }
+      }
+    : null;
   const setConsent = __CONSENT__
     ? (granted: boolean) => {
-        if (alwaysCookieless || granted === !cookieless) return;
+        if (alwaysCookieless || granted === !cookieless) {
+          // Nothing changes for how the visit is counted. But a no ends recording and heatmaps also where they include
+          // visitors without cookies, and a yes after it allows them again.
+          if (!!api$.denied === !granted) return;
+          api$.denied = !granted;
+          return tell("consent", granted);
+        }
         if (granted) {
           // Keep the visit going: the cookieless session becomes the cookie session, and the server moves it to the new
           // visitor id sent with the consent event.
@@ -563,7 +600,7 @@ interface Payload {
           log("Consent given: using cookies");
         } else {
           [VISITOR_COOKIE, SESSION_COOKIE, CONSENT_COOKIE].forEach((name) => setCookie(name, "", 0));
-          mem.v = mem.s = null;
+          endVisit!();
           // Start a new cookieless session: the stored one now belongs to the consented visitor.
           try {
             sessionStorage.removeItem(SESSION_COOKIE);
@@ -572,13 +609,6 @@ interface Payload {
           }
           cookieless = true;
           flagged = false;
-          // What was measured until now isn't sent any more.
-          engaged = 0;
-          if (visibleSince) visibleSince = Date.now();
-          tagged.reverse().forEach(([a, before, after]) => a.href === after && (a.href = before));
-          tagged.length = 0;
-          // For the optional files, also those that load only now: the visit of these pages is over.
-          api$.dropped = pages.length;
           log("Consent withdrawn: cookies removed, cookieless from now on");
         }
         api$.denied = !granted;
@@ -646,8 +676,10 @@ interface Payload {
     api?: string;
     /** How many of the pages were viewed before consent was withdrawn. */
     dropped?: number;
-    /** Consent was withdrawn, and not given again. */
+    /** The visitor said no, and not yes since. */
     denied?: boolean;
+    /** Looks whether consent was withdrawn elsewhere. The optional files ask before they send. */
+    check?: () => void;
   };
   api$.visitorId = api$.getVisitorId = visitorId;
   api$.sessionId = api$.getSessionId = sessionId;
@@ -655,6 +687,7 @@ interface Payload {
   api$.send = send;
   api$.pages = pages;
   api$.api = api;
+  if (__CONSENT__) api$.check = checkConsent!;
 
   const queued: unknown[][] = [];
   ["openrev", "datafast"].forEach((k) => {
