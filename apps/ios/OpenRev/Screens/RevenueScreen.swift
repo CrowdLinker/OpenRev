@@ -151,7 +151,8 @@ struct RevenueScreen: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(recurringGroup.dimension.display(row.value, formats)).font(.subheadline).lineLimit(1)
-                                    FactsLine(facts: movement(row)).font(.footnote).foregroundStyle(.secondary)
+                                    // Never what's new without what's lost.
+                                    Text(movement(row)).font(.footnote).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer(minLength: 8)
                                 Text(money(row.mrr, recurringBy)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.money).layoutPriority(1)
@@ -165,11 +166,11 @@ struct RevenueScreen: View {
         .accessibilityIdentifier("recurring-by")
     }
 
-    private func movement(_ row: MRRGroupRow) -> [String] {
+    private func movement(_ row: MRRGroupRow) -> String {
         var parts = [row.subscribers == 1 ? String(localized: "1 subscriber") : String(localized: "\(formats.count(row.subscribers)) subscribers")]
         if row.newMRR != 0 { parts.append(String(localized: "\(money(abs(row.newMRR), recurringBy)) new")) }
         if row.churnedMRR != 0 { parts.append(String(localized: "\(money(abs(row.churnedMRR), recurringBy)) lost")) }
-        return parts
+        return parts.joined(separator: " · ")
     }
 
     private var latest: some View {
