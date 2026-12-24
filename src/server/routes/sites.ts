@@ -17,6 +17,7 @@ import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
+import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
@@ -61,6 +62,7 @@ import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
 import { importRoutes } from "./imports";
 import { deleteSiteRecordings } from "../services/replay";
+import { heatmapRoutes } from "./heatmaps";
 import { eraseRoute } from "./erase";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
@@ -316,6 +318,8 @@ export function siteRoutes() {
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
     const updated = (await getSite(rt.db, site.id))!;
+    // What's excluded from now on mustn't be seen on a heatmap either.
+    if (body.settings) await deleteOutdatedPictures(rt.db, updated);
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
@@ -395,6 +399,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/search-console", searchConsoleRoutes());
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/replay", replayRoutes());
+  app.route("/sites/:siteId/heatmaps", heatmapRoutes());
   app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
   app.route("/sites/:siteId/costs", costRoutes());
   app.route("/sites/:siteId/installs", installRoutes());
@@ -1120,7 +1125,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
   // A reset keeps the list of erased people: they stay out when payments are imported again.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings"];
   analytics.push("speed_stats", "health_problems", "health_runs");
@@ -1132,7 +1137,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     // Their files are in object storage: the scheduled job deletes those, then the rows.
-    deleteSiteRecordings(siteId),
+    ...deleteSiteRecordings(siteId),
     ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     ...deleteDrafts(siteId),
     { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },

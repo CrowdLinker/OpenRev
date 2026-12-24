@@ -18,6 +18,7 @@ interface Settings {
   checkoutPaths: string[];
   cookieless: boolean;
   viewers: boolean;
+  heatmaps: boolean;
 }
 interface Usage {
   recordings: number;
@@ -120,7 +121,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
     }
   };
   const removeAll = async () => {
-    if (!confirm(`Delete all ${num(usage.recordings, false)} recordings of ${site.name}? This can't be undone.`)) return;
+    if (!confirm(`Delete all ${num(usage.recordings, false)} recordings of ${site.name}, with the pictures heatmaps use? This can't be undone.`)) return;
     setBusy("delete");
     setError(null);
     try {
@@ -191,7 +192,16 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
         </div>
       </Section>
 
-      <Section title="Use" description="Recordings of this website.">
+      <Section title="Heatmaps" description="Where people click and how far they scroll, for those who bought and those who didn't." actions={<Badge color={saved.heatmaps ? "green" : "zinc"}>{saved.heatmaps ? "On" : "Off"}</Badge>}>
+        <div className="space-y-4 text-sm">
+          <p>They work with or without recordings. Up to 1,000 page views a day are measured. One visit now and then sends a picture of the page, with the same things hidden as in recordings: names in the text stay visible unless you hide them. What you hide and leave out below counts for both.</p>
+          <Button variant={saved.heatmaps ? "secondary" : "primary"} onClick={() => save({ heatmaps: !saved.heatmaps })} loading={busy === "save"}>
+            {saved.heatmaps ? "Turn off heatmaps" : "Turn on heatmaps"}
+          </Button>
+        </div>
+      </Section>
+
+      {(saved.enabled || usage.recordings > 0) && <Section title="Use" description="Recordings of this website.">
         <div className="space-y-3 text-sm">
           <p>
             <b>{num(usage.month, false)}</b> of {num(usage.monthlyLimit, false)} this month (UTC). {num(usage.recordings, false)} kept, {size(usage.bytes)}.
@@ -211,7 +221,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
             </Button>
           )}
         </div>
-      </Section>
+      </Section>}
 
       <Section title="What to record" description="Visits that reach a goal or a checkout are recorded from then on, also when they're not in the share.">
         <div className="grid gap-5 sm:grid-cols-3">
@@ -225,7 +235,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
         </div>
         <div className="mt-5 space-y-4">
           <Toggle checked={form.cookieless} onChange={(cookieless) => set({ cookieless })} label="Also record visitors tracked without cookies" help="That includes people who haven't answered your consent question yet." />
-          <Toggle checked={form.viewers} onChange={(viewers) => set({ viewers })} label="Viewers can watch recordings" help="Otherwise only owners and admins can. Share links never show recordings." />
+          <Toggle checked={form.viewers} onChange={(viewers) => set({ viewers })} label="Viewers can watch recordings and see heatmaps" help="Otherwise only owners and admins can. Share links never show recordings." />
         </div>
       </Section>
 

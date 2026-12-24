@@ -13,5 +13,6 @@ export async function giveWork(db: Database): Promise<void> {
     { sql: "INSERT INTO installs (site_id, id, visitor_id, ts, app_id, kind, basis, try_at) VALUES ('gone', 'i', 'v', 0, 'app', 'install', 'none', 1)" },
     { sql: "INSERT INTO replay_days (site_id, day) VALUES ('gone', '2999-01-01')" },
     { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at) VALUES ('work', 'work', 'stripe', 'work', 0, 'new', 1, 'USD', 1, 'USD', 0)" },
+    { sql: "INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES ('x', 'v', 'gone', 'v', '/', 'desktop', 0, 0, '{}')" },
   ]);
 }

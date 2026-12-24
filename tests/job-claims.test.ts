@@ -117,8 +117,11 @@ describe.each([
     for (let i = 1; i <= 120; i++) {
       time += 30_000;
       await vi.advanceTimersByTimeAsync(30_000);
-      await vi.waitFor(() => expect(n).toBe(i));
-      if (i % 6) await vi.waitFor(async () => expect(readJob(await last("job"), 0)).toEqual({ dueAt: time + SHORT_HOLD_MS, stops: 1 }));
+      // Not vi.waitFor: that moves the fake clock on.
+      const written = async () => n === i && (i % 6 === 0 || readJob(await last("job"), 0).dueAt === time + SHORT_HOLD_MS);
+      for (let k = 0; k < 400 && !(await written()); k++) await new Promise((r) => setTimeout(r, 5));
+      expect(n).toBe(i);
+      if (i % 6) expect(readJob(await last("job"), 0)).toEqual({ dueAt: time + SHORT_HOLD_MS, stops: 1 });
       expect((await db.batch([claimJob("job", 10 * MIN, time).take]))[0].changes).toBe(0);
     }
     await release();
@@ -250,13 +253,14 @@ describe.each([
 
   it("starts each job when there's something for it, and not without", async () => {
     quiet();
-    const all = ["ads", "explain-payments", "health", "installs", "replay", "replay-delete", "search-console", "site-check", "social"];
+    const all = ["ads", "explain-payments", "health", "heat-delete", "heatmaps", "installs", "replay", "replay-delete", "search-console", "site-check", "social"];
     const started = async (at: number) => (await runScheduled({ ...(await testRuntime(db)), replay: { store: { delete: async () => {} } } as never }, at)).map((n) => n.replace(/:.*/, "")).filter((n) => all.includes(n)).sort();
     expect(await started(T)).toEqual([]);
     await giveWork(db);
     await db.run("INSERT INTO replay_recordings (id, site_id, session_id, visitor_id, started_at, last_at, parts, deleted_at) VALUES ('r', 'work', 'x', 'v', ?, ?, 1, ?)", [T, T, T - HOUR]);
+    await db.run("INSERT INTO heat_pictures (id, site_id, path, device, session_id, visitor_id, asked_at, taken_at, deleted_at) VALUES ('p', 'work', '/', 'desktop', 'x', 'v', ?, ?, ?)", [T, T, T - HOUR]);
     expect(await started(T + MIN)).toEqual(all);
-    // The files and the row of the recording, the payment, the install and the looks at the website are done.
+    // The files of the recording, the picture, the page view, the payment, the install and the looks at the website are done.
     expect(await started(T + 11 * MIN)).toEqual(["ads", "replay", "replay-delete", "search-console", "social"]);
     // An alert about Site Health that had to wait is work for that.
     await db.run("INSERT INTO instance (key, value) VALUES ('health-alerts-waiting', ?)", [JSON.stringify({ siteId: "gone", ids: [], msg: {}, at: T })]);
