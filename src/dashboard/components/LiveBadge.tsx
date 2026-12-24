@@ -47,9 +47,9 @@ export function LiveBadge({ token }: { token: string }) {
       <div className="flex flex-wrap items-center gap-3">
         <div
           ref={preview}
-          className={cx("flex min-h-[52px] flex-1 items-center rounded-xl px-4", theme === "dark" ? "bg-zinc-950" : "bg-zinc-50 dark:bg-zinc-900")}
+          className={cx("scrollbar-thin flex min-h-[52px] min-w-0 flex-1 basis-60 items-center overflow-x-auto rounded-xl px-4", theme === "dark" ? "bg-zinc-950" : "bg-zinc-50 dark:bg-zinc-900")}
         />
-        <select className="input w-auto" value={theme} onChange={(e) => setTheme(e.target.value as Theme)} aria-label="Badge theme">
+        <select className="input w-auto max-w-full" value={theme} onChange={(e) => setTheme(e.target.value as Theme)} aria-label="Badge theme">
           <option value="light">Light</option>
           <option value="dark">Dark</option>
           <option value="auto">Match the visitor's system</option>
