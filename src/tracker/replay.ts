@@ -90,11 +90,32 @@ const SETTLE_MS = 1000;
   function isExcluded() {
     if (checked !== location.href) {
       checked = location.href;
-      isOut = isOutside(location);
+      isOut = isOutside(paths());
     }
     return isOut;
   }
-  const isOutside = (at: { pathname: string; hash: string }) => paths(at).some((path) => excluded.some((pattern) => matchPath(pattern, path)));
+  const isOutside = (list: string[]) => list.some((path) => excluded.some((pattern) => matchPath(pattern, path)));
+
+  /**
+   * Every address this page has had: not each of them is a page view, such as those after a #, and what an excluded page
+   * showed can still be there.
+   */
+  const addresses = new Set(paths());
+  const own = (w as unknown as { navigation?: EventTarget & { entries(): { url: string | null; sameDocument: boolean }[] } }).navigation;
+  // A page can have something else of that name: <nav id="navigation"> is enough.
+  const navigation = Object.prototype.toString.call(own) === "[object Navigation]" ? own : undefined;
+  // Of those before this file loaded, the browser knows more than the tracker. After a reload, or on the way back from
+  // another page, it also names those from before that, which this page never showed.
+  if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "navigate") {
+    for (const { url, sameDocument } of navigation?.entries() ?? []) {
+      if (sameDocument && url) for (const path of paths(new URL(url))) addresses.add(path);
+    }
+  }
+  const wasOutside = () => isOutside([...addresses, ...tracker.pages.flatMap(([href]) => paths(new URL(href, location.href)))]);
+  function moved() {
+    for (const path of paths()) addresses.add(path);
+    if (isExcluded()) exclude();
+  }
 
   // ---- sending ------------------------------------------------------------------
 
@@ -206,6 +227,7 @@ const SETTLE_MS = 1000;
     if (stopRecording || left) return;
     masker.sawAll(d);
     let alive = true;
+    const mine = run;
     const end = record({
       ...options(),
       emit(event) {
@@ -215,10 +237,13 @@ const SETTLE_MS = 1000;
           keep(event as unknown as RecordedEvent);
         } catch {
           // Something about this page breaks the masking, so nothing of it is sent.
+          alive = false;
           stop();
         }
       },
     });
+    // That can be over before it's all there: the copy of the page comes first.
+    if (mine !== run) return end?.();
     stopRecording = () => {
       alive = false;
       end?.();
@@ -261,9 +286,10 @@ const SETTLE_MS = 1000;
       return;
     }
     const mine = run;
-    // Some apps draw an excluded page a moment before the address changes.
+    const views = tracker!.pages.length;
+    // Some apps draw a page a moment before the address changes.
     setTimeout(async () => {
-      if (mine !== run || left || isExcluded() || paths()[0] !== path) return;
+      if (mine !== run || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path) return;
       const text = `{"v":1,"page":"${page}","n":0,"events":[${events.join(",")}]}`;
       if (events.length < 2 || text.length > PAGE_SIZE) return;
       const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
@@ -286,6 +312,7 @@ const SETTLE_MS = 1000;
     clearTimeout(timer);
     clearTimeout(waiting);
     id = "";
+    counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
     buffer = [];
     size = 0;
     again = null;
@@ -298,6 +325,8 @@ const SETTLE_MS = 1000;
     busy = true;
     const mine = ++run;
     visit = session();
+    const { pages } = tracker!;
+    const views = pages.length;
     try {
       const [path] = paths();
       const res = await fetch(url, {
@@ -328,7 +357,7 @@ const SETTLE_MS = 1000;
         checked = "";
         if (answer.ok) id = answer.id;
         // What an excluded page showed can still be there.
-        left ||= tracker!.pages.some(([href]) => isOutside(new URL(href, location.href)));
+        left ||= wasOutside();
         // Copying a big page takes a slow phone some tenths of a second: not while it's busy.
         await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
         // In a single-page app the last page can still be on the screen.
@@ -336,7 +365,9 @@ const SETTLE_MS = 1000;
         if (wait > 0) await new Promise((done) => setTimeout(done, wait));
         // Unless consent was withdrawn meanwhile.
         if (mine !== run) return;
-        if (answer.picture) takePicture(answer.picture, path);
+        // Another page was opened meanwhile. Also when it's this address again: the other one can still be on the screen,
+        // and the recording has gone on with that page view.
+        if (answer.picture && views === pages.length) takePicture(answer.picture, path);
         if (answer.ok) resume();
       }
     } catch (err) {
@@ -389,11 +420,12 @@ const SETTLE_MS = 1000;
     } else if (type === "pageview") {
       viewed = Date.now();
       if (id && session() !== visit) stop();
+      // Also without a recording: a picture can be under way.
+      if (isExcluded()) return exclude();
       if (!id) {
         if (session() !== visit) void start();
         return;
       }
-      if (isExcluded()) return exclude();
       if (!stopRecording) return total < PAGE_SIZE ? resume() : undefined;
       counts.p++;
       add("page", { path: masker.hide(paths()[0]) });
@@ -417,7 +449,23 @@ const SETTLE_MS = 1000;
       true,
     );
   }
-  w.addEventListener("hashchange", () => isExcluded() && exclude());
+  for (const type of ["hashchange", "popstate"]) w.addEventListener(type, moved);
+  // Neither of them tells of pushState and replaceState.
+  if (navigation) navigation.addEventListener("currententrychange", moved);
+  else {
+    for (const name of ["pushState", "replaceState"] as const) {
+      const change = history[name];
+      history[name] = function (...args) {
+        const result = change.apply(this, args);
+        try {
+          moved();
+        } catch {
+          /* never the site's problem */
+        }
+        return result;
+      };
+    }
+  }
   d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && leave());
   w.addEventListener("pagehide", leave);
 
