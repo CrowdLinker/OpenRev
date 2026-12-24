@@ -4,12 +4,13 @@ import { Link, useLocation } from "wouter";
 import { ErasePerson } from "../components/ErasePerson";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
 import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { countryName, dateTime, duration, money, num, timeAgo, visitorName } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
-import type { Row } from "../lib/types";
+import type { RangeInfo, Row } from "../lib/types";
 
 export function VisitorsPage() {
   const { statsBase, meta, canSeeRevenue } = useSite();
@@ -21,7 +22,7 @@ export function VisitorsPage() {
   const [goal, setGoal] = useState("");
   const [page, setPage] = useState(0);
   const path = `${statsBase}/visitors?${toSearch(q, { search: search || undefined, customers: customers ? "1" : undefined, goal: goal || undefined, offset: String(page * 50) })}`;
-  const { data, loading, error } = useApi<{ visitors: Row[]; currency: string }>(path);
+  const { data, loading, error } = useApi<{ range?: RangeInfo; visitors: Row[]; currency: string }>(path);
   const currency = data?.currency ?? meta?.site.currency ?? "USD";
 
   return (
@@ -56,6 +57,7 @@ export function VisitorsPage() {
           {loading && <Spinner />}
         </div>
         <ErrorBox error={error} />
+        <RangeNote range={data?.range} what="The list" />
         {data && data.visitors.length === 0 ? (
           <Empty title="No visitors match">Try a longer date range or remove filters.</Empty>
         ) : (
@@ -129,6 +131,8 @@ interface Profile {
   /** Left out for viewers who can't see revenue. */
   payments?: Row[];
   revenue?: number;
+  /** Some of the visits before this date are gone. */
+  limitedFrom?: string;
 }
 
 export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
@@ -230,6 +234,7 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
 
         <Card className="p-5">
           <h3 className="mb-4 font-semibold">Journey</h3>
+          <RangeNote range={data} what="The journey" />
           <div className="space-y-6">
             {data.sessions.map((s) => {
               const events = [...(eventsBySession.get(String(s.id)) ?? [])].reverse();

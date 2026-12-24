@@ -5,6 +5,7 @@ import type { Database } from "../db/types";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, REVENUE_HIDDEN_PUBLIC } from "../lib/revenue";
 import { resolveRange } from "../lib/time";
+import { rangeNotes } from "../services/rollup-reports";
 import { FilterError, firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
 import { getMembership, getSite, proxySiteAccess, roleAtLeast, type Role, type Site } from "../services/sites";
 
@@ -122,7 +123,8 @@ function isTz(tz: string) {
   }
 }
 
-export function rangeInfo(q: StatsQuery) {
+/** The range of a report, with what limits it when older days only have daily totals left: see rangeNotes for `kind`. */
+export function rangeInfo(q: StatsQuery, kind?: Parameters<typeof rangeNotes>[1]) {
   return {
     period: q.range.period,
     from: q.range.from,
@@ -131,6 +133,7 @@ export function rangeInfo(q: StatsQuery) {
     toDate: q.range.toDate,
     interval: q.range.interval,
     timezone: q.site.timezone,
+    ...rangeNotes(q, kind),
   };
 }
 
