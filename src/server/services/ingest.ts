@@ -182,6 +182,8 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
     },
     { sql: "UPDATE checkout_refs SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE heat_views SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE heat_pictures SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (

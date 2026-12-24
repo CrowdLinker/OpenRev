@@ -27,6 +27,7 @@ import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
+import { openPage } from "./public-get";
 import { getPublic, postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
@@ -97,6 +98,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
+          siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
@@ -106,6 +108,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
         getPublic,
+        openPage,
         smtpConnect: connectNodeSocket,
         replay: replayStorage(env),
       }),

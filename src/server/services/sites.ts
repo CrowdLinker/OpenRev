@@ -29,6 +29,8 @@ export interface SiteSettings {
   cookieless?: boolean;
   /** Measure how fast pages load for visitors (services/speed.ts). Off unless turned on. */
   speed?: boolean;
+  /** Open a few of the website's own pages each day (services/health-check.ts). Off unless turned on. */
+  siteCheck?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */

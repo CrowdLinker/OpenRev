@@ -223,11 +223,18 @@ async function hasVisits(db: Database, siteId: string, visitors: string[]): Prom
   if (!visitors.length) return false;
   const part = visitors.slice(0, 30);
   const own = inList("visitor_id", part);
-  return !!(await db.first(
+  const visit = await db.first(
     `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND ${own}) OR EXISTS (SELECT 1 FROM events WHERE site_id = ? AND ${own})
        OR EXISTS (SELECT 1 FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND ${own})`,
     [siteId, ...part, siteId, ...part, siteId, ...part],
-  )) || !!(await db.first(`SELECT 1 AS yes FROM installs WHERE site_id = ? AND (${own} OR ${inList("app_visitor_id", part)}) LIMIT 1`, [siteId, ...part, ...part]));
+  );
+  if (visit) return true;
+  // What heatmaps and app installs keep can be there when the visit isn't any more.
+  const kept = await db.first(
+    `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM heat_views WHERE site_id = ? AND ${own}) OR EXISTS (SELECT 1 FROM heat_pictures WHERE site_id = ? AND deleted_at IS NULL AND ${own})`,
+    [siteId, ...part, siteId, ...part],
+  );
+  return !!kept || !!(await db.first(`SELECT 1 AS yes FROM installs WHERE site_id = ? AND (${own} OR ${inList("app_visitor_id", part)}) LIMIT 1`, [siteId, ...part, ...part]));
 }
 
 async function count(db: Database, siteId: string, person: Person): Promise<EraseCounts> {

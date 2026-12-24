@@ -33,6 +33,7 @@ import { folderArchive } from "./archive-node";
 import { folderStore } from "./folder-store";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
+import { openPage } from "./public-get";
 import { getPublic, postPublic } from "./public-post";
 
 const env = process.env;
@@ -169,6 +170,7 @@ async function main() {
       alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
       rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
+      siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
       ...googleOAuthConfigFromEnv(env),
@@ -192,6 +194,7 @@ async function main() {
     },
     postPublic: (url, body, headers) => postPublic(url, body, headers),
     getPublic,
+    openPage,
     remoteAddress: (c) => {
       const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } })?.incoming;
       return incoming?.socket?.remoteAddress ?? null;

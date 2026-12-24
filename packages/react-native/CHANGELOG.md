@@ -31,6 +31,7 @@ Fixed:
 
 - Links with campaign parameters work with React Native before 0.80.
 - One event the server refuses, or a request without an answer, no longer holds up the others.
+- Several events right after a start without a network no longer postpone the next try to 40 seconds.
 - A Wi-Fi sign-in page isn't taken for OpenRev's answer.
 - Time in the app: a look at Control Center no longer restarts it, and a start in the background isn't counted.
 - With React Navigation, a screen isn't recorded again when the app renders again.
