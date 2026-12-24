@@ -22,6 +22,8 @@ const DEVICES = ["desktop", "mobile", "tablet"] as const;
 type Device = (typeof DEVICES)[number];
 
 interface Answer {
+  path: string;
+  device: Device;
   on: boolean;
   views: { all: number; buyers?: number };
   depth: Place[];
@@ -40,14 +42,16 @@ export function HeatmapsPage() {
   const [who, setWho] = useState<Who>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [failed, setFailed] = useState<Error | null>(null);
-  const [found, setFound] = useState<{ spots: Spot[]; elsewhere: number }>({ spots: [], elsewhere: 0 });
-  const onSpots = useCallback((f: { spots: Spot[]; elsewhere: number }) => setFound(f), []);
+  const [found, setFound] = useState<{ spots: Spot[]; elsewhere: number } | null>(null);
+  const onSpots = useCallback((f: { spots: Spot[]; elsewhere: number } | null) => setFound(f), []);
   const base = site && watch ? `/api/sites/${site.id}/heatmaps` : null;
   const pages = useApi<{ pages: { path: string; views: number }[] }>(base && `${base}?${toSearch({ ...q, filters: [] })}`);
   const path = asked.get("path") || pages.data?.pages[0]?.path || "";
   const wanted = asked.get("device") as Device | null;
   const device: Device = wanted && DEVICES.includes(wanted) ? wanted : "desktop";
-  const { data, loading, error, reload } = useApi<Answer>(base && path ? `${base}?${toSearch({ ...q, filters: [] }, { path, device })}` : null);
+  const { data: last, loading, error, reload } = useApi<Answer>(base && path ? `${base}?${toSearch({ ...q, filters: [] }, { path, device })}` : null);
+  // Until the answer for another page or device is there, the last one is still here.
+  const data = last?.path === path.slice(0, 2048) && last.device === device ? last : undefined;
 
   if (!site) return <Loading />;
   if (!watch) return <Empty title="Only owners and admins can see heatmaps" icon={<Flame className="h-6 w-6" />}>An owner or admin can let viewers in under Settings → Session replay.</Empty>;
@@ -78,10 +82,11 @@ export function HeatmapsPage() {
   const list = pages.data.pages.some((p) => p.path === path) ? pages.data.pages : [{ path, views: 0 }, ...pages.data.pages];
   const chosen = MAPS.find((m) => m.value === map)!;
   const views = data ? amount(data.views, who) : 0;
-  const labels = new Map(found.spots.map((s) => [s.target, s.label]));
+  const labels = new Map((data?.picture ? (found?.spots ?? []) : []).map((s) => [s.target, s.label]));
   const places = (data?.places ?? []).filter((p) => p.kind === map && amount(p, who) > 0).sort((a, b) => amount(b, who) - amount(a, who));
   const total = places.reduce((sum, p) => sum + amount(p, who), 0);
-  const shown = data?.picture ? places.filter((p) => labels.has(p.target)) : places.filter((p) => p.target);
+  // Without a picture, or with one that can't be drawn, the list has every place.
+  const shown = data?.picture && found ? places.filter((p) => labels.has(p.target)) : places.filter((p) => p.target);
   const elsewhere = total - shown.reduce((sum, p) => sum + amount(p, who), 0);
   const rows = byElement(shown, who);
   const saw = data ? reached(data.depth, who) : [];
@@ -118,7 +123,7 @@ export function HeatmapsPage() {
                 onClick={() => go({ device: d })}
                 className={cx("flex items-center gap-1.5 rounded-md px-2 py-1 text-xs tabular", device === d ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800")}
               >
-                <DeviceIcon device={d} className="h-3.5 w-3.5" /> {num(data?.devices[d] ?? 0, false)}
+                <DeviceIcon device={d} className="h-3.5 w-3.5" /> {num((last?.path === path.slice(0, 2048) && last.devices[d]) || 0, false)}
               </button>
             ))}
           </div>

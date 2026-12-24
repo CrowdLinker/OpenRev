@@ -17,7 +17,7 @@ import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
-import { deleteAllPictures } from "../services/heat-pictures";
+import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
@@ -280,12 +280,10 @@ export function siteRoutes() {
     const timezone = updates.timezone ?? null;
     const currency = updates.currency ?? null;
     let applied = false;
-    let pathsBefore: string[] = [];
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
       // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
       const stored = body.settings ? await rt.db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]) : null;
       if (body.settings && !stored) fail(404, "Website not found");
-      if (stored) pathsBefore = parseSettings(stored.settings).excludedPaths ?? [];
       const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parseSettings(stored.settings)) } : updates;
       const cols = Object.keys(values);
       // A new timezone restarts the Search Console history in the same transaction. With the website's row locked
@@ -320,8 +318,8 @@ export function siteRoutes() {
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
     const updated = (await getSite(rt.db, site.id))!;
-    // A page that's excluded from now on mustn't be seen on a heatmap either. The form sends the list with every save.
-    if (body.settings?.excludedPaths !== undefined && JSON.stringify(stringList(body.settings.excludedPaths)) !== JSON.stringify(pathsBefore)) await deleteAllPictures(rt.db, site.id);
+    // What's excluded from now on mustn't be seen on a heatmap either.
+    if (body.settings) await deleteOutdatedPictures(rt.db, updated);
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);

@@ -20,6 +20,8 @@ const MAX_PLACES = { click: 30, rage: 10, dead: 10 };
 const SETTLE_MS = 1000;
 /** The way from the body to an element is this long at most. */
 const MAX_STEPS = 25;
+const MAX_WAY = 490;
+const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
 
 (function () {
   const w = window;
@@ -47,8 +49,10 @@ const MAX_STEPS = 25;
     shown: boolean;
   }
   let now: View | null = null;
-  /** The page scrolls inside an element of its own. */
-  let inner = false;
+  /** The element that was scrolled, in a page that scrolls inside one of its own. */
+  let inner: Element | null = null;
+  /** What `seen` is about. */
+  let measured: Element | null = null;
   /** Elements to say nothing about, and pages to stop on. Null until the server has said so: until then nothing is measured. */
   let hide: string[] | null = null;
   let excluded: string[] = [];
@@ -95,18 +99,34 @@ const MAX_STEPS = 25;
       changed: true,
       shown: d.visibilityState !== "hidden",
     });
-    inner = false;
+    inner = null;
     if (settled) measure();
     else setTimeout(() => now === view && measure(), SETTLE_MS);
   }
 
-  function measure(el: Element = d.scrollingElement || d.documentElement, height = w.innerHeight) {
+  /** A part of the page that takes up most of the window and scrolls. */
+  const isScroller = (e: Element) => e.scrollHeight > e.clientHeight && e.clientHeight >= w.innerHeight * 0.6 && e.clientWidth >= w.innerWidth * 0.5 && /auto|scroll/.test(getComputedStyle(e).overflowY);
+
+  /** What scrolls: the page, or in a page that doesn't, the big element in it that does. */
+  function scroller(): Element {
+    const whole = d.scrollingElement || d.documentElement;
+    if (whole.scrollHeight > w.innerHeight + 1) return whole;
+    if (inner && inner.isConnected && isScroller(inner)) return inner;
+    for (let e = d.elementFromPoint(w.innerWidth / 2, w.innerHeight / 2); e && e !== whole; e = e.parentElement) if (isScroller(e)) return e;
+    return whole;
+  }
+
+  function measure() {
     if (!now || d.visibilityState === "hidden" || isExcluded()) return;
     now.shown = true;
     if (Date.now() - now.at < SETTLE_MS) return;
+    const el = scroller();
+    if (el !== measured) now.seen = 0;
+    measured = el;
     now.height = el.scrollHeight;
-    if (el.scrollTop + height <= now.seen) return;
-    now.seen = el.scrollTop + height;
+    const seen = el.scrollTop + (el === (d.scrollingElement || d.documentElement) ? w.innerHeight : el.clientHeight);
+    if (seen <= now.seen) return;
+    now.seen = seen;
     now.changed = true;
   }
 
@@ -128,20 +148,28 @@ const MAX_STEPS = 25;
     const cell = (at: number, size: number, n: number) => (e.detail && size ? Math.min(n - 1, Math.max(0, Math.floor((at / size) * n))) : Math.floor(n / 2));
     const [cols, rows] = [cells(box.width), cells(box.height)];
     const secret = hidden(el);
-    const part = secret ? "@0.0/1.1" : `@${cell(e.clientX - box.left, box.width, cols)}.${cell(e.clientY - box.top, box.height, rows)}/${cols}.${rows}`;
+    // Of a component with its own insides only the outside is known: whether the part that was clicked is hidden isn't.
+    const part = secret || el.shadowRoot || el.localName.indexOf("-") > 0 ? "@0.0/1.1" : `@${cell(e.clientX - box.left, box.width, cols)}.${cell(e.clientY - box.top, box.height, rows)}/${cols}.${rows}`;
     if (secret) el = secret;
-    let way = "";
-    for (let steps = 0; el && steps <= MAX_STEPS; steps++) {
-      if (el === d.body || el === d.documentElement) return `body${way}${part}`;
+    const steps: string[] = [];
+    let from = "";
+    for (; el && !from; el = el.parentElement) {
       // Through the prototype: a form can have a field named "id". An id with a long number can be a customer's.
       const id: string = Element.prototype.getAttribute.call(el, "id") || "";
-      if (/^[A-Za-z][\w-]{0,60}$/.test(id) && !/\d{3}/.test(id) && d.getElementById(id) === el) return `#${id}${way}${part}`;
-      let n = 1;
-      for (let s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) n++;
-      way = `>${el.localName}:nth-of-type(${n})${way}`;
-      el = el.parentElement;
+      if (el === d.body || el === d.documentElement) from = "body";
+      else if (/^[A-Za-z][\w-]{0,60}$/.test(id) && !/\d{3}/.test(id) && d.getElementById(id) === el) from = `#${id}`;
+      else {
+        let n = 1;
+        for (let s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) n++;
+        steps.unshift(`>${el.localName}:nth-of-type(${n})`);
+      }
     }
-    return null;
+    if (!from) return null;
+    // Only as far as the server takes it: too deep, or a name it doesn't know, and the click counts for the part around it.
+    let way = from;
+    let taken = 0;
+    while (taken < Math.min(steps.length, MAX_STEPS) && STEP.test(steps[taken]) && way.length + steps[taken].length <= MAX_WAY) way += steps[taken++];
+    return way + (taken < steps.length ? "@0.0/1.1" : part);
   }
 
   function count(kind: "click" | "rage" | "dead", e: MouseEvent, view = now) {
@@ -167,13 +195,14 @@ const MAX_STEPS = 25;
   let effects = 0;
   let until = 0;
   let observer: MutationObserver | undefined;
-  function watch(): number {
+  const CHANGES = { childList: true, subtree: true, attributes: true, characterData: true };
+  function watch(e: Event) {
     until = Date.now() + 2600;
     if (!observer) {
       observer = new MutationObserver(() => {
         effects++;
       });
-      observer.observe(d, { childList: true, subtree: true, attributes: true, characterData: true });
+      observer.observe(d, CHANGES);
       const end = () => {
         const left = until - Date.now();
         if (left > 0) return void setTimeout(end, left);
@@ -182,7 +211,8 @@ const MAX_STEPS = 25;
       };
       setTimeout(end, 2600);
     }
-    return effects;
+    // What changes inside a component isn't seen from outside it.
+    for (const node of e.composedPath()) if (node instanceof ShadowRoot) observer.observe(node, CHANGES);
   }
 
   watchClicks({
@@ -190,8 +220,8 @@ const MAX_STEPS = 25;
     active: () => !!now && !isExcluded(),
     effects: () => effects,
     click: (e) => {
-      watch();
-      if (!inner) measure();
+      watch(e);
+      measure();
       count("click", e);
     },
     rage: (e) => count("rage", e),
@@ -202,12 +232,9 @@ const MAX_STEPS = 25;
     "scroll",
     (e) => {
       effects++;
-      const el = e.target;
-      if (el === d) return inner ? undefined : measure();
-      if (!(el instanceof Element) || !now || el.clientHeight < w.innerHeight * 0.6 || el.clientWidth < w.innerWidth * 0.5) return;
-      if (!inner) now.seen = 0;
-      inner = true;
-      measure(el, el.clientHeight);
+      if (e.target instanceof Element && isScroller(e.target)) inner = e.target;
+      else if (e.target !== d) return;
+      measure();
     },
     { capture: true, passive: true },
   );
@@ -225,7 +252,7 @@ const MAX_STEPS = 25;
       else void start();
     }
   });
-  d.addEventListener("visibilitychange", () => (d.visibilityState === "hidden" ? send() : inner || measure()));
+  d.addEventListener("visibilitychange", () => (d.visibilityState === "hidden" ? send() : measure()));
   w.addEventListener("pagehide", send);
   void start();
 })();

@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import { queriesLeft } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
 import { startOfLocalDay } from "../lib/time";
-import { countedPath, deletePictures, deviceOf, pictureWanted, type Device } from "./heat-pictures";
+import { countedPath, deletePictures, deviceOf, pictureRules, pictureWanted, type Device } from "./heat-pictures";
 import type { IncomingEvent, RequestMeta } from "./ingest";
 import { eligibleVisit, inSample, openPath, replaySettings, type StartInput } from "./replay";
 import type { Site } from "./sites";
@@ -92,7 +92,7 @@ export async function heatWanted(rt: Runtime, site: Site, body: IncomingEvent, d
   if ((body.type ?? "pageview") !== "pageview" || !replaySettings(site.settings).heatmaps) return no;
   const path = openPath(rt, site, body);
   if (path === null || !inSample(`${body.sessionId} heat`, await rateToday(rt.db, site, now))) return no;
-  return { heat: true, picture: await pictureWanted(rt.db, site.id, path, deviceOf(device()), now) };
+  return { heat: true, picture: await pictureWanted(rt.db, site, path, deviceOf(device()), now) };
 }
 
 // ---- taking them in ---------------------------------------------------------------
@@ -237,7 +237,7 @@ export async function foldAll(rt: Runtime, now = Date.now()): Promise<void> {
 
 /**
  * One go of it. True when there may be more. Two at once would count the same views twice: the jobs table keeps another
- * run away for 60 seconds, and a run ends after FOLD_MS.
+ * run away for five minutes, longer than any run takes with the jobs before it.
  */
 export async function foldViews(rt: Runtime, now = Date.now()): Promise<boolean> {
   const { db } = rt;
@@ -326,6 +326,8 @@ export interface HeatRange {
 }
 
 export interface Heatmap {
+  path: string;
+  device: Device;
   views: { buyers: number; others: number };
   depth: Total[];
   places: Total[];
@@ -333,8 +335,8 @@ export interface Heatmap {
   devices: Record<Device, number>;
 }
 
-/** Recent page views read at once, to add to the totals, and how many characters of them. */
-const MAX_RECENT = 5000;
+/** Recent page views read at once, to add to the totals: all that one page can have. And how many characters of them. */
+const MAX_RECENT = DAILY_VIEWS * (WAIT_DAYS + 1);
 const MAX_READ = 6_000_000;
 /** Places in an answer, per kind. The rest is one more row, without a place. */
 export const MAX_PLACES = 500;
@@ -352,7 +354,7 @@ export async function heatmap(db: Database, site: Site, path: string, device: De
     ),
     db.all<{ device: Device; n: number }>(`SELECT device, SUM(buyers + others) AS n FROM heat_totals WHERE ${scope} AND kind = 'view' GROUP BY device`, params),
     db.all<{ device: Device; n: number }>(`SELECT device, COUNT(*) AS n FROM heat_views WHERE ${scope} GROUP BY device`, params),
-    db.first<{ id: string; taken_at: number }>("SELECT id, taken_at FROM heat_pictures WHERE site_id = ? AND path = ? AND device = ? AND taken_at > 0 AND deleted_at IS NULL ORDER BY taken_at DESC LIMIT 1", [site.id, path, device]),
+    db.first<{ id: string; taken_at: number }>("SELECT id, taken_at FROM heat_pictures WHERE site_id = ? AND path = ? AND device = ? AND rules = ? AND taken_at > 0 AND deleted_at IS NULL ORDER BY taken_at DESC LIMIT 1", [site.id, path, device, await pictureRules(site)]),
   ]);
   const totals = new Map<string, Total>();
   const add = (kind: string, target: string, buyers: number, others: number) => {
@@ -371,6 +373,8 @@ export async function heatmap(db: Database, site: Site, path: string, device: De
   const perDevice: Record<Device, number> = { desktop: 0, mobile: 0, tablet: 0 };
   for (const row of [...devices, ...recentDevices]) perDevice[deviceOf(row.device)] += Number(row.n);
   return {
+    path,
+    device,
     views: { buyers: views?.buyers ?? 0, others: views?.others ?? 0 },
     depth: all.filter((t) => t.kind === "depth"),
     places: KINDS.flatMap((kind) => mostUsed(all.filter((t) => t.kind === kind))),

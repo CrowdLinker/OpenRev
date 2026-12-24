@@ -59,6 +59,9 @@ Owners and admins can see heatmaps. Viewers can if you allow it in the settings.
 - **Parts you hide or leave out** in recordings, in the settings or with `data-openrev-mask` and `data-openrev-block`,
   count as one place. Only that they were clicked is sent, not where. Mark keypads for PINs and codes that way: which
   keys were clicked would tell the digits.
+- A web component with a shadow root, or with a name of its own (`<pin-pad>`), counts as one place too, because what's
+  hidden inside it can't be seen from outside. The one case nobody can tell is a closed shadow root on an ordinary
+  element such as a `<div>`: mark that element.
 - Who gets measured follows the same rules as recordings: nobody with Do Not Track or Global Privacy Control, nobody
   after `openrev("consent", false)`, and nobody tracked without cookies unless you turn that on.
 - What a page view did is kept with its visitor for 7 days, to see who buys. Then it's added to the page's totals for

@@ -49,6 +49,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   let html = "";
   let sent: Summary[] = [];
   let pictures: string[] = [];
+  /** Parts of recordings. */
+  let parts: string[] = [];
   let answer: unknown = null;
   const RULES = { ok: true, hide: [] as string[], excludedPaths: [] as string[] };
   let rules: object = RULES;
@@ -69,6 +71,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
         if (summary && summary.view) sent.push(summary);
         if (summary && !summary.view) return void (res.writeHead(200, { "Content-Type": "application/json" }), res.end(JSON.stringify(rules)));
         if (pathname.startsWith("/api/heat/")) pictures.push(`${pathname.slice(10)} ${gunzipSync(body).toString()}`);
+        if (pathname.startsWith("/api/replay/")) parts.push(pathname);
         const file = files[pathname];
         res.writeHead(200, { "Content-Type": file ? "text/javascript" : pathname.startsWith("/api/") ? "application/json" : "text/html" });
         res.end(file ?? (pathname === "/api/replay" ? JSON.stringify(answer) : pathname.startsWith("/api/") ? "{}" : html));
@@ -84,7 +87,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
   });
   afterEach(async () => {
     await page?.context().close();
-    [sent, pictures, answer, rules] = [[], [], null, RULES];
+    [sent, pictures, parts, answer, rules] = [[], [], [], null, RULES];
   });
 
   const open = async (body: string, opts: { path?: string; init?: string; file?: string; head?: string } = {}) => {
@@ -154,6 +157,64 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     await page.evaluate(() => document.getElementById("app")!.scrollTo(0, 2500));
     await page.waitForTimeout(100);
     expect((await leave())[0].depth).toBe(6);
+  });
+
+  it("knows what scrolls: not a strip in a long page, and an app's own part before anyone scrolls it", async () => {
+    const depth = async (body: string, act?: string) => {
+      sent = [];
+      await open(body);
+      if (act) await page.evaluate(act);
+      await page.waitForTimeout(100);
+      const [view] = await leave();
+      await page.context().close();
+      return view.depth;
+    };
+    const app = `<div id="app" style="height:500px;overflow:auto"><div style="height:5000px"></div></div>`;
+    expect(await depth(app)).toBe(1);
+    const strip = `<div id="strip" style="height:400px;overflow:auto"><div style="width:5000px;height:300px"></div></div><div style="height:4600px"></div>`;
+    expect(await depth(strip, `document.getElementById("strip").scrollTo(900, 0)`)).toBe(1);
+    expect(await depth(strip, `document.getElementById("strip").scrollTo(900, 0); scrollTo(0, 2000)`)).toBe(5);
+    // The next page of an app is measured a moment later, in the part that was scrolled meanwhile.
+    await open(app);
+    sent = [];
+    await page.evaluate(`go("/two"); setTimeout(() => document.getElementById("app").scrollTo(0, 2500), 200)`);
+    await page.waitForTimeout(1300);
+    expect((await leave(2)).map((v) => v.depth)).toEqual([1, 6]);
+  }, 20_000);
+
+  it("says of a component only that it was clicked, and sees what a click does inside it", async () => {
+    const make = `for (const [id, mode] of [["pin-pad", "closed"], ["plain", "open"]]) {
+      const root = document.getElementById(id).attachShadow({ mode });
+      root.innerHTML = '<div data-openrev-mask><button>1</button><button>2</button></div><button class="works">x</button><p></p>';
+      root.querySelector(".works").onclick = () => (root.querySelector("p").textContent += "!");
+    }`;
+    await open(`<pin-pad id="pin-pad" style="display:block;width:400px;height:100px"></pin-pad><div id="plain" style="width:400px;height:100px"></div>`);
+    await page.evaluate(make);
+    await page.click("#plain [data-openrev-mask] button:nth-child(2)");
+    await page.click("#plain .works");
+    await page.mouse.click(12, 12);
+    await page.mouse.click(40, 12);
+    await page.waitForTimeout(2700);
+    const [view] = await leave();
+    expect(view.click).toEqual([["#plain@0.0/1.1", 2], ["#pin-pad@0.0/1.1", 2]]);
+    // The key that did nothing, not the button that changed the component.
+    expect(view.dead.filter(([t]) => t.startsWith("#plain"))).toEqual([]);
+  }, 20_000);
+
+  it("counts a click it can't name exactly for the part around it", async () => {
+    await open(`<div id="deep">${"<div>".repeat(40)}<b class="t">x</b>${"</div>".repeat(40)}</div><div id="odd"><my_part-x><i class="t">y</i></my_part-x></div>`);
+    for (const at of ["#deep .t", "#odd .t"]) await page.click(at);
+    const [view] = await leave();
+    expect(view.click.map(([t, n]) => [isTarget(t), t.split(">")[0].split("@")[0], n])).toEqual([[true, "#deep", 1], [true, "#odd", 1]]);
+  });
+
+  it("starts anew with quick clicks on the next page of an app", async () => {
+    await open(`<button id="a">a</button>`);
+    await page.click("#a");
+    await page.click("#a");
+    await page.evaluate(`go("/two")`);
+    await page.click("#a");
+    expect((await leave(2)).map((v) => v.rage)).toEqual([[], []]);
   });
 
   it("tells clicks in anger and in vain from those that did something", async () => {
@@ -309,7 +370,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     expect(pictures).toHaveLength(1);
     expect(pictures[0]).toMatch(new RegExp(`^${id} .*Welcome`));
     expect(pictures[0]).not.toMatch(/jane|48151|secret|later/i);
-    expect(sent).toEqual([]);
+    expect([sent, parts]).toEqual([[], []]);
     // An excluded page isn't pictured, also when the server didn't know.
     await page.context().close();
     pictures = [];
@@ -317,5 +378,25 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     await open(body, { file: "/recorder.js", path: "/account/me" });
     await page.waitForTimeout(3500);
     expect(pictures).toEqual([]);
-  }, 25_000);
+    // Nor one whose address was looked at before the rules were there.
+    await page.context().close();
+    answer = { ...(answer as object), ok: true, id, excludedPaths: ["/#/account/*"] };
+    await open(body, { file: "/recorder.js", init: `const ask = fetch; fetch = async (...a) => { const r = await ask(...a); if (String(a[0]).endsWith("/replay")) { location.hash = "#/account/me"; await new Promise((done) => setTimeout(done, 300)); } return r; };` });
+    await page.waitForTimeout(3500);
+    await page.goto("about:blank");
+    await new Promise((done) => setTimeout(done, 300));
+    expect([pictures, parts]).toEqual([[], []]);
+  }, 30_000);
+
+  it("takes an app's picture once its new page is there", async () => {
+    answer = { ok: false, reason: "off", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] };
+    await open(`<div id="app">old page</div>`, { file: "/recorder.js" });
+    await page.waitForTimeout(300);
+    answer = { ...(answer as object), picture: "11111111-0000-4000-8000-000000000002" };
+    // A new visit begins with the next page, which takes a moment to draw.
+    await page.evaluate(`history.pushState(null, "", "/two"); openrev.pages.push([location.href, 1, "session-2", "visible"]); tell("pageview", location.href); setTimeout(() => (document.getElementById("app").textContent = "new page"), 600)`);
+    await vi.waitFor(() => expect(pictures).toHaveLength(1), { timeout: 8000 });
+    expect(pictures[0]).toContain("new page");
+    expect(pictures[0]).not.toContain("old page");
+  }, 20_000);
 });

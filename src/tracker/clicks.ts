@@ -34,7 +34,7 @@ export interface ClickWatcher {
 }
 
 export function watchClicks(on: ClickWatcher): void {
-  let clicks: { x: number; y: number; at: number }[] = [];
+  let clicks: { x: number; y: number; at: number; href: string }[] = [];
   let raged = 0;
   document.addEventListener(
     "click",
@@ -43,7 +43,10 @@ export function watchClicks(on: ClickWatcher): void {
       on.click(e);
       const at = Date.now();
       const { clientX: x, clientY: y } = e;
-      clicks = clicks.filter((c) => at - c.at < 1000 && Math.abs(c.x - x) < 30 && Math.abs(c.y - y) < 30).concat({ x, y, at });
+      const { href } = location;
+      // On the next page of a single-page app it starts anew.
+      if (clicks.length && clicks[clicks.length - 1].href !== href) [clicks, raged] = [[], 0];
+      clicks = clicks.filter((c) => at - c.at < 1000 && Math.abs(c.x - x) < 30 && Math.abs(c.y - y) < 30).concat({ x, y, at, href });
       const target = e.composedPath()[0] as Element;
       const el = target instanceof Element ? target : null;
       // Three quick clicks in one place, except where that's how it's used: steppers, players, selecting text.
@@ -53,7 +56,6 @@ export function watchClicks(on: ClickWatcher): void {
       }
       if (!el || !(closest(el, CLICKABLE) || getComputedStyle(el).cursor === "pointer") || closest(el, "label,input,select,textarea,[download],[target=_blank],a[href^='mailto:'],a[href^='tel:']")) return;
       const before = on.effects();
-      const href = location.href;
       setTimeout(() => {
         if (on.active() && on.effects() === before && location.href === href && document.visibilityState === "visible") on.dead(e);
       }, DEAD_MS);

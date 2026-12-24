@@ -17,7 +17,7 @@ For each visit, OpenRev records:
 | Activity | Pageviews, engaged time (added to the session duration), outbound link clicks, goals and their properties. |
 | Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
 | Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
-| Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week, then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
+| Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week (two at most, if the server falls behind; less with a shorter `RETENTION_DAYS`), then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
 | Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
 | Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
 

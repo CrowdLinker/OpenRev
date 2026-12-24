@@ -83,7 +83,7 @@ export function heatmapRoutes() {
 
   app.get("/pictures/:id", async (c) => {
     const { site } = await access(c);
-    const data = await readPicture(c.get("rt"), site.id, c.req.param("id"));
+    const data = await readPicture(c.get("rt"), site, c.req.param("id"));
     if (!data) fail(404, "This picture was deleted");
     // Hostile input: never shown as a page, only read by the dashboard's own code.
     return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });

@@ -171,7 +171,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
   // Page views into the heatmaps' daily totals.
-  job("heatmaps", 60_000, 7, () => foldAll(rt, now));
+  job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
 
   // Waits for other people's servers, up to half a minute.
   job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));

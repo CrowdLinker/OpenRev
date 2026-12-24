@@ -7,16 +7,23 @@ import { bodyOf, drawSpots, heatColor, reached, rootOf, spotsOf, type Place, typ
 import { readPart, toPlayable, type Playable } from "../lib/recording";
 import { cx, Empty, Loading } from "./ui";
 
+export interface Found {
+  spots: Spot[];
+  elsewhere: number;
+}
+
 /**
  * A page's picture with a heatmap over it. The picture is made like a recording's (lib/recording.ts): everything in it
  * is hostile, and it's drawn in a frame that runs nothing. Loaded only on the heatmaps page.
+ * `onSpots` hears which places are on it, or null as long as it can't be shown.
  */
-export default function HeatPicture({ src, places, depth, map, who, selected, onSpots }: { src: string; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: { spots: Spot[]; elsewhere: number }) => void }) {
+export default function HeatPicture({ src, places, depth, map, who, selected, onSpots }: { src: string; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: Found | null) => void }) {
   const [page, setPage] = useState<Playable | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const stop = new AbortController();
     setPage(null);
+    onSpots(null);
     setError("");
     (async () => {
       const res = await fetch(url(src), { credentials: "same-origin", signal: stop.signal });
@@ -27,10 +34,10 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
       else setError("The next visit to this page makes a new one.");
     })().catch((err) => !stop.signal.aborted && setError((err as Error).message));
     return () => stop.abort();
-  }, [src]);
+  }, [src, onSpots]);
   if (error) return <Broken>{error}</Broken>;
   return page ? (
-    <Guard key={src}>
+    <Guard key={src} onFail={() => onSpots(null)}>
       <Picture {...{ page, places, depth, map, who, selected, onSpots }} />
     </Guard>
   ) : (
@@ -41,15 +48,18 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
 const Broken = ({ children }: { children?: ReactNode }) => <Empty title="The picture of this page couldn't be shown">{children ?? "The list has the numbers. Delete the picture to get a new one."}</Empty>;
 
 /** A picture is made by a visitor's browser, so anything can be in it. It mustn't take the page around it down. */
-class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
+class Guard extends Component<{ children: ReactNode; onFail: () => void }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError = () => ({ failed: true });
+  componentDidCatch() {
+    this.props.onFail();
+  }
   render() {
     return this.state.failed ? <Broken /> : this.props.children;
   }
 }
 
-function Picture({ page, places, depth, map, who, selected, onSpots }: { page: Playable; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: { spots: Spot[]; elsewhere: number }) => void }) {
+function Picture({ page, places, depth, map, who, selected, onSpots }: { page: Playable; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: Found | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -121,8 +131,29 @@ function Picture({ page, places, depth, map, who, selected, onSpots }: { page: P
   }, [places, map, who, size, onSpots]);
   useEffect(() => {
     find();
-    const timers = [100, 500, 1500, 4000].map((ms) => setTimeout(find, ms));
-    return () => timers.forEach(clearTimeout);
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const again = () => {
+      clearTimeout(soon);
+      soon = setTimeout(find, 100);
+    };
+    // "load" doesn't bubble. The player opens the frame's document anew when it starts, so it's asked again a little later.
+    const listen = () => frame.current?.contentDocument?.addEventListener("load", again, true);
+    listen();
+    const timers = [100, 500, 1500, 4000].map((ms) =>
+      setTimeout(() => {
+        listen();
+        find();
+      }, ms),
+    );
+    // Parts that stay in place while the page scrolls have moved on it.
+    const el = scroller.current;
+    el?.addEventListener("scroll", again, { passive: true });
+    return () => {
+      timers.forEach(clearTimeout);
+      clearTimeout(soon);
+      frame.current?.contentDocument?.removeEventListener("load", again, true);
+      el?.removeEventListener("scroll", again);
+    };
   }, [find]);
 
   const height = Math.round(size.height * scale);

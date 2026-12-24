@@ -53,7 +53,7 @@ describe("scheduler", () => {
     const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
     const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
     expect(ran.sort()).toEqual(["ads", "alert-secrets", "alerts:493333", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social", "speed-rates"]);
-    expect(await runScheduled(b, t + 60_000)).toEqual(["heatmaps"]);
+    expect(await runScheduled(b, t + 60_000)).toEqual([]);
     expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["ads", "explain-payments", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social"]);
     // Alert destinations left in plain text are encrypted 200 at a time, so the job comes back hourly, not daily.
     expect(await runScheduled(b, t + 3_000_000)).not.toContain("alert-secrets");

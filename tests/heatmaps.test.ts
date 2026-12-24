@@ -6,7 +6,7 @@ import { limitQueries } from "../src/server/db/query-budget";
 import type { Database } from "../src/server/db/types";
 import { startOfLocalDay } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
-import { forgetPictures, purgePictures } from "../src/server/services/heat-pictures";
+import { forgetPictures, MAX_PICTURES, purgePictures } from "../src/server/services/heat-pictures";
 import { DAILY_VIEWS, deleteOldHeat, foldAll, foldViews, forgetRates, GIVE_UP_DAYS, heatmap, isTarget, MAX_PLACES, MAX_ROWS, nextRate } from "../src/server/services/heatmap";
 import { erasePerson } from "../src/server/services/erase";
 import { deleteVisitorRecordings } from "../src/server/services/replay";
@@ -407,6 +407,64 @@ describe.each([
     await post(`/api/heat/${id}`, await zipped("a page"));
     expect(await call("PATCH", "", { settings: { excludedPaths: ["/x"], excludedIps: [] } })).toBe(200);
     expect(await shown()).toBe(id);
+    expect(await call("PATCH", "", { settings: { excludedHostnames: ["private.example.com"] } })).toBe(200);
+    expect(await shown()).toBe(null);
+  });
+
+  it("never shows a picture made under other rules, whatever fails or comes late", async () => {
+    const start = async (id: string) => (await post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" })).json.picture as string;
+    const shown = async (id: string) => [(await get("owner")).json.picture?.id ?? null, (await get("owner", `/pictures/${id}`)).status];
+    const hide = (mask: string[]) => app.request("http://openrev.test/api/sites/site/replay", { method: "PATCH", headers: { Cookie: cookies.owner, "Content-Type": "application/json", Origin: "http://openrev.test" }, body: JSON.stringify({ mask }) });
+    for (const id of ["a", "b", "c"]) await open(id);
+    const first = await start("a");
+    await post(`/api/heat/${first}`, await zipped("a page"));
+    expect(await shown(first)).toEqual([first, 200]);
+    // Deleting fails after the settings were saved.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { run } = db;
+    db.run = async (sql, params) => (sql.startsWith("UPDATE heat_pictures SET deleted_at") ? Promise.reject(new Error("gone")) : run.call(db, sql, params));
+    expect((await hide([".private"])).status).toBe(500);
+    db.run = run;
+    error.mockRestore();
+    expect(await shown(first)).toEqual([null, 404]);
+    expect(await count("heat_pictures", "deleted_at IS NULL")).toBe(1);
+    // Saving the same again finishes it.
+    expect((await hide([".private"])).status).toBe(200);
+    expect(await count("heat_pictures", "deleted_at IS NULL")).toBe(0);
+    // Asked for by a server that still remembers the old rules, after everything old was deleted.
+    const second = await start("b");
+    expect((await hide([".private", ".more"])).status).toBe(200);
+    await db.run("UPDATE heat_pictures SET deleted_at = NULL WHERE id = ?", [second]);
+    expect((await post(`/api/heat/${second}`, await zipped("too much"))).json).toEqual({ ok: false });
+    expect(files.has(`heat/site/${second}.gz`)).toBe(false);
+    // And the page still gets one under the new rules.
+    const third = await start("c");
+    expect((await post(`/api/heat/${third}`, await zipped("a page"))).json).toEqual({ ok: true });
+    expect(await shown(third)).toEqual([third, 200]);
+  });
+
+  it("leaves no file of a picture that was deleted while it was stored", async () => {
+    await open("a");
+    const { picture } = (await post("/api/replay", { sessionId: uuid("sa"), href: "https://site.example.com/" })).json;
+    const store = rt.replay!.store!;
+    const { put } = store;
+    store.put = async (key, data) => {
+      await db.run("UPDATE heat_pictures SET deleted_at = 1");
+      await purgePictures(rt);
+      await put(key, data);
+    };
+    expect((await post(`/api/heat/${picture}`, await zipped("a page"))).json).toEqual({ ok: false });
+    expect([files.size, await count("heat_pictures")]).toEqual([0, 0]);
+  });
+
+  it("counts pages that were just asked for towards the most a website can have", async () => {
+    const old = Date.now() - 2 * DAY;
+    for (let i = 0; i < MAX_PICTURES - 1; i++) await db.run("INSERT INTO heat_pictures (id, site_id, path, device, session_id, visitor_id, asked_at, taken_at) VALUES (?, 'site', ?, 'desktop', 'x', 'x', ?, ?)", [`old-${i}`, `/old${i}`, old, old]);
+    const start = async (id: string, path: string) => {
+      await open(id, path);
+      return !!(await post("/api/replay", { sessionId: uuid(`s${id}`), href: `https://site.example.com${path}` })).json.picture;
+    };
+    expect([await start("a", "/one"), await start("b", "/two"), await start("c", "/old1")]).toEqual([true, false, true]);
   });
 
   it("stops asking for pictures that don't come", async () => {
@@ -530,9 +588,14 @@ describe.each([
     await deleteOldHeat(rt, Date.now() + 100 * DAY);
     expect(await count("heat_pictures", "deleted_at IS NULL")).toBe(0);
     await db.run("UPDATE heat_pictures SET deleted_at = NULL");
+    await open("c");
+    await send("c");
+    await db.run("INSERT INTO heat_totals (site_id, day, path, device, kind, target, others) VALUES ('site', 0, '/', 'desktop', 'view', '', 1)");
+    const tables = async () => [await count("heat_views"), await count("heat_days"), await count("heat_totals"), await count("heat_pictures", "deleted_at IS NULL")];
+    expect((await tables()).every((n) => n > 0)).toBe(true);
     const res = await app.request("http://openrev.test/api/sites/site", { method: "DELETE", headers: { Cookie: cookies.owner, "Content-Type": "application/json", Origin: "http://openrev.test" }, body: '{"confirm":"site.example.com"}' });
     expect(res.status).toBe(200);
-    expect([await count("heat_views"), await count("heat_days"), await count("heat_pictures", "deleted_at IS NULL")]).toEqual([0, 0, 0]);
+    expect(await tables()).toEqual([0, 0, 0, 0]);
     await purgePictures(rt, Date.now() + 5 * 60_000);
     expect(files.size).toBe(0);
   });

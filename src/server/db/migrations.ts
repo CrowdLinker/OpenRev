@@ -1061,7 +1061,8 @@ CREATE TABLE IF NOT EXISTS replay_days (
     // names nobody: per day (its start in the website's timezone), page, device, `kind` (view, depth, click, rage, dead)
     // and `target` (a place on the page, or a tenth of its height), how many by buyers and by others. heat_days: page views
     // taken in per day, the share of visits asked (percent), and when the day was full. heat_pictures: the pages they're
-    // drawn on, kept in object storage; `taken_at` is 0 until the picture has arrived (services/heat-pictures.ts).
+    // drawn on, kept in object storage; `taken_at` is 0 until the picture has arrived, `rules` says under which privacy
+    // settings it was asked for (services/heat-pictures.ts).
     sql: `
 CREATE TABLE IF NOT EXISTS heat_views (
   session_id TEXT NOT NULL,
@@ -1108,6 +1109,7 @@ CREATE TABLE IF NOT EXISTS heat_pictures (
   asked_at BIGINT NOT NULL,
   taken_at BIGINT NOT NULL DEFAULT 0,
   bytes BIGINT NOT NULL DEFAULT 0,
+  rules TEXT NOT NULL DEFAULT '',
   deleted_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS heat_pictures_page ON heat_pictures (site_id, path, device);

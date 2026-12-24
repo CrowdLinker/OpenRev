@@ -659,10 +659,6 @@ export async function deleteAllRecordings(rt: Runtime, siteId: string): Promise<
   return deleteWhere(rt, "site_id = ?", [siteId]);
 }
 
-/** Whether pictures made under the old settings may show something that must not be seen under the new ones. */
-export const showsLess = (before: ReplaySettings, after: ReplaySettings): boolean =>
-  (before.heatmaps && !after.heatmaps) || (["maskText", "mask", "block", "unmask", "excludedPaths"] as const).some((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
-
 /** Deletes every recording of these visitors (up to 40). Call it before their sessions are deleted. */
 export async function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds: string | string[]): Promise<number> {
   const ids = [visitorIds].flat();

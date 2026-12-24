@@ -33,6 +33,8 @@ const PAGE_SIZE = 20_000_000;
 const LAST_SIZE = 40_000;
 /** Some apps draw an excluded page a moment before the address changes: what the page shows isn't sent this fresh. */
 const HOLD_MS = 1000;
+/** How long a single-page app has to draw its next page before it is copied for a picture. */
+const SETTLE_MS = 1000;
 
 (function () {
   const w = window;
@@ -73,6 +75,8 @@ const HOLD_MS = 1000;
   /** A part that didn't get through, for one more try. */
   let again: { body: Blob; query: string } | null = null;
 
+  /** When a single-page app opened its last page. */
+  let viewed = 0;
   let checked = "";
   let isOut = false;
   function isExcluded() {
@@ -302,11 +306,16 @@ const HOLD_MS = 1000;
       if (answer.ok || answer.picture) {
         masker = createMasker(answer, nodeOf, words);
         excluded = answer.excludedPaths;
+        // The address may have been checked before there were any rules.
+        checked = "";
         if (answer.ok) id = answer.id;
         // What an excluded page showed can still be there.
         left ||= tracker!.pages.some(([href]) => isOutside(new URL(href, location.href)));
         // Copying a big page takes a slow phone some tenths of a second: not while it's busy.
         await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
+        // In a single-page app the last page can still be on the screen.
+        const wait = answer.picture ? viewed + SETTLE_MS - Date.now() : 0;
+        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
         // Unless consent was withdrawn meanwhile.
         if (mine !== run) return;
         if (answer.picture) takePicture(answer.picture, path);
@@ -360,6 +369,7 @@ const HOLD_MS = 1000;
       // The visit first has to move to the visitor's new id.
       if (value) waiting = setTimeout(start, 3000);
     } else if (type === "pageview") {
+      viewed = Date.now();
       if (id && session() !== visit) stop();
       if (!id) {
         if (session() !== visit) void start();

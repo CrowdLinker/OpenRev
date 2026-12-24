@@ -13,7 +13,6 @@ import {
   REPLAY_MAX,
   replaySettings,
   replayUsage,
-  showsLess,
   startRecording,
   type StartInput,
 } from "../services/replay";
@@ -21,7 +20,7 @@ import { listRecordings, PAGE, recordingDetails, SHOWS, type RecordingFilter } f
 import { getSite, invalidateSite, parseSettings } from "../services/sites";
 import type { FunnelStep } from "../services/stats";
 import { buildStatsQuery, fail, readJson, siteForUser } from "./helpers";
-import { deleteAllPictures } from "../services/heat-pictures";
+import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { optedOut, requestMeta } from "./public";
 
 export const cors = {
@@ -125,11 +124,12 @@ export function replayRoutes() {
       if ((body.enabled === true || body.heatmaps === true) && !replay?.store) {
         fail(409, replay?.problem ? `Session replay needs storage for recordings: ${replay.problem}` : "Session replay needs storage for recordings. The session replay guide says how to set it up.");
       }
-      const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
-      if (!saved.changes) continue;
+      const update = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
+      if (!update.changes) continue;
       invalidateSite(site.id);
-      if (showsLess(before, next)) await deleteAllPictures(db, site.id);
-      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!, undefined, replay?.monthlyMax) });
+      const saved = (await getSite(db, site.id))!;
+      await deleteOutdatedPictures(db, saved);
+      return c.json({ settings: next, usage: await replayUsage(db, saved, undefined, replay?.monthlyMax) });
     }
     fail(409, "The settings changed while saving. Reload and try again.");
   });
