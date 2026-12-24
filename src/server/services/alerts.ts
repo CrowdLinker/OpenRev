@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Statement } from "../db/types";
+import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
@@ -795,10 +796,22 @@ async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number
   await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, now, { revenue: false }));
 }
 
+/** The alert at which a run stopped, since Cloudflare limits its queries, and the hour. */
+const ALERTS_STOPPED = "alerts-stopped";
+/** What one can take. A digest with a second email, for members who may not see revenue, takes 19. */
+const ALERT_QUERIES = { digest: 22, traffic_spike: 8 };
+
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
-  const alerts = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE enabled = 1 AND type IN ('traffic_spike', 'digest')");
+  const all = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE enabled = 1 AND type IN ('traffic_spike', 'digest') ORDER BY id");
+  const hour = Math.floor(now / 3_600_000);
+  const stopped = rt.queriesLeft && all.length > 1 ? (await getInstanceValue(rt.db, ALERTS_STOPPED))?.split(" ") : undefined;
+  const alerts = stopped?.[0] === String(hour) ? all.filter((a) => a.id >= stopped[1]) : all;
   const sites = new Map<string, Site | null>();
   for (const alert of alerts) {
+    if (queriesLeft(rt) < ALERT_QUERIES[alert.type as keyof typeof ALERT_QUERIES]) {
+      await setInstanceValue(rt.db, ALERTS_STOPPED, `${hour} ${alert.id}`);
+      return UNFINISHED;
+    }
     if (!sites.has(alert.site_id)) sites.set(alert.site_id, await getSite(rt.db, alert.site_id));
     const site = sites.get(alert.site_id);
     if (!site) continue;

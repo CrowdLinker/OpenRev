@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
+import { queriesLeft, SYNC_QUERIES } from "../db/query-budget";
 import { AD_PLATFORM_NAMES, isAdId, type AdPlatform } from "../lib/ad-ids";
 import { costBetween, dayNumber, dayOf, isDay } from "../lib/cost-days";
 import { convertMinor, currencyDigits } from "../lib/currency";
@@ -348,7 +349,7 @@ export async function syncAllAds(rt: Runtime, now = Date.now(), budget: SyncBudg
   // Cloudflare limits how many requests one run may send, and a big account can need nearly all of them.
   let sent = 0;
   let i = 0;
-  for (; i < queue.length && budget.left > 0 && sent < MAX_REQUESTS; i++) {
+  for (; i < queue.length && budget.left > 0 && queriesLeft(rt) >= SYNC_QUERIES && sent < MAX_REQUESTS; i++) {
     const row = queue[i];
     // Reading the website and where its history starts, and saving how far it got
     budget.left -= 5;
