@@ -72,6 +72,7 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
   const prep = (sql: string, params?: SqlValue[]) => d1.prepare(sql).bind(...normalizeParams(params));
   return {
     dialect: "sqlite",
+    limitedQueries: true,
     async all<T>(sql: string, params?: SqlValue[]) {
       const res = await call(readOnly(sql), () => prep(sql, params).all<T>());
       return res.results ?? [];

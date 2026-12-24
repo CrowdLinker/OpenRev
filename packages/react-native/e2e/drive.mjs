@@ -114,6 +114,11 @@ async function pay(payment) {
 }
 const recorded = () => e2e(`visitor?id=${VISITOR}`);
 const goal = (name) => until(`goal ${name}`, async () => (await recorded()).goals.includes(name));
+/** The website's report of app installs: how many so far, and how many of them came from a visit to the website. */
+const installs = async () => {
+  const { installs, reinstalls, rows } = await e2e("installs");
+  return { installs, reinstalls, fromWebsite: rows.filter((r) => r.basis === "website").reduce((sum, r) => sum + r.installs, 0) };
+};
 const inApp = (seen) => seen.sessions.filter((s) => s.hostname === APP);
 
 /** Until the app has its answers too: OpenRev has an event slightly before the app knows. */
@@ -133,6 +138,8 @@ async function step(name, check) {
 
 await e2e("network?mode=ok");
 await e2e(`web-visit?visitor=${VISITOR}`);
+// A simulator may have had the app before.
+const before = await installs();
 
 await step("a link opens the closed app: the website's visitor and the campaign", async () => {
   await started(() => phone.open(`example-library://welcome?_or_vid=${VISITOR}&utm_source=newsletter&utm_campaign=spring%20sale`));
@@ -145,6 +152,14 @@ await step("a link opens the closed app: the website's visitor and the campaign"
   assert.equal(session.os, platform === "ios" ? "iOS" : "Android");
   assert.equal(session.device, "mobile");
   phone.shot("1-welcome");
+});
+
+await step("the native part reports the install, with the website visit whose link opened the app", async () => {
+  const seen = await until("the install", async () => {
+    const now = await installs();
+    return now.installs > before.installs && now;
+  });
+  assert.deepEqual(seen, { installs: before.installs + 1, reinstalls: 0, fromWebsite: before.fromWebsite + 1 });
 });
 
 await step("React Navigation: each screen once, also after a render and new params", async () => {
@@ -270,6 +285,7 @@ await step("opting out stops tracking, also after a restart, until opting in aga
 });
 
 await step("nothing was counted twice, and nothing is missing", async () => {
+  assert.equal((await installs()).installs, before.installs + 1, "one install, after every restart");
   const { pages, goals } = await recorded();
   assert.deepEqual(pages, ["/", "/download", "/Welcome", "/Library", "/Book", "/What's new?", "/Welcome"]);
   const once = goals.filter((g) => g !== "from_push");

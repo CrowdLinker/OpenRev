@@ -60,9 +60,11 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
     expect((await worker.fetch(cronRequest(), env, c)).status).toBe(401);
     expect((await worker.fetch(cronRequest({ headers: { Authorization: "Bearer wrong" } }), env, c)).status).toBe(401);
 
-    // The first call sets up the empty database, which takes all the queries of a run. So the jobs wait for the next one.
+    // The first call sets up the empty database, which takes most of a run's queries. So most jobs wait for the next one.
     const setUp = await worker.fetch(cronRequest({ headers: { Authorization: "Bearer cron-secret-for-tests" } }), env, c);
-    expect(await setUp.json()).toEqual({ ok: true, ran: [] });
+    const first = (await setUp.json()) as { ok: boolean; ran: string[] };
+    expect(first.ok).toBe(true);
+    expect(first.ran).not.toContain("fx-rates");
     const res = await worker.fetch(cronRequest({ headers: { Authorization: "Bearer cron-secret-for-tests" } }), env, c);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; ran: string[] };
