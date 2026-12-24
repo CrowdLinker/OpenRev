@@ -4,6 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import type { Filter } from "../src/server/services/stats";
 import { buildStatsQuery } from "../src/server/routes/helpers";
+import { PAID_SINCE, PAID_SINCE_FROM } from "../src/server/services/installs";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -101,8 +102,10 @@ describe.each(DATABASES)("app installs next to ad costs (%s)", (_name, makeDb) =
     await install({ platform: "apple_ads", basis: "apple_ads", campaign: "1" });
     await insert("ad_postbacks", { site_id: site.id, id: "pb", sequence: 0, ts: at("2026-06-12"), kind: "skadnetwork", app_store_id: "123456", network: "v9wttpbfk9.skadnetwork", source_identifier: "1", conversion: "download", interaction: "click" });
     const r = await report("utm_campaign");
-    expect(short(r)[0]).toEqual(["Launch", 1500, [1, 1500, 0, 0, true]]);
-    expect(r.unmatched_installs).toEqual([]);
+    expect(short(r)[0]).toEqual(["Launch", 1500, [1, 1500, 0, 0, false]]);
+    // Apple's totals aren't counted, but they tell that there were more.
+    expect(short(r)[1]).toEqual(["Retargeting", 300, [null, null, 0, 0, false]]);
+    expect(r.unmatched_installs).toEqual([{ ad_platform: "meta_ads", reason: "iphone", installs: null }]);
   });
 
   it("says when an install doesn't tell its campaign, instead of showing none", async () => {
@@ -124,7 +127,9 @@ describe.each(DATABASES)("app installs next to ad costs (%s)", (_name, makeDb) =
     await install({ campaign: "1", set: "11" });
     expect(short(await report("ad_group"))).toEqual([["Set 11", 1500, [2, 750, 0, 0, true]], ["Set 12", 300, [0, null, 0, 0, true]]]);
     expect(short(await report("ad"))).toEqual([["Ad 111", 1000, [1, 1000, 0, 0, false]], ["Ad 112", 500, [null, null, 0, 0, false]], ["121", 300, [0, null, 0, 0, true]], ["Set 11", 0, [1, null, 0, 0, true]]]);
-    await install({ campaign: "1" });
+    // An ad without its ad set is no second row of that ad.
+    await install({ campaign: "1", ad: "111" });
+    expect((await report("ad")).rows.filter((r) => r.value === "Ad 111")).toHaveLength(1);
     expect(short(await report("ad_group"))).toEqual([["Set 11", 1500, [2, 750, 0, 0, false]], ["Set 12", 300, [0, null, 0, 0, true]], ["", 0, [1, null, 0, 0, true]]]);
   });
 
@@ -156,6 +161,22 @@ describe.each(DATABASES)("app installs next to ad costs (%s)", (_name, makeDb) =
       expect(r.unmatched_installs).toBeNull();
       expect(r.rows.some((x) => x.app_installs)).toBe(false);
     }
+  });
+
+  it("lists installs of ads Meta doesn't name in no row, and none of other campaigns under a campaign filter", async () => {
+    await insert("ad_names", { site_id: site.id, ad_platform: "meta_ads", level: "campaign", id: "0", name: "Unlisted" });
+    await install({ campaign: "0" });
+    expect((await report("utm_campaign")).unmatched_installs).toEqual([{ ad_platform: "meta_ads", reason: "unknown_campaign", installs: 1 }]);
+    expect((await report("utm_campaign", [{ dim: "utm_campaign", op: "is", values: ["Launch"] }])).unmatched_installs).toEqual([]);
+  });
+
+  // Without help, SQLite (and D1) read every payment and every install by time, for each install.
+  it.runIf(_name === "sqlite")("looks up payments and earlier installs by visitor", async () => {
+    const plan = (await rt.db.all<{ detail: string }>(`EXPLAIN QUERY PLAN SELECT ${PAID_SINCE} ${PAID_SINCE_FROM}`, [site.id, 0, NOW])).map((r) => r.detail);
+    const lookup = (table: string) => plan.filter((d) => d.includes(` ${table} USING`)).join();
+    expect(lookup("p")).toMatch(/payments_visitor/);
+    expect(lookup("e")).toMatch(/installs_visitor/);
+    expect(plan.join()).not.toMatch(/payments_site_ts/);
   });
 
   it("leaves everything as it was for websites without installs from ads", async () => {

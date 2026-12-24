@@ -81,6 +81,7 @@ Only installs that name the ad's campaign are counted there. Those from your web
 
 - **Meta Ads**: Meta encrypts the name. [Add your app's key](../tracking/app-installs.md#meta-ads-on-android). Installs of the last 90 days get their names too.
 - **Google Ads**: Google's app campaigns don't say which campaign it was.
+- **iPhones**: they never say it for ads from Meta or Google. If you get Apple's totals, the card reminds you that such installs are missing. If you don't, OpenRev can't know, and a row can have had more installs than it shows.
 
 While there are such installs, a row can have had more than it shows, so it says "at least" for the installs and "up to" for what each cost. Share links don't show installs.
 

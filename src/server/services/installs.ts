@@ -305,7 +305,7 @@ export const recordPostback = (db: Database, siteId: string, p: AdPostback, now 
   );
 
 /** Ad networks that publish their ids. Others are shown by their id. */
-const NETWORKS: Record<string, string> = {
+export const NETWORKS: Record<string, string> = {
   "cstr6suwn9.skadnetwork": "Google Ads",
   "v9wttpbfk9.skadnetwork": "Meta Ads",
   "n38lu8286q.skadnetwork": "Meta Ads",
@@ -336,21 +336,23 @@ interface Money {
 /** What the people behind installs have paid since, up to today, and how many of them paid. Goes with PAID_SINCE_FROM. */
 export const PAID_SINCE = "COALESCE(SUM(p.revenue), 0) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN i.id END) AS customers";
 
+// A plus sign before a time keeps SQLite from looking rows up by time, which reads all of them for every install, instead
+// of by visitor or payment. It changes nothing else.
 // Whether the payment a refund is for was made after the install. Looked up here, as it can arrive after its refund.
 const sale = (id: string) => `EXISTS (SELECT 1 FROM payments s WHERE s.site_id = p.site_id AND s.provider = p.provider AND s.${id} = p.refund_of
-              AND s.type <> 'refund' AND s.ts >= i.ts)`;
+              AND s.type <> 'refund' AND +s.ts >= i.ts)`;
 // Stripe's refunds of a subscription name another id than its payments have (payment_refs).
 const SALE_BY_REF = `EXISTS (SELECT 1 FROM payment_refs o JOIN payments s ON s.site_id = o.site_id AND s.provider = o.provider AND s.transaction_id = o.transaction_id
-            WHERE o.site_id = p.site_id AND o.provider = p.provider AND o.ref = p.refund_of AND s.type <> 'refund' AND s.ts >= i.ts)`;
+            WHERE o.site_id = p.site_id AND o.provider = p.provider AND o.ref = p.refund_of AND s.type <> 'refund' AND +s.ts >= i.ts)`;
 /**
  * Installs `i` with their payments `p`, for a website and a range (3 parameters). Someone with the app on two devices
  * counts once, for the first. A refund counts if its sale does.
  */
 export const PAID_SINCE_FROM = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
-             AND p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")} OR ${SALE_BY_REF})
+             AND +p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")} OR ${SALE_BY_REF})
             WHERE i.site_id = ? AND i.ts >= ? AND i.ts < ? AND i.kind = 'install' AND NOT EXISTS (
               SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
-                AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))`;
+                AND (+e.ts < i.ts OR (+e.ts = i.ts AND e.id < i.id)))`;
 
 /**
  * Installs of the range by where they came from, and the revenue from those people since. An install counts when the

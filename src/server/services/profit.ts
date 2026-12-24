@@ -426,7 +426,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
       else if (level === "ad" && !s.ad!.ad_id) loose.add(`${i.ad_platform}|${i.campaign_id}|${s.ad!.ad_group_id}`);
     }
   }
-  const unmatchedInstalls = (fromAds?.unmatched ?? []).filter((u) => own.every((x) => x.dim === "utm_campaign" || costPasses({ ...visitsOf.get(u.ad_platform)!, campaign: null }, x) !== false));
+  const unmatchedInstalls = (fromAds?.unmatched ?? []).filter((u) => own.every((x) => (x.dim === "utm_campaign" ? u.reason !== "unknown_campaign" : costPasses({ ...visitsOf.get(u.ad_platform)!, campaign: null }, x) !== false)));
   const nameless = new Set(unmatchedInstalls.filter((u) => u.reason !== "unknown_campaign").map((u) => u.ad_platform as string));
   const anyInstalls = !!fromAds && fromAds.matched.length + fromAds.unmatched.length > 0;
   const installsOf = (s: Sums): { app_installs?: RowInstalls } => {

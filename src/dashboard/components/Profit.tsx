@@ -50,7 +50,7 @@ interface Report {
   totals: Numbers;
   rows: ProfitRow[];
   count: number;
-  unmatched_installs: { ad_platform: string; reason: "meta_sealed" | "no_campaign" | "unknown_campaign"; installs: number }[] | null;
+  unmatched_installs: { ad_platform: string; reason: "meta_sealed" | "no_campaign" | "unknown_campaign" | "iphone"; installs: number | null }[] | null;
 }
 
 const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/costs.md#profit-and-return";
@@ -61,6 +61,8 @@ const NOTES: Record<NonNullable<ProfitRow["note"]>, string> = {
   revenue_without_costs: "No costs with this name",
   not_comparable: "These costs don't name one, so they can't be compared.",
 };
+/** Ads that lead to an app have no visits either. Which ones do isn't known while their installs aren't. */
+const noteOf = (r: ProfitRow) => r.note && (r.app_installs?.installs === null && (r.note === "costs_without_visits" || r.note === "ad_groups_not_tagged") ? "No visits like this. If these ads don't lead to your app, check their links." : NOTES[r.note]);
 const CREDIT: Record<AttributionModel, string> = {
   last_non_direct: "the customer's last visit before paying that wasn't direct",
   last_touch: "the customer's last visit before paying",
@@ -224,7 +226,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                       )}
                       {r.paid_back !== null && r.new_customers > 0 && <span>Paid back: {payback(r).toLowerCase()}</span>}
                     </div>
-                    {r.note && <div className="mt-1 text-xs text-zinc-500">{NOTES[r.note]}</div>}
+                    {r.note && <div className="mt-1 text-xs text-zinc-500">{noteOf(r)}</div>}
                   </li>
                 ))}
               </ul>
@@ -246,7 +248,7 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
                     <tr key={`${r.value}|${r.channel}|${r.campaign_id}|${r.ad_group_id}|${r.ad_id}`} className="border-t border-zinc-100 align-top dark:border-zinc-800">
                       <td className="max-w-72 py-2 pr-3">
                         <Name r={r} group={group} label={label(r)} />
-                        {r.note && <div className="mt-0.5 text-xs text-zinc-500">{NOTES[r.note]}</div>}
+                        {r.note && <div className="mt-0.5 text-xs text-zinc-500">{noteOf(r)}</div>}
                       </td>
                       <td className="py-2 text-right tabular">{r.cost ? money(r.cost, cur) : "–"}</td>
                       <td className="py-2 text-right tabular">
@@ -319,7 +321,14 @@ function UnmatchedInstalls({ data }: { data: Report }) {
   return (
     <>
       {data.unmatched_installs.map((u) => {
-        const some = `${num(u.installs, false)} more app ${u.installs === 1 ? "install" : "installs"} came from ${PLATFORMS[u.ad_platform] ?? u.ad_platform}`;
+        const platform = PLATFORMS[u.ad_platform] ?? u.ad_platform;
+        if (u.installs === null)
+          return (
+            <p key={`${u.ad_platform}|${u.reason}`} className="mt-1 text-xs text-zinc-500">
+              iPhones don&apos;t say which campaign of {platform} led to an install. The totals Apple gives are on the Dashboard, under App installs.
+            </p>
+          );
+        const some = `${num(u.installs, false)} more app ${u.installs === 1 ? "install" : "installs"} came from ${platform}`;
         return (
           <p key={`${u.ad_platform}|${u.reason}`} className="mt-1 text-xs text-zinc-500">
             {u.reason === "meta_sealed" ? (
@@ -333,7 +342,7 @@ function UnmatchedInstalls({ data }: { data: Report }) {
             ) : u.reason === "no_campaign" ? (
               `${some}, which didn't say which campaign it was.`
             ) : (
-              `${some}, from campaigns that aren't in the connected account.`
+              `${some}, from campaigns OpenRev has no costs for.`
             )}
           </p>
         );
