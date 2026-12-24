@@ -64,6 +64,44 @@ describe("React Native SDK package", () => {
     expect(sent).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("tries again after a second when the first events come before the network", async () => {
+    vi.useFakeTimers();
+    try {
+      let online = false;
+      let tries = 0;
+      const sent: string[] = [];
+      const client = createClient({
+        ...options([]),
+        fetch: (async (_url: string, init?: RequestInit) => {
+          tries++;
+          if (!online) throw new Error("offline");
+          sent.push(JSON.parse(String(init?.body)).name);
+          return new Response("{}");
+        }) as typeof fetch,
+      });
+      await Promise.all([client.track("a"), client.track("b"), client.track("c")]);
+      online = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual(["a", "b", "c"]);
+
+      // Offline for longer: the waits get longer, and events in between don't postpone the next try.
+      online = false;
+      await client.track("d"); // the next try is in 1 s, then after 20 s
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await client.track("e");
+      online = true;
+      tries = 0;
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(tries).toBe(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent).toEqual(["a", "b", "c", "d", "e"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives up on a request without an answer after 30 seconds, and sends the event again", async () => {
     vi.useFakeTimers();
     try {
