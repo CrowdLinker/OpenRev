@@ -1,7 +1,9 @@
 import type { PublicResponse, Runtime } from "../context";
+import { queriesLeft } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
+import { sendWaitingHealthAlerts } from "./alerts";
 import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
 import { normalizePath } from "./ingest";
 import { parseSite, type Site } from "./sites";
@@ -776,13 +778,18 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
 
 const domainJob = (domain: string) => `site-check:${domain}`;
 
+/** What looking at one website can take, alerts apart. */
+export const SITE_CHECK_QUERIES = 30;
+
 /** Looks at the websites whose turn it is, one after the other. */
 export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pauseMs?: number } = {}): Promise<void> {
   if (rt.config.siteChecksOff) return;
+  if (!(await sendWaitingHealthAlerts(rt))) return;
   const deadline = Date.now() + RUN_MS;
   // Workers' free plan allows 50 requests per run, for all scheduled jobs and the alerts together.
   const sites = rt.platform === "cloudflare" ? 1 : 2;
   for (let i = 0, looked = 0; i < 5 && looked < sites && (looked === 0 || deadline - Date.now() > MIN_LEFT_MS); i++) {
+    if (i && queriesLeft(rt) < SITE_CHECK_QUERIES) return;
     // A domain that several websites here have is looked at once a day, in turns: nobody has to show that it's theirs.
     // When that was is kept by domain, so it outlives a website that's deleted or emptied, and a new one waits its turn.
     const row = await rt.db.first<Parameters<typeof parseSite>[0] & { ran_at: number | null; soon: number; result: string | null }>(

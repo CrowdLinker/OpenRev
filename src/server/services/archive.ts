@@ -108,8 +108,8 @@ export const archiveDeleteStatement = (siteId: string, now = Date.now()) => ({
 });
 
 /** Deletes the archives of websites that were deleted or reset. A failure is tried again on the next run. */
-export async function deleteOldArchives(db: Database, store: ArchiveStore): Promise<void> {
-  for (const { name } of await db.all<{ name: string }>(`SELECT name FROM jobs WHERE name LIKE '${DELETE_JOB}%' LIMIT 20`)) {
+export async function deleteOldArchives(db: Database, store: ArchiveStore, most = 20): Promise<void> {
+  for (const { name } of await db.all<{ name: string }>(`SELECT name FROM jobs WHERE name LIKE '${DELETE_JOB}%' LIMIT ?`, [Math.min(20, most)])) {
     await deleteArchive(store, name.slice(DELETE_JOB.length));
     await db.run("DELETE FROM jobs WHERE name = ?", [name]);
   }

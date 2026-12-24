@@ -98,8 +98,11 @@ gets no report.
 - The link isn't in search engines and isn't cached. Whoever has it can open it, so use a password when it matters, and
   send it another way than the link.
 - To get a PDF, print the page. A PDF can be edited by anyone, so send the link with it.
-- Traffic starts with the first month that has visits. If you delete old visits (`RETENTION_DAYS`), the months before
-  that aren't in the report, and their payments count as linked to a deleted visit.
+- Traffic starts with the first month that has visits, and the report says from which day on it counts. If you delete
+  old visits (`RETENTION_DAYS`), the months before that aren't in the report, and their payments count as linked to a
+  deleted visit.
+- With daily totals ([`RAW_MAX_GB`](../self-hosting/configuration.md)), traffic covers the whole period. Visitors are
+  then an estimate, and the report says **Visitors (about)**. Visits, pageviews and all sales stay exact.
 - When a provider lists payments from before the period that OpenRev doesn't have, old customers look new. The report
   warns about it. Import past payments first.
 - Behind a [sign-in proxy](../self-hosting/proxy-sign-in.md), let `/report/*`, `/api/report/*`, `/assets/*` and

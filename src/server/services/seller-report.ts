@@ -31,7 +31,7 @@ import type { Site } from "./sites";
 import { SET_BY_HAND, type MatchReason } from "./match";
 import { leftOut } from "./traced";
 import { rangeNotes } from "./rollup-reports";
-import { attributionColumn, breakdown, timeseries, type StatsQuery } from "./stats";
+import { attributionColumn, breakdown, firstDataTimestamp, timeseries, type StatsQuery } from "./stats";
 
 /**
  * Builds the data of a seller's report. It reads every payment up to the period's end, so it needs nothing kept aside:
@@ -500,16 +500,18 @@ export async function buildReport(rt: Runtime, site: Site, period: ReportPeriod,
   }
 
   if (has("traffic")) {
-    const [series, own, byChannel] = await Promise.all([
+    const [series, own, byChannel, firstDay] = await Promise.all([
       timeseries(db, q, "month"),
       timeseries(db, { ...q, imported: false }, "month"),
       breakdown(db, q, "channel", { limit: 50 }),
+      firstDataTimestamp(db, site.id, { payments: false }),
     ]);
     const visits = (rows: { sessions: number }[]) => rows.reduce((n, r) => n + r.sessions, 0);
     // Months before the first visit have no numbers rather than 0: the script wasn't there, or the visits were deleted.
     const first = series.findIndex((p) => p.sessions > 0 || p.pageviews > 0);
     report.traffic = {
       since: first > 0 ? series[first].date.slice(0, 7) : null,
+      since_day: first >= 0 && firstDay !== null && firstDay >= from + 86_400_000 ? formatLocalDate(tz, firstDay) : null,
       months: (first < 0 ? [] : series.slice(first)).map((p) => ({ month: p.date.slice(0, 7), visitors: p.visitors, visits: p.sessions, pageviews: p.pageviews })),
       channels: byChannel.filter((r) => r.visitors > 0).map((r) => ({ name: r.value || "Direct", visitors: r.visitors })),
       imported: share(visits(series) - visits(own), visits(series)),

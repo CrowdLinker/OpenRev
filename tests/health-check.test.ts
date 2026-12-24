@@ -3,7 +3,7 @@ import type { PublicResponse, Runtime } from "../src/server/context";
 import { createApp } from "../src/server/app";
 import type { Database } from "../src/server/db/types";
 import { healthReport, runHealthChecks } from "../src/server/services/health";
-import { openWebsite, runSiteChecks, stopSiteChecks } from "../src/server/services/health-check";
+import { openWebsite, runSiteChecks, SITE_CHECK_QUERIES, stopSiteChecks } from "../src/server/services/health-check";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -481,7 +481,7 @@ describe.each([
       await db.run("INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id) SELECT CAST(? AS TEXT), site_id, 'stripe', id, CAST(? AS BIGINT), 'new', 100, 'USD', 100, 'USD', 0, visitor_id FROM events WHERE site_id = ? AND path = ? LIMIT 1", [`pay${s.id}${d}`, NOW + d * DAY - 1, s.id, `/p${d}`]);
       count = 0;
       await runSiteChecks({ ...t.rt, db: counted, platform: "cloudflare" }, NOW + d * DAY, { pauseMs: 0 });
-      expect(count).toBeLessThanOrEqual(25);
+      expect(count).toBeLessThanOrEqual(SITE_CHECK_QUERIES - 5);
     }
     expect((await t.kinds(s, NOW + 24 * DAY)).length).toBeGreaterThan(60);
   });

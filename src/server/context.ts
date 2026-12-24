@@ -138,6 +138,8 @@ export interface Runtime {
   smtpConnect?: SmtpConnect;
   /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
   responseCache?: ResponseCache;
+  /** How many queries this run may still send, where the database limits them (db/query-budget.ts). */
+  queriesLeft?: () => number;
   /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
   archive?: ArchiveStore;
   /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */

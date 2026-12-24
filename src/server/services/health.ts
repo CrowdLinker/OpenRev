@@ -4,7 +4,7 @@ import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
 import { offsetAt, resolveRange } from "../lib/time";
 import { matchPath } from "../lib/validate";
-import { sendHealthAlerts } from "./alerts";
+import { sendHealthAlerts, sendWaitingHealthAlerts } from "./alerts";
 import type { MatchReason } from "./match";
 import { parseSite, type Site } from "./sites";
 import { speedReport } from "./speed-report";
@@ -462,6 +462,7 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
 
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
+  if (!(await sendWaitingHealthAlerts(rt))) return;
   const rows = await rt.db.all<Parameters<typeof parseSite>[0] & { ran_at: number | null }>(
     `SELECT s.*, r.ran_at FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data'
      WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${sitesPerRun(rt)}`,

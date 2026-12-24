@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
+import { queriesLeft } from "../db/query-budget";
 import { intervalMs, isBillingUnit } from "../lib/billing";
 import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
@@ -231,7 +232,7 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
     [limits.payments],
   );
   const traced = rows.filter((p) => p.last_session_id).map((p) => p.id);
-  for (let i = 0; i < traced.length; i += IDS) {
+  for (let i = 0; i < traced.length && queriesLeft(rt) >= 5; i += IDS) {
     const ids = traced.slice(i, i + IDS);
     // The success page's report is still there for 60 days; what else led to the visitor wasn't kept.
     await rt.db.run(
@@ -245,6 +246,8 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
   const sites = new Map<string, Site | null>();
   const untraced = rows.filter((p) => !p.last_session_id).slice(0, limits.untraced);
   for (const p of untraced) {
+    // What one can take. The next run goes on with the others.
+    if (queriesLeft(rt) < 12) break;
     if (!sites.has(p.site_id)) sites.set(p.site_id, await getSite(rt.db, p.site_id));
     const site = sites.get(p.site_id);
     if (await linkLikeCustomer(rt.db, p.site_id, p)) continue;

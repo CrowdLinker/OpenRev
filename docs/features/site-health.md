@@ -20,7 +20,8 @@ Most of it works from what OpenRev already has, and there's nothing to turn on. 
 A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits
 and 10 slow ones are listed at a time.
 
-Each website is checked every 6 hours. With more than about 24 websites on Cloudflare, or 280 elsewhere, each has its
+Each website is checked every 6 hours. With more than about 18 websites on
+Cloudflare's Free plan, 36 on Workers Paid ([with `D1_QUERIES_PER_RUN`](../self-hosting/cloudflare.md#background-jobs)), or 280 elsewhere, each has its
 turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
 when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
 after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
@@ -36,18 +37,18 @@ pages once a day and reads their status, headers and HTML. It finds:
 
 | Problem | When it's listed |
 |---|---|
-| Your website doesn't answer | It failed twice, half an hour apart, and hardly any pageviews came in since, at a time when there usually are some. With few visits, after 6 hours |
-| The certificate ends soon | Within 14 days (Node.js and Vercel; Cloudflare Workers can't see it) |
+| Your website doesn't answer | It failed twice, half an hour apart, and hardly any pageviews came in since, at a time when there usually are some. With few visits, only after 12 hours, and not if OpenRev was turned away before |
+| The certificate ends soon | Within 14 days, or with a fifth of its time left if it's a short one (Node.js and Vercel; Cloudflare Workers can't see it) |
 | It also opens without https | The http address isn't redirected to https |
 | robots.txt keeps Google out | It doesn't allow Google to open the home page |
-| A page is broken | It's gone, redirects in circles, or gives a server error twice, half an hour apart. Only the home page, pages in your sitemap, and visited ones that worked before |
+| A page is broken | It redirects in circles, gives a server error, or is gone. One that worked before has to fail twice, half an hour apart. Only the home page, pages in your sitemap, and visited ones that worked before |
 | A page loses campaign tags | A page that ads or campaigns lead to redirects, and drops `utm_source` on the way |
 | A page is hidden from search engines | `noindex` in its HTML or headers. Not said for pages like the cart, the checkout or a sign-in |
 | A page has no tracking code | Most other pages have it in their HTML, this one doesn't, and it had no visit for a month |
 | Files without https | An https page loads scripts, styles, images or frames from `http://` addresses |
 | The canonical link leads to another website | |
 | No title, description or canonical link | |
-| No sitemap | Neither at `/sitemap.xml` nor in robots.txt |
+| No sitemap | Neither at `/sitemap.xml` nor in robots.txt, twice in a row if there was one |
 
 **What it does to your website**
 
@@ -55,10 +56,11 @@ pages once a day and reads their status, headers and HTML. It finds:
 - It asks for robots.txt, the sitemap and up to 8 pages: your home page, those with a problem, the most visited, those
   ads lead to, and up to 2 from your sitemap that nobody visited. The others take their turn on later days. That's 24
   requests at most, redirects included, half a second apart. After an error it tries again half an hour later, then less
-  often.
+  often. On Vercel's Hobby plan, without any traffic, the second look can
+  come as late as the next day.
 - A domain that several websites on one instance have is looked at once a day for all of them, in turns.
 - It calls itself `OpenRevBot` and follows robots.txt. When robots.txt gives a server error, it only
-  opens the home page. To keep it out:
+  opens the home page. One that was there and is refused (401 or 403) keeps it out for 3 days, then counts as gone. To keep it out:
 
   ```
   User-agent: OpenRevBot
@@ -74,7 +76,7 @@ pages once a day and reads their status, headers and HTML. It finds:
 - It doesn't run scripts, so it isn't counted as a visit. What a script adds to a page later, such as a title or a
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
-One instance looks at up to about 48 websites a day on Cloudflare, and 280 elsewhere; with more, each has its turn less
+One instance looks at up to about 70 websites a day on Cloudflare's Free plan, 140 on Workers Paid, and 280 elsewhere; with more, each has its turn less
 often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 

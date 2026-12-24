@@ -64,6 +64,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `REPLAY_S3_ENDPOINT`, `REPLAY_S3_BUCKET`, `REPLAY_S3_REGION`, `REPLAY_S3_ACCESS_KEY_ID`, `REPLAY_PREFIX` | var, optional: only when session recordings go to another S3-compatible service than an [R2 binding](../features/session-replay.md#cloudflare) |
 | `REPLAY_S3_SECRET_ACCESS_KEY` | secret, optional |
 | `RAW_MAX_GB` | var |
+| `D1_QUERIES_PER_RUN` | var, optional: see [background jobs](cloudflare.md#background-jobs) |
 | `ARCHIVE` | R2 bucket binding, optional: where `RAW_MAX_GB` keeps copies of what it deletes |
 | `SITE_CHECKS` | var |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_ADS_CONNECT`, `META_ADS` | var |
