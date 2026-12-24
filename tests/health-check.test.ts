@@ -1,3 +1,5 @@
+import { takenAway } from "./job-work";
+import { limitQueries } from "../src/server/db/query-budget";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import { createApp } from "../src/server/app";
@@ -1038,6 +1040,32 @@ describe.each([
     for (let d = 1; d < 4; d++) await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
     expect(opened()).toBe(8);
   });
+
+  it("loses no alert of a look, and sends none twice, wherever a run is stopped", async () => {
+    for (let nth = 1, over = false; !over; nth++) {
+      const t = await setup();
+      const s = await site(db);
+      const domain = `${s.id}.test`;
+      await db.run("UPDATE sites SET domain = ? WHERE id = ?", [domain, s.id]);
+      t.web[`https://${domain}/`] = good(s, "/");
+      await visits(db, s, "/", 5, { host: domain });
+      await t.look();
+      for (const id of ["h1", "h2", "h3"]) {
+        await db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'health', 'webhook', ?, 1, 0)", [`${id}-${s.id}`, s.id, JSON.stringify({ url: `https://hooks.example.com/${id}` })]);
+      }
+      t.web[`https://${domain}/`] = { ...good(s, "/"), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } };
+      const got: string[] = [];
+      const start = (on: Database, now: number) => runSiteChecks(limitQueries({ ...t.rt, db: on, platform: "cloudflare", postPublic: async (url) => (got.push(String(url).slice(-2)), { status: 200, body: "" }) }, 50), now, { pauseMs: 0 });
+      const cut = takenAway(db, nth, true);
+      over = await Promise.race([start(cut.db, NOW + DAY).then(() => true), cut.gone.then(() => false)]);
+      const stored = await db.first("SELECT 1 AS n FROM health_problems WHERE site_id = ? AND kind = 'noindex'", [s.id]);
+      for (const m of [10, 20, 30, 40, 50, 60]) await start(db, NOW + DAY + m * MINUTE);
+      for (const m of [0, 10, 20, 30]) await start(db, NOW + 2 * DAY + HOUR + m * MINUTE);
+      expect(new Set(got).size, `trip ${nth}`).toBe(got.length);
+      expect(got.length, `trip ${nth}`).toBeGreaterThanOrEqual(over || !stored ? 3 : 2);
+      await db.run("DELETE FROM sites WHERE id = ?", [s.id]);
+    }
+  }, 60_000);
 
   it("looks again soon when a run was stopped, and only the next day when the look failed", async () => {
     const t = await setup();

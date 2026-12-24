@@ -3,7 +3,7 @@ import { queriesLeft, together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
-import { sendWaitingHealthAlerts } from "./alerts";
+import { sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
 import { normalizePath } from "./ingest";
 import { parseSite, type Site } from "./sites";
@@ -833,7 +833,7 @@ async function weighOutage(db: Database, site: Site, before: CheckResult | null,
 }
 
 /** Looks at one website, and writes what began, changed and ended. Returns the problems that are new, whether it looked at everything, and when it ran out of time, how long to wait. */
-export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent }): Promise<{ news: Found[]; full: boolean; limit?: number }> {
+export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent }): Promise<{ alerts?: HealthNews | null; full: boolean; limit?: number }> {
   const db = rt.db;
   const row = await db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [site.id]);
   const before = row?.result ? (JSON.parse(row.result) as CheckResult) : null;
@@ -847,7 +847,7 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
     const late = (before?.late ?? 0) + 1;
     const ms = Math.min(DAY, HOUR * 2 ** (late - 1));
     await db.batch([save(ms, { ...(before ?? { pages: [] }), at: now, late })]);
-    return { news: [], full: false, limit: ms };
+    return { full: false, limit: ms };
   }
 
   let wait = result.retry ? AGAIN_MS : Math.max(HOUR, (result.full ?? now) + DAY - now);
@@ -877,12 +877,13 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
   await pageRevenue(db, site, found.filter((f) => opened.has(f.target)), now);
   // Turned off, deleted, or given another domain while it was looking.
   const fresh = await db.first<{ settings: string; domain: string }>("SELECT settings, domain FROM sites WHERE id = ?", [site.id]);
-  if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { news: [], full: false };
+  if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { full: false };
   const { statements, news } = problemChanges(site.id, found, known, CHECK_KINDS, now);
-  await db.batch([save(wait, result), ...statements]);
   // Visitors' browsers may have told it already.
   const told = (f: Found) => f.kind === "broken_page" && (open.has(`not_found ${f.target}`) || open.has(`page_error ${f.target}`));
-  return { news: news.filter((f) => isNews(f, before) && !told(f)), full: result.full === now };
+  const alerts = await tellNews(rt, site, news.filter((f) => isNews(f, before) && !told(f)), "check");
+  await db.batch([save(wait, result), ...statements, ...(alerts ? [alerts.statement] : [])]);
+  return { alerts, full: result.full === now };
 }
 
 const domainJob = (domain: string) => `site-check:${domain}`;
@@ -965,7 +966,7 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     ]);
     try {
       const site = parseSite(rest);
-      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() =>
+      const { alerts, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() =>
         rt.db.batch([
           spentNow(spent.n),
           // Its turn is over, also when it failed.
@@ -974,7 +975,7 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
         ]),
       );
       if (limit || (full && Number(soon))) await rt.db.batch([claim(limit ? now - DAY + limit : now)]);
-      await tellNews(rt, site, news);
+      if (alerts && !(await alerts.send())) return;
     } catch (err) {
       console.error(`[openrev] site check of ${rest.id} failed:`, err);
     }

@@ -5,7 +5,7 @@ import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
 import { offsetAt, resolveRange } from "../lib/time";
 import { matchPath } from "../lib/validate";
-import { sendHealthAlerts, sendWaitingHealthAlerts } from "./alerts";
+import { HEALTH_WAITING, healthAlerts, sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import type { MatchReason } from "./match";
 import { parseSite, type Site } from "./sites";
 import { speedReport } from "./speed-report";
@@ -407,20 +407,20 @@ export function problemChanges(siteId: string, found: Found[], known: Awaited<Re
   return { statements, news };
 }
 
-/** Sends alerts about new problems. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
-export async function tellNews(rt: Runtime, site: Site, news: Found[]): Promise<void> {
+/** The alerts about new problems, if anyone gets them. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
+export async function tellNews(rt: Runtime, site: Site, news: Found[], from: keyof typeof HEALTH_WAITING): Promise<HealthNews | null> {
   const shown = news
     .filter((f) => f.kind !== "payments_untraced" && f.level !== "low")
     .map((f) => ({ ...f, revenue: 0 }))
     .sort(worstFirst);
-  if (shown.length) await sendHealthAlerts(rt, site, shown.map((f) => describe(f, site.timezone)));
+  return shown.length ? healthAlerts(rt, site, HEALTH_WAITING[from], shown.map((f) => describe(f, site.timezone))) : null;
 }
 
 /**
  * Checks one website, and writes what began, changed and ended. Returns the problems that are new, except on the first
  * run: what was already wrong then isn't news.
  */
-export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<Found[]> {
+export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<HealthNews | null> {
   const db = rt.db;
   const w = web(site);
   const [before, known, lastRow] = await Promise.all([
@@ -461,11 +461,12 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   const kinds = DATA_KINDS.filter((k) => !(skipSpeed && k === "slow_page"));
   const { statements, news } = problemChanges(site.id, found, known, kinds, now);
   statements.push({ sql: "UPDATE health_runs SET result = ? WHERE site_id = ? AND kind = 'data'", params: [JSON.stringify(result), site.id] });
-  await db.batch(statements);
   // The first time there are visits, what was already wrong isn't news.
   // Nor what the daily look at the website already told.
   const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
-  return old.last_pageview ? news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))) : [];
+  const alerts = old.last_pageview ? await tellNews(rt, site, news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))), "data") : null;
+  await db.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
+  return alerts;
 }
 
 /** The websites whose turn it is. */
@@ -484,7 +485,9 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
     await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'data', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [row.id, now]);
     try {
       const site = parseSite(row);
-      await tellNews(rt, site, await checkSite(rt, site, now));
+      const alerts = await checkSite(rt, site, now);
+      // The next run sends the others before it checks anything.
+      if (alerts && !(await alerts.send())) return;
     } catch (err) {
       console.error(`[openrev] health check of ${row.id} failed:`, err);
     }

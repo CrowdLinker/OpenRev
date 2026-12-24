@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import { explainOldPayments } from "../src/server/services/match";
 import { limitQueries, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
@@ -343,6 +344,37 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     const some = await Promise.allSettled([one(1), rt.db.all("SELECT * FROM nothing"), one(3)]);
     expect(some.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
     await base.close?.();
+  });
+
+  it("finds the same reasons for old payments when it looks at several at once", async () => {
+    const answers = async (once: boolean) => {
+      const base = await testDb();
+      await fill(base, 2);
+      await base.run("DELETE FROM payments");
+      // Each customer's first sale, renewals and a refund, mixed with the others'.
+      for (let i = 0; i < 60; i++) {
+        const [c, type] = [i % 12, i < 12 ? "new" : i < 48 ? "renewal" : "refund"];
+        await base.run(
+          "INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, created_at, ts, customer_id, subscription_id, origin) VALUES (?, ?, 'stripe', ?, ?, ?, 'USD', 9, 'USD', 0, ?, ?, ?, ?)",
+          [`p${i}`, `s${c % 2}`, `r${i}`, type, type === "refund" ? -900 : 900, T - 40 * DAY + i * HOUR, c % 3 ? `c${c}` : null, c % 4 ? `u${c}` : null, c === 5 && !i ? "no_checkout" : null],
+        );
+      }
+      const { db, seen } = counted(base);
+      const trips: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        seen.n = 0;
+        await explainOldPayments(once ? await cloudflare(db, 50) : await testRuntime(base));
+        trips.push(seen.n);
+      }
+      const rows = await base.all("SELECT id, match_reason, match_method, last_session_id FROM payments ORDER BY id");
+      await base.close?.();
+      return { rows, trips };
+    };
+    const [one, several] = [await answers(false), await answers(true)];
+    expect(several.rows).toEqual(one.rows);
+    expect(several.rows.every((r) => r.match_reason)).toBe(true);
+    expect(new Set(several.rows.map((r) => r.match_reason)).size).toBeGreaterThan(1);
+    expect(Math.max(...several.trips)).toBeLessThanOrEqual(20);
   });
 
   it("cleans up in one query, and the rest too when one part fails", async () => {

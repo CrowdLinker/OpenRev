@@ -673,43 +673,55 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
 const MAX_HEALTH_LINES = 5;
 /** What sending one can take, and writing down which are left. */
 const HEALTH_ALERT_QUERIES = 9;
-/** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
-export const HEALTH_WAITING = "health-alerts-waiting";
+/**
+ * Who still has to hear of new problems. It's written together with the problems, which aren't new to the next run any
+ * more: a run can be stopped at any moment, or have no queries left. One for each job that finds problems.
+ */
+export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look" };
+type Waiting = { siteId: string; ids: string[]; msg: Message; at: number };
 
-/** `note` is told what will be left, before each send. */
-async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message, note?: (left: string[]) => Promise<unknown>): Promise<string[]> {
+/** Sends what's written under `key`, each taken off before it's sent, so that nobody gets it twice. False when some are left. */
+async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], key: string, written: string): Promise<boolean> {
+  const { ids: _ids, ...rest } = JSON.parse(written) as Waiting;
   // One by one where the queries of a run are limited.
-  const size = rt.queriesLeft ? 1 : alerts.length;
+  const size = rt.queriesLeft ? 1 : Math.max(1, alerts.length);
   const left = [...alerts];
-  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) {
+  do {
+    if (left.length && queriesLeft(rt) < HEALTH_ALERT_QUERIES) return false;
     const some = left.splice(0, size);
-    await note?.(left.map((a) => a.id));
-    await Promise.allSettled(some.map((a) => trigger(rt, a, site, msg)));
-  }
-  return left.map((a) => a.id);
+    const next = left.length ? JSON.stringify({ ...rest, ids: left.map((a) => a.id) }) : "";
+    const taken = await rt.db.run("UPDATE instance SET value = ? WHERE key = ? AND value = ?", [next, key, written]);
+    // Another run goes on with them.
+    if (!taken.changes) return true;
+    written = next;
+    await Promise.allSettled(some.map((a) => trigger(rt, a, site, rest.msg)));
+  } while (left.length);
+  return true;
 }
 
 /** Older news than this isn't sent any more. */
 const HEALTH_LATE_MS = 86_400_000;
 
-/** Sends what an earlier run couldn't. False when there was something: this run then has no queries for anything new. */
+/** Sends what an earlier run couldn't. False when this run then has no queries for anything new. */
 export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Promise<boolean> {
-  const value = rt.queriesLeft && (await getInstanceValue(rt.db, HEALTH_WAITING));
-  if (!value) return true;
-  const { siteId, ids, msg, at } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message; at: number };
-  const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
-  const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
-  const note = (left: string[]) => setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
-  // Before each is sent, so that a run that's stopped in between neither sends one again nor forgets the others.
-  if (site && alerts.length) await deliverHealth(rt, site, alerts, msg, note);
-  else await note([]);
-  return false;
+  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
+  for (const { key, value } of rows) {
+    const { siteId, ids, at } = JSON.parse(value) as Waiting;
+    const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
+    const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
+    if (site && alerts.length) await deliverHealth(rt, site, alerts, key, value);
+    else await rt.db.run("UPDATE instance SET value = '' WHERE key = ? AND value = ?", [key, value]);
+  }
+  return !rows.length || !rt.queriesLeft;
 }
 
+/** What to write together with the problems, and what then sends the alerts. `send` says false when some are left for the next run. */
+export type HealthNews = { statement: Statement; send: () => Promise<boolean> };
+
 /** New problems of a website, worst first. They hold nothing about revenue, so everyone gets the same. */
-export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
+export async function healthAlerts(rt: Runtime, site: Site, key: string, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<HealthNews | null> {
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
-  if (!alerts.length) return;
+  if (!alerts.length) return null;
   // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
   const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//").replace(/\.(?=[^\s.])/g, ".\u200b");
   const listed = problems.slice(0, MAX_HEALTH_LINES);
@@ -722,8 +734,11 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
-  const ids = await deliverHealth(rt, site, alerts, msg);
-  if (ids.length) await setInstanceValue(rt.db, HEALTH_WAITING, JSON.stringify({ siteId: site.id, ids, msg, at: Date.now() }));
+  const written = JSON.stringify({ siteId: site.id, ids: alerts.map((a) => a.id), msg, at: Date.now() } satisfies Waiting);
+  return {
+    statement: { sql: "INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params: [key, written] },
+    send: () => deliverHealth(rt, site, alerts, key, written),
+  };
 }
 
 // ---------------------------------------------------------------------------

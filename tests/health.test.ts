@@ -1,3 +1,5 @@
+import { takenAway } from "./job-work";
+import { limitQueries } from "../src/server/db/query-budget";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
@@ -173,6 +175,45 @@ describe.each([
     expect(sent).toEqual([]);
     await db.close?.();
   });
+
+  it("loses no alert, and sends none twice, wherever a run is stopped", async () => {
+    for (const limited of [true, false]) {
+      // Until a run gets to its end before it's stopped.
+      for (let nth = 1, over = false; !over; nth++) {
+        for (const after of [false, true]) {
+          const { db, rt } = await setup();
+          const s = await site(db);
+          await write(db, steady(s, "/", NOW - 5 * DAY, NOW, 50));
+          await runHealthChecks(rt, NOW);
+          for (const id of ["h1", "h2", "h3"]) {
+            await db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'health', 'webhook', ?, 1, 0)", [`${id}-${s.id}`, s.id, JSON.stringify({ url: `https://hooks.example.com/${id}` })]);
+          }
+          const later = NOW + 6 * HOUR;
+          await write(db, [...steady(s, "/", NOW, later, 10), ...[1, 2, 3].flatMap((h) => visit(s, later - h * HOUR, [["/gone", 404]]))]);
+          const got: string[] = [];
+          const start = (on: Database, now: number) => {
+            const one: Runtime = { ...rt, db: on, postPublic: async (url) => (got.push(String(url).slice(-2)), { status: 200, body: "" }) };
+            return runHealthChecks(limited ? limitQueries({ ...one, platform: "cloudflare" }, 50) : one, now);
+          };
+          const cut = takenAway(db, nth, after);
+          over = await Promise.race([start(cut.db, later).then(() => true), cut.gone.then(() => false)]);
+          const stored = await db.first("SELECT 1 AS n FROM health_problems WHERE site_id = ? AND target = '/gone'", [s.id]);
+          for (let i = 1; i < 6; i++) await start(db, later + i * 10 * 60_000);
+          const at = `${limited ? "limited" : "unlimited"}, trip ${nth}, ${after ? "after" : "before"}`;
+          // Stopped before the problem was stored, it's found at the next check.
+          if (!stored) {
+            await write(db, visit(s, later + 5 * HOUR, [["/gone", 404]]));
+            for (let i = 0; i < 3; i++) await start(db, later + 6 * HOUR + i * 10 * 60_000);
+          }
+          expect(new Set(got).size, at).toBe(got.length);
+          // Only what was being sent can be missing: whether it arrived isn't known. All go at once where nothing is limited.
+          expect(got.length, at).toBeGreaterThanOrEqual(over || !stored ? 3 : limited ? 2 : 0);
+          if (stored && !over && !got.length) expect(await db.first("SELECT value FROM instance WHERE key = 'health-alerts-waiting'"), at).toMatchObject({ value: "" });
+          await db.close?.();
+        }
+      }
+    }
+  }, 120_000);
 
   it("names slow pages once a day, and weighs problems by revenue", async () => {
     const { db, rt } = await setup();
