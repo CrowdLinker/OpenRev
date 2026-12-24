@@ -1,6 +1,6 @@
 {
   "name": "openrev-react-native",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "OpenRev for React Native and Expo: screens, goals, revenue attribution and web-to-app funnels.",
   "license": "MIT",
   "type": "module",
@@ -11,7 +11,7 @@
     ".": { "types": "./index.d.ts", "default": "./index.js" },
     "./core": { "types": "./core.d.ts", "default": "./core.js" }
   },
-  "files": ["index.js", "index.d.ts", "core.js", "core.d.ts", "README.md"],
+  "files": ["index.js", "index.d.ts", "core.js", "core.d.ts", "README.md", "CHANGELOG.md", "openrev-react-native.podspec", "ios", "android/build.gradle", "android/src"],
   "peerDependencies": {
     "react-native": ">=0.70",
     "@react-native-async-storage/async-storage": ">=1.17",

@@ -32,6 +32,9 @@ const SOURCES = new Map<string, AdPlatform>(Object.entries({
   tiktok: "tiktok_ads",
 } satisfies Record<string, AdPlatform>));
 
+/** The platform whose click id is on a link. */
+export const clickPlatform = (params: URLSearchParams): AdPlatform | null => CLICKS.find(([, names]) => names.some((n) => params.has(n)))?.[0] ?? null;
+
 /**
  * Reads the ids from a landing page's parameters. Google adds its campaign (`gad_campaignid`) by itself when
  * auto-tagging is on; the rest comes from tags in the ad's links: `campaign_id` (or `utm_id`), `ad_group_id`, `ad_id`.
@@ -43,7 +46,7 @@ export function adIds(params: URLSearchParams | null | undefined): AdIds {
   const group = id(params.get("ad_group_id"));
   const ad = id(params.get("ad_id"));
   if (!campaign && !group && !ad) return NONE;
-  const platform = CLICKS.find(([, names]) => names.some((n) => params.has(n)))?.[0] ?? SOURCES.get((params.get("utm_source") ?? "").trim().toLowerCase()) ?? null;
+  const platform = clickPlatform(params) ?? SOURCES.get((params.get("utm_source") ?? "").trim().toLowerCase()) ?? null;
   // Without a platform the numbers could be anything, such as the website's own.
   return platform ? { ad_platform: platform, campaign_id: campaign, ad_group_id: group, ad_id: ad } : NONE;
 }

@@ -29,6 +29,7 @@ export function limitQueries(rt: Runtime, limit: number): Runtime {
     ...rt,
     db: {
       dialect: db.dialect,
+      limitedQueries: db.limitedQueries,
       all: count(db.all) as typeof db.all,
       first: count(db.first) as typeof db.first,
       run: count(db.run),

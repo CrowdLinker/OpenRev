@@ -131,6 +131,68 @@
     "expect": ["v1 s1 pageview /Home?utm_source=last&utm_medium=100%25&utm_term=caf%C3%A9&gclid=x%2By&fbclid="]
   },
   {
+    "name": "each parameter that says where someone came from starts a visit and is passed on",
+    "steps": [
+      ["link", "example://open?utm_source=1"], ["screen", "Home"],
+      ["link", "example://open?utm_medium=1"], ["screen", "Home"],
+      ["link", "example://open?utm_campaign=1"], ["screen", "Home"],
+      ["link", "example://open?utm_term=1"], ["screen", "Home"],
+      ["link", "example://open?utm_content=1"], ["screen", "Home"],
+      ["link", "example://open?ref=1"], ["screen", "Home"],
+      ["link", "example://open?via=1"], ["screen", "Home"],
+      ["link", "example://open?source=1"], ["screen", "Home"],
+      ["link", "example://open?gclid=1"], ["screen", "Home"],
+      ["link", "example://open?gbraid=1"], ["screen", "Home"],
+      ["link", "example://open?wbraid=1"], ["screen", "Home"],
+      ["link", "example://open?gad_campaignid=1"], ["screen", "Home"],
+      ["link", "example://open?msclkid=1"], ["screen", "Home"],
+      ["link", "example://open?fbclid=1"], ["screen", "Home"],
+      ["link", "example://open?ttclid=1"], ["screen", "Home"],
+      ["link", "example://open?li_fat_id=1"], ["screen", "Home"],
+      ["link", "example://open?twclid=1"], ["screen", "Home"],
+      ["link", "example://open?sccid=1"], ["screen", "Home"],
+      ["link", "example://open?epik=1"], ["screen", "Home"],
+      ["link", "example://open?rdt_cid=1"], ["screen", "Home"]
+    ],
+    "expect": [
+      "v1 s1 pageview /Home?utm_source=1",
+      "v1 s2 pageview /Home?utm_medium=1",
+      "v1 s3 pageview /Home?utm_campaign=1",
+      "v1 s4 pageview /Home?utm_term=1",
+      "v1 s5 pageview /Home?utm_content=1",
+      "v1 s6 pageview /Home?ref=1",
+      "v1 s7 pageview /Home?via=1",
+      "v1 s8 pageview /Home?source=1",
+      "v1 s9 pageview /Home?gclid=1",
+      "v1 s10 pageview /Home?gbraid=1",
+      "v1 s11 pageview /Home?wbraid=1",
+      "v1 s12 pageview /Home?gad_campaignid=1",
+      "v1 s13 pageview /Home?msclkid=1",
+      "v1 s14 pageview /Home?fbclid=1",
+      "v1 s15 pageview /Home?ttclid=1",
+      "v1 s16 pageview /Home?li_fat_id=1",
+      "v1 s17 pageview /Home?twclid=1",
+      "v1 s18 pageview /Home?sccid=1",
+      "v1 s19 pageview /Home?epik=1",
+      "v1 s20 pageview /Home?rdt_cid=1"
+    ]
+  },
+  {
+    "name": "the ids of an ad are passed on beside a source, and mean nothing without one",
+    "steps": [
+      ["screen", "Home"],
+      ["link", "example://open?utm_id=1&campaign_id=2&ad_group_id=3&ad_id=4"],
+      ["screen", "Item"],
+      ["link", "example://open?fbclid=x&utm_id=1&campaign_id=2&ad_group_id=3&ad_id=4&ad_platform=5&utm_other=6&page=7"],
+      ["screen", "Item"]
+    ],
+    "expect": [
+      "v1 s1 pageview /Home",
+      "v1 s1 pageview /Item",
+      "v1 s2 pageview /Item?fbclid=x&utm_id=1&campaign_id=2&ad_group_id=3&ad_id=4"
+    ]
+  },
+  {
     "name": "a link can't move an install older than a day to another visitor",
     "steps": [
       ["screen", "Home"],
