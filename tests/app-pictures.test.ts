@@ -147,10 +147,12 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     expect(v.pictures).toEqual([]);
   });
 
+  /** A browser without the Navigation API. */
+  const OLDER = "delete window.navigation; delete Window.prototype.navigation; if (window.navigation) throw new Error('still there')";
   // Addresses after a # that the tracker doesn't count as page views.
   const HASHES = (["pushState", "replaceState", "location.hash", "pushState, older browser", "a pushState kept from before"] as const).flatMap((how) => [true, false].map((recorded) => [how, recorded] as const));
   const to = (how: string, hash: string) => (how === "location.hash" ? `location.hash = "${hash}"` : how.startsWith("a ") ? `kept.call(history, null, "", "${hash}")` : `history.${how.split(",")[0]}(null, "", "${hash}")`);
-  const before = (how: string) => (how.includes("older") ? "delete window.navigation; delete Window.prototype.navigation; if (window.navigation) throw new Error('still there')" : "window.kept = history.pushState");
+  const before = (how: string) => (how.includes("older") ? OLDER : "window.kept = history.pushState");
   test.concurrent.for(HASHES)("nor of an excluded page that is no page view, while the server is asked: %s, recorded: %s", async ([how, recorded], { v }) => {
     v.answer = { ...(recorded ? ON : OFF), picture, excludedPaths: ["/#/account"] };
     v.delay = 1000;
@@ -197,9 +199,31 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     expect(v.parts.length).toBeGreaterThan(0);
   });
 
+  // An element's id is a global variable too, where the browser has none of that name.
+  test.concurrent.for([
+    ["an element", `${OLDER}; document.body.insertAdjacentHTML("beforeend", '<nav id="navigation"></nav>'); if (navigation.tagName !== "NAV") throw new Error("not the element")`],
+    ["a list", `window.navigation = ["Home", "Shop"]; if (navigation.length !== 2) throw new Error("not the list")`],
+    ["a class of its own", `window.Navigation = class {}; window.navigation = new Navigation(); if (navigation.entries) throw new Error("not its own")`],
+  ])("isn't confused by a page's own navigation: %s", async ([, early], { v }) => {
+    const errors: string[] = [];
+    v.answer = { ...ON, picture, excludedPaths: ["/#/account"] };
+    v.early = early;
+    await v.open("/#/shop", 0, async () => void v.page.on("pageerror", (err) => errors.push(err.message)));
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    await v.page.evaluate(`document.body.append("and more")`);
+    await v.page.waitForTimeout(4500);
+    // And it still notices where the page goes.
+    await v.page.evaluate(`history.pushState(null, "", "#/account"); app("Balance"); setTimeout(() => history.pushState(null, "", "#/shop"), 200)`);
+    await v.page.waitForTimeout(500);
+    const text = await v.leave();
+    expect(text).toContain("and more");
+    expect(text).not.toContain("Balance");
+    expect(errors).toEqual([]);
+  });
+
   test.concurrent("leaves the site's own pushState as it is", async ({ v }) => {
     v.answer = { ...ON, excludedPaths: ["/#/account"] };
-    v.early = `delete window.navigation; delete Window.prototype.navigation; const push = history.pushState; history.pushState = function (...a) { push.apply(this, a); return "mine"; }`;
+    v.early = `${OLDER}; const push = history.pushState; history.pushState = function (...a) { push.apply(this, a); return "mine"; }`;
     await v.open("/#/shop");
     expect(await v.page.evaluate(`history.pushState(null, "", "#/account")`)).toBe("mine");
     expect(await v.page.evaluate(`try { history.pushState(null, "", "https://elsewhere.example/"); "" } catch (err) { err.name }`)).toBe("SecurityError");

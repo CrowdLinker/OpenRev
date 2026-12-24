@@ -101,7 +101,9 @@ const SETTLE_MS = 1000;
    * showed can still be there.
    */
   const addresses = new Set(paths());
-  const { navigation } = w as unknown as { navigation?: EventTarget & { entries(): { url: string | null; sameDocument: boolean }[] } };
+  const own = (w as unknown as { navigation?: EventTarget & { entries(): { url: string | null; sameDocument: boolean }[] } }).navigation;
+  // A page can have something else of that name: <nav id="navigation"> is enough.
+  const navigation = Object.prototype.toString.call(own) === "[object Navigation]" ? own : undefined;
   // Of those before this file loaded, the browser knows more than the tracker. After a reload, or on the way back from
   // another page, it also names those from before that, which this page never showed.
   if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "navigate") {
