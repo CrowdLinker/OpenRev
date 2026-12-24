@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
+import { queriesLeft } from "../db/query-budget";
 import type { AdPostback } from "../lib/apple-postbacks";
 import { decryptString, encryptString } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
@@ -204,8 +205,10 @@ export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100)
     );
   };
   // A few at a time: each may wait for Apple.
-  for (let i = 0; i < rows.length; i += 5) await Promise.all(rows.slice(i, i + 5).map(settle));
-  return rows.length;
+  let done = 0;
+  // Each may read its website's keys first. The next run goes on with the others.
+  for (; done < rows.length && queriesLeft(rt) >= 15; done += 5) await Promise.all(rows.slice(done, done + 5).map(settle));
+  return Math.min(done, rows.length);
 }
 
 /** Daily: what can't be used any more doesn't stay. */
@@ -305,7 +308,7 @@ export const recordPostback = (db: Database, siteId: string, p: AdPostback, now 
   );
 
 /** Ad networks that publish their ids. Others are shown by their id. */
-const NETWORKS: Record<string, string> = {
+export const NETWORKS: Record<string, string> = {
   "cstr6suwn9.skadnetwork": "Google Ads",
   "v9wttpbfk9.skadnetwork": "Meta Ads",
   "n38lu8286q.skadnetwork": "Meta Ads",
@@ -333,6 +336,27 @@ interface Money {
   customers: number;
 }
 
+/** What the people behind installs have paid since, up to today, and how many of them paid. Goes with PAID_SINCE_FROM. */
+export const PAID_SINCE = "COALESCE(SUM(p.revenue), 0) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN i.id END) AS customers";
+
+// A plus sign before a time keeps SQLite from looking rows up by time, which reads all of them for every install, instead
+// of by visitor or payment. It changes nothing else.
+// Whether the payment a refund is for was made after the install. Looked up here, as it can arrive after its refund.
+const sale = (id: string) => `EXISTS (SELECT 1 FROM payments s WHERE s.site_id = p.site_id AND s.provider = p.provider AND s.${id} = p.refund_of
+              AND s.type <> 'refund' AND +s.ts >= i.ts)`;
+// Stripe's refunds of a subscription name another id than its payments have (payment_refs).
+const SALE_BY_REF = `EXISTS (SELECT 1 FROM payment_refs o JOIN payments s ON s.site_id = o.site_id AND s.provider = o.provider AND s.transaction_id = o.transaction_id
+            WHERE o.site_id = p.site_id AND o.provider = p.provider AND o.ref = p.refund_of AND s.type <> 'refund' AND +s.ts >= i.ts)`;
+/**
+ * Installs `i` with their payments `p`, for a website and a range (3 parameters). Someone with the app on two devices
+ * counts once, for the first. A refund counts if its sale does.
+ */
+export const PAID_SINCE_FROM = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
+             AND +p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")} OR ${SALE_BY_REF})
+            WHERE i.site_id = ? AND i.ts >= ? AND i.ts < ? AND i.kind = 'install' AND NOT EXISTS (
+              SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
+                AND (+e.ts < i.ts OR (+e.ts = i.ts AND e.id < i.id)))`;
+
 /**
  * Installs of the range by where they came from, and the revenue from those people since. An install counts when the
  * app is first opened. Reinstalls are counted apart. Filters don't apply: they pick visits.
@@ -347,19 +371,6 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
   const params = [q.site.id, q.range.from, q.range.to];
   type Keys = Record<`k${number}`, string | null>;
   const kinds = `SUM(CASE WHEN i.kind = 'install' THEN 1 ELSE 0 END) AS installs, SUM(CASE WHEN i.kind = 'reinstall' THEN 1 ELSE 0 END) AS reinstalls`;
-  const earned = "COALESCE(SUM(p.revenue), 0) AS revenue, COUNT(DISTINCT CASE WHEN p.type <> 'refund' THEN i.id END) AS customers";
-  // Whether the payment a refund is for was made after the install. Looked up here, as it can arrive after its refund.
-  const sale = (id: string) => `EXISTS (SELECT 1 FROM payments s WHERE s.site_id = p.site_id AND s.provider = p.provider AND s.${id} = p.refund_of
-              AND s.type <> 'refund' AND s.ts >= i.ts)`;
-  // Stripe's refunds of a subscription name another id than its payments have (payment_refs).
-  const saleByRef = `EXISTS (SELECT 1 FROM payment_refs o JOIN payments s ON s.site_id = o.site_id AND s.provider = o.provider AND s.transaction_id = o.transaction_id
-            WHERE o.site_id = p.site_id AND o.provider = p.provider AND o.ref = p.refund_of AND s.type <> 'refund' AND s.ts >= i.ts)`;
-  // Someone with the app on two devices counts once, for the first. A refund counts if its sale does.
-  const payments = `FROM installs i JOIN payments p ON p.site_id = i.site_id AND p.visitor_id IN (i.visitor_id, i.app_visitor_id)
-             AND p.ts >= i.ts AND (p.type <> 'refund' OR ${sale("transaction_id")} OR ${sale("ref")} OR ${saleByRef})
-            WHERE ${range} AND i.kind = 'install' AND NOT EXISTS (
-              SELECT 1 FROM installs e WHERE e.site_id = i.site_id AND e.visitor_id = i.visitor_id AND e.kind = 'install'
-                AND (e.ts < i.ts OR (e.ts = i.ts AND e.id < i.id)))`;
   // Links can have any campaign in them, so the rows have a limit, and the totals are counted apart.
   const [counts, paid, totals, money, apple] = await Promise.all([
     db.all<Keys & Record<"installs" | "clicks" | "views" | "reinstalls", number> & Record<InstallGroup, string | null>>(
@@ -369,12 +380,12 @@ export async function installReport(db: Database, q: StatsQuery, group: InstallG
          FROM installs i WHERE ${range} GROUP BY ${by} ORDER BY installs DESC, reinstalls DESC LIMIT 1000`,
       params,
     ),
-    q.revenue ? db.all<Keys & Money>(`SELECT ${select}, ${earned} ${payments} GROUP BY ${by} ORDER BY revenue DESC LIMIT 1000`, params) : [],
+    q.revenue ? db.all<Keys & Money>(`SELECT ${select}, ${PAID_SINCE} ${PAID_SINCE_FROM} GROUP BY ${by} ORDER BY revenue DESC LIMIT 1000`, params) : [],
     db.first<Record<"installs" | "reinstalls" | "unknown", number | null>>(
       `SELECT ${kinds}, SUM(CASE WHEN i.kind = 'install' AND i.basis = 'none' THEN 1 ELSE 0 END) AS unknown FROM installs i WHERE ${range}`,
       params,
     ),
-    q.revenue ? db.first<Money>(`SELECT ${earned} ${payments}`, params) : null,
+    q.revenue ? db.first<Money>(`SELECT ${PAID_SINCE} ${PAID_SINCE_FROM}`, params) : null,
     db.all<{ network: string; source_identifier: string | null } & Record<"installs" | "redownloads" | "reengagements" | "views", number>>(
       `SELECT network, source_identifier,
               SUM(CASE WHEN conversion = 'download' THEN 1 ELSE 0 END) AS installs,

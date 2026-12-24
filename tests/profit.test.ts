@@ -6,7 +6,8 @@ import { buildStatsQuery } from "../src/server/routes/helpers";
 import { setByHand, undoByHand } from "../src/server/services/by-hand";
 import { saveCosts } from "../src/server/services/costs";
 import { profitReport, type ProfitGroup } from "../src/server/services/profit";
-import { getSite, type Site } from "../src/server/services/sites";
+import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
+import { fullRuntime, rollUpAll } from "./rollup-data";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -264,6 +265,31 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
     expect(await by("is_not", "Email")).toMatchObject({ costs_left_out: 5000, totals: { cost: 0 } });
     expect(await by("is", "")).toMatchObject({ costs_left_out: 0, totals: { cost: 5000, revenue: 0 } });
     expect((await report("channel")).costs_left_out).toBe(0);
+  });
+
+  it("still knows that there were visits when only their daily totals are left", async () => {
+    await visit("a", "2026-06-02", { channel: "Paid Search" });
+    await pay("b", "2026-06-03", 1000, await visit("b", "2026-06-03", { channel: "Email", source: "Newsletter" }));
+    await cost({ amount: 25, date: "2026-06-02", source: "Google", channel: "Paid Search" });
+    await cost({ amount: 5, date: "2026-06-02", source: "Typo", channel: "Paid Search" });
+    const filtered = { filters: JSON.stringify([{ dim: "channel", op: "is", values: ["Paid Search"] }]) };
+    const notes = async () => Promise.all([report("source"), report("source", filtered), report("channel")]).then((all) => all.map((x) => x.rows.map((r) => [r.value, r.revenue, r.note])));
+    const before = await notes();
+    expect(before[0].slice(0, 2)).toEqual([["Google", 0, "costs_without_revenue"], ["Typo", 0, "costs_without_visits"]]);
+    await rollUpAll(await fullRuntime(rt.db), Date.parse("2026-07-10T00:00:00Z"));
+    await rt.db.run("UPDATE sites SET raw_from = rolled_until");
+    await rt.db.run("DELETE FROM sessions WHERE visitor_id NOT IN (SELECT visitor_id FROM payments)");
+    invalidateSite(site.id);
+    site = (await getSite(rt.db, site.id))!;
+    try {
+      expect(site.raw_from).toBeGreaterThan(at("2026-06-03"));
+      expect(await notes()).toEqual(before);
+    } finally {
+      for (const table of ["rollup_days", "rollup_hours", "rollup_stats"]) await rt.db.run(`DELETE FROM ${table}`);
+      await rt.db.run("UPDATE sites SET raw_from = NULL, rolled_until = NULL");
+      invalidateSite(site.id);
+      site = (await getSite(rt.db, site.id))!;
+    }
   });
 
   it("notices ads that arrive as free visits", async () => {

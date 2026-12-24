@@ -8,6 +8,7 @@ import { createApp } from "../server/app";
 import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
+import { limitQueries, queriesPerRunFromEnv } from "../server/db/query-budget";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
@@ -15,6 +16,7 @@ import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
+import type { ArchiveStore } from "../server/services/archive";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
@@ -38,6 +40,10 @@ export interface Env {
   /** Optional R2 bucket for session recordings, or REPLAY_S3_* variables: see docs/features/session-replay.md. */
   REPLAY?: R2BucketBinding;
   RAW_MAX_GB?: string | number;
+  /** How many D1 queries one run of the scheduled jobs may use: 50 (the Free plan), or 1,000 with RAW_MAX_GB. */
+  D1_QUERIES_PER_RUN?: string | number;
+  /** Optional R2 bucket for raw rows before RAW_MAX_GB deletes them. */
+  ARCHIVE?: ArchiveBucket;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -73,6 +79,26 @@ export interface Env {
   PROXY_LOGIN_URL?: string;
   PROXY_LOGOUT_URL?: string;
   PROXY_ACCOUNT_URL?: string;
+}
+
+/** The archive also has to find its files. */
+export interface ArchiveBucket extends R2BucketBinding {
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+}
+
+export function r2Archive(bucket: ArchiveBucket): ArchiveStore {
+  return {
+    ...r2Store(bucket),
+    async list(prefix) {
+      const keys: string[] = [];
+      for (let cursor: string | undefined; ; ) {
+        const page = await bucket.list({ prefix, cursor });
+        keys.push(...page.objects.map((o) => o.key));
+        if (!page.truncated) return keys;
+        cursor = page.cursor;
+      }
+    },
+  };
 }
 
 interface ExecutionContextLike {
@@ -132,6 +158,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       };
     },
     waitUntil: (p) => ctx.waitUntil(p),
+    archive: env.ARCHIVE ? r2Archive(env.ARCHIVE) : undefined,
     responseCache: workersCache(),
     replay: replayStorage(env as unknown as Record<string, unknown>, env.REPLAY ? { store: r2Store(env.REPLAY), kind: "r2" } : null),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
@@ -151,13 +178,19 @@ const staticAssets: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 const app = createApp((c) => buildRuntime(c.env as Env, c.executionCtx), { staticHandler: staticAssets });
 
+/** For one run of the scheduled jobs, which stop before D1's limit of queries. */
+function scheduledRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
+  const rt = buildRuntime(env, ctx);
+  return limitQueries(rt, queriesPerRunFromEnv(env.D1_QUERIES_PER_RUN, rt.config.rawMaxGb));
+}
+
 /** The scheduled jobs, run for a caller holding CRON_SECRET. Each job records its last run, so extra calls repeat nothing. */
 async function cron(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
   if (request.method !== "POST") return Response.json({ error: "Use POST" }, { status: 405, headers: { Allow: "POST" } });
   if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${env.CRON_SECRET}`)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const rt = buildRuntime(env, ctx);
+  const rt = scheduledRuntime(env, ctx);
   await ensureMigrated(rt.db, env.DB as object);
   return Response.json({ ok: true, ran: await runScheduled(rt) });
 }
@@ -168,7 +201,7 @@ export default {
     return app.fetch(request, env, ctx as never);
   },
   async scheduled(_event: unknown, env: Env, ctx: ExecutionContextLike) {
-    const rt = buildRuntime(env, ctx);
+    const rt = scheduledRuntime(env, ctx);
     ctx.waitUntil(
       ensureMigrated(rt.db, env.DB as object).then(() => runScheduled(rt)),
     );

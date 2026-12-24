@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { randomId } from "../lib/ids";
-import { localParts, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
+import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
 import { setInstanceValue } from "./instance";
 import { getSite, parseSite, type Site } from "./sites";
 
@@ -12,7 +12,7 @@ import { getSite, parseSite, type Site } from "./sites";
  * Once the database is half as big as RAW_MAX_GB, every day that is over is added up: per hour (rollup_hours), per
  * source, page, country and so on (rollup_stats), and as a whole (rollup_days). A day counts only once its totals were
  * checked against the raw rows; the row in rollup_days and `sites.rolled_until` are written last, together, so a run can
- * stop anywhere and the next one does that day again. Nothing is deleted here.
+ * stop anywhere and the next one does that day again. Nothing is deleted here: raw-rows.ts does that, much later.
  *
  * Totals add up exactly. Visitors don't: someone who came on two days is one visitor. So each row also says how many of
  * its visitors had been there before, and how long ago (g1 to g8, see GAPS). A visitor counts on their first day in a
@@ -394,10 +394,13 @@ export async function compareDay(db: Database, siteId: string, start: number, en
  * Changes with everything that makes a day being added up right now out of date: a late goal, a reset, or another run.
  * Undefined when the website is gone.
  */
-async function versionOf(db: Database, siteId: string): Promise<string | undefined> {
+export async function versionOf(db: Database, siteId: string): Promise<string | undefined> {
   const row = await db.first<{ v: string }>("SELECT COALESCE(rollup_version, '') AS v FROM sites WHERE id = ?", [siteId]);
   return row?.v;
 }
+
+/** What rollUpDay returns when a goal, a reset or another run came in between. Nothing is wrong then: it's for the next run. */
+export const CHANGED = "its visits changed meanwhile";
 
 /**
  * Adds up one day, or adds it up again, and checks it. Returns what's wrong with it; only a day that's right is kept.
@@ -459,7 +462,7 @@ async function buildDay(db: Database, site: Draft, start: number, end: number, n
     },
     { sql: `DELETE FROM instance WHERE key = ? AND ${ifMine}`, params: [DRAFT + site.draft, site.id, mine] },
   ]);
-  return claimed.changes ? [] : ["its visits changed meanwhile"];
+  return claimed.changes ? [] : [CHANGED];
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +487,9 @@ async function waitingSites(db: Database, now: number): Promise<Site[]> {
   return rows.filter((r) => due(r.next_visit) || due(r.next_event)).map(({ next_visit: _visit, next_event: _event, ...site }) => parseSite(site as never));
 }
 
-const PROBLEM = "rollup-problem:";
+/** Days that can't be added up, and days that can't be deleted (raw-rows.ts). */
+type ProblemKind = "rollup" | "delete";
+const problemKey = (kind: ProblemKind, siteId = "") => `${kind}-problem:${siteId}`;
 
 /** A day that can't be added up, or that doesn't match its visits. Its website's later days wait for it. */
 export interface RollupProblem {
@@ -497,19 +502,19 @@ export interface RollupProblem {
   differs: string[];
 }
 
-export async function rollupProblems(db: Database): Promise<Map<string, RollupProblem>> {
-  const rows = await db.all<{ key: string; value: string }>(`SELECT key, value FROM instance WHERE key LIKE '${PROBLEM}%'`);
-  return new Map(rows.map((r) => [r.key.slice(PROBLEM.length), JSON.parse(r.value) as RollupProblem]));
+export async function rollupProblems(db: Database, kind: ProblemKind = "rollup"): Promise<Map<string, RollupProblem>> {
+  const rows = await db.all<{ key: string; value: string }>(`SELECT key, value FROM instance WHERE key LIKE '${problemKey(kind)}%'`);
+  return new Map(rows.map((r) => [r.key.slice(problemKey(kind).length), JSON.parse(r.value) as RollupProblem]));
 }
 
 /**
  * Remembers what's wrong with a website's day, or that nothing is any more. `known` is what rollupProblems returned.
  * `version` is the website's from before the day was looked at: after a reset there's nothing to remember.
  */
-export async function noteProblem(db: Database, known: Map<string, RollupProblem>, siteId: string, day: number, wrong: string[], now: number, version: string | undefined): Promise<void> {
+export async function noteProblem(db: Database, known: Map<string, RollupProblem>, siteId: string, day: number, wrong: string[], now: number, version: string | undefined, kind: ProblemKind = "rollup"): Promise<void> {
   const before = known.get(siteId);
   if (!wrong.length) {
-    if (before) await db.run("DELETE FROM instance WHERE key = ?", [PROBLEM + siteId]);
+    if (before) await db.run("DELETE FROM instance WHERE key = ?", [problemKey(kind, siteId)]);
     known.delete(siteId);
     return;
   }
@@ -521,7 +526,7 @@ export async function noteProblem(db: Database, known: Map<string, RollupProblem
     {
       sql: `INSERT INTO instance (key, value) SELECT CAST(? AS TEXT), CAST(? AS TEXT) WHERE EXISTS (SELECT 1 FROM sites WHERE id = ? AND COALESCE(rollup_version, '') = ?)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-      params: [PROBLEM + siteId, JSON.stringify(problem), siteId, version ?? ""],
+      params: [problemKey(kind, siteId), JSON.stringify(problem), siteId, version ?? ""],
     },
   ]);
 }
@@ -542,6 +547,25 @@ export async function nextDay(db: Database, site: Site, now: number): Promise<{ 
   return end + SETTLE <= now ? { start, end } : null;
 }
 
+/**
+ * Adds up a day, unless it has totals that hold: when `rolled_until` went back for rows between two days (raw-rows.ts),
+ * the days after them are only looked at.
+ */
+async function addUpOnce(db: Database, site: Site, day: { start: number; end: number }, now: number, version?: string): Promise<string[]> {
+  const before = await db.first<{ ts: number; ts_end: number }>("SELECT ts, ts_end FROM rollup_days WHERE site_id = ? AND ts_end > ? AND ts < ? ORDER BY ts LIMIT 1", [site.id, day.start, day.end]);
+  if (before) {
+    // Its own start and end, in case the website's timezone changed since.
+    day.start = Number(before.ts);
+    day.end = Number(before.ts_end);
+    const found = await compareDay(db, site.id, day.start, day.end);
+    if (found && found.state !== "differs") {
+      await db.run("UPDATE sites SET rolled_until = ? WHERE id = ? AND COALESCE(rolled_until, 0) < ?", [day.end, site.id, day.end]);
+      return [];
+    }
+  }
+  return rollUpDay(db, site, day.start, day.end, now, version);
+}
+
 export interface RollUpBudget {
   /** Days this run may still add up. Each takes about 16 D1 queries, of the 1,000 one Worker invocation may run. */
   days: number;
@@ -558,7 +582,7 @@ export async function haveBegun(rt: Runtime): Promise<boolean> {
 }
 
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
-export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 12, until: Date.now() + 20_000 }): Promise<number> {
+export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
   if (!rt.config.rawMaxGb || !(await haveBegun(rt))) return 0;
   const db = unlimitedReads(rt.db);
   const problems = await rollupProblems(db);
@@ -575,7 +599,7 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
     const version = await versionOf(db, site.id);
     let wrong: string[];
     try {
-      wrong = await rollUpDay(db, site, day.start, day.end, now, version);
+      wrong = again ? await rollUpDay(db, site, day.start, day.end, now, version) : await addUpOnce(db, site, day, now, version);
     } catch (err) {
       // The other websites go on.
       failure ??= err;
@@ -590,19 +614,19 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
   };
 
   // Days with a goal that came in later, a few per run. One that fails goes to the end of the line.
-  const changed = await db.all<{ site_id: string; ts: number; ts_end: number }>(
-    `SELECT d.site_id, d.ts, d.ts_end FROM rollup_days d JOIN sites s ON s.id = d.site_id
+  const changed = await db.all<{ site_id: string; ts: number; ts_end: number; erased: number }>(
+    `SELECT d.site_id, d.ts, d.ts_end, d.erased FROM rollup_days d JOIN sites s ON s.id = d.site_id
      WHERE d.redo > 0 AND d.ts >= COALESCE(s.raw_from, 0) ORDER BY d.redo, d.ts, d.site_id LIMIT ${Math.max(1, Math.floor(budget.days / 3))}`,
   );
-  for (const { site_id, ts, ts_end } of changed) {
+  for (const { site_id, ts, ts_end, erased } of changed) {
     if (Date.now() >= budget.until) break;
     const site = await getSite(db, site_id);
     if (!site) continue;
     const [start, end] = [Number(ts), Number(ts_end)];
     // Some of its visits are gone, so its totals stay as they are.
-    const missing = (await compareDay(db, site_id, start, end))?.state === "missing";
+    const missing = !Number(erased) && (await compareDay(db, site_id, start, end))?.state === "missing";
     if (missing) {
-      await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ?", [site_id, start]);
+      await db.run("UPDATE rollup_days SET redo = 0 WHERE site_id = ? AND ts = ? AND erased = 0", [site_id, start]);
       continue;
     }
     // Before it's tried, so that one that is cut short counts too.
@@ -636,20 +660,124 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
  *
  * It changes the day of the goal and the day of its visit (which may not be a bounce any more), and later days on which
  * the visitor reached the same goal, since those say how long ago the last time was.
+ *
+ * Days whose visits are gone (`sites.raw_from`) can't be added up again, so the goal is added to their totals instead.
+ * Their visitors can then be off by one: whether this person had reached the goal before isn't always known any more.
  */
-export function lateGoalStatements(siteId: string, goal: { started: number; visitorId: string; name: string; ts: number }, now = Date.now()): { before: Statement[]; after: Statement[] } {
+export function lateGoalStatements(site: Site, goal: LateGoal, now = Date.now()): { before: Statement[]; after: Statement[] } {
   // An hour early, so a server whose clock is behind doesn't miss a day that was just added up.
-  if (Math.min(goal.started, goal.ts) + SETTLE > now + HOUR) return { before: [], after: [] };
+  const settled = (t: number) => t + SETTLE <= now + HOUR;
+  if (!settled(Math.min(goal.started, goal.ts))) return { before: [], after: [] };
   return {
-    // A day that's being added up right now won't be used: it may not have the goal. See rollUpDay.
-    before: [{ sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] }],
+    // A day that's being added up right now won't be used: it may not have the goal. See rollUpDay. On PostgreSQL this
+    // also locks the website's row, so `raw_from` can't move before the goal is stored.
+    before: [{ sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), site.id] }],
     after: [
       {
-        sql: `UPDATE rollup_days SET redo = 1 WHERE site_id = ? AND ((ts <= ? AND ts_end > ?) OR (ts <= ? AND ts_end > ?)
+        sql: `UPDATE rollup_days SET redo = 1 WHERE site_id = ? AND ts >= COALESCE((SELECT s.raw_from FROM sites s WHERE s.id = ?), 0)
+                AND ((ts <= ? AND ts_end > ?) OR (ts <= ? AND ts_end > ?)
                 OR (ts > ? AND ts <= ? AND EXISTS (SELECT 1 FROM events o WHERE o.site_id = ? AND o.visitor_id = ? AND COALESCE(o.type, '') = 'goal' AND o.name = ?
                                          AND o.ts >= rollup_days.ts AND o.ts < rollup_days.ts_end)))`,
-        params: [siteId, goal.ts, goal.ts, goal.started, goal.started, goal.ts, goal.ts + LOOKBACK, siteId, goal.visitorId, goal.name],
+        params: [site.id, site.id, goal.ts, goal.ts, goal.started, goal.started, goal.ts, goal.ts + LOOKBACK, site.id, goal.visitorId, goal.name],
       },
+      ...(settled(goal.started) ? noLongerBounce(site.id, goal) : []),
+      ...(settled(goal.ts) ? addGoal(site, goal) : []),
     ],
   };
+}
+
+/**
+ * For erasing people: run these in one transaction with the statements that delete their sessions and events, before
+ * those. The days they visited are added up again without them, by the next run. A day whose raw rows are gone, or
+ * partly gone, keeps its totals: those are counts, and don't say who.
+ */
+export function eraseStatements(siteId: string, visitorIds: string[]): Statement[] {
+  // A day that's being added up right now won't be used: it still has them.
+  const out: Statement[] = [{ sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] }];
+  const rows = (table: string, time: string) => `FROM ${table} o WHERE o.site_id = rollup_days.site_id AND o.${time} >= rollup_days.ts AND o.${time} < rollup_days.ts_end`;
+  // D1 takes 100 parameters per statement.
+  for (let i = 0; i < visitorIds.length; i += 45) {
+    const ids = visitorIds.slice(i, i + 45);
+    const theirs = `o.visitor_id IN (${ids.map(() => "?").join(",")})`;
+    out.push({
+      sql: `UPDATE rollup_days SET redo = 1, erased = 1 WHERE site_id = ? AND ts >= COALESCE((SELECT raw_from FROM sites WHERE id = ?), 0)
+              AND (EXISTS (SELECT 1 ${rows("sessions", "started_at")} AND ${theirs}) OR EXISTS (SELECT 1 ${rows("events", "ts")} AND ${theirs}))
+              AND (erased > 0 OR (visits <= (SELECT COUNT(*) ${rows("sessions", "started_at")}) AND views + goals + outbounds <= (SELECT COUNT(*) ${rows("events", "ts")})))`,
+      params: [siteId, siteId, ...ids, ...ids],
+    });
+  }
+  return out;
+}
+
+export interface LateGoal {
+  sessionId: string;
+  started: number;
+  visitorId: string;
+  name: string;
+  ts: number;
+  props: Record<string, string> | null;
+}
+
+/** The day `d` that a time is in, if its visits are gone. Takes the parameters of goneAt. */
+const GONE = "d.site_id = ? AND d.ts <= ? AND d.ts_end > ? AND d.ts < COALESCE((SELECT s.raw_from FROM sites s WHERE s.id = ?), 0)";
+const goneAt = (siteId: string, t: number): SqlValue[] => [siteId, t, t, siteId];
+
+/** The visit's first goal, on a day whose visits are gone: a visit of one page with a goal isn't a bounce. */
+function noLongerBounce(siteId: string, goal: LateGoal): Statement[] {
+  // These run after the goal was counted.
+  const day = `(SELECT d.ts FROM rollup_days d WHERE ${GONE} AND EXISTS (SELECT 1 FROM sessions o WHERE o.id = ? AND o.site_id = d.site_id AND o.pageviews <= 1 AND o.goals = 1))`;
+  const inDay = [...goneAt(siteId, goal.started), goal.sessionId];
+  const visit = (column: string) => `(SELECT COALESCE(o.${column}, '') FROM sessions o WHERE o.id = ?)`;
+  return [
+    { sql: `UPDATE rollup_days SET bounces = bounces - 1 WHERE site_id = ? AND ts = ${day}`, params: [siteId, ...inDay] },
+    {
+      sql: `UPDATE rollup_hours SET bounces = bounces - 1 WHERE site_id = ? AND ts >= ${day}
+              AND ts = (SELECT MAX(h.ts) FROM rollup_hours h WHERE h.site_id = ? AND h.ts <= ? AND h.visits > 0)`,
+      params: [siteId, ...inDay, siteId, goal.started],
+    },
+    ...SESSION_DIMS.map((dim) => {
+      const country = withCountry(dim);
+      const own = (r: string) => `${r}.value = ${visit(SESSION_DIMENSIONS[dim])}${country ? ` AND ${r}.meta = ${visit("country")}` : ""}`;
+      const ids = country ? [goal.sessionId, goal.sessionId] : [goal.sessionId];
+      // In its value's row, or among the others when that value isn't one of the day's biggest.
+      return {
+        sql: `UPDATE rollup_stats SET bounces = bounces - 1 WHERE site_id = ? AND dim = '${dim}' AND ts = ${day}
+                AND ((${own("rollup_stats")}) OR (value = '${OTHER}' AND NOT EXISTS (SELECT 1 FROM rollup_stats k WHERE k.site_id = rollup_stats.site_id AND k.dim = '${dim}' AND k.ts = rollup_stats.ts AND ${own("k")})))`,
+        params: [siteId, ...inDay, ...ids, ...ids],
+      };
+    }),
+  ];
+}
+
+/** The goal itself, on a day whose visits are gone. */
+function addGoal(site: Site, goal: LateGoal): Statement[] {
+  const day = goneAt(site.id, goal.ts);
+  // The hour starts and ends on the hour, in UTC or in the website's timezone (hourSql).
+  const local = goal.ts + offsetAt(site.timezone, goal.ts);
+  const from = Math.max(goal.ts - (goal.ts % HOUR), goal.ts - (local % HOUR));
+  const to = Math.min(goal.ts - (goal.ts % HOUR), goal.ts - (local % HOUR)) + HOUR;
+  const hour = `CAST(CASE WHEN d.ts > ${from} THEN d.ts ELSE ${from} END AS TEXT)`;
+  /** `meta` is SQL, with its parameters. `each`: the limit is per `meta` instead of per day. */
+  const add = (dim: string, value: string, [meta, ...metaParams]: [string, ...SqlValue[]], each: boolean, limit: number, where = "", params: SqlValue[] = []): Statement => ({
+    // A new value on a day that has its most values already goes to the others. The visitor counts if this is their first.
+    sql: `INSERT INTO rollup_stats (site_id, dim, ts, value, meta, visitors, events)
+      SELECT d.site_id, '${dim}', d.ts,
+        CASE WHEN EXISTS (SELECT 1 FROM rollup_stats k WHERE k.site_id = d.site_id AND k.dim = '${dim}' AND k.ts = d.ts AND k.value = ? AND k.meta = ${meta})
+               OR (SELECT COUNT(*) FROM rollup_stats k WHERE k.site_id = d.site_id AND k.dim = '${dim}' AND k.ts = d.ts AND k.value <> '${OTHER}'${each ? ` AND k.meta = ${meta}` : ""}) < ${limit}
+             THEN CAST(? AS TEXT) ELSE '${OTHER}' END,
+        ${meta},
+        CASE WHEN (SELECT COUNT(*) FROM events o WHERE o.site_id = d.site_id AND o.visitor_id = ? AND COALESCE(o.type, '') = 'goal' AND o.name = ?
+                     AND o.ts >= d.ts AND o.ts < d.ts_end${where}) = 1 THEN 1 ELSE 0 END, 1
+      FROM rollup_days d WHERE ${GONE}
+      ON CONFLICT (site_id, dim, ts, value, meta) DO UPDATE SET visitors = rollup_stats.visitors + excluded.visitors, events = rollup_stats.events + 1`,
+    params: [value, ...metaParams, ...(each ? metaParams : []), value, ...metaParams, goal.visitorId, goal.name, ...params, ...day],
+  });
+  return [
+    { sql: `UPDATE rollup_days SET goals = goals + 1 WHERE site_id = ? AND ts = (SELECT d.ts FROM rollup_days d WHERE ${GONE})`, params: [site.id, ...day] },
+    add("goal", goal.name, ["''"], false, MAX_VALUES),
+    add("goal_hour", goal.name, [hour], false, MAX_VALUES, ` AND o.ts >= ${from} AND o.ts < ${to}`),
+    ...Object.entries(goal.props ?? {}).map(([key, value]) =>
+      add("prop", value, ["CAST(? AS TEXT)", goal.name + PROP_SEPARATOR + key], true, MAX_PROP_VALUES, " AND REPLACE(o.props, ?, '') <> o.props", [`${JSON.stringify(key)}:${JSON.stringify(value)}`]),
+    ),
+  ];
 }

@@ -6,6 +6,7 @@ import { forgetBefore, handSessionId, handSiteId } from "./by-hand";
 import { getInstanceValue } from "./instance";
 import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
+import { eraseStatements } from "./rollups";
 import type { Site } from "./sites";
 
 /**
@@ -129,19 +130,23 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
     if (c.customer_id && !isErasedToken(c.customer_id)) customers.set(customerKey(c as Customer), { provider: c.provider, customer_id: c.customer_id });
   };
 
-  if (emails.length) {
-    const paid = await db.all<Payment>(`${PAYMENTS} ${inList("LOWER(email)", emails)} LIMIT ${PER_CALL + 1}`, [siteId, ...emails]);
-    const known = await db.all<CustomerRow>(`${CUSTOMERS} ${inList("LOWER(email)", emails)} LIMIT ${PER_CALL + 1}`, [siteId, ...emails]);
-    for (const p of paid) payments.set(p.id, p);
-    for (const row of [...paid, ...known]) addCustomer(row);
-    // The visitors who paid with this email: theirs when nothing says otherwise, else for a person to decide.
-    const linked = unique([...paid, ...known].map((row) => row.visitor_id)).filter((id) => !visitors.has(id)).slice(0, PER_CALL);
+  /** Visitors who made the person's payments: theirs when nothing says otherwise, else for a person to decide. */
+  const addPaying = async (ids: (string | null)[]) => {
+    const linked = unique(ids).filter((id) => !visitors.has(id) && !others.visitors.some((v) => v.id === id)).slice(0, PER_CALL);
     const rows = new Map((await byId(linked)).map((r) => [r.id, r]));
     for (const id of linked) {
       const row = rows.get(id) ?? null;
       if (row && (!own(row.email) || (row.user_id && !userIds.includes(row.user_id)))) others.visitors.push(row);
       else visitors.set(id, row);
     }
+  };
+
+  if (emails.length) {
+    const paid = await db.all<Payment>(`${PAYMENTS} ${inList("LOWER(email)", emails)} LIMIT ${PER_CALL + 1}`, [siteId, ...emails]);
+    const known = await db.all<CustomerRow>(`${CUSTOMERS} ${inList("LOWER(email)", emails)} LIMIT ${PER_CALL + 1}`, [siteId, ...emails]);
+    for (const p of paid) payments.set(p.id, p);
+    for (const row of [...paid, ...known]) addCustomer(row);
+    await addPaying([...paid, ...known].map((row) => row.visitor_id));
   }
   const moreVisitors = visitors.size > PER_CALL;
   if (moreVisitors) {
@@ -173,6 +178,8 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
     ]);
     const shared = new Set(related ? [] : rows.filter((p) => p.visitor_id && !visitors.has(p.visitor_id)).map((p) => customerKey(p as Customer)));
     for (const key of shared) customers.delete(key);
+    // Visitors that only such a payment leads to: it loses its link, so they're erased with it.
+    if (related) await addPaying(rows.map((p) => p.visitor_id));
     for (const p of rows) {
       if (shared.has(customerKey(p as Customer))) continue;
       payments.set(p.id, p);
@@ -299,10 +306,12 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
   // led to: with its link gone, the next call wouldn't find them.
   const asked = [who.visitorId, ...(options.also?.visitorIds ?? [])];
   const now = [...person.visitors].filter(([id, row]) => !person.morePayments || (!row?.email && !row?.user_id && !asked.includes(id))).map(([id]) => id);
-  for (const part of person.morePayments ? [] : chunks(customers, 40)) {
+  for (const part of chunks(customers, 40)) {
     const theirs = `site_id = ? AND (${part.map(() => "(provider = ? AND customer_id = ?)").join(" OR ")})`;
     const params = [site.id, ...part.flatMap((c) => [c.provider, c.customer_id])];
-    await db.batch(["customers", "test_payments"].map((table) => ({ sql: `DELETE FROM ${table} WHERE ${theirs}`, params })));
+    // Test payments in every call: the next one may not find this customer any more. The customers themselves lead to the
+    // payments that are left.
+    await db.batch((person.morePayments ? ["test_payments"] : ["test_payments", "customers"]).map((table) => ({ sql: `DELETE FROM ${table} WHERE ${theirs}`, params })));
   }
   const mine = `(email IS NULL OR ${inList("LOWER(email)", ownEmails)})`;
   for (const part of chunks(now, 40)) {
@@ -311,7 +320,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     await deleteVisitorRecordings(rt, site.id, part);
     const own = (table: string): Statement => ({ sql: `DELETE FROM ${table} WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] });
     await db.batch([
-      // Everything stored per visitor is in this list. Totals made from visits have to be marked first, before the visits go.
+      // Everything stored per visitor is in this list. First the daily totals: the days are found through the visits.
+      ...eraseStatements(site.id, part),
       // Payments that arrived while this ran. Someone else's from the same browser keeps its name and loses the visit.
       { sql: `UPDATE payments SET ${NAMELESS} WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [token, site.id, ...part, ...ownEmails] },
       { sql: `UPDATE payments SET ${NO_VISIT}, match_reason = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },

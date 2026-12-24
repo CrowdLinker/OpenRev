@@ -9,6 +9,9 @@ import { createUser } from "../src/server/services/auth";
 import { encryptConfig } from "../src/server/services/integrations";
 import { linkSubscription } from "../src/server/services/payments";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { invalidateSite } from "../src/server/services/sites";
+import { makeRoom } from "../src/server/services/raw-rows";
+import { fillSite, fullRuntime, rollUpAll } from "./rollup-data";
 import { pgliteDb } from "./pglite";
 
 const DATABASES: [string, () => Promise<Database>][] = [
@@ -464,7 +467,83 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const { traffic } = (await s.make()).data;
     expect(traffic!.since).toBe("2026-03");
     expect(traffic!.months.map((m) => m.month)).toEqual(["2026-03"]);
+    // To the day, also within the first month.
+    expect(traffic!.since_day).toBe("2026-03-02");
+    expect((await s.make({ from: "2026-03" })).data.traffic).toMatchObject({ since: null, since_day: "2026-03-02" });
   });
+
+  it("says that visitors are an estimate when they come from daily totals", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const before = (await s.make()).data.traffic!;
+    expect(before.estimated).toBeUndefined();
+    await rollUpAll(await fullRuntime(s.rt.db), at("2026-12-01"));
+    // The visits themselves are gone.
+    await s.rt.db.run("UPDATE sites SET raw_from = rolled_until");
+    await s.rt.db.run("DELETE FROM sessions");
+    invalidateSite(s.site);
+    const after = (await s.make()).data.traffic!;
+    expect(after.estimated).toBe(true);
+    const exact = (t: typeof before) => t.months.map(({ month, visits, pageviews }) => ({ month, visits, pageviews }));
+    expect(exact(after)).toEqual(exact(before));
+    // Never came more than once here, so even they're the same.
+    expect(after.channels).toEqual(before.channels);
+  });
+
+  it("covers months whose visits are mostly deleted, with the same sales, and leaves an older report as it was", async () => {
+    const s = await setup(make);
+    const DAY = 86_400_000;
+    const end = at("2026-07-01") - DAY / 2;
+    const site = "long-website-01";
+    // Two years, or less where adding up each day takes long.
+    const [from, months] = _name === "sqlite" ? ["2024-07", 24] : ["2026-03", 4];
+    await fillSite(s.rt.db, { site, end, days: Math.round((end - at(`${from}-01`)) / DAY) + 1, perDay: 4 });
+    await s.rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) SELECT ?, id, 'owner', 1 FROM users", [site]);
+    const reports = `/api/sites/${site}/reports`;
+    const stored = async (id: string) => {
+      const { data, report } = (await s.owner(`${reports}/${id}`)).json;
+      return { id, data: data as string, fingerprint: report.fingerprint as string };
+    };
+    const report = async () => {
+      const made = await s.owner(reports, { from, to: "2026-06" });
+      expect(made.status, JSON.stringify(made.json)).toBeLessThan(300);
+      const { id } = made.json.report;
+      expect((await s.owner(`${reports}/${id}/freeze`, {})).status).toBe(200);
+      return stored(id);
+    };
+    const old = await report();
+    const before = JSON.parse(old.data) as SellerReport;
+    expect(before.traffic!.estimated).toBeUndefined();
+
+    const now = end + 60 * DAY;
+    const rt = await fullRuntime(s.rt.db);
+    rt.db.size = async () => 1e9;
+    await rollUpAll(rt, now);
+    await s.rt.db.run("UPDATE rollup_days SET created_at = ?", [now - 3 * DAY]);
+    const visits = async () => Number((await s.rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE site_id = ?", [site]))!.n);
+    const all = await visits();
+    for (let done = false; !done; ) {
+      const { marked, cleared } = await makeRoom(rt, now, { batches: Infinity, until: Infinity });
+      done = !marked && !cleared;
+    }
+    invalidateSite(site);
+    expect(await visits()).toBeLessThan(all / 2);
+
+    const after = JSON.parse((await report()).data) as SellerReport;
+    const { traffic: a, made_at: _a, ...salesBefore } = before;
+    const { traffic: b, made_at: _b, ...salesAfter } = after;
+    expect(salesAfter).toEqual(salesBefore);
+    expect(b).toMatchObject({ estimated: true, since: null, imported: 0 });
+    expect(b!.months).toHaveLength(months);
+    const exact = (t: typeof a) => t!.months.map(({ month, visits, pageviews }) => ({ month, visits, pageviews }));
+    expect(exact(b)).toEqual(exact(a));
+    const about = (x: number, y: number) => expect(Math.abs(x - y), `${x} for ${y}`).toBeLessThanOrEqual(Math.max(3, y * 0.03));
+    b!.months.forEach((m, i) => about(m.visitors, a!.months[i].visitors));
+    for (const c of a!.channels) about(b!.channels.find((x) => x.name === c.name)!.visitors, c.visitors);
+    // What was frozen before is the same text, with the same fingerprint.
+    expect(old.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(await stored(old.id)).toEqual(old);
+  }, 120_000);
 
   it("never calls test payments real ones", async () => {
     const s = await setup(make);

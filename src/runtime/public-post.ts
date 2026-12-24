@@ -25,6 +25,12 @@ export function publicLookup(hostname: string, options: LookupOptions, callback:
   });
 }
 
+/**
+ * Node drops some answers without an error, such as "101 Switching Protocols", and then the timeout does nothing either.
+ * The request always closes, so that rejects it. After an answer or an error it changes nothing.
+ */
+const NO_ANSWER = "The connection closed without an answer";
+
 /** POSTs `body` to an https URL through `publicLookup`. Resolves with the status and up to 4 kB of the response. */
 export function postPublic(url: URL, body: string, headers: Record<string, string>, timeoutMs = 10_000): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -47,6 +53,7 @@ export function postPublic(url: URL, body: string, headers: Record<string, strin
       },
     );
     req.on("error", reject);
+    req.on("close", () => reject(new Error(NO_ANSWER)));
     req.end(body);
   });
 }
@@ -69,6 +76,7 @@ export function getPublic(url: URL, headers: Record<string, string>, maxBytes: n
       res.on("error", reject);
     });
     req.on("error", reject);
+    req.on("close", () => reject(new Error(NO_ANSWER)));
     req.end();
   });
 }

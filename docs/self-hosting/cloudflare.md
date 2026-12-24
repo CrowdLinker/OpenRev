@@ -88,6 +88,9 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | var | `true`: email alerts only go to people who can see the website ([email](configuration.md#email)). |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
+| `D1_QUERIES_PER_RUN` | var | How many D1 queries one run of the background jobs may use. Default `50`, which is the Free plan's limit. On Workers Paid, set `1000` ([more](#background-jobs)). |
+| `RAW_MAX_GB` | var | How big the database may get before the oldest visits are kept as daily totals only. See [Years of data on a busy website](busy-websites.md). |
+| `ARCHIVE` | R2 bucket | Optional: [copies](busy-websites.md#archive) of the visits that `RAW_MAX_GB` deletes. |
 | `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID`, `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | var, var, secret | Instead of a Google client: an [OAuth proxy](google-oauth.md#sharing-one-google-client-between-instances) that holds it. |
@@ -105,9 +108,24 @@ If you used the Deploy button, pull upstream changes into your copy of the repos
 
 ## Limits & scaling
 
-- D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. Use `RETENTION_DAYS` to cap raw data.
+- D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. On a busy website, set `RAW_MAX_GB=8` to [stay below 10 GB for years](busy-websites.md) (Paid plan only), or `RETENTION_DAYS` to delete old visits altogether.
 - The free Workers plan allows 100k requests/day. Sites with more traffic should use the Workers Paid plan ($5/month for 10M requests).
 - Queries run directly on D1; dashboards stay fast up to several million events per month. For very large sites, consider [PostgreSQL on Node/Docker](docker.md).
+
+### Background jobs
+
+Every 10 minutes, OpenRev checks alerts, syncs connected services, cleans up and so on. Cloudflare lets one such run send
+50 queries to D1 on the Free plan and 1,000 on Workers Paid. OpenRev counts them and stops in time. What's left is done
+in the next runs, and what waited longest goes first. So with many websites on the Free plan, things come later: a sync
+every 20 to 40 minutes instead of every 10, for example. Each run sends one or two daily or weekly summaries, so with
+more than about 5 for the same hour, some come hours later, up to 12. With more than about 30, some are left out
+that day. Checks for traffic spikes can come up to 3 hours late, and with more than about 40 such alerts, each is left
+out in some hours.
+
+**On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
+OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the
+Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
+the jobs that need them fail.
 
 ### Busy database
 
@@ -124,7 +142,8 @@ load can reach that limit. OpenRev handles it like this:
   query D1 once a minute. The cache is per Cloudflare data center and only works on a custom domain, not on
   `*.workers.dev`. Changing the link's settings or disabling it takes effect at once.
 
-If you still see `503`s, look in the Worker's logs for which requests were busy, and consider `RETENTION_DAYS` or
+If you still see `503`s, look in the Worker's logs for which requests were busy, and consider
+[`RAW_MAX_GB`](busy-websites.md) (long ranges read daily totals), `RETENTION_DAYS` or
 [PostgreSQL on Node/Docker](docker.md) for very large sites.
 
 ## Backups

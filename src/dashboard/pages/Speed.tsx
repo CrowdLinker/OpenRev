@@ -1,6 +1,7 @@
 import { Gauge, Info } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Button, Card, cx, DeviceIcon, Empty, ErrorBox, Flag, Spinner, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -38,7 +39,7 @@ type ValueRow = Stats & { value: string };
 
 interface SpeedResponse {
   currency: string;
-  range: { from: number; to: number; interval: string };
+  range: { from: number; to: number; interval: string; estimated?: boolean };
   enabled: boolean;
   sample_rate: number;
   interval: string;
@@ -48,6 +49,8 @@ interface SpeedResponse {
   converted_by: "purchase" | "goal" | null;
   goal: string | null;
   visits: FastSlow | null;
+  /** The date from which `visits` counts, when older visits were deleted. */
+  visits_from: string | null;
   pages: PageRow[];
   devices: ValueRow[];
   countries: ValueRow[];
@@ -115,7 +118,7 @@ function SpeedChart({ points, metric, interval }: { points: SpeedResponse["times
   const [hover, setHover] = useState<number | null>(null);
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(280, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);
@@ -254,6 +257,7 @@ function FastSlowCard({ d }: { d: SpeedResponse }) {
       <h3 className="mb-2 text-sm font-semibold">Do slow pages cost you conversions?</h3>
       {body}
       <p className="mt-3 text-xs text-zinc-500">A visit is fast when its main content showed within 2.5 seconds, on average over its measured pages.</p>
+      {d.visits_from && <RangeNote range={{ limitedFrom: d.visits_from }} what="This comparison" />}
     </Card>
   );
 }
@@ -330,7 +334,8 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
       {!rows.length ? (
         <Empty title="Nothing measured in this period" />
       ) : (
-        <div className="overflow-x-auto">
+        // relative: or the hidden words of the ratings stick out of the box, and widen the page.
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm [&_td+td]:pl-4 [&_th+th]:pl-4">
             <thead className="text-xs whitespace-nowrap text-zinc-500">
               <tr>
@@ -340,7 +345,7 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
                     {m.short}
                   </th>
                 ))}
-                {table === "pages" ? <th className="pb-2 text-right font-medium">Visitors</th> : <th className="pb-2 text-right font-medium">Measured</th>}
+                {table === "pages" ? <th className="pb-2 text-right font-medium">{d.range.estimated ? "Visitors (about)" : "Visitors"}</th> : <th className="pb-2 text-right font-medium">Measured</th>}
                 {revenue && <th className="pb-2 text-right font-medium">Revenue</th>}
                 {table === "pages" && d.converted_by && (
                   <th className="hidden pb-2 text-right font-medium md:table-cell" title="Conversion rate of visits where the page was fast, and where it was slow">
@@ -468,7 +473,7 @@ export function SpeedPage() {
                 <p className="mb-3 text-xs text-zinc-500">{info(metric).help}</p>
                 <SpeedChart points={d.timeseries} metric={metric} interval={d.interval} />
               </Card>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <FixFirst d={d} />
                 <FastSlowCard d={d} />
               </div>

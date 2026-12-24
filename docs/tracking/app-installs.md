@@ -32,6 +32,7 @@ The SDKs report installs by themselves: [React Native and Expo](mobile-apps.md#i
   Refunds of these payments are taken off, once OpenRev also has the payment they're for.
   It needs payments that are [linked to the app's visitor](mobile-apps.md#revenue). With **cookieless mode** on, the
   visitor's id changes every day, so later payments can't be linked.
+- **What an install cost** is on the Revenue page, once you've [connected the ad account](../revenue/costs.md#app-installs).
 - **After a view** are installs of people who saw the ad and didn't tap it. Only Apple tells the two apart.
 - People who opted out, and visits you [exclude](exclusions.md), aren't counted.
 

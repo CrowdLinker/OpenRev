@@ -33,9 +33,28 @@ export function openApiSpec(base: string) {
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
       schemas: {
+        Range: {
+          type: "object",
+          description: "What a report covers.",
+          properties: {
+            period: { type: "string" },
+            from: { type: "integer", description: "Epoch milliseconds." },
+            to: { type: "integer", description: "Epoch milliseconds, exclusive." },
+            fromDate: { type: "string", format: "date" },
+            toDate: { type: "string", format: "date" },
+            interval: { type: "string", enum: ["hour", "day", "week", "month"] },
+            timezone: { type: "string" },
+            estimated: { type: "boolean", description: "`true`: visitors are an estimate, counted from daily totals. Other numbers are exact. Left out otherwise." },
+            limitedFrom: {
+              type: "string",
+              format: "date",
+              description: "The report only covers visits from this date on: of the days before, only daily totals are kept, and this report (or its filters) needs the visits. Left out when it covers the whole range.",
+            },
+          },
+        },
         Envelope: {
           type: "object",
-          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
+          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, range: { $ref: "#/components/schemas/Range" }, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
         },
         PaymentInput: {
           type: "object",
@@ -125,7 +144,7 @@ export function openApiSpec(base: string) {
       "/analytics/profit": {
         get: {
           summary:
-            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
+            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units. Rows of connected ad accounts can have `app_installs`: installs, cost per install and what those people have paid since.",
           parameters: [
             ...rangeParams,
             { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"], default: "channel" }, description: "`ad_group` (at Meta: ad set) and `ad` are only for connected ad accounts." },
@@ -192,6 +211,7 @@ export function openApiSpec(base: string) {
           responses: ok("Page speed report"),
         },
       },
+      "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Site Health") } },
       "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.slice(-1), responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {

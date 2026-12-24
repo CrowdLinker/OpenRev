@@ -12,7 +12,8 @@ import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -51,6 +52,7 @@ import {
 } from "../services/sites";
 import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
+import { ignoreProblem } from "../services/health";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
@@ -322,14 +324,14 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "owner");
-    await c.get("rt").db.batch(deleteSiteStatements(site.id, true));
+    await c.get("rt").db.batch([...deleteSiteStatements(site.id, true), ...(c.get("rt").archive ? [archiveDeleteStatement(site.id)] : [])]);
     invalidateSite(site.id);
     return c.json({ ok: true });
   });
 
   app.post("/sites/:siteId/reset", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "owner");
-    await c.get("rt").db.batch(deleteSiteStatements(site.id, false));
+    await c.get("rt").db.batch([...deleteSiteStatements(site.id, false), ...(c.get("rt").archive ? [archiveDeleteStatement(site.id)] : [])]);
     return c.json({ ok: true });
   });
 
@@ -342,7 +344,9 @@ export function siteRoutes() {
       [site.id],
     );
     const count = await db.first<{ c: number }>("SELECT COUNT(*) AS c FROM events WHERE site_id = ?", [site.id]);
-    return c.json({ installed: !!last, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
+    // The events may all have been deleted since, and only their days' totals are left.
+    const before = last ? null : await db.first("SELECT 1 AS found FROM rollup_days WHERE site_id = ? AND visits > 0 LIMIT 1", [site.id]);
+    return c.json({ installed: !!last || !!before, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
   });
 
   app.post("/sites/:siteId/share", async (c) => {
@@ -865,6 +869,16 @@ export function siteRoutes() {
     return c.json({ ok: true });
   });
 
+  // ---- Site Health -------------------------------------------------------------------------
+
+  app.post("/sites/:siteId/health/ignore", async (c) => {
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const body = await readJson(c);
+    if (typeof body.kind !== "string" || typeof body.target !== "string") fail(400, "kind and target are required");
+    if (!(await ignoreProblem(c.get("rt").db, site.id, { kind: body.kind, target: body.target, ignored: body.ignored !== false, revenue: canSeeRevenue }))) fail(404, "That problem is over, or doesn't exist");
+    return c.json({ ok: true });
+  });
+
   // ---- alerts ----------------------------------------------------------------------------
 
   // Destination URLs and bot tokens are write-only: every admin of the website sees the alerts, and anyone who has a
@@ -1017,7 +1031,11 @@ export function siteRoutes() {
         row.config,
         row.enabled,
       ]);
-      if (res.changes > 0) break;
+      if (res.changes > 0) {
+        const other = (k: "hour" | "frequency") => (config[k] ?? null) !== ((a.config as Record<string, unknown>)[k] ?? null);
+        if (row.type === "digest" && (other("hour") || other("frequency") || (enabled && !row.enabled))) await alertChanged(db, row.id);
+        break;
+      }
       row = await read();
       if (!row) fail(404, "Alert not found");
       if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
@@ -1029,8 +1047,8 @@ export function siteRoutes() {
   app.delete("/sites/:siteId/alerts/:alertId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
-    // The record of a digest's last scheduled send goes with it.
-    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name = ?", [`digest:${c.req.param("alertId")}`]);
+    // The records of a digest's last scheduled send go with it.
+    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });
@@ -1101,7 +1119,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
   // A reset keeps the list of erased people: they stay out when payments are imported again.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings"];
-  analytics.push("speed_stats");
+  analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     // First, so a day that's being added up right now isn't used (rollups.ts).
@@ -1113,7 +1131,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     deleteSiteRecordings(siteId),
     ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     ...deleteDrafts(siteId),
-    { sql: "DELETE FROM instance WHERE key = ?", params: [`rollup-problem:${siteId}`] },
+    { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },
     { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
     deleteRefusal(siteId),
   ];
