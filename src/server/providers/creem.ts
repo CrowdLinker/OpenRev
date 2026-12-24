@@ -1,5 +1,5 @@
 import { intervalFromPeriod, parseInterval } from "../lib/billing";
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import type { PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -93,6 +93,7 @@ export function parseCreemEvent(event: Obj): ProviderResult {
   const o: Obj = event.object ?? {};
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
   const subGoal = (name: string): NormalizedGoal => {
     const customer = customerOf(o);
     return {
@@ -144,9 +145,13 @@ export function parseCreemEvent(event: Obj): ProviderResult {
       });
       break;
     }
-    case "subscription.trialing":
+    case "subscription.trialing": {
       goals.push(subGoal("trial_started"));
+      const started = toMs(o.created_at) ?? toMs(event.created_at);
+      // What it's charged first is then a new customer's payment. Nothing was paid before the trial, so its start will do.
+      if (o.id && started) links.push({ transactionId: `trial_${o.id}`, subscriptionId: String(o.id), trialEndedAt: started });
       break;
+    }
     case "subscription.scheduled_cancel":
       goals.push(subGoal("subscription_cancel_scheduled"));
       break;
@@ -156,7 +161,7 @@ export function parseCreemEvent(event: Obj): ProviderResult {
     default:
       return { payments, ignored: `unhandled event ${type}` };
   }
-  return { payments, goals };
+  return { payments, goals, links };
 }
 
 export const creem: PaymentProvider = {

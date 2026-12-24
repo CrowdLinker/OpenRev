@@ -171,6 +171,20 @@ describe.each(DATABASES)("a source set by hand (%s)", (name, makeDb) => {
     for (const tx of ["t1", "t2", "r1"]) expect(await link(tx), tx).toMatchObject({ visitor: "visitor-first", session: expect.any(String), reason: null, by: null });
   });
 
+  it("undo looks the payments up by id, however many there are", async () => {
+    for (let i = 0; i < 20; i++) await pay(`many-${i}`, DAY, { customerId: "c-many" });
+    const { id } = await get("many-0");
+    await setByHand(rt, site, id, { source: "Podcast" });
+    const read: [string, unknown[]][] = [];
+    const db: Database = { ...rt.db, all: (sql, params) => (read.push([sql, params ?? []]), rt.db.all(sql, params)) };
+    expect(await undoByHand({ ...rt, db }, site, id)).toBe(20);
+    const again = read.filter(([sql]) => /FROM payments WHERE .*\bid IN \(/.test(sql));
+    expect(again).toHaveLength(1);
+    if (rt.db.dialect !== "sqlite") return;
+    const plan = await rt.db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${again[0][0]}`, again[0][1] as string[]);
+    expect(plan[0].detail).toMatch(/\(id=\?\)/);
+  });
+
   it("nothing follows what was undone at the same moment", async () => {
     const p = await pay("t1", 3 * DAY, { customerId: "c1" });
     await setByHand(rt, site, p.id, { source: "Podcast" });
