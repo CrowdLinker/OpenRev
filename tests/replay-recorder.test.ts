@@ -266,7 +266,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     await v.open(`<form id="f"><input name="parentNode"><input name="localName"><input name="host"><input name="isContentEditable"><input name="assignedSlot"><input name="closest"><button type="button" id="b">Hello 48151</button></form>`);
     await v.page.evaluate("Element.prototype.setAttribute.call(document.getElementById('f'), 'title', 'Order 48151')");
     await v.page.evaluate("document.getElementById('b').click()");
-    // Not v.page.click: Playwright walks up the page through parentNode itself, and never comes back.
+    // Not page.click: Playwright walks up the page through parentNode itself, and never comes back.
     await v.page.mouse.click(20, 20);
     expect(await v.page.evaluate("1 + 1")).toBe(2);
     const text = await v.leave();
@@ -417,7 +417,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     expect(await v.leave()).toBe("");
   });
 
-  test.concurrent("doesn't begin when consent is withdrawn while it v.starts, or before it does", async ({ v }) => {
+  test.concurrent("doesn't begin when consent is withdrawn while it starts, or before it does", async ({ v }) => {
     // While the server is asked.
     await v.open("<p>Hello</p>", { init: "const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); await new Promise((x) => setTimeout(x, 300)); return r; }" });
     await vi.waitFor(() => expect(v.starts).toHaveLength(1));

@@ -1,7 +1,7 @@
 // The consent build with its optional files in a real browser: once consent is withdrawn, nothing of the visit that had
 // it is recorded, measured or sent any more, whatever was under way.
 import { existsSync } from "node:fs";
-import { createServer, } from "node:http";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gunzipSync } from "node:zlib";
 import { buildSync } from "esbuild";
