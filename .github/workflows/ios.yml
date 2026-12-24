@@ -163,3 +163,7 @@ jobs:
           # What only tests use must not be in it.
           if strings "$app/OpenRev" "$widgets/OpenRevWidgets" | grep -E "ui-testing|DEMO_TIME_ZONE"; then exit 1; fi
           du -sh "$app"
+      - name: Rehearse signing and uploading
+        run: |
+          xcrun altool --help 2>&1 | tee "$RUNNER_TEMP/altool.txt"
+          apps/ios/scripts/signing.sh rehearse
