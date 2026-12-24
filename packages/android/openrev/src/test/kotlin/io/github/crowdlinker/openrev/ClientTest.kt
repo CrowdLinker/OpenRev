@@ -20,11 +20,13 @@ internal class ClientTest {
     /** Google Play, answering when the test says so. */
     private class FakePlay : ReferrerSource {
         var asked = 0
-        lateinit var answer: (String?, Boolean) -> Unit
+        private lateinit var done: (Referrer?, Boolean) -> Unit
 
-        override fun read(done: (referrer: String?, askAgain: Boolean) -> Unit) {
+        fun answer(text: String?, askAgain: Boolean, clickedAt: Long? = null) = done(text?.let { Referrer(it, clickedAt) }, askAgain)
+
+        override fun read(done: (referrer: Referrer?, askAgain: Boolean) -> Unit) {
             asked++
-            answer = done
+            this.done = done
         }
     }
 
@@ -123,6 +125,130 @@ internal class ClientTest {
         app.kill()
         app.launch()
         assertEquals(listOf("app://com.example.app/Home"), app.server.names)
+    }
+
+    private val installs get() = app.server.events.filter { it.getString("type") == "install" }
+
+    private fun times() = InstallTimes(app.loop.time - 60_000, app.loop.time - 60_000)
+
+    @Test
+    fun reportsAnInstallOnceWithWhatGooglePlaySays() {
+        val play = FakePlay()
+        app.launch(referrer = play, times = times()).screen("Home")
+        play.answer("utm_source=newsletter&utm_campaign=june", false, 1_749_999_000_000)
+        assertEquals(listOf("pageview", "install"), app.server.events.map { it.getString("type") })
+        val install = installs.single().getJSONObject("install")
+        assertTrue(Client.isId(install.getString("id")))
+        assertEquals("utm_source=newsletter&utm_campaign=june", install.getString("referrer"))
+        assertEquals(1_749_999_000_000, install.getLong("clickedAt"))
+        assertEquals(1_750_000_000_000 - 60_000, install.getLong("installedAt"))
+        assertEquals(1_750_000_000_000 - 60_000, install.getLong("updatedAt"))
+        app.kill()
+        app.launch(referrer = play, times = times()).screen("Home")
+        assertEquals("once", 1, installs.size)
+    }
+
+    @Test
+    fun theInstallWaitsForASlowGooglePlay() {
+        val play = FakePlay()
+        app.launch(referrer = play, times = times()).screen("Home")
+        app.loop.advance(60_000)
+        assertEquals(listOf("pageview"), app.server.events.map { it.getString("type") })
+        app.kill()
+        app.launch(referrer = play, times = times())
+        play.answer("utm_source=newsletter", false)
+        assertEquals("utm_source=newsletter", installs.single().getJSONObject("install").getString("referrer"))
+    }
+
+    @Test
+    fun whenGooglePlayWasBusyTheReferrerFollowsForTheSameInstall() {
+        val play = FakePlay()
+        app.launch(referrer = play, times = times())
+        play.answer(null, true)
+        app.kill()
+        app.launch(referrer = play, times = times())
+        play.answer("utm_source=newsletter", false)
+        val sent = installs.map { it.getJSONObject("install") }
+        assertEquals(listOf("", "utm_source=newsletter"), sent.map { it.optString("referrer") })
+        assertEquals(1, sent.map { it.getString("id") }.distinct().size)
+    }
+
+    @Test
+    fun aLinkThatNamesTheVisitorReportsTheInstallAgain() {
+        val client = app.launch(times = times())
+        client.handleUrl("https://example.com/open?_or_vid=visitor-web-0001")
+        client.handleUrl("https://example.com/open?_or_vid=visitor-web-0001")
+        assertEquals(2, installs.size)
+        assertEquals("visitor-web-0001", installs.last().visitor())
+        assertEquals(1, installs.map { it.getJSONObject("install").getString("id") }.distinct().size)
+        assertEquals("another event, or the server would take it for a repeat", 2, installs.map { it.getString("id") }.distinct().size)
+    }
+
+    @Test
+    fun theInstallLeavesTheCampaignToTheNextEvent() {
+        val client = app.launch(times = times())
+        client.handleUrl("https://example.com/open?_or_vid=visitor-web-0001&utm_source=email")
+        client.screen("Home")
+        client.screen("Next")
+        assertEquals(
+            listOf("", "/?utm_source=email", "/Home?utm_source=email", "/Next").map { "app://com.example.app" + it.ifEmpty { "/" } },
+            app.server.events.map { it.getString("href") },
+        )
+        assertEquals("the same visit", 1, app.server.events.drop(1).map { it.getString("sessionId") }.distinct().size)
+    }
+
+    @Test
+    fun anAppThatHadTheSdkBeforeReportsNoInstall() {
+        app.launch().screen("Home")
+        app.kill()
+        app.launch(times = times()).screen("Home")
+        assertEquals(0, installs.size)
+    }
+
+    @Test
+    fun anInstallCountsWhenTheyOptIn() {
+        app.server.mode = "offline"
+        val client = app.launch(times = times())
+        client.setOptOut(true)
+        app.server.mode = "ok"
+        app.kill()
+        app.launch(times = times()).screen("Home")
+        assertEquals(0, app.server.events.size)
+        app.client!!.setOptOut(false)
+        assertEquals(1, installs.size)
+        app.client!!.setOptOut(false)
+        assertEquals(1, installs.size)
+    }
+
+    @Test
+    fun anInstallSurvivesAnOptOutWhileTheStorageCantBeRead() {
+        app.server.mode = "offline"
+        app.launch(times = times())
+        app.kill()
+        app.server.mode = "ok"
+        val state = File(app.folder, "state.json")
+        val saved = state.readText()
+        state.delete()
+        state.mkdir() // exists, but can't be read
+        val client = app.launch(times = times())
+        client.setOptOut(true)
+        state.delete()
+        state.writeText(saved)
+        client.screen("Secret")
+        assertEquals(0, app.server.events.size)
+        client.setOptOut(false)
+        assertEquals(1, installs.size)
+    }
+
+    @Test
+    fun whatWasLeftForAnotherWebsiteIsDropped() {
+        app.server.mode = "offline"
+        app.launch().track("old", null)
+        app.kill()
+        app.server.mode = "ok"
+        app.launch(info = FakeApp.infoFor("site5678")).track("new", null)
+        assertEquals(listOf("new"), app.server.names)
+        assertEquals(emptyList<String>(), File(app.folder, "events").list()!!.toList())
     }
 
     @Test

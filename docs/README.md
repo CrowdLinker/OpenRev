@@ -19,6 +19,7 @@
 - [Cross-domain & subdomains](tracking/cross-domain.md) · [SPA & hash routing](tracking/spa-and-hash-routing.md)
 - [Mobile apps (React Native, Expo) & web-to-app funnels](tracking/mobile-apps.md) (beta)
 - [iPhone, iPad and Mac apps (Swift)](tracking/ios-and-mac.md) (beta) · [Android apps (Kotlin)](tracking/android.md) (beta)
+- [App installs](tracking/app-installs.md): which ad or link led to them
 - [Exclude visits](tracking/exclusions.md) · [Privacy, cookies & GDPR](tracking/privacy-and-cookies.md)
 
 ## Revenue

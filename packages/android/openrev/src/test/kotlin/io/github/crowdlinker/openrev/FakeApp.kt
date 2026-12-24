@@ -12,12 +12,12 @@ internal class FakeApp : AutoCloseable {
     var loop = FakeLoop()
     var client: Client? = null
 
-    fun launch(url: String? = null, referrer: ReferrerSource? = null): Client {
+    fun launch(url: String? = null, referrer: ReferrerSource? = null, times: InstallTimes? = null, info: AppInfo = INFO): Client {
         loop = FakeLoop(loop.time)
-        val started = Client(INFO, Store { folder }, server, loop)
+        val started = Client(info, Store { folder }, server, loop)
         client = started
         if (url != null) started.handleUrl(url)
-        started.start(referrer)
+        started.start(referrer, times)
         started.foreground()
         return started
     }
@@ -32,7 +32,9 @@ internal class FakeApp : AutoCloseable {
     }
 
     companion object {
-        val INFO = AppInfo("site1234", "com.example.app", "2.3.1", "ios", "17.4", "phone", "en-CA")
+        val INFO = infoFor("site1234")
+
+        fun infoFor(websiteId: String) = AppInfo(websiteId, "com.example.app", "2.3.1", "ios", "17.4", "phone", "en-CA")
     }
 }
 

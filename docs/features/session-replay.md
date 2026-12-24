@@ -186,9 +186,12 @@ with a lot of HTML cost more.
   wasn't in the share. When the month is full, only these visits are still recorded. They take the place of the oldest
   ordinary recordings: those without a payment, a checkout, a goal, an error or repeated angry clicks. When none are
   left, nothing more is recorded that month. Deleting recordings yourself makes room again.
-- **A limit for all websites** works the same way: once it's reached, a visit that matters takes the place of an ordinary
-  recording of its own website. Together they can upload 0.5 MB a day for each recording in it, at least 50 MB. Everyone
-  who can change a website's replay settings sees how many of the shared recordings are used, but not by which website.
+- **A limit for all websites** is set on the server with `REPLAY_MONTHLY_MAX` ([configuration](../self-hosting/configuration.md)).
+  On Cloudflare, that's a plain variable of the Worker. It works like a website's own limit: once it's reached, a visit
+  that matters takes the place of an ordinary recording of its own website. Raising a website's limit doesn't help then,
+  and its settings page says that the limit of all websites is the one that was reached. Together they can upload 0.5 MB
+  a day for each recording in it, at least 50 MB. Everyone who can change a website's replay settings sees how many of
+  the shared recordings are used, but not by which website.
 - **A limit only stops recording.** Visits are still counted.
 - **Uploads come from browsers, so anyone can send some.** OpenRev only takes them for visits it counted and picked, and
   only up to the limits above. Those are also the most someone could use up on purpose: 500 MB a day per website with

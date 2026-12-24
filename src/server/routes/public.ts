@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getClientIpInfo, publicUrl, type AppEnv } from "../context";
+import { getClientIpInfo, getPeerIp, publicUrl, type AppEnv } from "../context";
 import { geoFromHeaders } from "../lib/geo";
 import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
@@ -10,6 +10,7 @@ import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
+import { postbackRoutes } from "./installs";
 import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
@@ -33,7 +34,7 @@ export async function requestMeta(c: Context<AppEnv>): Promise<RequestMeta> {
   const { ip, proxied } = getClientIpInfo(c);
   const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
   const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
-  return { ip, userAgent: c.req.header("user-agent") ?? "", geo };
+  return { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo };
 }
 
 /** The visit is counted by then: what else could be measured must not make that look like a failure. */
@@ -70,6 +71,10 @@ export function publicRoutes() {
   // aliases (proxies, DataFast-style paths)
   app.options("/api/event", (c) => c.body(null, 204, corsHeaders));
   app.post("/api/event", collect);
+
+  // ---- ad postbacks from iPhones ------------------------------------------------------
+
+  app.route("/api/postbacks", postbackRoutes());
 
   // ---- payment provider webhooks ------------------------------------------------------
 

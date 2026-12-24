@@ -9,6 +9,7 @@ import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { unnameErased, wasErased } from "./erase";
+import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { lateGoalStatements } from "./rollups";
@@ -60,10 +61,14 @@ export interface IncomingEvent {
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
   /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
   id?: string;
+  /** From the app SDKs, once per install (type=install). */
+  install?: IncomingInstall;
 }
 
 export interface RequestMeta {
   ip: string | null;
+  /** The nearest peer's address, for rate limits. */
+  peer?: string | null;
   userAgent: string;
   geo: GeoInfo | null;
   /** True for server-side API calls (skip bot and hostname checks). */
@@ -72,7 +77,7 @@ export interface RequestMeta {
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "speed"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -232,6 +237,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   const now = Date.now();
   const db = rt.db;
 
+  if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
   if (type === "speed") return recordSpeed(rt, site, body, now);
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
@@ -265,6 +271,17 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   const isNewVisitor = lookup?.v_first === null || lookup?.v_first === undefined;
 
   const statements: Statement[] = [];
+
+  let install: Extract<Awaited<ReturnType<typeof readInstall>>, { known: false }> | null = null;
+  if (type === "install") {
+    const read = await readInstall(rt, site, body.install, { visitorId, isNewVisitor, appId: hostname, os: appClient(body.app).os, now });
+    if ("reason" in read) return { ok: false, reason: read.reason };
+    if (read.known) {
+      if (read.move.length) await db.batch(read.move);
+      return { ok: true, visitorId, sessionId };
+    }
+    install = read;
+  }
 
   // Engagement pings only extend an existing session.
   if (type === "engagement") {
@@ -321,7 +338,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         isPageview ? 1 : 0,
         isGoal ? 1 : 0,
         isNewVisitor ? 1 : 0,
-        isPageview || !meta.trusted ? path : null,
+        // An app can report its install before its first screen.
+        isPageview || (!meta.trusted && type !== "install") ? path : null,
         isPageview ? path : null,
         hostname,
         attr.referrer,
@@ -381,6 +399,12 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId));
       const sid = sessionId;
       afterCommit = async () => rt.waitUntil(notifyGoal(rt, site, name, visitorId, sid).catch(() => {}));
+      break;
+    }
+    case "install": {
+      const { insert, id, appleToken } = install!;
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "install", null, path, hostname, null, eventId), insert(sessionId));
+      if (appleToken) afterCommit = async () => rt.waitUntil(askAboutInstall(rt, site, { id, appleToken, ts: now }, meta.peer ?? meta.ip));
       break;
     }
     case "outbound": {
@@ -461,7 +485,13 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     }
   }
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (err) {
+    // The same install twice at once: the other one was first, and this one changed nothing.
+    if (install && (await isRecorded(db, site.id, install.id))) return { ok: true, visitorId, sessionId };
+    throw err;
+  }
   if (afterCommit) await afterCommit();
   return { ok: true, visitorId, sessionId };
 }

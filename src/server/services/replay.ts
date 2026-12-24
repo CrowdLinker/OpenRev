@@ -7,6 +7,7 @@ import { normalizeGeo } from "../lib/geo";
 import { matchPath } from "../lib/validate";
 import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
+import { getInstanceValue, setInstanceValue } from "./instance";
 import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
 
 /**
@@ -517,7 +518,7 @@ const FULL_MS = 10 * 60_000;
 const fullJob = (siteId: string) => `replay-full:${siteId}`;
 
 /** Deletes some of the month's oldest ordinary recordings, about 1% of the limit. False when it found none. */
-async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: number): Promise<boolean> {
+async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: number, tries = 3): Promise<boolean> {
   // Looking for them reads a lot. When there were none, they aren't looked for again for a while.
   const failed = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [fullJob(site.id)]);
   if (failed && now - Number(failed.last_run_at) < FULL_MS) return false;
@@ -539,8 +540,9 @@ async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: 
     await rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [fullJob(site.id), now]);
     return false;
   }
-  await markWhere(rt.db, `site_id = ? AND id IN (${rows.map(() => "?").join(", ")})`, [site.id, ...rows.map((r) => r.id)], now);
-  return true;
+  const freed = await markWhere(rt.db, `site_id = ? AND id IN (${rows.map(() => "?").join(", ")})`, [site.id, ...rows.map((r) => r.id)], now);
+  // None: another visit took the same ones at this moment, and their room with them.
+  return freed.length > 0 || (tries > 1 && makeRoom(rt, site, settings, now, tries - 1));
 }
 
 /**
@@ -700,6 +702,9 @@ export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<nu
   return whole.length;
 }
 
+/** Counts the runs, to begin each with another website. */
+const TURN = "replay-turn";
+
 /**
  * Marks recent visits, and recordings older than their website keeps them (or than RETENTION_DAYS), and deletes the
  * rows of those without files. Also runs without storage, when it was set up once.
@@ -711,7 +716,11 @@ export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise
   // Only websites that ever saved replay settings can have recordings. Each run begins with another one, so that all
   // get their turn when there are more than the queries D1 allows per run.
   const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%' ORDER BY id`);
-  sites.push(...sites.splice(0, Math.floor(now / 600_000) % (sites.length || 1)));
+  if (sites.length > 1) {
+    const turn = (Number(await getInstanceValue(rt.db, TURN)) || 0) + 1;
+    await setInstanceValue(rt.db, TURN, String(turn));
+    sites.push(...sites.splice(0, turn % sites.length));
+  }
   for (const row of sites) {
     const settings = replaySettings(parseSettings(row.settings));
     const days = Math.min(settings.keepDays, rt.config.retentionDays && rt.config.retentionDays > 0 ? rt.config.retentionDays : Infinity);

@@ -32,8 +32,11 @@ interface Charge {
   ts: number;
   revenue: number;
   interval: BillingInterval | null;
-  /** The charge pays for only part of a billing period. With the plan's full price and interval, when they are known. */
-  partial?: { plan: number | null; interval: BillingInterval | null };
+  /**
+   * The charge isn't the plan's price for one billing period. With that price and how often it's paid, when they are
+   * known, how much the subscription's monthly price changed, when the charge only tells that, and when its period ends.
+   */
+  partial?: { plan: number | null; interval: BillingInterval | null; change?: number | null; until?: number | null };
   session: string | null;
 }
 
@@ -76,11 +79,16 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
     current = interval;
     const length = intervalMs(interval);
     // A plan's price is far off when nothing tells how often it's paid, so the charge itself counts then.
-    const mrr = Math.round(((fallback && c.partial?.plan) || c.revenue) * monthlyFactor(interval));
+    const alone = ((fallback && c.partial?.plan) || c.revenue) * monthlyFactor(interval);
+    const before = segments[segments.length - 1]?.mrr ?? 0;
+    const changed = c.partial?.change && before ? before + c.partial.change : 0;
+    // A bill of zero that only takes something away can take more than MRR knew of. The subscription goes on.
+    const mrr = Math.round(changed > 0 ? changed : alone || before);
     // In the middle of a period that's already paid, it only pays for the rest of it. Near the end it's a renewal, unless
     // the provider said otherwise.
     const midCycle = !c.interval && paidUntil - c.ts > (c.partial ? 0 : length * 0.15);
-    const end = midCycle ? paidUntil : c.ts + length;
+    const until = c.partial?.until ?? 0;
+    const end = until > c.ts ? until : midCycle ? paidUntil : c.ts + length;
     paidUntil = end;
     const next = charges[i + 1];
     let to: number;
@@ -130,6 +138,26 @@ export function movements(subs: Subscription[], a: number, b: number): Movements
   return m;
 }
 
+/** What a stored payment or bill says about its plan, in the website's currency (`rate`: what one unit of it is worth). */
+function billed(
+  r: Record<"billing_interval" | "plan_interval", string | null> & Record<"billing_interval_count" | "plan_amount" | "partial_tax" | "plan_change" | "paid_until" | "plan_interval_count", number | null>,
+  rate: number,
+): Pick<Charge, "interval" | "partial"> {
+  const every = (unit: string | null, count: number | null) => (isBillingUnit(unit) ? { unit, count: Math.max(1, Number(count) || 1) } : null);
+  const interval = every(r.billing_interval, r.billing_interval_count);
+  if (!r.partial_tax) return { interval };
+  return {
+    interval,
+    partial: {
+      // The price before tax, with the tax this payment has.
+      plan: r.plan_amount ? Number(r.plan_amount) * Number(r.partial_tax) * rate : null,
+      change: r.plan_change ? Number(r.plan_change) * rate : null,
+      interval: every(r.plan_interval, r.plan_interval_count),
+      until: r.paid_until ? Number(r.paid_until) : null,
+    },
+  };
+}
+
 /**
  * Loads the site's subscriptions (with filters applied to the session that brought each one in). `leaveOut` skips
  * charges by "provider currency".
@@ -147,33 +175,45 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     amount: number;
     plan_amount: number | null;
     partial_tax: number | null;
+    plan_change: number | null;
+    paid_until: number | null;
     plan_interval: string | null;
     plan_interval_count: number | null;
     sid: string | null;
   }>(
     `SELECT p.provider, p.currency, p.subscription_id, p.ts, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
-            l.plan_amount, l.partial_tax, l.plan_interval, l.plan_interval_count
+            l.plan_amount, l.partial_tax, l.plan_change, l.paid_until, l.plan_interval, l.plan_interval_count
      FROM payments p
-     LEFT JOIN payment_links l ON p.billing_interval IS NULL AND l.partial_tax IS NOT NULL AND l.site_id = p.site_id
+     LEFT JOIN payment_links l ON l.partial_tax IS NOT NULL AND l.site_id = p.site_id
        AND l.provider = p.provider AND l.transaction_id = p.transaction_id AND l.subscription_id = p.subscription_id
      WHERE p.site_id = ? AND p.subscription_id IS NOT NULL AND p.type <> 'refund' AND p.revenue > 0 AND p.ts < ?
      ORDER BY p.ts`,
     // Renewals up to the grace period after the range still tell whether a subscription was active at its end.
     [q.site.id, Math.min(q.range.to + GRACE_MS, now)],
   );
-  const byKey = new Map<string, Charge[]>();
+  // Bills that came to nothing (a downgrade, or credit paid for them) change the plan without a payment.
+  const unpaid = await db.all<Omit<(typeof rows)[number], "currency" | "revenue" | "amount" | "sid">>(
+    `SELECT provider, subscription_id, billed_at AS ts, billing_interval, billing_interval_count, plan_amount, partial_tax, plan_change, paid_until, plan_interval, plan_interval_count
+     FROM payment_links WHERE site_id = ? AND billed_at < ? AND partial_tax IS NOT NULL ORDER BY billed_at`,
+    [q.site.id, Math.min(q.range.to + GRACE_MS, now)],
+  );
+  const byKey = new Map<string, (Charge & { rate: number })[]>();
   for (const r of rows) {
     if (leaveOut?.has(`${r.provider} ${r.currency}`)) continue;
     const key = `${r.provider}:${r.subscription_id}`;
-    const unit = r.billing_interval;
-    const interval = isBillingUnit(unit) ? { unit, count: Math.max(1, Number(r.billing_interval_count) || 1) } : null;
     const list = byKey.get(key) ?? [];
-    // The price before tax, with the tax this payment has, converted at the payment's own rate.
-    const plan = r.plan_amount && Number(r.amount) ? (Number(r.plan_amount) * Number(r.partial_tax) * Number(r.revenue)) / Number(r.amount) : null;
-    const every = r.plan_interval;
-    const partial = r.partial_tax ? { plan, interval: isBillingUnit(every) ? { unit: every, count: Number(r.plan_interval_count) || 1 } : null } : undefined;
-    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), interval, partial, session: r.sid });
+    const rate = Number(r.amount) ? Number(r.revenue) / Number(r.amount) : 0;
+    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), ...billed(r, rate), session: r.sid, rate });
     byKey.set(key, list);
+  }
+  for (const b of unpaid) {
+    const list = byKey.get(`${b.provider}:${b.subscription_id}`);
+    const next = list ? list.findIndex((c) => c.ts > Number(b.ts)) : 0;
+    const i = next === -1 ? list!.length : next;
+    // It says nothing before the first payment, whose exchange rate it needs as well.
+    if (!list || i === 0) continue;
+    const { rate, session } = list[i - 1];
+    list.splice(i, 0, { ts: Number(b.ts), revenue: 0, ...billed(b, rate), session, rate });
   }
   let subs = [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));
 

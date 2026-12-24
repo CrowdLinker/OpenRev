@@ -64,6 +64,7 @@ import { eraseRoute } from "./erase";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
+import { installRoutes } from "./installs";
 import { socialRoutes } from "./social";
 import { statsRoutes } from "./stats";
 
@@ -393,6 +394,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/heatmaps", heatmapRoutes());
   app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
   app.route("/sites/:siteId/costs", costRoutes());
+  app.route("/sites/:siteId/installs", installRoutes());
   app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
 
@@ -1101,9 +1103,9 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
   // A reset keeps the list of erased people: they stay out when payments are imported again.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags"];
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings"];
   analytics.push("speed_stats");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

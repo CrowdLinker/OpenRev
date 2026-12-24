@@ -1,4 +1,4 @@
-import { ArrowLeft, DollarSign, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
+import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ErasePerson } from "../components/ErasePerson";
@@ -261,6 +261,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                           <Target className="h-3.5 w-3.5 text-brand-500" />
                         ) : e.type === "outbound" ? (
                           <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                        ) : e.type === "install" ? (
+                          <Download className="h-3.5 w-3.5 text-brand-500" />
                         ) : (
                           <Eye className="h-3.5 w-3.5 text-zinc-400" />
                         )}
@@ -274,6 +276,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                           </span>
                         ) : e.type === "outbound" ? (
                           <span className="truncate text-zinc-500">Left to {String(e.name)}</span>
+                        ) : e.type === "install" ? (
+                          <span>Installed the app</span>
                         ) : (
                           <span className="truncate font-mono text-xs">{e.path}</span>
                         )}
