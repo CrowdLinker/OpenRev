@@ -15,8 +15,12 @@ import {
   reportProxyAuthProblems,
   verifyProxyToken,
 } from "./lib/proxy-auth";
+import { assistantRoutes, discoveryRoutes, oauthRoutes } from "./routes/assistants";
 import { authRoutes } from "./routes/auth";
+import { byHandRoutes } from "./routes/by-hand";
+import { setupStepRoutes } from "./routes/setup-steps";
 import { googleRoutes } from "./routes/google";
+import { isReportPath, REPORT_HEADERS } from "./lib/seller-report";
 import { mcpRoutes } from "./routes/mcp";
 import { publicRoutes } from "./routes/public";
 import { setupRoutes } from "./routes/setup";
@@ -54,7 +58,7 @@ export interface CreateAppOptions {
   staticHandler?: MiddlewareHandler<AppEnv>;
 }
 
-const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health", "/api/setup/"];
+const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health", "/api/setup/", "/api/oauth/"];
 
 /** Largest request body accepted anywhere (webhooks, API, dashboard). */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -82,6 +86,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("X-Frame-Options", c.req.path.startsWith("/share/") ? undefined : "DENY");
+    if (isReportPath(c.req.path)) for (const [name, value] of Object.entries(REPORT_HEADERS)) c.header(name, value);
     // Redirects to a path on this server keep the prefix the request came in under (lib/base-path.ts).
     const location = c.res.headers.get("location");
     const basePath = c.get("basePath");
@@ -123,6 +128,8 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/", publicRoutes());
   app.route("/api/v1", v1Routes());
   app.route("/mcp", mcpRoutes());
+  app.route("/api/oauth", oauthRoutes());
+  app.route("/.well-known", discoveryRoutes());
 
   // Dashboard session auth + CSRF protection for cookie-authenticated requests.
   app.use("/api/*", async (c, next) => {
@@ -159,7 +166,10 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/api", setupRoutes());
   app.route("/api", authRoutes());
   app.route("/api", siteRoutes());
+  app.route("/api/assistants", assistantRoutes());
   app.route("/api", googleRoutes());
+  app.route("/api", byHandRoutes());
+  app.route("/api", setupStepRoutes());
   app.route("/api", usageRoutes());
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 

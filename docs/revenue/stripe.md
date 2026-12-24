@@ -12,7 +12,7 @@ OpenRev records Stripe Checkout Sessions, Payment Links, subscriptions (first pa
    https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
    ```
 
-Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** to backfill past payments.
+Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** to backfill past payments, or [test your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) without paying.
 
 ## 2. Create the webhook in Stripe
 
@@ -25,9 +25,10 @@ Optional: add a **restricted API key** with read access to Checkout Sessions, In
    | `checkout.session.completed` | Checkout and Payment Link purchases |
    | `checkout.session.async_payment_succeeded` | Delayed payment methods (SEPA, bank transfers…) |
    | `invoice.paid` | Subscription first payments and renewals |
+   | `invoice_payment.paid` | Credits a subscription's refund to the visit that made the sale. Without it, on API version 2025-03-31 or later, the refund is credited to the customer's latest visit |
    | `payment_intent.succeeded` | Custom flows (Elements / PaymentIntents API), only when you pass a visitor id |
    | `charge.refunded` | Refunds (full and partial) |
-   | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended` |
+   | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended`. `updated` also tells which charge ends a trial, and the plan's price after an upgrade |
 
 4. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration).
 
@@ -91,7 +92,9 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 - Amount: `amount_total` for Checkout Sessions, `amount_paid` for invoices and `amount_received` for PaymentIntents, converted from the payment currency to your site currency.
 - A subscription's first payment arrives as both `checkout.session.completed` and `invoice.paid`; both use the invoice id as the transaction id, so it is counted once. `invoice.paid` with `billing_reason=subscription_cycle` is a **renewal**.
 - One-time Checkout payments are keyed by the PaymentIntent id, so `payment_intent.succeeded` for the same payment is not counted twice.
-- `charge.refunded` reports the cumulative refunded amount; OpenRev updates the refund instead of adding a new one. Refunds inherit the original payment's attribution.
+- `charge.refunded` reports the cumulative refunded amount; OpenRev updates the refund instead of adding a new one. Refunds inherit the original payment's attribution; for subscriptions on API version 2025-03-31 or later this needs `invoice_payment.paid`, received before the refund.
+- The first paid charge after a free trial counts as a **new** payment, when `customer.subscription.updated` told OpenRev that the trial ended. A trial added later to a running subscription, to move its billing date, changes nothing.
+- With Managed Payments, Stripe sends the same events, and the amount includes the tax that Stripe adds.
 - Renewals without metadata are attributed through the Stripe customer id of the first payment.
 - Zero-amount subscription checkouts (free trials) record a `free_trial` goal instead of a payment.
 

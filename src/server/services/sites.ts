@@ -26,10 +26,14 @@ export interface SiteSettings {
   excludedHostnames?: string[];
   /** Cookieless mode: visitors are identified by a daily-rotating hash instead of a cookie. */
   cookieless?: boolean;
+  /** Measure how fast pages load for visitors (services/speed.ts). Off unless turned on. */
+  speed?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */
   countTestPayments?: boolean;
+  /** The dashboard's set-up checklist was closed. */
+  hideSetup?: boolean;
   /** Reject events whose hostname isn't the site's domain, a subdomain, or an allowed hostname. */
   strictHostnames?: boolean;
   /** "#1 KPI": a goal shown as the main conversion metric next to revenue. */
@@ -37,6 +41,8 @@ export interface SiteSettings {
   attribution?: AttributionModel;
   /** "Hide revenue on share links": public share links leave revenue out. Members follow their own "Can see revenue". */
   hideRevenue?: boolean;
+  /** "Show costs on share links": off unless someone who sees revenue turns it on. Never without revenue. */
+  shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];
   /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
@@ -53,10 +59,18 @@ export interface Site {
   share_token: string | null;
   created_by: string | null;
   created_at: number;
+  /** Every day before this has daily totals (services/rollups.ts). Absent when the website has none. */
+  rolled_until?: number;
+  /** Raw visits before this may be gone: their days are known by their totals only. Absent when every visit is kept. */
+  raw_from?: number;
+  /** The share of visits whose page speed is measured (services/speed.ts). Null: all. */
+  speed_rate?: number | null;
 }
 
-interface SiteRow extends Omit<Site, "settings"> {
+interface SiteRow extends Omit<Site, "settings" | "rolled_until" | "raw_from"> {
   settings: string;
+  rolled_until?: number | null;
+  raw_from?: number | null;
 }
 
 /** A website's stored settings (JSON); empty if they can't be read. */
@@ -69,7 +83,14 @@ export function parseSettings(raw: string | null | undefined): SiteSettings {
 }
 
 export function parseSite(row: SiteRow): Site {
-  return { ...row, created_at: Number(row.created_at), settings: parseSettings(row.settings) };
+  const { rolled_until, raw_from, ...rest } = row;
+  return {
+    ...rest,
+    created_at: Number(row.created_at),
+    settings: parseSettings(row.settings),
+    ...(rolled_until ? { rolled_until: Number(rolled_until) } : {}),
+    ...(raw_from ? { raw_from: Number(raw_from) } : {}),
+  };
 }
 
 const cache = new Map<string, { site: Site | null; at: number }>();

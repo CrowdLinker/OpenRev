@@ -6,8 +6,11 @@ import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent } from "../services/ingest";
+import { optionalFiles } from "../services/optional-files";
+import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
+import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
 const MAX_EVENT_BYTES = 32 * 1024;
@@ -40,7 +43,8 @@ export function publicRoutes() {
     const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
     const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
     const result = await ingestEvent(rt, body, { ip, userAgent: c.req.header("user-agent") ?? "", geo });
-    return c.json(result.ok ? { ok: true } : result, 202, corsHeaders);
+    if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
@@ -82,6 +86,10 @@ export function publicRoutes() {
     return cachedShareStats(c, next, row);
   });
   app.route("/api/share/:token/stats", statsRoutes());
+
+  // ---- seller's report ------------------------------------------------------------------------------------
+
+  app.post("/api/report/:token", openReport);
 
   // ---- live badge, embedded on other sites (docs/features/live-badge.md) --------------------------------
 

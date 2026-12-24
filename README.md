@@ -12,7 +12,7 @@ See which channels, pages and campaigns actually make you money, on infrastructu
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![npm: create-openrev](https://img.shields.io/npm/v/create-openrev?label=npm%20create%20openrev&color=cb3837)](https://www.npmjs.com/package/create-openrev)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 3.9 kB gzipped](https://img.shields.io/badge/tracker-3.9%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.3 kB gzipped](https://img.shields.io/badge/tracker-4.3%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -40,7 +40,7 @@ It is a free, MIT-licensed alternative to [DataFast](https://datafa.st) and [Dat
       Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
-      <h4>🪶 A 3.9 kB script</h4>
+      <h4>🪶 A 4.3 kB script</h4>
       No third-party trackers. Cookie or cookieless mode, SPA and hash routing, outbound links, scroll goals and bot filtering.
     </td>
     <td width="33%" valign="top">
@@ -200,6 +200,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 - **CLI**: `npx openrev-cli stats`, `top pages`, `live`, `mrr` and more in your terminal, with `--json` for scripts ([guide](docs/guides/cli.md)).
 - **Social**: posts on 𝕏 (beta) and Hacker News that mention or link to you, with the visitors and revenue each one brings, link-in-bio attribution for 𝕏 profiles, and link-in-bio pages like Linktree as sources ([docs](docs/features/social.md)).
 - **AI crawlers**: which AI crawlers (GPTBot, ClaudeBot, ChatGPT-User…) read which pages, reported by a few lines of server middleware, next to the visitors and revenue that AI assistants send ([docs](docs/features/ai-crawlers.md)).
+- **Page speed**: how fast your pages load for real visitors (Core Web Vitals), whether slow visits buy less, and which page to fix first ([docs](docs/tracking/page-speed.md)).
 - **Team and sharing**: unlimited websites and members (owner, admin, viewer), a "Can see revenue" permission per member, invitation links, and public read-only dashboards that hide personal data, and revenue too if you choose.
 - **Live badge**: show "3 online · 1,297 visitors today" on your site, linking to your public dashboard ([docs](docs/features/live-badge.md)).
 - **Alerts**: new sales and refunds with source, country and journey, goal completions, traffic spikes, and daily or weekly digests to Slack, Discord, Telegram, email or webhooks.
@@ -261,7 +262,7 @@ curl "https://analytics.example.com/api/v1/analytics/breakdowns/source?period=30
   -H "Authorization: Bearer or_xxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-**MCP server.** Ask Claude, Cursor or any MCP client *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
+**MCP server.** [Connect ChatGPT or Claude](docs/guides/assistants.md) by signing in, or any MCP client with an API key, and ask *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
 ```bash
 claude mcp add --transport http openrev https://analytics.example.com/mcp \
@@ -320,7 +321,7 @@ Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Movi
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(3.9 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.3 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
     S --> UI["React dashboard"]

@@ -17,10 +17,13 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
-import { deletePayment, recordPayment } from "../services/payments";
+import { speedReport } from "../services/speed-report";
+import { profitGroup, profitReport } from "../services/profit";
+import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
+import { addV1CostRoutes } from "./costs";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { openApiSpec } from "./openapi";
 
@@ -116,7 +119,7 @@ export const isV1Path = (path: string) => path === "/api/v1" || path.startsWith(
 const V1_CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
 };
 
 /**
@@ -256,6 +259,14 @@ export function v1Routes() {
     return ok(c, await mrrReport(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
   });
 
+  app.get("/analytics/profit", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q) });
+  });
+
   app.get("/analytics/search-keywords", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
@@ -278,6 +289,13 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const report = await socialReport(c.get("rt").db, q, { platform: c.req.query("platform"), limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, report, { currency: s.currency, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/speed", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    const report = await speedReport(c.get("rt").db, q, { timezone: s.timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return ok(c, report, { currency: s.currency, range: rangeInfo(q) });
   });
 
@@ -337,7 +355,7 @@ export function v1Routes() {
     const body = await readJson(c);
     const { payment, created } = await createPaymentFromApi(c, s, body);
     // A key that can't see revenue can still send payments, but only gets their id back: a repeat returns the stored one.
-    const data = c.get("canSeeRevenue") ? payment : { id: payment.id, transaction_id: payment.transaction_id };
+    const data = c.get("canSeeRevenue") ? withoutBefore(payment) : { id: payment.id, transaction_id: payment.transaction_id };
     return c.json({ status: "success", data, created }, created ? 201 : 200);
   });
 
@@ -347,6 +365,8 @@ export function v1Routes() {
     if (!deleted) fail(404, "Payment not found");
     return ok(c, { deleted: true });
   });
+
+  addV1CostRoutes(app, { site, query, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

@@ -46,6 +46,17 @@ const RUNTIMES: [string, () => Promise<(path: string) => Promise<Response>>][] =
 ];
 
 describe.each(RUNTIMES)("the dashboard's page policy (%s)", (_name, makeGet) => {
+  it("keeps a seller's report out of caches, search engines and frames", async () => {
+    const get = await makeGet();
+    const res = await get(`/report/${"a".repeat(32)}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect((await get("/sites/abc")).headers.get("x-robots-tag")).toBeNull();
+  });
+
   it("runs the build's own scripts only, in no other site's frame", async () => {
     const get = await makeGet();
     const res = await get("/sites/abc");
@@ -59,6 +70,19 @@ describe.each(RUNTIMES)("the dashboard's page policy (%s)", (_name, makeGet) => 
     expect(directive(policy, "object-src")).toBe("object-src 'none'");
     expect(directive(policy, "base-uri")).toBe("base-uri 'self'");
     expect(directive(policy, "frame-ancestors")).toBe("frame-ancestors 'none'");
+  });
+
+  it("keeps the page that connects assistants out of frames, where someone could be tricked into pressing Allow", async () => {
+    const get = await makeGet();
+    // With an app's address in the query, and in the forms a proxy or a browser may send the path.
+    for (const path of ["/oauth/authorize?client_id=https%3A%2F%2Fchat.example%2Fclient.json&redirect_uri=x", "/oauth/authorize", "/oauth/authorize/"]) {
+      const res = await get(path);
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get("x-frame-options"), path).toBe("DENY");
+      expect(directive(res.headers.get("content-security-policy"), "frame-ancestors"), path).toBe("frame-ancestors 'none'");
+      // The app's request is in the address: no other site gets it as a referrer.
+      expect(res.headers.get("referrer-policy"), path).toBe("strict-origin-when-cross-origin");
+    }
   });
 
   it("lets other sites embed public share pages", async () => {

@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import { handSiteId } from "./by-hand";
 import { intervalFromDays, intervalMs, isBillingUnit, monthlyFactor, type BillingInterval } from "../lib/billing";
 import { planBuckets, type Interval } from "../lib/time";
 import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
@@ -16,14 +17,23 @@ import { attributionColumn, sessionFilterSql, UNATTRIBUTED, type StatsQuery } fr
 
 const DAY = 86_400_000;
 /** Late renewals (card retries, dunning) within this window don't count as churn. */
-const GRACE_MS = 7 * DAY;
-/** D1 accepts at most 100 bound parameters per query. */
-const CHUNK = 90;
+export const GRACE_MS = 7 * DAY;
+
+/**
+ * The visits (`s`) that brought subscriptions in, and what to bind: one query, however many there are. With a list of ids
+ * instead, SQLite walks every visit of the website for each part of the list. `|| ''` keeps it from doing that here.
+ */
+const subscribersVisits = (q: StatsQuery) => ({
+  sql: `s.id IN (SELECT ${attributionColumn(q.site, q.attribution)} FROM payments WHERE site_id = ? AND subscription_id IS NOT NULL) AND s.site_id || '' IN (?, ?)`,
+  params: [q.site.id, q.site.id, handSiteId(q.site.id)],
+});
 
 interface Charge {
   ts: number;
   revenue: number;
   interval: BillingInterval | null;
+  /** The charge pays for only part of a billing period. With the plan's full price and interval, when they are known. */
+  partial?: { plan: number | null; interval: BillingInterval | null };
   session: string | null;
 }
 
@@ -44,7 +54,7 @@ export interface Subscription {
 
 /** Builds a subscription's coverage segments from its charges (sorted by time). */
 export function buildSubscription(key: string, charges: Charge[], now: number): Subscription {
-  const known = charges.find((c) => c.interval)?.interval ?? null;
+  const known = charges.map((c) => c.interval ?? c.partial?.interval).find(Boolean) ?? null;
   let fallback = known;
   if (!fallback && charges.length > 1) {
     const gaps = charges
@@ -62,12 +72,14 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
   let current = base;
   let paidUntil = 0;
   charges.forEach((c, i) => {
-    const interval = c.interval ?? current;
+    const interval = c.interval ?? c.partial?.interval ?? current;
     current = interval;
     const length = intervalMs(interval);
-    const mrr = Math.round(c.revenue * monthlyFactor(interval));
-    // In the middle of a period that's already paid, it only pays for the rest of it. Near the end it's a renewal.
-    const midCycle = !c.interval && paidUntil - c.ts > length * 0.15;
+    // A plan's price is far off when nothing tells how often it's paid, so the charge itself counts then.
+    const mrr = Math.round(((fallback && c.partial?.plan) || c.revenue) * monthlyFactor(interval));
+    // In the middle of a period that's already paid, it only pays for the rest of it. Near the end it's a renewal, unless
+    // the provider said otherwise.
+    const midCycle = !c.interval && paidUntil - c.ts > (c.partial ? 0 : length * 0.15);
     const end = midCycle ? paidUntil : c.ts + length;
     paidUntil = end;
     const next = charges[i + 1];
@@ -118,48 +130,58 @@ export function movements(subs: Subscription[], a: number, b: number): Movements
   return m;
 }
 
-/** Loads the site's subscriptions (with filters applied to the session that brought each one in). */
-export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now()): Promise<Subscription[]> {
+/**
+ * Loads the site's subscriptions (with filters applied to the session that brought each one in). `leaveOut` skips
+ * charges by "provider currency".
+ */
+export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now(), leaveOut?: ReadonlySet<string>): Promise<Subscription[]> {
   const attr = attributionColumn(q.site, q.attribution);
   const rows = await db.all<{
     provider: string;
+    currency: string;
     subscription_id: string;
     ts: number;
     revenue: number;
     billing_interval: string | null;
     billing_interval_count: number | null;
+    amount: number;
+    plan_amount: number | null;
+    partial_tax: number | null;
+    plan_interval: string | null;
+    plan_interval_count: number | null;
     sid: string | null;
   }>(
-    `SELECT provider, subscription_id, ts, revenue, billing_interval, billing_interval_count, ${attr} AS sid
-     FROM payments
-     WHERE site_id = ? AND subscription_id IS NOT NULL AND type <> 'refund' AND revenue > 0 AND ts < ?
-     ORDER BY ts`,
+    `SELECT p.provider, p.currency, p.subscription_id, p.ts, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
+            l.plan_amount, l.partial_tax, l.plan_interval, l.plan_interval_count
+     FROM payments p
+     LEFT JOIN payment_links l ON p.billing_interval IS NULL AND l.partial_tax IS NOT NULL AND l.site_id = p.site_id
+       AND l.provider = p.provider AND l.transaction_id = p.transaction_id AND l.subscription_id = p.subscription_id
+     WHERE p.site_id = ? AND p.subscription_id IS NOT NULL AND p.type <> 'refund' AND p.revenue > 0 AND p.ts < ?
+     ORDER BY p.ts`,
     // Renewals up to the grace period after the range still tell whether a subscription was active at its end.
     [q.site.id, Math.min(q.range.to + GRACE_MS, now)],
   );
   const byKey = new Map<string, Charge[]>();
   for (const r of rows) {
+    if (leaveOut?.has(`${r.provider} ${r.currency}`)) continue;
     const key = `${r.provider}:${r.subscription_id}`;
     const unit = r.billing_interval;
     const interval = isBillingUnit(unit) ? { unit, count: Math.max(1, Number(r.billing_interval_count) || 1) } : null;
     const list = byKey.get(key) ?? [];
-    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), interval, session: r.sid });
+    // The price before tax, with the tax this payment has, converted at the payment's own rate.
+    const plan = r.plan_amount && Number(r.amount) ? (Number(r.plan_amount) * Number(r.partial_tax) * Number(r.revenue)) / Number(r.amount) : null;
+    const every = r.plan_interval;
+    const partial = r.partial_tax ? { plan, interval: isBillingUnit(every) ? { unit: every, count: Number(r.plan_interval_count) || 1 } : null } : undefined;
+    list.push({ ts: Number(r.ts), revenue: Number(r.revenue), interval, partial, session: r.sid });
     byKey.set(key, list);
   }
   let subs = [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));
 
   if (q.filters.length) {
     const f = sessionFilterSql(q.filters);
-    const ids = [...new Set(subs.map((s) => s.session).filter((x): x is string => !!x))];
-    const keep = new Set<string>();
-    for (let i = 0; i < ids.length; i += CHUNK) {
-      const chunk = ids.slice(i, i + CHUNK);
-      const found = await db.all<{ id: string }>(
-        `SELECT s.id FROM sessions s WHERE s.site_id = ? AND s.id IN (${chunk.map(() => "?").join(",")})${f.sql}`,
-        [q.site.id, ...chunk, ...f.params],
-      );
-      for (const r of found) keep.add(r.id);
-    }
+    const visits = subscribersVisits(q);
+    const found = await db.all<{ id: string }>(`SELECT s.id FROM sessions s WHERE ${visits.sql}${f.sql}`, [...visits.params, ...f.params]);
+    const keep = new Set(found.map((r) => r.id));
     subs = subs.filter((s) => s.session && keep.has(s.session));
   }
   return subs;
@@ -250,16 +272,12 @@ export async function mrrBreakdown(db: Database, q: StatsQuery, group: MrrGroup,
   const end = Math.min(q.range.to, now) - 1;
   const col = BREAKDOWN_COLUMNS[group] ?? "source";
 
-  const ids = [...new Set(subs.map((s) => s.session).filter((x): x is string => !!x))];
-  const info = new Map<string, { value: string; meta: string | null }>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const chunk = ids.slice(i, i + CHUNK);
-    const rows = await db.all<{ id: string; value: string | null; referrer_domain: string | null }>(
-      `SELECT id, ${col} AS value, referrer_domain FROM sessions WHERE site_id = ? AND id IN (${chunk.map(() => "?").join(",")})`,
-      [q.site.id, ...chunk],
-    );
-    for (const r of rows) info.set(r.id, { value: r.value ?? "", meta: r.referrer_domain });
-  }
+  const visits = subscribersVisits(q);
+  const found = await db.all<{ id: string; value: string | null; referrer_domain: string | null }>(
+    `SELECT s.id, s.${col} AS value, s.referrer_domain FROM sessions s WHERE ${visits.sql}`,
+    visits.params,
+  );
+  const info = new Map(found.map((r) => [r.id, { value: r.value ?? "", meta: r.referrer_domain }]));
 
   const rows = new Map<string, { value: string; meta: string | null; mrr: number; subscribers: number; new_mrr: number; new_subscribers: number; churned_mrr: number }>();
   for (const s of subs) {

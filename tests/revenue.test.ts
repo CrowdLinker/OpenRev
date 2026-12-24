@@ -244,7 +244,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
 
     // Dashboard session
     const base = `/api/sites/${siteId}/stats`;
-    for (const [path, init] of [...statsEndpoints(funnelId), ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
+    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
       const r = await call(base + path, init);
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
@@ -279,6 +279,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       `/api/v1/analytics/search-keywords?${q}&sort=revenue`,
       `/api/v1/analytics/crawlers?${q}`,
       `/api/v1/analytics/social?${q}`,
+      `/api/v1/analytics/speed?${q}`,
       `/api/v1/visitors?${q}`,
       `/api/v1/visitors/visitor-rev-0001?${q}`,
       `/api/v1/goals?${q}`,
@@ -290,7 +291,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/traced", "/api/v1/payments", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
+    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
       const r = await call(`${path}${path.includes("?") ? "&" : "?"}${q}`, { headers: auth });
       expect(r.status, path).toBe(403);
       expect(r.json.error.message).toContain("Can see revenue");
@@ -308,7 +309,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       if (name === "add_note") continue;
       const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : {};
       const result = await rpc(name, args);
-      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_revenue_traced"].includes(name)) {
+      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
         expect(result.content[0].text).toContain("Can see revenue");
       } else {
@@ -318,6 +319,32 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     }
     expect((await rpc("list_visitors", { customers_only: true })).isError).toBe(true);
     for (const dimension of ALL_DIMENSIONS) expectNoRevenue(dimension, JSON.parse((await rpc("get_breakdown", { dimension })).content[0].text));
+  });
+
+  it("lets only admins who see revenue say where a sale came from", async () => {
+    const id = (await rt.db.first<{ id: string }>("SELECT id FROM payments WHERE site_id = ? LIMIT 1", [siteId]))!.id;
+    const path = `/api/sites/${siteId}/payments/${id}`;
+    const seesRevenue = await join(app, owner, siteId, "viewer-hand@example.com", { role: "viewer", can_see_revenue: true });
+    const admin = await join(app, owner, siteId, "admin-hand@example.com", { role: "admin" });
+    for (const { call } of [seesRevenue, admin]) {
+      expect((await call(`${path}/suggestions`)).status).toBe(403);
+      expect((await call(`${path}/source`, { body: { source: "x" } })).status).toBe(403);
+      expect((await call(`${path}/source`, { method: "DELETE" })).status).toBe(403);
+    }
+    expect((await client(app)(`${path}/suggestions`)).status).toBe(401);
+    expect((await owner(`${path}/suggestions`)).json).toHaveProperty("suggestions");
+    expect((await owner(`${path}/source`, { body: {} })).status).toBe(400);
+    expect((await owner(`/api/sites/${siteId}/payments/other/source`, { body: { source: "x" } })).status).toBe(400);
+  });
+
+  it("shows the set-up checklist to admins only, also those who don't see revenue, and without amounts", async () => {
+    const viewer = await join(app, owner, siteId, "viewer-setup@example.com", { role: "viewer", can_see_revenue: true });
+    const admin = await join(app, owner, siteId, "admin-setup@example.com", { role: "admin" });
+    expect((await viewer.call(`/api/sites/${siteId}/setup`)).status).toBe(403);
+    expect((await client(app)(`/api/sites/${siteId}/setup`)).status).toBe(401);
+    const seen = await admin.call(`/api/sites/${siteId}/setup`);
+    expect(seen.json.steps).toHaveLength(5);
+    expectNoRevenue("setup", seen.json);
   });
 
   it("keeps website keys to admins and owners, and a key follows its creator's permission", async () => {
