@@ -173,9 +173,12 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 | `payback_days` | Days after their first payment by which they had paid the costs back; `null` if they haven't. |
 | `visitors` | With `group=source`: of the source in all its channels. |
 | `ad_platform`, `campaign_id`, `ad_group_id`, `ad_id`, `clicks`, `impressions` | With `group=utm_campaign`, `ad_group` or `ad`, for campaigns of a connected ad account: its own ids and counts. A row that adds up several campaigns of the same name has only the counts. |
+| `app_installs` | With `group=utm_campaign`, `ad_group` or `ad`, for campaigns of a connected ad account, once its ads led to [app installs](../tracking/app-installs.md): `installs` in the range, `cost_per_install`, and the `revenue` from those people since the install, up to today, with how many paid (`customers`). That revenue isn't a part of the row's `revenue`: don't add the two. When `complete` is `false`, some installs don't say which one it was, so there may be more and each may have cost less. `installs` is `null` then instead of 0. |
 | `note` | `costs_without_visits`, `ad_groups_not_tagged` (the ads' links don't say which one it was: tag them for [Google](../revenue/ad-accounts.md#tag-your-links) or [Meta](../revenue/meta-ads.md#tag-your-ads)), `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
 
 `attribution` is the model in use. `ad_platforms` lists the connected ad accounts. By ad group or ad, only their rows are listed (Google's costs come by ad group, so `ad` has one row for each of those), and `totals` still has everything. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
+
+`unmatched_installs` lists the app installs a connected ad platform led to that are in no row, by `ad_platform` and `reason`: `meta_sealed` (Meta encrypts the name, and [no key](../tracking/app-installs.md#meta-ads-on-android) opened it), `no_campaign` (the platform doesn't say, as with Google's app campaigns) `unknown_campaign` (OpenRev has no costs for that campaign) or `iphone` (Apple [reported installs](../tracking/app-installs.md#totals-from-apple) from these ads, which never say the campaign; `installs` is `null`, as some may be counted elsewhere). It's `null` where installs aren't in the report: by channel or source, without a connected ad account, and with filters costs can't follow.
 
 ### `GET /analytics/traced`
 
@@ -444,9 +447,10 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 ```
 
 With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, the answer has `problems` when a day of a website can't be
-added up after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
-That website's later days wait for it, so the database keeps growing. It's a good thing to have an alert on. Without
-problems the field isn't there.
+added up, archived or deleted after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
+That website's later days wait for it, so the database keeps growing. It also has
+`full` (`since`, and `size` and `max` in bytes) while the database is bigger than `RAW_MAX_GB` with nothing left to
+delete. Both are good to have an alert on. When all is well, neither is there.
 
 With `RETENTION_DAYS` too, `waitingDays` is how many days are old enough to be deleted, but wait to be added up first.
 It goes down while the job catches up, and isn't there when nothing waits.
