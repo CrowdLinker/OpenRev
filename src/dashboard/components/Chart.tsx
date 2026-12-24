@@ -107,7 +107,7 @@ export function MainChart({
 
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(300, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);
@@ -315,7 +315,7 @@ export function MrrChart({ points, interval, currency, height = 320 }: { points:
 
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(300, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);
@@ -460,7 +460,7 @@ export function StackedBars({
   const [hover, setHover] = useState<number | null>(null);
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(300, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);

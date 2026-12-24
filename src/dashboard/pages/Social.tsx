@@ -168,7 +168,7 @@ export function SocialPage() {
 
           <RangeNote range={d.range} what="The count of visits and revenue" />
 
-          <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
             <Card className="p-4">
               <h3 className="mb-3 text-sm font-semibold">Posts</h3>
               {!d.posts.length ? (
