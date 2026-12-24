@@ -31,7 +31,8 @@ page and end on an app screen, and revenue made in the app keeps the source that
    npx pod-install
    ```
 
-   They have native code, so build the app again.
+   They have native code, so build the app again. In Expo Go, and in an app that wasn't built again after an update
+   from version 0.2, everything works except [installs](#installs).
 
 3. Start it once, when the app starts:
 
@@ -118,17 +119,9 @@ link that opens the app (universal links, app links and custom schemes), so the 
 - **The app is installed:** the link opens it, and the SDK takes the visitor id from the URL. The app must be set up to
   open links, as for React Native's own [`Linking`](https://reactnative.dev/docs/linking) or
   [Expo's](https://docs.expo.dev/linking/overview/): the SDK reads them through it.
-- **Android, not installed yet:** Google Play passes the `referrer` to the app after the install. Read it with
-  [`react-native-play-install-referrer`](https://www.npmjs.com/package/react-native-play-install-referrer) and give
-  it to the SDK once:
-
-  ```tsx
-  import { PlayInstallReferrer } from "react-native-play-install-referrer";
-
-  PlayInstallReferrer.getInstallReferrerInfo((info, error) => {
-    if (!error && info?.installReferrer) OpenRev.setInstallReferrer(info.installReferrer);
-  });
-  ```
+- **Android, not installed yet:** Google Play passes the `referrer` to the app after the install, and the SDK reads it.
+  On a new install, the first events wait for it, up to 5 seconds. Before version 0.3 the app had to read it with
+  another library and call `OpenRev.setInstallReferrer`. That still works, and the first of the two counts.
 
 - **iOS, not installed yet:** the App Store doesn't pass anything to the app. The visitor is linked if they open the
   app from a link within 24 hours, or you can rely on `identify` with the same `user_id` on both.
@@ -138,6 +131,39 @@ browser, so a shared link can't move an established install to someone else's vi
 (`utm_source`, `ref`, `gclid`…) start a new visit with that source, as landing on a website does, and that source then
 gets the credit for payments. Leave them out of links on your own website, so the credit stays with what brought the
 visitor there.
+
+## Installs
+
+From version 0.3, the SDK reports each install once, when the app is first opened. OpenRev shows them with
+[which ad or link led to them](app-installs.md), as far as Google Play or Apple says. OpenRev has to be newer than
+0.2.3. When you add the SDK to an app people already have, their update isn't an install. Neither are people who had
+version 0.2 of the SDK in the app.
+
+On Android there's nothing to turn on. For the names of Meta's ads, OpenRev needs
+[a key from Meta](app-installs.md#meta-ads-on-android). On iPhone and iPad, two things are off until you turn them on:
+
+```tsx
+OpenRev.init({
+  host: "https://analytics.example.com",
+  websiteId: "your-website-id",
+  appId: "com.example.app",
+  appleAds: true, // which of Apple's own ads led to the install
+  applePostbacks: true, // Apple's totals for ads in other apps
+});
+```
+
+- `appleAds` asks Apple for a code that OpenRev exchanges for the campaign: see [Apple Ads](app-installs.md#apple-ads).
+  It needs no tracking prompt.
+- `applePostbacks` sets the lowest conversion value after the install. Without a value, the iPhone reports nothing about
+  the ad. Leave it out if your app or an ad network's SDK sets conversion values, so the two don't get in each other's
+  way. The rest of the set-up is in [Totals from Apple](app-installs.md#totals-from-apple).
+
+What it can't tell:
+
+- **Reinstalls on Android.** One can count as an install. If your app allows Android's backup, a reinstall or a new
+  phone can bring back what the SDK stored, and then it isn't reported at all.
+- **Some reinstalls on iPhone.** Apple tells them apart on iOS 16 and later. On older versions, for apps from TestFlight
+  or Xcode, and when Apple doesn't answer within ten seconds, a reinstall counts as an install.
 
 ## Web-to-app funnels
 
@@ -159,5 +185,6 @@ Payments are recorded by your payment provider, as for the website, and attribut
 ## Privacy
 
 The SDK stores a random visitor id, the current session and unsent events in AsyncStorage, and sends the screen, the app version, the
-OS, the device type, the screen width and the language. It doesn't read the advertising id, contacts or location.
+OS, the device type, the screen width and the language. Once per install it also sends what Google Play or Apple says about
+where the install came from, and on Android when the app was installed. It doesn't read the advertising id, contacts or location.
 `OpenRev.optOut(true)` stops it on the device and drops the events that weren't sent yet.
