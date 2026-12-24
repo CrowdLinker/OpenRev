@@ -54,11 +54,18 @@ import Testing
 #if DEBUG
 /// The App Store's pictures show a day like this.
 @Suite struct GoodDayTests {
-    @Test(arguments: [0.0, 13]) func isLateAndAhead(hours: Double) {
-        let now = Date(timeIntervalSince1970: 1_797_897_600 + hours * 3600)
-        let day = DemoCatalog.lumen.onAGoodDay(now)
-        #expect((15...21).contains(Calendar.gregorian(day.timeZone).component(.hour, from: now)))
-        #expect(day.progress(now) > -0.1)
+    @Test func areLate() {
+        for hour in 0..<24 {
+            let now = Date(timeIntervalSince1970: 1_797_897_600 + Double(hour) * 3600), days = DemoCatalog.lumen.lateDays(now)
+            #expect(Set(days.map(\.timeZone)).count == 21)
+            #expect(days.allSatisfy { (15...21).contains(Calendar.gregorian($0.timeZone).component(.hour, from: now)) })
+        }
+    }
+
+    /// Only a few: each takes a while, and other tests measure time.
+    @Test func choosesTheBest() {
+        let now = Date(timeIntervalSince1970: 1_797_897_600), days = Array(DemoCatalog.lumen.lateDays(now).prefix(3))
+        #expect(DemoCatalog.best(of: days, now).progress(now) == days.map { $0.progress(now) }.max())
     }
 }
 #endif

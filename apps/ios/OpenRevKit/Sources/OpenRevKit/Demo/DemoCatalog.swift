@@ -99,7 +99,7 @@ struct DemoCatalog: Sendable {
 
     static let lumen: DemoCatalog = {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["DEMO_GOOD_DAY"] != nil { return made.onAGoodDay(.now) }
+        if ProcessInfo.processInfo.environment["DEMO_GOOD_DAY"] != nil { return best(of: made.lateDays(.now), .now) }
         #endif
         return made
     }()
@@ -107,24 +107,27 @@ struct DemoCatalog: Sendable {
     #if DEBUG
     /// The same business where it's late in the day, and the day is going well: for the App Store's pictures, whenever they're made.
     /// Another time zone cuts the made-up days elsewhere, which makes them other days.
-    func onAGoodDay(_ now: Date) -> DemoCatalog {
+    func lateDays(_ now: Date) -> [DemoCatalog] {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = .gmt
         let hour = utc.component(.hour, from: now)
         // Every 20 minutes from 15 to 22 o'clock.
-        let days = (0..<21).map { third in
+        return (0..<21).map { third in
             var other = self
             // Between UTC-11 and UTC+13.
             other.timeZone = TimeZone(secondsFromGMT: ((15 + third / 3 - hour + 35) % 24 - 11) * 3600 + third % 3 * 1200) ?? .gmt
             return other
         }
+    }
+
+    static func best(of days: [DemoCatalog], _ now: Date) -> DemoCatalog {
         var progress = [Double](repeating: 0, count: days.count)
         progress.withUnsafeMutableBufferPointer { buffer in
             // Each writes only its own place.
             nonisolated(unsafe) let places = buffer
             DispatchQueue.concurrentPerform(iterations: days.count) { places[$0] = days[$0].progress(now) }
         }
-        return zip(days, progress).max { $0.1 < $1.1 }?.0 ?? self
+        return zip(days, progress).max { $0.1 < $1.1 }?.0 ?? made
     }
 
     /// How far today is ahead of yesterday by now, in whichever of the headline's figures is the furthest behind. Revenue, the
