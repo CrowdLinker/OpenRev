@@ -35,7 +35,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
 }
 
 /** Alerts about problems that there were no queries left for. */
-const waitingAlerts: Statement = { sql: "SELECT 1 FROM instance WHERE key = ? AND value <> ''", params: [HEALTH_WAITING] };
+const waitingAlerts: Statement = { sql: "SELECT 1 FROM instance WHERE key IN (?, ?) AND value <> ''", params: Object.values(HEALTH_WAITING) };
 
 const either = (a: Statement, b: Statement): Statement => ({
   sql: `SELECT 1 WHERE EXISTS (${a.sql}) OR EXISTS (${b.sql})`,

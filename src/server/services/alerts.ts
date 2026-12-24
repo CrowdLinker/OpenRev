@@ -673,43 +673,55 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
 const MAX_HEALTH_LINES = 5;
 /** What sending one can take, and writing down which are left. */
 const HEALTH_ALERT_QUERIES = 9;
-/** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
-export const HEALTH_WAITING = "health-alerts-waiting";
+/**
+ * Who still has to hear of new problems. It's written together with the problems, which aren't new to the next run any
+ * more: a run can be stopped at any moment, or have no queries left. One for each job that finds problems.
+ */
+export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look" };
+type Waiting = { siteId: string; ids: string[]; msg: Message; at: number };
 
-/** `note` is told what will be left, before each send. */
-async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message, note?: (left: string[]) => Promise<unknown>): Promise<string[]> {
+/** Sends what's written under `key`, each taken off before it's sent, so that nobody gets it twice. False when some are left. */
+async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], key: string, written: string): Promise<boolean> {
+  const { ids: _ids, ...rest } = JSON.parse(written) as Waiting;
   // One by one where the queries of a run are limited.
-  const size = rt.queriesLeft ? 1 : alerts.length;
+  const size = rt.queriesLeft ? 1 : Math.max(1, alerts.length);
   const left = [...alerts];
-  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) {
+  do {
+    if (left.length && queriesLeft(rt) < HEALTH_ALERT_QUERIES) return false;
     const some = left.splice(0, size);
-    await note?.(left.map((a) => a.id));
-    await Promise.allSettled(some.map((a) => trigger(rt, a, site, msg)));
-  }
-  return left.map((a) => a.id);
+    const next = left.length ? JSON.stringify({ ...rest, ids: left.map((a) => a.id) }) : "";
+    const taken = await rt.db.run("UPDATE instance SET value = ? WHERE key = ? AND value = ?", [next, key, written]);
+    // Another run goes on with them.
+    if (!taken.changes) return true;
+    written = next;
+    await Promise.allSettled(some.map((a) => trigger(rt, a, site, rest.msg)));
+  } while (left.length);
+  return true;
 }
 
 /** Older news than this isn't sent any more. */
 const HEALTH_LATE_MS = 86_400_000;
 
-/** Sends what an earlier run couldn't. False when there was something: this run then has no queries for anything new. */
+/** Sends what an earlier run couldn't. False when this run then has no queries for anything new. */
 export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Promise<boolean> {
-  const value = rt.queriesLeft && (await getInstanceValue(rt.db, HEALTH_WAITING));
-  if (!value) return true;
-  const { siteId, ids, msg, at } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message; at: number };
-  const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
-  const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
-  const note = (left: string[]) => setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
-  // Before each is sent, so that a run that's stopped in between neither sends one again nor forgets the others.
-  if (site && alerts.length) await deliverHealth(rt, site, alerts, msg, note);
-  else await note([]);
-  return false;
+  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
+  for (const { key, value } of rows) {
+    const { siteId, ids, at } = JSON.parse(value) as Waiting;
+    const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
+    const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
+    if (site && alerts.length) await deliverHealth(rt, site, alerts, key, value);
+    else await rt.db.run("UPDATE instance SET value = '' WHERE key = ? AND value = ?", [key, value]);
+  }
+  return !rows.length || !rt.queriesLeft;
 }
 
+/** What to write together with the problems, and what then sends the alerts. `send` says false when some are left for the next run. */
+export type HealthNews = { statement: Statement; send: () => Promise<boolean> };
+
 /** New problems of a website, worst first. They hold nothing about revenue, so everyone gets the same. */
-export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
+export async function healthAlerts(rt: Runtime, site: Site, key: string, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<HealthNews | null> {
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
-  if (!alerts.length) return;
+  if (!alerts.length) return null;
   // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
   const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//").replace(/\.(?=[^\s.])/g, ".\u200b");
   const listed = problems.slice(0, MAX_HEALTH_LINES);
@@ -722,22 +734,25 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
-  const ids = await deliverHealth(rt, site, alerts, msg);
-  if (ids.length) await setInstanceValue(rt.db, HEALTH_WAITING, JSON.stringify({ siteId: site.id, ids, msg, at: Date.now() }));
+  const written = JSON.stringify({ siteId: site.id, ids: alerts.map((a) => a.id), msg, at: Date.now() } satisfies Waiting);
+  return {
+    statement: { sql: "INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params: [key, written] },
+    send: () => deliverHealth(rt, site, alerts, key, written),
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Scheduled: traffic spikes & digests
 // ---------------------------------------------------------------------------
 
-/** `now`: a time in the hour after the one it looks at. */
-async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now) {
+/** Looks for a spike, and returns what sends the alert if there is one. `now`: a time in the hour after the one it looks at. */
+async function findTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now): Promise<(() => Promise<unknown>) | null> {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const multiplier = cfg.multiplier && cfg.multiplier > 1 ? cfg.multiplier : 4;
   const minVisitors = cfg.minVisitors && cfg.minVisitors > 0 ? cfg.minVisitors : 20;
   const hourEnd = Math.floor(now / 3_600_000) * 3_600_000;
   const hourStart = hourEnd - 3_600_000;
-  if (alert.last_triggered_at && Number(alert.last_triggered_at) >= hourEnd - 60_000) return;
+  if (alert.last_triggered_at && Number(alert.last_triggered_at) >= hourEnd - 60_000) return null;
   const weekStart = hourStart - 7 * 24 * 3_600_000;
   const rows = await rt.db.all<{ source: string; recent: number; baseline: number; landing: string | null }>(
     `SELECT COALESCE(source, 'Direct') AS source,
@@ -752,23 +767,25 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
     const recent = Number(r.recent);
     const avgHourly = Number(r.baseline) / (7 * 24);
     if (recent >= minVisitors && recent >= Math.max(1, avgHourly) * multiplier) {
-      // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
-      const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
-      if (!claimed.changes) return;
-      await trigger(rt, alert, site, {
-        title: `🚀 Traffic spike from ${r.source}`,
-        lines: [
-          `${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${(recent / Math.max(avgHourly, 1)).toFixed(1)}×)`,
-          ...(r.landing ? [`🛬 Landing page: ${r.landing}`] : []),
-        ],
-        url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
-        event: "traffic.spike",
-        data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
-        // Sent late, it leaves the next hour a check of its own.
-      }, undefined, undefined, now !== sentAt ? now : undefined);
-      return;
+      return async () => {
+        // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
+        const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
+        if (!claimed.changes) return false;
+        return trigger(rt, alert, site, {
+          title: `🚀 Traffic spike from ${r.source}`,
+          lines: [
+            `${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${(recent / Math.max(avgHourly, 1)).toFixed(1)}×)`,
+            ...(r.landing ? [`🛬 Landing page: ${r.landing}`] : []),
+          ],
+          url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
+          event: "traffic.spike",
+          data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
+          // Sent late, it leaves the next hour a check of its own.
+        }, undefined, undefined, now !== sentAt ? now : undefined);
+      };
     }
   }
+  return null;
 }
 
 /** The daily or weekly summary. With `revenue: false` (for members who can't see it) it has visitors and sources only. */
@@ -934,7 +951,24 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   // A digest first and then the spikes, so that where queries are limited, neither has to wait for all of the others.
   if (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   const count = spikes.length;
-  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) await each(spikes.shift()!, checkTrafficSpike);
+  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) {
+    // On D1, looking for ten takes as many queries as looking for one. Sending takes some for each.
+    const some = spikes.slice(0, rt.queriesLeft ? 10 : 1);
+    const send = new Map<(typeof some)[number], () => Promise<unknown>>();
+    await Promise.all(
+      some.map((one) =>
+        each(one, async (...args) => {
+          const alert = await findTrafficSpike(...args);
+          if (alert) send.set(one, alert);
+        }),
+      ),
+    );
+    for (const one of some) {
+      if (send.has(one) && queriesLeft(rt) < SPIKE_QUERIES - 2) break;
+      await each(one, async () => send.get(one)?.());
+      spikes.shift();
+    }
+  }
   while (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   // Written also when they're done: the hour isn't over, and the digests bring this job back.
   if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {

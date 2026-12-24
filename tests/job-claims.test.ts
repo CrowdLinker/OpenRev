@@ -19,7 +19,9 @@ const T = Date.UTC(2026, 3, 13, 8, 5);
 function watched(db: Database) {
   const trips: string[] = [];
   const state = { stopAt: (_sql: string): "before" | "after" | null => null, stopped: false };
-  const spy = <K extends "all" | "first" | "run" | "batch">(k: K) =>
+  // What's read at once is one trip, as on D1.
+  const joined: Database = { ...db, reads: async (list) => { const rows = []; for (const s of list) rows.push(await db.all(s.sql, s.params)); return rows; } };
+  const spy = <K extends "all" | "first" | "run" | "batch" | "reads">(k: K) =>
     (async (...args: [string | Statement[], ...unknown[]]) => {
       // As when Cloudflare ends a run: nothing after it is done, not even in a `finally`.
       if (state.stopped) return new Promise(() => {});
@@ -28,11 +30,11 @@ function watched(db: Database) {
       const at = state.stopAt(sql);
       if (at === "before") state.stopped = true;
       if (state.stopped) return new Promise(() => {});
-      const res = await (db[k] as (...a: unknown[]) => Promise<unknown>)(...args);
+      const res = await (joined[k] as (...a: unknown[]) => Promise<unknown>)(...args);
       if (at === "after") state.stopped = true;
       return state.stopped ? new Promise(() => {}) : res;
     }) as unknown as Database[K];
-  return { trips, state, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch") } as Database };
+  return { trips, state, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch"), reads: spy("reads") } as Database };
 }
 
 describe.each([
@@ -57,7 +59,7 @@ describe.each([
     await db.close?.();
   });
 
-  const cloudflare = async (on: Database) => limitQueries({ ...(await testRuntime(on)), platform: "cloudflare" }, 50);
+  const cloudflare = async (on: Database) => limitQueries({ ...(await testRuntime(on.reads ? on : watched(on).db)), platform: "cloudflare" }, 50);
   const last = async (name: string) => Number((await db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [name]))?.last_run_at);
   const addSite = (settings: object = {}) =>
     db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at, share_token) VALUES ('s', 'shop.test', 'Shop', 'UTC', 'USD', ?, 0, 'token')", [JSON.stringify(settings)]);
@@ -285,7 +287,7 @@ describe.each([
         vi.setSystemTime(at + r * 10 * MIN);
         const w = watched(db);
         let n = 0;
-        w.state.stopAt = (sql) => (/COUNT\(DISTINCT CASE/.test(sql) && ++n === nth ? "before" : null);
+        w.state.stopAt = (sql) => (/^UPDATE alerts SET last_triggered_at/.test(sql) && ++n === nth ? "before" : null);
         const run = runScheduled(await cloudflare(w.db), at + r * 10 * MIN);
         await Promise.race([run, vi.waitFor(() => expect(w.state.stopped).toBe(true), 5000)]);
       }

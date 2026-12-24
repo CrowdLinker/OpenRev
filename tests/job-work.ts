@@ -16,3 +16,19 @@ export async function giveWork(db: Database): Promise<void> {
     { sql: "INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES ('x', 'v', 'gone', 'v', '/', 'desktop', 0, 0, '{}')" },
   ]);
 }
+
+/** A database that Cloudflare takes away at the `nth` trip: what comes after it never answers. */
+export function takenAway(db: Database, nth: number, after: boolean): { db: Database; trips: () => number; gone: Promise<void> } {
+  let trips = 0;
+  let end = () => {};
+  const gone = new Promise<void>((done) => (end = done));
+  const never = new Promise<never>(() => {});
+  const on = <F extends (...a: never[]) => Promise<unknown>>(f: F) =>
+    (async (...a: never[]) => {
+      const n = ++trips;
+      if (n > nth || (n === nth && !after)) return end(), never;
+      const res = await f.apply(db, a);
+      return n === nth ? (end(), never) : res;
+    }) as unknown as F;
+  return { db: { ...db, all: on(db.all), first: on(db.first), run: on(db.run), batch: on(db.batch) } as Database, trips: () => trips, gone };
+}

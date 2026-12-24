@@ -153,7 +153,7 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
         checked={check.on}
         disabled={busy || !canEdit(role)}
         label="Look at the website itself every day"
-        help="OpenRev opens up to 8 pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
+        help="OpenRev opens a few pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
         onChange={async (siteCheck) => {
           setBusy(true);
           setError(null);

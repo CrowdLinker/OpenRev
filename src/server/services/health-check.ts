@@ -1,10 +1,10 @@
 import type { PublicResponse, Runtime } from "../context";
-import { queriesLeft } from "../db/query-budget";
+import { queriesLeft, together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
-import { sendWaitingHealthAlerts } from "./alerts";
-import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
+import { sendWaitingHealthAlerts, type HealthNews } from "./alerts";
+import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, sendNews, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
 import { normalizePath } from "./ingest";
 import { parseSite, type Site } from "./sites";
 
@@ -38,6 +38,8 @@ const MIN_LEFT_MS = 12_000;
  * leaves some of the day's requests for looking again at what failed.
  */
 const MAX_PAGES = 8;
+/** Reading eight takes more than the 10 ms that a run may compute for on Cloudflare's Free plan. */
+const MAX_PAGES_FREE = 4;
 const MAX_REQUESTS = 24;
 const MAX_PER_LOOK = 18;
 const MAX_REDIRECTS = 5;
@@ -690,14 +692,16 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   }
   // Those that began to fail and weren't opened since, then one of the worst, the serious one that waited longest, or else
   // it would never have its turn, and a small one.
-  for (const p of pages.values()) if (p.failing && p.at < now && !tried.has(p.path) && bad.length < 3 && addressOf(http, home, p.address ?? p.path)) bad.push(byPath.get(p.path) ?? again(p));
+  for (const p of pages.values()) if (p.failing && p.at < now && !tried.has(p.path) && bad.length < (rt.freePlan ? 2 : 3) && addressOf(http, home, p.address ?? p.path)) bad.push(byPath.get(p.path) ?? again(p));
   for (const c of bad) tried.add(c.path);
   waiting.splice(0, waiting.length, ...waiting.filter((p) => !tried.has(p.path)));
   const serious = waiting.filter((p) => troubled.get(p.path)! < 2);
   const worst = [...serious].sort((a, b) => troubled.get(a.path)! - troubled.get(b.path)!)[0];
   const longest = serious.filter((p) => p !== worst);
   const small = waiting.filter((p) => !serious.includes(p));
-  for (const p of [worst, longest[0], small[0] ?? longest[1]]) if (p) bad.push(byPath.get(p.path) ?? again(p));
+  // With four pages in all, one of them in turns: a problem that stays may not take the places of the others.
+  const picked = rt.freePlan ? (bad.length ? [] : [waiting[0]]) : [worst, longest[0], small[0] ?? longest[1]];
+  for (const p of picked) if (p) bad.push(byPath.get(p.path) ?? again(p));
   const taken = new Set([...tried, ...bad.map((c) => c.path)]);
   // Two pages without visits: one where money is made, if one waited for a week, and then in turns, further down the
   // sitemap every day.
@@ -705,10 +709,11 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const opens = (c: Candidate) => !taken.has(c.path) && !!addressOf(http, home, c.address ?? c.path);
   const lastAt = (c: Candidate) => pages.get(c.path)?.at ?? 0;
   const money = rest.filter((c) => MONEY.test(c.path) && lastAt(c) < now - 7 * DAY).sort((a, b) => lastAt(a) - lastAt(b)).slice(0, 100).find(opens);
-  const unseen = money ? [money] : [];
+  const mostUnseen = rt.freePlan ? Math.max(0, 2 - bad.length) && 1 : 2;
+  const unseen = money && mostUnseen ? [money] : [];
   let place = result.places?.[which] ?? 0;
   const next = new Map<Candidate, number>();
-  for (let i = 0; i < Math.min(rest.length, 100) && unseen.length < 2; i++) {
+  for (let i = 0; i < Math.min(rest.length, 100) && unseen.length < mostUnseen; i++) {
     const c = rest[place++ % rest.length];
     if (c === money || !opens(c)) continue;
     unseen.push(c);
@@ -720,7 +725,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const others = oldest(seen.filter((c) => !taken.has(c.path) && addressOf(http, home, c.path)));
   const [sure, unknown] = [others.filter((c) => c.listed), others.filter((c) => !c.listed)];
   const mixed = Array.from({ length: Math.max(sure.length, unknown.length) }, (_, i) => [sure[i], unknown[i]]).flat().filter(Boolean);
-  const left = Math.max(0, MAX_PAGES - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
+  const left = Math.max(rt.freePlan ? 1 : 0, (rt.freePlan ? MAX_PAGES_FREE : MAX_PAGES) - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
   // Visited and unvisited ones by turns, or else the last kind gets nothing when there are few requests left.
   const visitedOnes = mixed.slice(0, left);
   const turns = Array.from({ length: Math.max(left, unseen.length) }, (_, i) => [visitedOnes[i], unseen[i]]).flat().filter(Boolean);
@@ -831,7 +836,7 @@ async function weighOutage(db: Database, site: Site, before: CheckResult | null,
 }
 
 /** Looks at one website, and writes what began, changed and ended. Returns the problems that are new, whether it looked at everything, and when it ran out of time, how long to wait. */
-export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent }): Promise<{ news: Found[]; full: boolean; limit?: number }> {
+export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent; over: () => Statement[] }): Promise<{ alerts?: HealthNews | null; full: boolean; limit?: number }> {
   const db = rt.db;
   const row = await db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [site.id]);
   const before = row?.result ? (JSON.parse(row.result) as CheckResult) : null;
@@ -845,7 +850,7 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
     const late = (before?.late ?? 0) + 1;
     const ms = Math.min(DAY, HOUR * 2 ** (late - 1));
     await db.batch([save(ms, { ...(before ?? { pages: [] }), at: now, late })]);
-    return { news: [], full: false, limit: ms };
+    return { full: false, limit: ms };
   }
 
   let wait = result.retry ? AGAIN_MS : Math.max(HOUR, (result.full ?? now) + DAY - now);
@@ -875,12 +880,13 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
   await pageRevenue(db, site, found.filter((f) => opened.has(f.target)), now);
   // Turned off, deleted, or given another domain while it was looking.
   const fresh = await db.first<{ settings: string; domain: string }>("SELECT settings, domain FROM sites WHERE id = ?", [site.id]);
-  if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { news: [], full: false };
+  if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { full: false };
   const { statements, news } = problemChanges(site.id, found, known, CHECK_KINDS, now);
-  await db.batch([save(wait, result), ...statements]);
   // Visitors' browsers may have told it already.
   const told = (f: Found) => f.kind === "broken_page" && (open.has(`not_found ${f.target}`) || open.has(`page_error ${f.target}`));
-  return { news: news.filter((f) => isNews(f, before) && !told(f)), full: result.full === now };
+  const alerts = await tellNews(rt, site, news.filter((f) => isNews(f, before) && !told(f)), "check");
+  await db.batch([save(wait, result), ...statements, ...(alerts ? [alerts.statement] : []), ...opts.over()]);
+  return { alerts, full: result.full === now };
 }
 
 const domainJob = (domain: string) => `site-check:${domain}`;
@@ -897,6 +903,9 @@ async function readSpent(db: Database, domain: string, now: number): Promise<Spe
   const from = Math.floor(value / 100) * 1000;
   return from + DAY > now ? { from, n: value % 100 } : { from: now, n: 0 };
 }
+
+/** A look that was stopped is due again after this long, like the job itself (job-claims.ts). */
+const STOPPED_MS = 15 * 60_000;
 
 /** What looking at one website can take, alerts apart. */
 export const SITE_CHECK_QUERIES = 30;
@@ -927,7 +936,11 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     if (!row) return;
     const { ran_at: _ranAt, soon, result, ...rest } = row;
     // Anyone can add any domain. One without the tracking code gets no requests, nor does it take the domain's turn.
-    const visited = await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND hostname = ? LIMIT 1", [rest.id, now - 30 * DAY, rest.domain]);
+    const [visited, spent] = await together(
+      rt.db,
+      () => rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND hostname = ? LIMIT 1", [rest.id, now - 30 * DAY, rest.domain]),
+      () => readSpent(rt.db, rest.domain, now),
+    );
     if (!visited) {
       const idle = (result && (JSON.parse(result) as CheckResult).idle) || 0;
       const nothing: CheckResult = { at: now, pages: [], noVisits: true, idle: idle + 1 };
@@ -938,7 +951,6 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
       ]);
       continue;
     }
-    const spent = await readSpent(rt.db, rest.domain, now);
     if (usedUp(spent)) {
       const again = Math.min(now, spent.from + 1000);
       await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [rest.id, again]);
@@ -947,21 +959,33 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     looked++;
     const claim = (at: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [domainJob(rest.domain), at] as SqlValue[] });
     const spentNow = (n: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [spentJob(rest.domain), Math.floor(spent.from / 1000) * 100 + n] as SqlValue[] });
-    // Its turn is over whatever happens, and it counts as if it asked for all it may: Cloudflare can stop a run halfway,
-    // when it takes too much computing, and then nothing below is written.
+    // It counts as if it asked for all it may: Cloudflare can stop a run halfway, when it takes too much computing, and
+    // then nothing below is written. Then its turn comes again soon, but the requests it may send don't start again.
+    const back = now - DAY + STOPPED_MS;
     await rt.db.batch([
       spentNow(Math.min(MAX_REQUESTS, spent.n + MAX_PER_LOOK)),
-      { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, now] },
-      ...(Number(soon) ? [] : [claim(now)]),
+      { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, back] },
+      ...(Number(soon) ? [] : [claim(back)]),
     ]);
+    // Written with what it found, or else two websites with one domain could both be looked at when a run is stopped.
+    const over = () => [spentNow(spent.n), ...(Number(soon) ? [] : [claim(now)])];
+    let alerts: HealthNews | null | undefined;
     try {
       const site = parseSite(rest);
-      const { news, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() => rt.db.batch([spentNow(spent.n)]));
+      const done = await checkWebsite(rt, site, now, { deadline, ...opts, spent, over }).finally(() =>
+        rt.db.batch([
+          ...over(),
+          // Its turn is over, also when it failed.
+          { sql: "UPDATE health_runs SET ran_at = ? WHERE site_id = ? AND kind = 'check' AND ran_at = ?", params: [now, rest.id, back] },
+        ]),
+      );
+      const { full, limit } = done;
+      alerts = done.alerts;
       if (limit || (full && Number(soon))) await rt.db.batch([claim(limit ? now - DAY + limit : now)]);
-      await tellNews(rt, site, news);
     } catch (err) {
       console.error(`[openrev] site check of ${rest.id} failed:`, err);
     }
+    if (alerts && !(await sendNews(alerts, rest.id))) return;
   }
 }
 
