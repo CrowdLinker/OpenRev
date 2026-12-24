@@ -8,6 +8,7 @@ import { adIds } from "../lib/ad-ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
+import { unnameErased, wasErased } from "./erase";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { lateGoalStatements } from "./rollups";
@@ -121,7 +122,8 @@ function appClient(app: IncomingEvent["app"]): UserAgentInfo {
   return { browser: "App", browserVersion: str(app?.version, 20), os, osVersion: str(app?.osVersion, 20)?.split(".")[0] ?? null, device, inApp: null };
 }
 
-function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
+/** Whether the website's exclusion rules leave a request out. */
+export function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
   const s = site.settings;
   if (meta.ip && s.excludedIps?.some((rule) => ipMatches(rule, meta.ip!))) return true;
   if (s.excludedHostnames?.some((h) => h.toLowerCase().trim().replace(/^www\./, "") === hostname)) return true;
@@ -174,6 +176,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
       params: [visitorId, site.id, owner, sessionId, sessionId, sessionId],
     },
     { sql: "UPDATE checkout_refs SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (
@@ -393,11 +396,14 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const userId = clampString(body.userId, 200);
       if (!userId && !body.email) return { ok: false, reason: "missing_user_id" };
       const email = isEmail(body.email) ? body.email.toLowerCase() : isEmail(userId) ? userId!.toLowerCase() : null;
+      // The visit counts, the name stays away.
+      if (await wasErased(db, site.id, { visitorId, email, userId })) break;
       const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [
         site.id,
         visitorId,
       ]);
       let mergedProps: Record<string, string> | null = null;
+      const name = clampString(body.props?.name ?? (body as { name?: string }).name, 200);
       const custom = sanitizeProps(
         Object.fromEntries(
           Object.entries(body.props ?? {}).filter(([k]) => !["user_id", "name", "image", "email"].includes(k)),
@@ -411,7 +417,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
                 image = COALESCE(?, image), props = ? WHERE site_id = ? AND id = ?`,
         params: [
           userId,
-          clampString(body.props?.name ?? (body as { name?: string }).name, 200),
+          name,
           email,
           imageUrl(body.image ?? body.props?.image),
           mergedProps ? JSON.stringify(mergedProps) : null,
@@ -419,7 +425,13 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           visitorId,
         ],
       });
-      if (email) afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+      afterCommit = async () => {
+        try {
+          if (email) await attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+        } finally {
+          await unnameErased(db, site.id, { visitorId, email, userId, name });
+        }
+      };
       break;
     }
     case "payment": {
@@ -427,6 +439,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const ref = clampString(body.ref, 200);
       const email = isEmail(body.email) ? body.email.toLowerCase() : null;
       if (!ref && !email) return { ok: false, reason: "missing_ref" };
+      if (await wasErased(db, site.id, { visitorId, email })) break;
       if (ref) {
         statements.push({
           sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)
@@ -440,7 +453,13 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           params: [email, site.id, visitorId],
         });
       }
-      afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+      afterCommit = async () => {
+        try {
+          await attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+        } finally {
+          if (email) await unnameErased(db, site.id, { visitorId, email });
+        }
+      };
       break;
     }
   }
@@ -484,6 +503,7 @@ export async function identifyVisitor(
   const now = Date.now();
   const email = isEmail(input.email) ? input.email.toLowerCase() : isEmail(input.userId) ? input.userId!.toLowerCase() : null;
   const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [site.id, input.visitorId]);
+  if (await wasErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200) })) return;
   const custom = sanitizeProps(input.props);
   const merged = custom || existing?.props ? { ...(existing?.props ? JSON.parse(existing.props) : {}), ...(custom ?? {}) } : null;
   await db.batch([
@@ -506,7 +526,11 @@ export async function identifyVisitor(
       ],
     },
   ]);
-  if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  try {
+    if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  } finally {
+    await unnameErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200), name: clampString(input.name, 200) });
+  }
 }
 
 /** Records a goal on behalf of a visitor from the server (API, payment providers). */

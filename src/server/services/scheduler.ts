@@ -5,6 +5,7 @@ import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
+import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
 import { syncAllAds } from "./ads";
@@ -92,6 +93,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldSpeed(rt.db, now);
     await deleteOldHealth(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
+    await deleteLeftoverRecordings(rt.db, now);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
@@ -105,8 +107,13 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
   }
 
-  // A few websites per run, each of them every 6 hours. After the clean-up, which has to fit in the queries of a run.
-  await run("health", 10 * 60_000, () => runHealthChecks(rt, now));
+  // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
+  await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));
+  if (rt.replay?.store) await run("replay-delete", 60_000, () => purgeRecordings(rt, now));
+
+  // A few websites per run, each of them every 6 hours. After the upkeep above, which has to fit in the queries of a run:
+  // on Cloudflare not in the run of the daily clean-up, since both need about 20 of its free plan's 50.
+  if (!(rt.platform === "cloudflare" && ran.includes("cleanup"))) await run("health", 10 * 60_000, () => runHealthChecks(rt, now));
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.

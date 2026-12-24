@@ -1000,6 +1000,50 @@ CREATE TABLE IF NOT EXISTS payment_refs (
 `,
   },
   {
+    id: 32,
+    name: "session recordings",
+    // One row per recorded visit; the recording itself is in object storage, in `parts` files (services/replay.ts).
+    // `goals`, `checkout` and `paid` are kept up to date by a scheduled job. A row with `deleted_at` is hidden, and goes
+    // a day after its files. replay_days counts the recordings started per day (UTC), for the limits: `matters` those
+    // of visits that had reached a goal or a checkout, `ordinary` the others, and `removed` those that no longer count
+    // towards the month. `bytes` is what was uploaded that day.
+    sql: `
+CREATE TABLE IF NOT EXISTS replay_recordings (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  last_at BIGINT NOT NULL,
+  entry_page TEXT,
+  parts INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  rage INTEGER NOT NULL DEFAULT 0,
+  dead INTEGER NOT NULL DEFAULT 0,
+  goals INTEGER NOT NULL DEFAULT 0,
+  checkout INTEGER NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  deleted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS replay_recordings_session ON replay_recordings (site_id, session_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_started ON replay_recordings (site_id, started_at);
+CREATE INDEX IF NOT EXISTS replay_recordings_visitor ON replay_recordings (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_deleted ON replay_recordings (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS replay_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ordinary INTEGER NOT NULL DEFAULT 0,
+  matters INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
@@ -1029,6 +1073,23 @@ CREATE TABLE IF NOT EXISTS seller_reports (
 CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
 ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
 `,
   },
 ];

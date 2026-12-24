@@ -52,9 +52,9 @@ describe("scheduler", () => {
     const [a, b] = [await testRuntime(db), await testRuntime(db)];
     const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
     const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
-    expect(ran.sort()).toEqual(["ads", "alert-secrets", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "health", "search-console", "social", "speed-rates"]);
+    expect(ran.sort()).toEqual(["ads", "alert-secrets", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "health", "replay", "search-console", "social", "speed-rates"]);
     expect(await runScheduled(b, t + 60_000)).toEqual([]);
-    expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["ads", "explain-payments", "health", "search-console", "social"]);
+    expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["ads", "explain-payments", "health", "replay", "search-console", "social"]);
     // Alert destinations left in plain text are encrypted 200 at a time, so the job comes back hourly, not daily.
     expect(await runScheduled(b, t + 3_000_000)).not.toContain("alert-secrets");
     expect(await runScheduled(b, t + 3_600_000)).toContain("alert-secrets");
@@ -75,10 +75,19 @@ describe("scheduler", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const ran = await runScheduled(await testRuntime(failing), 3_600_000 * 493_333 + 600_000);
-      expect(ran.sort()).toEqual(["ads", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "health", "search-console", "social", "speed-rates"]);
+      expect(ran.sort()).toEqual(["ads", "alerts:493333", "cleanup", "explain-payments", "fx-rates", "health", "replay", "search-console", "social", "speed-rates"]);
       expect(error).toHaveBeenCalledWith("[openrev] scheduled job alert-secrets failed:", expect.any(Error));
     } finally {
       error.mockRestore();
     }
+  });
+
+  it("leaves Site Health out of the run of the daily clean-up on Cloudflare, whose free plan allows few queries", async () => {
+    const rt = { ...(await testRuntime(await testDb())), platform: "cloudflare" as const };
+    const t = 3_600_000 * 493_333 + 600_000;
+    const first = await runScheduled(rt, t);
+    expect(first).toContain("cleanup");
+    expect(first).not.toContain("health");
+    expect(await runScheduled(rt, t + 600_000)).toContain("health");
   });
 });

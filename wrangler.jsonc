@@ -21,6 +21,9 @@
       "database_name": "openrev"
     }
   ],
+  // Optional: a bucket for session recordings, docs/features/session-replay.md. Create it first with
+  // `npx wrangler r2 bucket create openrev-recordings`.
+  // "r2_buckets": [{ "binding": "REPLAY", "bucket_name": "openrev-recordings" }],
   // Alerts, digests, FX rates and cleanup.
   "triggers": { "crons": ["*/10 * * * *"] },
   // Email: RESEND_API_KEY (secret), or SMTP_HOST, SMTP_PORT (587 or 465: port 25 is blocked on Workers), SMTP_USER
