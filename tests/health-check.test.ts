@@ -474,13 +474,13 @@ describe.each([
     for (const p of pages.slice(0, 25)) await visits(db, s, p, 4);
     let count = 0;
     const counted: Database = { ...db, all: (...a) => (count++, db.all(...a)), first: (...a) => (count++, db.first(...a)), run: (...a) => (count++, db.run(...a)), batch: (b) => ((count += b.length), db.batch(b)) } as Database;
-    for (let d = 0; d < 12; d++) {
+    for (let d = 0; d < 25; d++) {
       await db.run("INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at, visitor_id) SELECT CAST(? AS TEXT), site_id, 'stripe', id, CAST(? AS BIGINT), 'new', 100, 'USD', 100, 'USD', 0, visitor_id FROM events WHERE site_id = ? AND path = ? LIMIT 1", [`pay${s.id}${d}`, NOW + d * DAY - 1, s.id, `/p${d}`]);
       count = 0;
       await runSiteChecks({ ...t.rt, db: counted, platform: "cloudflare" }, NOW + d * DAY, { pauseMs: 0 });
-      expect(count).toBeLessThanOrEqual(35);
+      expect(count).toBeLessThanOrEqual(25);
     }
-    expect((await t.kinds(s, NOW + 11 * DAY)).length).toBeGreaterThan(60);
+    expect((await t.kinds(s, NOW + 24 * DAY)).length).toBeGreaterThan(60);
   });
 
   it("opens addresses as they are, and doesn't judge what it can't see", async () => {

@@ -47,7 +47,7 @@ const KEEP_PAGE_MS = 10 * DAY;
 const UNMET_MS = 30 * DAY;
 const MAX_KEPT = 60;
 /** So that a look fits in the 50 queries that Cloudflare's free plan allows per run. What's left is written the next day. */
-const MAX_WRITES = 20;
+const MAX_WRITES = { cloudflare: 10, elsewhere: 100 };
 const CANDIDATES = 30;
 const MAX_SITEMAP = 2000;
 /** Added to a landing page's address, to see whether a redirect drops it. */
@@ -680,8 +680,10 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
   // Turned off, deleted, or given another domain while it was looking.
   const fresh = await db.first<{ settings: string; domain: string }>("SELECT settings, domain FROM sites WHERE id = ?", [site.id]);
   if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { news: [], full: false };
+  const order = { high: 0, medium: 1, low: 2 };
+  found.sort((a, b) => order[a.level] - order[b.level]);
   const { statements, news } = problemChanges(site.id, found, known, CHECK_KINDS, now);
-  await db.batch([save(wait, result), ...statements.slice(0, MAX_WRITES)]);
+  await db.batch([save(wait, result), ...statements.slice(0, rt.platform === "cloudflare" ? MAX_WRITES.cloudflare : MAX_WRITES.elsewhere)]);
   // Visitors' browsers may have told it already.
   const told = (f: Found) => f.kind === "broken_page" && (open.has(`not_found ${f.target}`) || open.has(`page_error ${f.target}`));
   return { news: news.filter((f) => isNews(f, before) && !told(f)), full: result.full === now };
