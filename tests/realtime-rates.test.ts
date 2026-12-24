@@ -91,6 +91,20 @@ describe.each([
     expect(got.Email).toBeCloseTo(9 / 82); // under 20 visitors: the website's own rate
   });
 
+  it("leaves out days whose visits were deleted, except those of buyers", async () => {
+    const { scores, db, site } = await setup();
+    await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at, raw_from) VALUES (?, 'rates.test', 'Rates', 'UTC', 'USD', '{}', 1, ?)", [site.id, T0 - 10 * DAY]);
+    for (let i = 0; i < 30; i++) {
+      await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, ?, ?, ?, 'Direct')", [`${site.id}-b${i}`, site.id, `buyer-${i}`, T0 - 40 * DAY, T0 - 40 * DAY]);
+      await db.run(
+        `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, created_at)
+         VALUES (?, ?, 'api', ?, 'new', 100, 'USD', 100, 'USD', ?, ?, ?)`,
+        [`${site.id}-b${i}`, site.id, `b${i}`, T0 - 40 * DAY, `buyer-${i}`, T0],
+      );
+    }
+    expect((await scores(T0)).Direct).toBeCloseTo(0.005);
+  });
+
   it("reads the rates once an hour", async () => {
     const { scores, state } = await setup();
     const first = await scores(T0);

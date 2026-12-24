@@ -146,6 +146,22 @@ describe.each([
     await db.close?.();
   });
 
+  it("compares only visits from days that still have them all", async () => {
+    const db = await makeDb();
+    const s = await site(db);
+    // Of the visits that were deleted, the buyers' are still there.
+    await visits(db, s, { page: "/old", lcp: 1000, visits: 150, buyers: 150 });
+    await db.run("UPDATE sessions SET started_at = started_at - ?, last_seen_at = last_seen_at - ?", [50 * DAY, 50 * DAY]);
+    await db.run("UPDATE events SET ts = ts - ?", [50 * DAY]);
+    await db.run("UPDATE payments SET ts = ts - ?", [50 * DAY]);
+    await visits(db, s, { page: "/pricing", lcp: 1000, visits: 120, buyers: 12 });
+    await visits(db, s, { page: "/pricing", lcp: 4000, visits: 120, buyers: 12 });
+    const read = async (raw_from?: number) => speedReport(db, query({ ...s, ...(raw_from && { raw_from }) }, NOW - 60 * DAY, NOW + DAY), { timezone: "UTC" });
+    expect(await read()).toMatchObject({ visits: { fast: { visits: 270 }, verdict: "fast" }, visits_from: null });
+    expect(await read(NOW - 12 * 3_600_000 - 10 * DAY)).toMatchObject({ visits: { fast: { visits: 120, conversions: 12 }, slow: { visits: 120 }, verdict: "none" }, visits_from: "2026-11-10" });
+    await db.close?.();
+  });
+
   it("finds a slow page that earns among more than a thousand busier ones", async () => {
     const db = await makeDb();
     const s = await site(db);

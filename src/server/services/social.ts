@@ -2,6 +2,7 @@ import type { Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { decryptString, encryptString } from "../lib/crypto";
 import { getSecret } from "./instance";
+import { rawWindow } from "./rollup-reports";
 import { getSite, siteHosts, type Site } from "./sites";
 import { attributionColumn, includesRevenue, type StatsQuery } from "./stats";
 
@@ -757,7 +758,9 @@ export async function socialReport(db: Database, q: StatsQuery, opts: { platform
   const attr = attributionColumn(q.site, q.attribution);
   const sources = platforms.map((p) => PLATFORM_SOURCE[p]);
   const platformOf = `CASE s.source ${platforms.map((p) => `WHEN '${PLATFORM_SOURCE[p]}' THEN '${p}'`).join(" ")} END`;
-  const range = [q.site.id, q.range.from, q.range.to];
+  // Which post a visit came from is only known from the visit itself.
+  const visits = rawWindow(q).range;
+  const range = [q.site.id, visits.from, visits.to];
   const withRevenue = includesRevenue(q);
 
   // Each visit from a platform, with the post (or profile) it's credited to, and what it paid.
@@ -780,7 +783,7 @@ export async function socialReport(db: Database, q: StatsQuery, opts: { platform
      ) m
      ${paid}
      GROUP BY m.platform, m.post_id`,
-    [POST_WINDOW_MS, ...range, ...sources, ...(withRevenue ? [q.site.id, q.range.from] : [])],
+    [POST_WINDOW_MS, ...range, ...sources, ...(withRevenue ? [q.site.id, visits.from] : [])],
   );
 
   const byPost = new Map<string, { sessions: number; visitors: number; revenue: number; customers: number }>();
