@@ -37,8 +37,9 @@ pages once a day and reads their status, headers and HTML. It finds:
 
 | Problem | When it's listed |
 |---|---|
-| Your website doesn't answer | It failed twice, half an hour apart, other pages too, and hardly any pageviews came in since, at a time when there usually are some. With few visits, right away when its server gives an error, else after 12 hours, and not if OpenRev was turned away before |
+| Your website doesn't answer | It failed twice, half an hour apart: the home page and up to two others, or robots.txt. And hardly any pageviews came in since, at a time when there usually are some. With few visits, the second failure is enough when its server gives an error. Without an answer or with a 503, it takes 12 hours, and it isn't said if OpenRev was turned away before |
 | The certificate ends soon | Within 14 days, or with a fifth of its time left if it's a short one (Node.js and Vercel; Cloudflare Workers can't see it) |
+| Browsers refuse your address without www | Its certificate isn't valid, while the address with `www.` works |
 | It also opens without https | The http address isn't redirected to https |
 | robots.txt keeps Google out | It doesn't allow Google to open the home page |
 | A page is broken | It redirects in circles, gives a server error, or is gone. One that worked before has to fail twice, half an hour apart, and not while visitors' browsers get it. Only the home page, pages in your sitemap, and visited ones that worked before |
@@ -55,7 +56,8 @@ pages once a day and reads their status, headers and HTML. It finds:
 - It only opens a website that had visits in the last 30 days. A domain without your tracking code gets no requests.
 - It asks for robots.txt, the sitemap and up to 8 pages: your home page, those with a problem, the most visited, those
   ads lead to, and up to 2 from your sitemap that nobody visited. The others take their turn on later days, and
-  so do further sitemaps. That's 24 requests a day at most, redirects and second tries included, half a second apart.
+  so do further sitemaps. That's 24
+  requests a day at most, counted from the first one, redirects and second tries included, half a second apart.
   After an error it tries again half an hour later, then less often. On Vercel's Hobby plan, without any traffic, the second look can
   come as late as the next day.
 - A domain that several websites on one instance have is looked at once a day for all of them, in turns.

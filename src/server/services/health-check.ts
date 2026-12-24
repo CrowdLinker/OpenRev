@@ -113,6 +113,10 @@ interface PageState {
   status?: number | "circles" | null;
   /** Since when it gives a server error, or is gone, which was only seen once. */
   failing?: number;
+  /** When it gave OpenRev an error, but not visitors. */
+  spared?: number;
+  /** When a sitemap last had it. */
+  listedAt?: number;
   tagsLost?: boolean;
   noindex?: boolean;
   script?: boolean;
@@ -155,8 +159,8 @@ export interface CheckResult {
   /** Which of several sitemaps is next, and where in each the next pages without visits come from. */
   map?: number;
   places?: Record<string, number>;
-  /** It was gone the last time, for the first time. */
-  sitemapGone?: boolean;
+  /** How many looks in a row it was gone. */
+  sitemapGone?: number;
   certificateEnds?: number;
   /** For how long it was made. */
   certificateFor?: number;
@@ -367,6 +371,9 @@ async function visited(db: Database, site: Site, path: string, since: number): P
   return !!(await db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND path = ? AND hostname = ? AND status BETWEEN 200 AND 299 LIMIT 1", [site.id, since, path, site.domain]));
 }
 
+/** How long a page counts as fine for visitors after OpenRev saw them get it. */
+const SPARED_MS = 3 * DAY;
+
 /** What opening a page told: facts about it, a server's error, or nothing (`away`: it doesn't let OpenRev in). */
 type Seen = { facts: Partial<PageState> } | { error: number } | { away: Failure | "refused" };
 
@@ -429,6 +436,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     httpFails: before?.httpFails,
     noSitemap: before?.noSitemap,
     sitemapGone: before?.sitemapGone,
+    map: before?.map,
     places: before?.places,
     certificateEnds: before?.certificateEnds,
     certificateFor: before?.certificateFor,
@@ -498,6 +506,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
    * Opens a page and keeps what it tells. Null when there's no time left, or its address isn't one to open. An error of
    * the home page is only its own when `others` work.
    */
+  let single = once;
   const look = async (c: Candidate, others = false, was?: Seen): Promise<Seen | null> => {
     const old = pages.get(c.path);
     const known = c.address ?? old?.address;
@@ -507,7 +516,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     const open = async (plain: URL): Promise<Seen | null> => {
       const withTag = tagUrl(plain);
       const tagged = (c.landing || !!old?.tagsLost) && http.allowed(withTag);
-      const res = await http.open(tagged ? withTag : plain);
+      const res = await http.open(tagged ? withTag : plain, single);
       return "failed" in res && res.failed === "limit" ? null : judge(site, tagged, plain, res);
     };
     let seen = was ?? (await open(url));
@@ -519,22 +528,31 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
       if (other && "facts" in other && other.facts.status === null && !other.facts.tagsLost) seen = other;
     }
     if (c.path === "/" && !("facts" in seen) && !("error" in seen && others)) return seen;
-    const page: PageState = { ...old, path: c.path, address: known, at: now, met: c.visits || c.listed ? now : (old?.met ?? now), visits: c.visits, listed: c.listed, failing: undefined };
+    const listed = c.listed ?? old?.listed;
+    const page: PageState = { ...old, path: c.path, address: known, at: now, met: c.visits || listed ? now : (old?.met ?? now), visits: c.visits, listed, listedAt: old?.listedAt ?? (listed ? now : undefined), spared: undefined };
+    // An answer that didn't come says nothing about an error it gave before.
+    if (!("away" in seen && seen.away === "unreachable")) page.failing = undefined;
     // The tag can't be sent any more, so there's no telling.
     if (page.tagsLost && !http.allowed(tagUrl(url))) page.tagsLost = undefined;
     // Nor whether it still gives an error, when it doesn't let OpenRev in.
     if ("away" in seen && seen.away === "refused" && page.status) page.status = undefined;
-    // A page that was fine and is gone, or goes in circles, can be a deploy too.
-    const gone = "facts" in seen && !!seen.facts.status && old?.status === null;
-    if ("facts" in seen && !gone) Object.assign(page, seen.facts);
-    else if ("error" in seen || gone) {
-      const again = (typeof old?.status === "number" && old.status >= 500) || (old?.failing !== undefined && now - old.failing >= APART_MS);
-      if (again && (await visited(rt.db, site, c.path, old?.failing ?? old?.at ?? now))) page.status = old?.status === null ? null : undefined;
-      else if (again) Object.assign(page, "facts" in seen ? seen.facts : "error" in seen ? { status: seen.error } : {});
-      else {
+    const status = "error" in seen ? seen.error : "facts" in seen ? seen.facts.status : null;
+    if (!status) {
+      if ("facts" in seen) Object.assign(page, seen.facts);
+    } else {
+      // It failed before, long enough ago.
+      const twice = (old?.failing !== undefined && now - old.failing >= APART_MS) || (!!old?.status && ("facts" in seen || (typeof old.status === "number" && old.status >= 500)));
+      // Visitors' browsers can get it all the same: a server can give only OpenRev an error, to turn it away. Once that's
+      // known, a few days without visitors don't mean that it's broken now.
+      const since = old?.spared ? Math.min(old.at, now - SPARED_MS) : (old?.failing ?? (old?.status ? old.at : now - DAY));
+      const got = await visited(rt.db, site, c.path, since);
+      if (got && (twice || old?.spared)) [page.status, page.spared] = [null, now];
+      else if (twice) Object.assign(page, "facts" in seen ? seen.facts : { status });
+      else if ("error" in seen || old?.status === null || got) {
+        // Can be a deploy, also when a page is gone or goes in circles: a second look tells.
         page.failing = old?.failing ?? now;
         retry.push(c.path);
-      }
+      } else if ("facts" in seen) Object.assign(page, seen.facts);
     }
     pages.set(c.path, page);
     return seen;
@@ -559,18 +577,31 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   let first = await look(start);
   if (!first) return null;
   const tried = new Set(["/"]);
-  if ("error" in first && first.error !== 503) {
-    // Or whether only that page is broken: then another one works.
+  if ("error" in first) {
+    // Or whether only that page is broken: then another one works. Asked at the first two looks, and now and then later,
+    // to have requests left for seeing that it's back.
+    const tries = before?.down !== undefined ? (before.tries ?? 0) : 0;
     const known = [...pages.values()].filter((p) => p.path !== "/" && p.status === null && !p.failing).map((p) => byPath.get(p.path) ?? again(p));
-    for (const c of [...known, ...seen.filter((c) => c.path !== "/" && !known.some((k) => k.path === c.path))].slice(0, 2)) {
+    const probes = tries < 2 || tries % 6 === 0 ? [...known, ...seen.filter((c) => c.path !== "/" && !known.some((k) => k.path === c.path))].slice(0, 2) : [];
+    const kept = new Map(pages);
+    let works = false;
+    single = true;
+    for (const c of probes) {
       tried.add(c.path);
       const other = await look(c);
-      if (!other || !("facts" in other) || other.facts.status !== null) continue;
-      first = (await look(start, true, first)) ?? first;
-      break;
+      works = !!other && "facts" in other && other.facts.status === null;
+      if (works) break;
     }
-    if ("error" in first && pages.get("/")?.at !== now) return done({ down: first.error });
-  } else if ("error" in first) return done({ down: first.error });
+    single = once;
+    if (!works) {
+      // It's one problem, so what the others gave isn't one of their own.
+      pages.clear();
+      for (const [path, p] of kept) pages.set(path, p);
+      retry.length = 0;
+      return done({ down: first.error });
+    }
+    first = (await look(start, true, first)) ?? first;
+  }
   if ("away" in first) return done(first.away === "unreachable" ? { down: "unreachable" } : { refused: true });
 
   // Typed without https, the address should still end up there.
@@ -603,17 +634,19 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   let several = maps.length > 1;
   let map = maps.length ? await readSitemap(maps[turn % maps.length]) : null;
   if (!maps.length || map?.status === 200) [result.noSitemap, result.sitemapGone] = [false, undefined];
-  else if (!several && (map?.status === 404 || map?.status === 410)) {
-    // One that was there has to be gone twice.
-    if (result.noSitemap === false && !result.sitemapGone) result.sitemapGone = true;
-    else [result.noSitemap, result.sitemapGone] = [true, undefined];
+  else if (map?.status === 404 || map?.status === 410) {
+    // All of them have to be gone, and one that was there twice.
+    result.sitemapGone = (result.sitemapGone ?? 0) + 1;
+    if (result.sitemapGone >= maps.length + (result.noSitemap === false ? 1 : 0)) result.noSitemap = true;
   }
+  let round = maps.length;
   let sitemap = map?.status === 200 && readable(map) ? parseSitemap(map.body, MAX_SITEMAP) : null;
   if (sitemap?.index) {
     const parts = sitemap.urls.map((u) => parseUrl(u)).filter((u): u is URL => !!u && isOwnHost(site, u.hostname));
     const part = Math.floor(turn / maps.length) % Math.max(1, parts.length);
     which += `.${part}`;
     several ||= parts.length > 1;
+    round *= Math.max(1, parts.length);
     map = parts.length ? await readSitemap(parts[part]) : null;
     sitemap = map?.status === 200 && readable(map) ? parseSitemap(map.body, MAX_SITEMAP) : null;
   }
@@ -630,11 +663,13 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
       else listed.set(path, { path, address, visits: 0, landing: false, listed: true });
     }
   }
-  // Only a sitemap that was read to its end can say that a page isn't in it any more.
+  // Only a sitemap that was read to its end can say that a page isn't in it any more. With several, a page isn't in any
+  // when it wasn't seen for a whole round.
   const whole = !several && !!sitemap && !sitemap.index && !map?.truncated && sitemap.urls.length < MAX_SITEMAP;
   for (const p of pages.values()) {
     const c = byPath.get(p.path) ?? listed.get(p.path);
-    pages.set(p.path, { ...p, visits: c?.visits ?? 0, met: c ? now : p.met, listed: c?.listed || (!whole && p.listed) });
+    const still = !!p.listed && !whole && (!several || (p.listedAt ?? now) > now - (round + 2) * DAY);
+    pages.set(p.path, { ...p, visits: c?.visits ?? 0, met: c ? now : p.met, listed: !!c?.listed || still, listedAt: c?.listed ? now : p.listedAt });
   }
 
   // Pages with a problem come next, also those nobody visits any more, so that a repair is seen soon.
@@ -647,13 +682,16 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
     if (!addressOf(http, home, p.address ?? p.path)) pages.delete(p.path);
     else if (!tried.has(p.path)) waiting.push(p);
   }
-  // Those that began to fail and weren't opened since, then two of the worst, and the one that waited longest, or else it
-  // would never have its turn.
+  // Those that began to fail and weren't opened since, then one of the worst, the serious one that waited longest, or else
+  // it would never have its turn, and a small one.
   for (const p of pages.values()) if (p.failing && p.at < now && !tried.has(p.path) && bad.length < 3 && addressOf(http, home, p.address ?? p.path)) bad.push(byPath.get(p.path) ?? again(p));
   for (const c of bad) tried.add(c.path);
   waiting.splice(0, waiting.length, ...waiting.filter((p) => !tried.has(p.path)));
-  const worst = waiting.filter((p) => troubled.get(p.path)! < 2).sort((a, b) => troubled.get(a.path)! - troubled.get(b.path)!).slice(0, 2);
-  for (const p of [...worst, ...waiting.filter((p) => !worst.includes(p)).slice(0, 1)]) bad.push(byPath.get(p.path) ?? again(p));
+  const serious = waiting.filter((p) => troubled.get(p.path)! < 2);
+  const worst = [...serious].sort((a, b) => troubled.get(a.path)! - troubled.get(b.path)!)[0];
+  const longest = serious.filter((p) => p !== worst);
+  const small = waiting.filter((p) => !serious.includes(p));
+  for (const p of [worst, longest[0], small[0] ?? longest[1]]) if (p) bad.push(byPath.get(p.path) ?? again(p));
   const taken = new Set([...tried, ...bad.map((c) => c.path)]);
   // Two pages without visits: one where money is made, if one waited for a week, and then in turns, further down the
   // sitemap every day.
@@ -663,16 +701,24 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const money = rest.filter((c) => MONEY.test(c.path) && lastAt(c) < now - 7 * DAY).sort((a, b) => lastAt(a) - lastAt(b)).slice(0, 100).find(opens);
   const unseen = money ? [money] : [];
   let place = result.places?.[which] ?? 0;
+  const next = new Map<Candidate, number>();
   for (let i = 0; i < Math.min(rest.length, 100) && unseen.length < 2; i++) {
     const c = rest[place++ % rest.length];
-    if (c !== money && opens(c)) unseen.push(c);
+    if (c === money || !opens(c)) continue;
+    unseen.push(c);
+    next.set(c, place % rest.length);
   }
-  if (rest.length) result.places = { ...(Object.keys(result.places ?? {}).length < 100 ? result.places : {}), [which]: place % rest.length };
+  const goOn = (to: number) => (result.places = { ...(Object.keys(result.places ?? {}).length < 100 ? result.places : {}), [which]: to });
+  if (rest.length && !next.size) goOn(place % rest.length);
   // Anyone can send visits to made-up addresses, so those the sitemap knows have places of their own.
   const others = oldest(seen.filter((c) => !taken.has(c.path) && addressOf(http, home, c.path)));
   const [sure, unknown] = [others.filter((c) => c.listed), others.filter((c) => !c.listed)];
   const mixed = Array.from({ length: Math.max(sure.length, unknown.length) }, (_, i) => [sure[i], unknown[i]]).flat().filter(Boolean);
-  for (const c of [...bad, ...mixed.slice(0, Math.max(0, MAX_PAGES - tried.size - (bad.length - bad.filter((c) => tried.has(c.path)).length) - unseen.length)), ...unseen]) await look(c);
+  const left = Math.max(0, MAX_PAGES - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
+  for (const c of [...bad, ...unseen, ...mixed.slice(0, left)]) {
+    // One there were no requests left for keeps its turn.
+    if ((await look(c)) && next.has(c)) goOn(next.get(c)!);
+  }
   result.full = now;
   result.blocked = undefined;
   return done();

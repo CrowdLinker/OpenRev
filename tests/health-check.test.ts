@@ -783,6 +783,136 @@ describe.each([
     expect(await t.report(s, NOW + 40 * DAY)).toMatchObject({ problems: [], site_check: { outcome: "no_visits" } });
   });
 
+  it("tells one outage once, and soon sees that it's over", async () => {
+    for (const others of [2, 4, 9]) {
+      const t = await setup();
+      const s = await site(db);
+      await t.alert(s);
+      const paths = ["/", ...Array.from({ length: others }, (_, i) => `/p${i}`)];
+      for (const p of paths) t.web[`https://shop.test${p}`] = good(s, p);
+      for (const p of paths) await visits(db, s, p, 3);
+      await t.look();
+      const from = NOW + DAY;
+      for (const p of paths) t.web[`https://shop.test${p}`] = { status: 500 };
+      for (let m = 0; m < 4 * 60; m += 10) await t.look(from + m * MINUTE);
+      expect(await t.kinds(s, from + 4 * 60 * MINUTE)).toEqual(["site_down"]);
+      expect(t.sent).toHaveLength(1);
+      expect(JSON.stringify(t.sent[0])).not.toContain("/p0");
+      for (const p of paths) t.web[`https://shop.test${p}`] = good(s, p);
+      for (let m = 4 * 60; m <= 8 * 60; m += 10) await t.look(from + m * MINUTE);
+      expect(await t.kinds(s, from + 8 * 60 * MINUTE), `${others} others`).toEqual([]);
+      if (others < 9) await db.close?.();
+    }
+  });
+
+  it("doesn't say that the website is down when only the home page gives a 503", async () => {
+    const t = await setup();
+    const s = await site(db);
+    for (const p of ["/", "/a"]) t.web[`https://shop.test${p}`] = good(s, p);
+    await visits(db, s, "/a", 5);
+    await t.look();
+    t.web["https://shop.test/"] = { status: 503 };
+    for (let m = 0; m < 20 * 60; m += 10) await t.look(NOW + DAY + m * MINUTE);
+    expect(await t.kinds(s, NOW + DAY + 20 * 60 * MINUTE)).toEqual(["broken_page /"]);
+  });
+
+  it("leaves a page alone that visitors get, day after day, until they don't", async () => {
+    for (const status of [404, 500]) {
+      const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
+      const s = await site(db);
+      await t.alert(s);
+      t.web["https://shop.test/"] = good(s, "/");
+      t.web["https://shop.test/p"] = { status };
+      const day = async (d: number, seen: boolean) => {
+        for (let m = 0; m < 24 * 60; m += 30) {
+          if (seen) await visits(db, s, "/p", 1, { ts: NOW + d * DAY + m * MINUTE - 1000 });
+          await visits(db, s, "/", 1, { ts: NOW + d * DAY + m * MINUTE - 1000 });
+          await t.look(NOW + d * DAY + m * MINUTE);
+          if (seen) expect(await t.kinds(s, NOW + d * DAY + m * MINUTE), `${status}, day ${d}`).not.toContain("broken_page /p");
+        }
+      };
+      for (let d = 0; d < 6; d++) await day(d, true);
+      expect(t.sent).toEqual([]);
+      for (let d = 6; d < 12; d++) await day(d, false);
+      expect(await t.kinds(s, NOW + 12 * DAY)).toContain("broken_page /p");
+      if (status === 404) await db.close?.();
+    }
+  });
+
+  it("lets go of a page that none of several sitemaps has any more, and says when all of them are gone", async () => {
+    const t = await setup({
+      "https://shop.test/sitemap.xml": { body: "<sitemapindex><sitemap><loc>https://shop.test/a.xml</loc></sitemap><sitemap><loc>https://shop.test/b.xml</loc></sitemap></sitemapindex>" },
+      "https://shop.test/a.xml": list("/gone", "/x"),
+      "https://shop.test/b.xml": list("/y"),
+    });
+    const s = await site(db);
+    for (const p of ["/", "/x", "/y"]) t.web[`https://shop.test${p}`] = good(s, p);
+    const days = async (from: number, to: number) => {
+      for (let d = from; d < to; d++) {
+        await visits(db, s, "/", 1, { ts: NOW + d * DAY - 1000 });
+        for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+      }
+    };
+    await days(0, 6);
+    expect(await t.kinds(s, NOW + 6 * DAY)).toEqual(["broken_page /gone"]);
+    t.web["https://shop.test/a.xml"] = list("/x");
+    await days(6, 13);
+    expect(await t.kinds(s, NOW + 13 * DAY)).toEqual([]);
+    t.web["https://shop.test/robots.txt"] = { body: "Sitemap: https://shop.test/one.xml\nSitemap: https://shop.test/two.xml" };
+    await days(13, 18);
+    expect(await t.kinds(s, NOW + 18 * DAY)).toContain("no_sitemap");
+  });
+
+  it("sees a repair of something serious within days, however many small problems there are", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => `/s${i}`);
+    const t = await setup({ "https://shop.test/sitemap.xml": list("/m", ...many) });
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    for (const p of many) t.web[`https://shop.test${p}`] = html("<head><title>x</title></head>");
+    for (const p of ["/b1", "/b2", "/m"]) t.web[`https://shop.test${p}`] = good(s, p);
+    const day = async (d: number) => {
+      for (const p of ["/", "/b1", "/b2"]) await visits(db, s, p, 3, { ts: NOW + d * DAY - 1000, status: 404 });
+      for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+    };
+    t.web["https://shop.test/m"] = html(`<head><meta name="robots" content="noindex"><title>x</title></head>`);
+    for (let d = 0; d < 3; d++) await day(d);
+    for (const p of ["/b1", "/b2"]) t.web[`https://shop.test${p}`] = { status: 404 };
+    for (let d = 3; d < 30; d++) await day(d);
+    expect(await t.kinds(s, NOW + 30 * DAY)).toEqual(expect.arrayContaining(["broken_page /b1", "broken_page /b2", "noindex /m"]));
+    t.web["https://shop.test/m"] = good(s, "/m");
+    for (let d = 30; d < 34; d++) await day(d);
+    expect(await t.kinds(s, NOW + 34 * DAY)).not.toContain("noindex /m");
+  });
+
+  it("keeps the turn of a page or a sitemap there were no requests left for", async () => {
+    const [a, b] = [0, 1].map((k) => Array.from({ length: 6 }, (_, i) => `/n${i * 2 + k}`));
+    const t = await setup({
+      "https://shop.test/robots.txt": moved("https://www.shop.test/robots.txt"),
+      "http://www.shop.test/": moved("http://shop.test/"),
+      "http://shop.test/": moved("https://shop.test/"),
+      "https://shop.test/": moved("https://www.shop.test/"),
+      "https://www.shop.test/robots.txt": { body: "User-agent: *\nAllow: /" },
+      "https://www.shop.test/sitemap.xml": { body: "<sitemapindex><sitemap><loc>https://www.shop.test/a.xml</loc></sitemap><sitemap><loc>https://www.shop.test/b.xml</loc></sitemap></sitemapindex>" },
+      "https://www.shop.test/a.xml": list(...a),
+      "https://www.shop.test/b.xml": list(...b),
+    });
+    const s = await site(db);
+    const read: string[] = [];
+    for (const p of ["/", ...a, ...b]) t.web[`https://www.shop.test${p}`] = good(s, p);
+    const slashed = Array.from({ length: 7 }, (_, i) => `/v${i}`);
+    for (const p of slashed) [t.web[`https://www.shop.test${p}`], t.web[`https://www.shop.test${p}/`]] = [moved(`https://www.shop.test${p}/`), good(s, p)];
+    // One that only gives OpenRev an error, so that there's a second look every now and then.
+    t.web["https://www.shop.test/v0"] = { status: 500 };
+    for (let d = 0; d < 30; d++) {
+      for (const p of slashed) await visits(db, s, p, 3, { ts: NOW + d * DAY - 1000 });
+      for (const m of [0, 30]) await t.look(NOW + d * DAY + m * MINUTE);
+    }
+    read.push(...t.asked.filter((u) => u.endsWith(".xml") && !u.endsWith("sitemap.xml")));
+    const [na, nb] = ["a.xml", "b.xml"].map((x) => read.filter((u) => u.endsWith(x)).length);
+    expect(Math.abs(na - nb)).toBeLessThanOrEqual(1);
+    for (const p of [...a, ...b]) expect(t.asked, p).toContain(`https://www.shop.test${p}`);
+  });
+
   it("reads pages behind a firewall that lets it in", async () => {
     const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
     const s = await site(db);
