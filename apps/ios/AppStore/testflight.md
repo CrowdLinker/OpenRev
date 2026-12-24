@@ -2,7 +2,7 @@
 
 The workflow `.github/workflows/testflight.yml` builds the app on GitHub's Mac, signs it and uploads it. It starts in two ways only: by hand from `main`, or with a push to the branch `ios-app` that changes the file [`upload`](#upload) next to this guide. It works in a fork with your own Apple account.
 
-**It has never run with real keys yet.** CI rehearses signing with a made-up certificate and made-up profiles (`apps/ios/scripts/signing.sh rehearse`), but Xcode takes only profiles from Apple, so its own signing and the upload are untested. Remove this line after the first upload that worked.
+CI rehearses signing with a made-up certificate and made-up profiles (`apps/ios/scripts/signing.sh rehearse`). Xcode takes only profiles from Apple, so its own signing and the upload run only for real.
 
 It uses a distribution certificate and two profiles that you make once, and a key that only uploads. Apple can also sign in the cloud, but [only the Admin role can by default](https://developer.apple.com/videos/play/wwdc2021/10204/), and an Admin key can do nearly everything in the account.
 
