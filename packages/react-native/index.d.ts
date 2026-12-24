@@ -13,6 +13,13 @@ export interface OpenRevOptions {
   debug?: boolean;
   /** Read the link that opened the app, and later ones (default true). */
   deepLinks?: boolean;
+  /** iOS: which of Apple's own ads led to the install (default false). It needs no tracking prompt. */
+  appleAds?: boolean;
+  /**
+   * iOS: makes the iPhone report installs from ads in other apps, without naming anyone (default false). Leave it out if
+   * your app or an ad network's SDK sets conversion values.
+   */
+  applePostbacks?: boolean;
   /** Where the visitor and session ids are kept (default AsyncStorage). */
   storage?: { getItem(key: string): Promise<string | null> | string | null; setItem(key: string, value: string): Promise<void> | void };
 }

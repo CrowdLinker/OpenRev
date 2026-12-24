@@ -1,4 +1,4 @@
-import { unlimitedReads, type Database } from "./types";
+import { splitSql, unlimitedReads, type Database } from "./types";
 
 /**
  * Schema migrations. Every statement must be valid on both SQLite (D1 / node:sqlite)
@@ -1228,7 +1228,8 @@ export const MIGRATION_LOCK = 4_170_301_990;
  * instances, replicas), so each step runs in a transaction that first takes a transaction-level advisory lock: the
  * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
  * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
- * Elsewhere `fn` runs directly: SQLite has one writer, and D1 can't hold a transaction open across calls.
+ * Elsewhere `fn` runs directly: SQLite has one writer. D1 can't hold a transaction open across calls, so there `migrate`
+ * sends each migration as one batch.
  */
 function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
   if (db.dialect !== "postgres" || !db.transaction) return fn(db);
@@ -1243,10 +1244,25 @@ export async function migrate(db: Database): Promise<void> {
     tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
   );
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
-  const rows = await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations");
-  const applied = new Set(rows.map((r) => Number(r.id)));
+  const readApplied = async () => new Set((await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations")).map((r) => Number(r.id)));
+  let applied = await readApplied();
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
+    if (db.limitedQueries) {
+      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
+      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
+      try {
+        // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
+        await db.batch([
+          { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
+          ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
+        ]);
+      } catch (err) {
+        applied = await readApplied().catch(() => applied);
+        if (!applied.has(m.id)) throw err;
+      }
+      continue;
+    }
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;

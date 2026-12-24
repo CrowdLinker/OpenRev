@@ -41,22 +41,18 @@ struct Parameters: Sendable, Equatable {
         for pair in pairs where pair.count == 2 { set(pair[0], pair[1]) }
     }
 
-    /// The campaign parameters OpenRev reads: utm_*, ref, via, source and the ad networks' click ids.
+    /// The parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
+    /// and could be the app's own.
     var campaign: [[String]] {
-        pairs.filter { Self.isCampaign($0.name) }.map { [$0.name, $0.value] }
+        guard pairs.contains(where: { Self.sources.contains($0.name) }) else { return [] }
+        return pairs.filter { Self.sources.contains($0.name) || Self.adIds.contains($0.name) }.map { [$0.name, $0.value] }
     }
 
-    private static let campaignNames: Set<String> = [
-        "ref", "via", "source", "gclid", "gbraid", "wbraid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid",
-        "sccid", "epik", "rdt_cid",
+    private static let sources: Set<String> = [
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "via", "source", "gclid", "gbraid",
+        "wbraid", "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid",
     ]
-
-    private static func isCampaign(_ name: String) -> Bool {
-        if campaignNames.contains(name) { return true }
-        guard name.hasPrefix("utm_") else { return false }
-        let rest = name.utf8.dropFirst(4)
-        return !rest.isEmpty && rest.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) }
-    }
+    private static let adIds: Set<String> = ["utm_id", "campaign_id", "ad_group_id", "ad_id"]
 
     /// "?utm_source=a%26b", or nothing without parameters.
     var queryString: String {

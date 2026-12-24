@@ -1,5 +1,6 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import sdkPackage from "../packages/react-native/package.json";
+import cases from "../packages/sdk-cases/cases.json";
 import { createClient, VERSION } from "../packages/react-native/core.js";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
@@ -132,6 +133,195 @@ describe("React Native SDK package", () => {
     await client.setInstallReferrer("utm_source=google-play&utm_campaign=100%");
     await client.screen("Home");
     expect(JSON.parse(sent[1]).href).toBe("app://com.lumen.app/Home?utm_source=google-play&utm_campaign=100%25");
+  });
+
+  describe("installs", () => {
+    type Sent = { type: string; name?: string; href: string; visitorId: string; websiteId: string; install?: Record<string, unknown> };
+    type Read = NonNullable<Parameters<typeof createClient>[0]["readInstall"]>;
+    beforeEach(() => void vi.useFakeTimers({ now: 1_750_000_000_000 }));
+    afterEach(() => void vi.useRealTimers());
+
+    /** A phone: what it stores survives `launch`, and `sent` is what OpenRev got. */
+    const phone = (os: "android" | "ios") => {
+      const store = new Map<string, string>();
+      const sent: Sent[] = [];
+      let online = true;
+      const launch = (readInstall?: Read, extra: object = {}) =>
+        createClient({
+          ...options([]),
+          storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+          platform: { os },
+          readInstall,
+          fetch: (async (_url: string, init?: RequestInit) => {
+            if (!online) throw new Error("offline");
+            sent.push(JSON.parse(String(init?.body)));
+            return new Response('{"ok":true}');
+          }) as typeof fetch,
+          ...extra,
+        });
+      const installs = () => sent.filter((e) => e.type === "install");
+      return { store, sent, launch, installs, network: (on: boolean) => (online = on) };
+    };
+    const pass = (ms = 100) => vi.advanceTimersByTimeAsync(ms);
+    const PLAY = { installedAt: 1_749_999_990_000, updatedAt: 1_749_999_990_000 };
+
+    it("reports an install once, with what the store says", async () => {
+      const p = phone("android");
+      const read = vi.fn(async () => ({ ...PLAY, referrer: "utm_source=newsletter&_or_vid=visitor-web-0001", clickedAt: 1_749_999_000_000, askAgain: false }));
+      const client = p.launch(read);
+      void client.screen("Home");
+      await pass();
+      expect(p.installs()).toHaveLength(1);
+      expect(p.installs()[0]).toMatchObject({ visitorId: "visitor-web-0001", install: { ...PLAY, referrer: "utm_source=newsletter&_or_vid=visitor-web-0001", clickedAt: 1_749_999_000_000 } });
+      expect(p.installs()[0].install).not.toHaveProperty("askAgain");
+      // The screen waited for the referrer too, and the campaign is on it.
+      expect(p.sent.find((e) => e.type === "pageview")).toMatchObject({ visitorId: "visitor-web-0001", href: "app://com.lumen.app/Home?utm_source=newsletter" });
+      p.launch(read);
+      await pass();
+      expect(p.installs()).toHaveLength(1);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the campaign for the next event when the install goes first", async () => {
+      const p = phone("android");
+      const client = p.launch(async () => ({ ...PLAY, referrer: "utm_source=newsletter" }));
+      await pass();
+      expect(p.sent.map((e) => e.type)).toEqual(["install"]);
+      await client.screen("Home");
+      expect(p.sent[1].href).toBe("app://com.lumen.app/Home?utm_source=newsletter");
+    });
+
+    it("doesn't report an update that brings the SDK, nor an app that had an older version of it", async () => {
+      const update = phone("ios");
+      const nothing = vi.fn(async () => null);
+      for (let i = 0; i < 2; i++) {
+        await update.launch(nothing).screen("Home");
+        await pass();
+      }
+      expect(update.sent.map((e) => e.type)).toEqual(["pageview", "pageview"]);
+      expect(nothing).toHaveBeenCalledTimes(1);
+
+      const old = phone("android");
+      await old.launch().screen("Home");
+      const read = vi.fn(async () => PLAY);
+      await old.launch(read).screen("Home");
+      await pass();
+      expect(old.installs()).toHaveLength(0);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it("works without the native part, as in Expo Go", async () => {
+      const p = phone("ios");
+      await p.launch().screen("Home");
+      await pass();
+      expect(p.sent.map((e) => e.type)).toEqual(["pageview"]);
+      expect(p.store.has("openrev:install")).toBe(false);
+    });
+
+    it("waits five seconds for Google Play, and not at all for Apple", async () => {
+      const android = phone("android");
+      let answer!: (facts: object) => void;
+      const slow = () => new Promise<never>((resolve) => (answer = resolve as never));
+      void android.launch(slow).screen("Home");
+      await pass(4900);
+      expect(android.sent).toEqual([]);
+      await pass(200);
+      expect(android.sent.map((e) => e.type)).toEqual(["pageview"]);
+      // However long it takes, the install waits for the answer.
+      await pass(60_000);
+      answer({ ...PLAY, referrer: "_or_vid=visitor-web-0001" });
+      await pass();
+      expect(android.installs()).toMatchObject([{ visitorId: "visitor-web-0001", install: { referrer: "_or_vid=visitor-web-0001" } }]);
+
+      const ios = phone("ios");
+      void ios.launch(slow).screen("Home");
+      await pass(0);
+      expect(ios.sent.map((e) => e.type)).toEqual(["pageview"]);
+    });
+
+    it("asks a busy store again at the next launch, and says so with the same id", async () => {
+      const p = phone("android");
+      p.launch(async () => ({ ...PLAY, askAgain: true }));
+      await pass();
+      p.launch(async () => ({ ...PLAY, referrer: "utm_source=newsletter", askAgain: false }));
+      await pass();
+      const [first, second] = p.installs();
+      expect(p.installs()).toHaveLength(2);
+      expect(first.install).not.toHaveProperty("referrer");
+      expect(second.install).toMatchObject({ id: first.install!.id, referrer: "utm_source=newsletter" });
+    });
+
+    it("asks again at the next launch when asking fails, or the app is closed before the answer", async () => {
+      const p = phone("ios");
+      const read = vi.fn<Read>().mockRejectedValueOnce(new Error("no answer")).mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce({ reinstall: true });
+      for (const reports of [0, 0, 1]) {
+        p.launch(read);
+        await pass();
+        expect(p.installs()).toHaveLength(reports);
+      }
+      expect(p.installs()[0].install).toMatchObject({ reinstall: true });
+      expect(read.mock.calls).toEqual([[true], [true], [true]]);
+    });
+
+    it("says who the visitor is when a link does, and sends Apple's token once without keeping it", async () => {
+      const p = phone("ios");
+      const client = p.launch(async () => ({ appleToken: "token-from-apple" }));
+      await pass();
+      await client.handleURL("lumen://open?_or_vid=visitor-web-0001");
+      await pass();
+      const [first, second] = p.installs();
+      expect(first.install!.appleToken).toBe("token-from-apple");
+      expect(second).toMatchObject({ visitorId: "visitor-web-0001", install: { id: first.install!.id } });
+      expect(second.install).not.toHaveProperty("appleToken");
+      expect(p.store.get("openrev:install")).not.toContain("token-from-apple");
+    });
+
+    it("takes the referrer from the app when the store gave none", async () => {
+      const p = phone("android");
+      const client = p.launch(async () => PLAY);
+      await pass();
+      await client.setInstallReferrer("utm_source=newsletter");
+      await pass();
+      expect(p.installs().at(-1)!.install).toMatchObject({ referrer: "utm_source=newsletter" });
+    });
+
+    it("reports nothing after opting out, also right after the start, and the install once they opt in", async () => {
+      const p = phone("ios");
+      const read = vi.fn(async () => ({}));
+      const client = p.launch(read);
+      void client.optOut(true);
+      await pass(60_000);
+      expect(p.sent).toEqual([]);
+      expect(read).not.toHaveBeenCalled();
+      p.launch(read);
+      await pass();
+      expect(p.sent).toEqual([]);
+      await p.launch(read).optOut(false);
+      await pass();
+      expect(p.installs()).toHaveLength(1);
+
+      // It was waiting for the network when they opted out.
+      const offline = phone("ios");
+      offline.network(false);
+      const other = offline.launch(read);
+      await pass();
+      await other.optOut(true);
+      offline.network(true);
+      await other.optOut(false);
+      await pass(120_000);
+      expect(offline.installs()).toHaveLength(1);
+    });
+
+    it("drops what was left for another website", async () => {
+      const p = phone("ios");
+      // Closed before it could send anything.
+      void p.launch(undefined, { fetch: () => new Promise(() => {}) }).track("old");
+      await pass();
+      expect(p.store.get("openrev:queue")).toContain("old");
+      await p.launch(undefined, { websiteId: "site5678" }).track("new");
+      await pass(120_000);
+      expect(p.sent.map((e) => [e.websiteId, e.name])).toEqual([["site5678", "new"]]);
+    });
   });
 
   it("trims the host's trailing slashes, quickly even for a long run of them", async () => {
@@ -355,5 +545,33 @@ describe.each([
     await client.optOut(true);
     await client.screen("Secret");
     expect(await rt.db.first("SELECT 1 AS found FROM events WHERE path = '/Secret'")).toBeFalsy();
+  });
+
+  it("hands the server exactly the link parameters it reads", async () => {
+    // What the shared cases say the SDKs pass on.
+    const passed = new Set(cases.flatMap((c) => (c.expect ?? []) as unknown[]).flatMap((e) => [...new URLSearchParams(String(Array.isArray(e) ? e[0] : e).split("?")[1] ?? "").keys()]));
+    const read = new Set<string>();
+    const { get, has } = URLSearchParams.prototype;
+    const spies = [
+      vi.spyOn(URLSearchParams.prototype, "get").mockImplementation(function (this: URLSearchParams, name) {
+        read.add(name);
+        return get.call(this, name);
+      }),
+      vi.spyOn(URLSearchParams.prototype, "has").mockImplementation(function (this: URLSearchParams, name) {
+        read.add(name);
+        return has.call(this, name);
+      }),
+    ];
+    try {
+      const result = await ingestEvent(
+        rt,
+        { type: "pageview", websiteId: siteId, href: "app://com.lumen.app/Home?ad_id=1", visitorId: "visitor-params-01", sessionId: "session-params-1", app: { os: "ios" } },
+        { ip: "203.0.113.9", userAgent: OKHTTP } as never,
+      );
+      expect(result).toMatchObject({ ok: true });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect([...read].sort()).toEqual([...passed].sort());
   });
 });
