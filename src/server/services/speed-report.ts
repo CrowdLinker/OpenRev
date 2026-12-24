@@ -1,6 +1,7 @@
 import type { Database, SqlValue } from "../db/types";
 import { SPEED_BINS, SPEED_COLUMNS, SPEED_INFO, SPEED_METRICS, type SpeedMetric } from "../lib/speed";
 import { localParts, planBuckets, startOfLocalDay, zonedTime } from "../lib/time";
+import { rangeNotes, rawWindow } from "./rollup-reports";
 import { breakdown, includesRevenue, type StatsQuery } from "./stats";
 
 export type Rating = "good" | "needs_work" | "poor";
@@ -281,9 +282,11 @@ export async function speedReport(db: Database, q: StatsQuery, opts: { timezone:
            WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${device ? " AND s.device = ?" : ""} AND ${among("e.path").sql} GROUP BY e.path`,
           [q.site.id, q.range.from, q.range.to, ...(device ? [device] : []), ...among("e.path").params],
         ),
-    fastAndSlow(db, q, device, convertedBy, among("e.path")),
+    // Where old visits were deleted, those of buyers are still there: compared with them, everyone would seem to buy.
+    fastAndSlow(db, rawWindow(q), device, convertedBy, among("e.path")),
   ]);
 
+  const visitsFrom = rangeNotes(q, "visits").limitedFrom ?? null;
   const total: Row = {};
   for (const row of series) for (const c of SPEED_COLUMNS) total[c] = n(total[c]) + n(row[c]);
   const byBucket = new Map(series.map((r) => [n(r.b), r]));
@@ -293,7 +296,7 @@ export async function speedReport(db: Database, q: StatsQuery, opts: { timezone:
       .sort((a, b) => loads(b) - loads(a))
       .slice(0, limit)
       .map((r) => ({ value: String(r.value ?? ""), ...speedStats(r) }));
-  const people = new Map<string, number>(visitors.map((v) => [v.value, n(v.visitors)]));
+  const people = new Map<string, number>([...visitors, ...(visitsFrom ? viewed : [])].map((v) => [v.value, n(v.visitors)]));
   const earned = new Map(viewed.map((v) => [v.value, v.revenue]));
   const pages: SpeedPageRow[] = pageRows.map((r) => {
     const page = String(r.value ?? "");
@@ -314,6 +317,8 @@ export async function speedReport(db: Database, q: StatsQuery, opts: { timezone:
     converted_by: convertedBy,
     goal: convertedBy === "goal" ? q.site.settings.kpiGoal : null,
     visits: visits.get(null) ?? null,
+    /** The date from which `visits` counts (and visitors, for one device), when only daily totals are left of the days before. */
+    visits_from: visitsFrom,
     pages: pages.slice(0, limit),
     devices: list(devices),
     countries: list(countries),

@@ -4,10 +4,10 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { adIds } from "../src/server/lib/ad-ids";
 import { clearGoogleTokens } from "../src/server/lib/google";
-import { buildStatsQuery } from "../src/server/routes/helpers";
+import { buildStatsQuery, rangeInfo } from "../src/server/routes/helpers";
 import { adAccount, onSiteDays, resyncAdStatements, syncAds, syncAllAds } from "../src/server/services/ads";
 import { listCosts, saveCosts } from "../src/server/services/costs";
-import { profitReport, type ProfitGroup } from "../src/server/services/profit";
+import { profitNotes, profitReport, type ProfitGroup } from "../src/server/services/profit";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -447,6 +447,24 @@ describe.each(DATABASES)("Google Ads (%s)", (_name, makeDb) => {
     for (const group of ["utm_campaign", "ad_group"] as const) {
       expect((await report(group, { from: "2026-05-01", to: "2026-05-31" })).rows.map((r) => [r.campaign_id, r.note]), group).toEqual([["9001", "costs_without_revenue"], ["9002", "costs_without_visits"]]);
     }
+  });
+
+  it("counts visitors per ad group from the day that still has all visits", async () => {
+    google.state.spend = [{ at: "2026-05-10T10:00:00Z", campaign: "9001", group: "501", micros: 1_000_000 }];
+    // Of the days before raw_from, only people who paid are left.
+    await visit("old", "2026-05-10", { campaign: "9001", group: "501" });
+    await visit("new", "2026-05-20", { campaign: "9001", group: "501" });
+    await connect();
+    for (let i = 0; i < 5 && !(await sync()).done; i++);
+    const read = async () => {
+      const [row] = (await report("ad_group", { from: "2026-05-01", to: "2026-05-31" })).rows;
+      return [row.visitors, row.cost];
+    };
+    expect(await read()).toEqual([2, 100]);
+    await setSite({ raw_from: Date.parse("2026-05-15T00:00:00Z") });
+    expect(await read()).toEqual([1, 100]);
+    expect(rangeInfo(await buildStatsQuery(rt.db, site, { from: "2026-05-01", to: "2026-05-31" }, { revenue: true }), profitNotes("ad_group"))).toMatchObject({ limitedFrom: "2026-05-15" });
+    await setSite({ raw_from: null });
   });
 
   it("counts visits tagged with the campaign's id", async () => {
