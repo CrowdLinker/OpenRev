@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import type { Database, SqlValue, Statement } from "./types";
 
 /**
  * How many queries one run of a Worker may send to D1: 50 on Cloudflare's Free plan, 1,000 on Workers Paid
@@ -25,20 +26,77 @@ export function limitQueries(rt: Runtime, limit: number): Runtime {
     left--;
     return fn.apply(db, args);
   };
+  const read = db.reads && joinReads({ all: count(db.all) as Database["all"], reads: count(db.reads) });
   return {
     ...rt,
     db: {
       dialect: db.dialect,
       limitedQueries: db.limitedQueries,
-      all: count(db.all) as typeof db.all,
-      first: count(db.first) as typeof db.first,
+      all: read ? (read as Database["all"]) : (count(db.all) as typeof db.all),
+      first: read ? (async (sql: string, params?: SqlValue[]) => (await read(sql, params))[0] ?? null) as Database["first"] : (count(db.first) as typeof db.first),
       run: count(db.run),
       batch: (statements) => (statements.length ? count(db.batch)(statements) : Promise.resolve([])),
       exec: count(db.exec),
       size: db.size && count(db.size),
     },
     queriesLeft: () => left,
+    freePlan: limit <= FREE_PLAN,
   };
+}
+
+/**
+ * Sends what's read at the same moment as one query. Each trip to D1 takes about 1 ms of computing, however much it asks,
+ * and the Free plan gives a run 10 ms.
+ */
+function joinReads(db: Required<Pick<Database, "all" | "reads">>) {
+  type Read = Statement & { done: (rows: Record<string, unknown>[]) => void; failed: (err: unknown) => void };
+  let waiting: Read[] = [];
+  const alone = (r: Read) => db.all(r.sql, r.params).then(r.done, r.failed);
+  const send = async () => {
+    // What the code asks for at the same moment is here after a few steps, however deep in functions it's asked.
+    for (let i = 0; i < 20; i++) await null;
+    const now = waiting;
+    waiting = [];
+    if (now.length === 1) return alone(now[0]);
+    try {
+      const rows = await db.reads(now.map(({ sql, params }) => ({ sql, params })));
+      now.forEach((r, i) => r.done(rows[i]));
+    } catch {
+      // One that can't be read doesn't take the others with it.
+      await Promise.all(now.map(alone));
+    }
+  };
+  return (sql: string, params?: SqlValue[]) =>
+    new Promise<Record<string, unknown>[]>((done, failed) => {
+      waiting.push({ sql, params, done, failed });
+      if (waiting.length === 1) void send();
+    });
+}
+
+/** Asks several things that don't depend on each other: at once on D1, where that makes them one query, and in turn elsewhere. */
+export async function together<T extends (() => Promise<unknown>)[]>(db: Database, ...ask: T): Promise<{ [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
+  const answers: unknown[] = [];
+  if (db.limitedQueries) answers.push(...(await Promise.all(ask.map((fn) => fn()))));
+  else for (const fn of ask) answers.push(await fn());
+  return answers as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
+}
+
+/** Runs what only writes, and doesn't look at how much: on D1 as one query. If that fails, one by one, so that none keeps the others from it. */
+export async function writeTogether(db: Database, write: (db: Database) => Promise<unknown>): Promise<void> {
+  if (!db.limitedQueries) return void (await write(db));
+  const all: Statement[] = [];
+  await write({
+    ...db,
+    run: async (sql, params) => (all.push({ sql, params }), { changes: 0 }),
+    batch: async (list) => (all.push(...list), list.map(() => ({ changes: 0 }))),
+  });
+  try {
+    await db.batch(all);
+  } catch {
+    let failed: unknown;
+    for (const s of all) await db.run(s.sql, s.params).catch((err) => (failed ??= err));
+    if (failed) throw failed;
+  }
 }
 
 /** How many queries this run may still send. Infinity where nothing limits them: everywhere but on Cloudflare. */

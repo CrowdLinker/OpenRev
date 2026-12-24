@@ -1,10 +1,11 @@
 import type { Runtime } from "../context";
+import { together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
 import { offsetAt, resolveRange } from "../lib/time";
 import { matchPath } from "../lib/validate";
-import { sendHealthAlerts, sendWaitingHealthAlerts } from "./alerts";
+import { HEALTH_WAITING, healthAlerts, sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import type { MatchReason } from "./match";
 import { parseSite, type Site } from "./sites";
 import { speedReport } from "./speed-report";
@@ -251,23 +252,20 @@ async function quietPages(db: Database, site: Site, known: ProblemRow[], ignored
   const w = web(site);
   const [week, quiet] = [now - 7 * DAY, now - 3 * DAY];
   const at = (t: number, weeks: number) => weeksAgo(site.timezone, t, weeks);
-  const totals = await db.first<{ views: number; known: number; quiet: number; before: number }>(
+  const earlier = known.filter((r) => isOpen(r, "page_quiet") && n(r.started_at) > now - 30 * DAY && !isExcludedPath(site, r.target)).slice(0, 70);
+  const [totals, alive, stopped] = await together(
+    db,
+    () => db.first<{ views: number; known: number; quiet: number; before: number }>(
     `SELECT SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS views, SUM(CASE WHEN e.ts >= ? AND e.status IS NOT NULL THEN 1 ELSE 0 END) AS known,
             SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END) AS quiet, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS before
      FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql}`,
     [week, week, quiet, at(quiet, 1), at(now, 1), site.id, at(quiet, 1), ...w.params],
-  );
-  const result = { found: [] as Found[], known: n(totals?.known), views: n(totals?.views) };
-  const earlier = known.filter((r) => isOpen(r, "page_quiet") && n(r.started_at) > now - 30 * DAY && !isExcludedPath(site, r.target)).slice(0, 70);
-  if (earlier.length) {
-    const alive = await db.all<{ path: string }>(
+  ),
+    async () => earlier.length ? db.all<{ path: string }>(
       `SELECT DISTINCT e.path FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} AND e.path IN (${marks(earlier)})`,
       [site.id, quiet, ...w.params, ...earlier.map((r) => r.target)],
-    );
-    const back = new Set(alive.map((r) => r.path));
-    for (const r of earlier) if (!back.has(r.target)) result.found.push({ kind: "page_quiet", target: r.target, level: "medium", visits: 0, revenue: 0, detail: JSON.parse(r.detail) });
-  }
-  const stopped = await db.all<{ path: string; week2: number; week3: number; before: number }>(
+    ) : [],
+    () => db.all<{ path: string; week2: number; week3: number; before: number }>(
     `SELECT e.path, SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS week2, SUM(CASE WHEN e.ts < ? THEN 1 ELSE 0 END) AS week3,
             SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) AS before
      FROM events e WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ?${w.sql} GROUP BY e.path
@@ -275,7 +273,11 @@ async function quietPages(db: Database, site: Site, known: ProblemRow[], ignored
         AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS} AND SUM(CASE WHEN e.ts >= ? AND e.ts < ? THEN 1 ELSE 0 END) >= ${MIN_SAME_DAYS}
      ORDER BY week2 DESC LIMIT 100`,
     [now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), site.id, now - 21 * DAY, ...w.params, quiet, now - 14 * DAY, week, now - 14 * DAY, at(quiet, 1), at(now, 1), at(quiet, 2), at(now, 2)],
+  ),
   );
+  const result = { found: [] as Found[], known: n(totals?.known), views: n(totals?.views) };
+  const back = new Set(alive.map((r) => r.path));
+  for (const r of earlier) if (!back.has(r.target)) result.found.push({ kind: "page_quiet", target: r.target, level: "medium", visits: 0, revenue: 0, detail: JSON.parse(r.detail) });
   // Only while the rest of the website is about as busy as before: otherwise it isn't about these pages.
   const rest = n(totals?.before) - stopped.reduce((sum, r) => sum + n(r.before), 0);
   if (n(totals?.quiet) < Math.max(MIN_SAME_DAYS, rest / 2)) return result;
@@ -405,20 +407,20 @@ export function problemChanges(siteId: string, found: Found[], known: Awaited<Re
   return { statements, news };
 }
 
-/** Sends alerts about new problems. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
-export async function tellNews(rt: Runtime, site: Site, news: Found[]): Promise<void> {
+/** The alerts about new problems, if anyone gets them. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
+export async function tellNews(rt: Runtime, site: Site, news: Found[], from: keyof typeof HEALTH_WAITING): Promise<HealthNews | null> {
   const shown = news
     .filter((f) => f.kind !== "payments_untraced" && f.level !== "low")
     .map((f) => ({ ...f, revenue: 0 }))
     .sort(worstFirst);
-  if (shown.length) await sendHealthAlerts(rt, site, shown.map((f) => describe(f, site.timezone)));
+  return shown.length ? healthAlerts(rt, site, HEALTH_WAITING[from], shown.map((f) => describe(f, site.timezone))) : null;
 }
 
 /**
  * Checks one website, and writes what began, changed and ended. Returns the problems that are new, except on the first
  * run: what was already wrong then isn't news.
  */
-export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<Found[]> {
+export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<HealthNews | null> {
   const db = rt.db;
   const w = web(site);
   const [before, known, lastRow] = await Promise.all([
@@ -440,12 +442,18 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
     found.push(...(await paymentsUntraced(db, site, now)));
     result.views = 0;
   } else {
-    const q = await quietPages(db, site, open, ignored, now);
+    skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
+    const [q, script, broken, untraced, slow] = await together(
+      db,
+      () => quietPages(db, site, open, ignored, now),
+      () => scriptQuiet(db, site, last, now),
+      () => brokenPages(db, site, open, ignored, now),
+      () => paymentsUntraced(db, site, now),
+      async () => (skipSpeed ? [] : slowPages(db, site, open, ignored, now)),
+    );
     result.views = q.views;
     result.known = q.known;
-    found.push(...(await scriptQuiet(db, site, last, now)), ...(await brokenPages(db, site, open, ignored, now)), ...q.found, ...(await paymentsUntraced(db, site, now)));
-    skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
-    if (!skipSpeed) found.push(...(await slowPages(db, site, open, ignored, now)));
+    found.push(...script, ...broken, ...q.found, ...untraced, ...slow);
     result.speed_at = skipSpeed ? old.speed_at : now;
     await pageRevenue(db, site, found, now);
   }
@@ -453,16 +461,27 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   const kinds = DATA_KINDS.filter((k) => !(skipSpeed && k === "slow_page"));
   const { statements, news } = problemChanges(site.id, found, known, kinds, now);
   statements.push({ sql: "UPDATE health_runs SET result = ? WHERE site_id = ? AND kind = 'data'", params: [JSON.stringify(result), site.id] });
-  await db.batch(statements);
   // The first time there are visits, what was already wrong isn't news.
   // Nor what the daily look at the website already told.
   const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
-  return old.last_pageview ? news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))) : [];
+  const alerts = old.last_pageview ? await tellNews(rt, site, news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))), "data") : null;
+  await db.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
+  return alerts;
 }
 
 /** The websites whose turn it is. */
 const DUE = "FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data' WHERE (r.ran_at IS NULL OR r.ran_at <= ?)";
 export const healthDue = (now: number): Statement => ({ sql: `SELECT 1 ${DUE}`, params: [now - EVERY_MS] });
+
+/** False when some are left, also after an error: the next run sends those before it checks anything, or its own would take their place. */
+export async function sendNews(alerts: HealthNews, siteId: string): Promise<boolean> {
+  try {
+    return await alerts.send();
+  } catch (err) {
+    console.error(`[openrev] sending the health alerts of ${siteId} failed:`, err);
+    return false;
+  }
+}
 
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
@@ -474,12 +493,13 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
   for (const { ran_at: _ranAt, ...row } of rows) {
     // Its turn is over whatever happens, so a website whose checks fail doesn't hold up the others.
     await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'data', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [row.id, now]);
+    let alerts: HealthNews | null = null;
     try {
-      const site = parseSite(row);
-      await tellNews(rt, site, await checkSite(rt, site, now));
+      alerts = await checkSite(rt, parseSite(row), now);
     } catch (err) {
       console.error(`[openrev] health check of ${row.id} failed:`, err);
     }
+    if (alerts && !(await sendNews(alerts, row.id))) return;
   }
 }
 

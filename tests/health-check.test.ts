@@ -1,7 +1,9 @@
+import { takenAway } from "./job-work";
+import { limitQueries } from "../src/server/db/query-budget";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import { createApp } from "../src/server/app";
-import type { Database } from "../src/server/db/types";
+import type { Database, Statement } from "../src/server/db/types";
 import { healthReport, runHealthChecks } from "../src/server/services/health";
 import { openWebsite, runSiteChecks, SITE_CHECK_QUERIES, stopSiteChecks } from "../src/server/services/health-check";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
@@ -9,6 +11,7 @@ import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helper
 import { pgliteDb } from "./pglite";
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 10, 20, 12);
 
@@ -1022,6 +1025,116 @@ describe.each([
       expect(t.asked.some((u) => u.includes("//other.test/")), `day ${d}`).toBe(true);
     }
   }, 30_000);
+
+  it("opens four pages on Cloudflare's Free plan, and the others the next day", async () => {
+    const t = await setup();
+    const s = await site(db);
+    const pages = ["/", ...Array.from({ length: 7 }, (_, i) => `/v${i}`)];
+    for (const p of pages) {
+      t.web[`https://shop.test${p}`] = good(s, p);
+      await visits(db, s, p, 5);
+    }
+    const opened = () => new Set(t.asked.filter((u) => u.startsWith("https://shop.test/") && !/robots|sitemap/.test(u))).size;
+    await runSiteChecks({ ...t.rt, freePlan: true }, NOW, { pauseMs: 0 });
+    expect(opened()).toBe(4);
+    for (let d = 1; d < 4; d++) await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
+    expect(opened()).toBe(8);
+  });
+
+  it("still opens the visited pages with four a day, when a problem stays and the sitemap has pages without visits", async () => {
+    const t = await setup();
+    const s = await site(db);
+    await t.alert(s);
+    const noindex = (p: string) => ({ ...good(s, p), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } });
+    t.web["https://shop.test/sitemap.xml"] = { body: `<urlset>${["/u1", "/u2", "/u3", "/u4"].map((p) => `<url><loc>https://shop.test${p}</loc></url>`).join("")}</urlset>` };
+    for (const p of ["/", "/top", "/top2", "/u1", "/u2", "/u3", "/u4"]) t.web[`https://shop.test${p}`] = good(s, p);
+    for (const p of ["/bad1", "/bad2", "/bad3"]) t.web[`https://shop.test${p}`] = noindex(p);
+    const counts = new Map<string, number>();
+    for (let d = 0; d < 20; d++) {
+      for (const [p, n] of [["/", 9], ["/top", 8], ["/top2", 3], ["/bad1", 5], ["/bad2", 5], ["/bad3", 5]] as const) await visits(db, s, p, n, { ts: NOW + d * DAY - HOUR });
+      if (d === 8) t.web["https://shop.test/top"] = noindex("/top");
+      t.asked.length = 0;
+      await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
+      const opened = new Set(t.asked.map((u) => new URL(u).pathname).filter((p) => !/robots|sitemap/.test(p)));
+      expect(opened.size, `day ${d}`).toBeLessThanOrEqual(4);
+      for (const p of opened) counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    for (const p of ["/top", "/top2", "/bad1", "/bad2", "/bad3", "/u1", "/u2", "/u3", "/u4"]) expect(counts.get(p) ?? 0, p).toBeGreaterThanOrEqual(2);
+    expect(await t.kinds(s, NOW + 19 * DAY)).toEqual(expect.arrayContaining(["noindex /top", "noindex /bad1", "noindex /bad2", "noindex /bad3"]));
+  });
+
+  it("keeps a domain's turn when a run is stopped right after its look was saved", async () => {
+    const t = await setup();
+    const [a, b] = [await site(db), await site(db)];
+    t.web["https://shop.test/"] = good(a, "/");
+    for (const s of [a, b]) await visits(db, s, "/", 5);
+    let stopped = false;
+    const on = { ...db, batch: async (list: Statement[]) => {
+      if (stopped) return new Promise<never>(() => {});
+      const res = await db.batch(list);
+      if (!list.some((x) => /SET ran_at = \?, result/.test(x.sql))) return res;
+      stopped = true;
+      return new Promise<never>(() => {});
+    } } as Database;
+    void runSiteChecks({ ...t.rt, db: on }, NOW, { pauseMs: 0 });
+    await vi.waitFor(() => expect(stopped).toBe(true));
+    const asked = t.asked.length;
+    await t.look(NOW + 20 * MINUTE);
+    expect(t.asked).toHaveLength(asked);
+  });
+
+  it("loses no alert of a look, and sends none twice, wherever a run is stopped", async () => {
+    for (let nth = 1, over = false; !over; nth++) {
+      const t = await setup();
+      const s = await site(db);
+      const domain = `${s.id}.test`;
+      await db.run("UPDATE sites SET domain = ? WHERE id = ?", [domain, s.id]);
+      t.web[`https://${domain}/`] = good(s, "/");
+      await visits(db, s, "/", 5, { host: domain });
+      await t.look();
+      for (const id of ["h1", "h2", "h3"]) {
+        await db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'health', 'webhook', ?, 1, 0)", [`${id}-${s.id}`, s.id, JSON.stringify({ url: `https://hooks.example.com/${id}` })]);
+      }
+      t.web[`https://${domain}/`] = { ...good(s, "/"), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } };
+      const got: string[] = [];
+      const start = (on: Database, now: number) => runSiteChecks(limitQueries({ ...t.rt, db: on, platform: "cloudflare", postPublic: async (url) => (got.push(String(url).slice(-2)), { status: 200, body: "" }) }, 50), now, { pauseMs: 0 });
+      const cut = takenAway(db, nth, true);
+      over = await Promise.race([start(cut.db, NOW + DAY).then(() => true), cut.gone.then(() => false)]);
+      const stored = await db.first("SELECT 1 AS n FROM health_problems WHERE site_id = ? AND kind = 'noindex'", [s.id]);
+      for (const m of [10, 20, 30, 40, 50, 60]) await start(db, NOW + DAY + m * MINUTE);
+      for (const m of [0, 10, 20, 30]) await start(db, NOW + 2 * DAY + HOUR + m * MINUTE);
+      expect(new Set(got).size, `trip ${nth}`).toBe(got.length);
+      expect(got.length, `trip ${nth}`).toBeGreaterThanOrEqual(over || !stored ? 3 : 2);
+      await db.run("DELETE FROM sites WHERE id = ?", [s.id]);
+    }
+  }, 60_000);
+
+  it("looks again soon when a run was stopped, and only the next day when the look failed", async () => {
+    const t = await setup();
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    const never = new Promise<never>(() => {});
+    void runSiteChecks({ ...t.rt, openPage: () => never }, NOW, { pauseMs: 0 });
+    await vi.waitFor(async () => expect(await db.all("SELECT site_id FROM health_runs WHERE kind = 'check'")).toHaveLength(1));
+    await t.look(NOW + 10 * MINUTE);
+    expect(t.asked).toEqual([]);
+    await t.look(NOW + 20 * MINUTE);
+    expect(await t.report(s, NOW + 20 * MINUTE)).toMatchObject({ site_check: { outcome: "ok" } });
+    const asked = t.asked.length;
+    await t.look(NOW + 40 * MINUTE);
+    expect(t.asked).toHaveLength(asked);
+    // One that fails for good, here because the result can't be saved.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = { ...db, batch: async (list) => (list.some((x) => /SET ran_at = \?, result/.test(x.sql)) ? Promise.reject(new Error("no")) : db.batch(list)) } as Database;
+    const day = NOW + DAY + HOUR;
+    await runSiteChecks({ ...t.rt, db: failing }, day, { pauseMs: 0 });
+    error.mockRestore();
+    t.asked.length = 0;
+    await t.look(day + HOUR);
+    expect(t.asked).toEqual([]);
+    await t.look(day + DAY);
+    expect(t.asked.length).toBeGreaterThan(0);
+  });
 
   it("reads pages behind a firewall that lets it in", async () => {
     const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });

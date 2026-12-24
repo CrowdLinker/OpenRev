@@ -20,9 +20,9 @@ Most of it works from what OpenRev already has, and there's nothing to turn on. 
 A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits
 and 10 slow ones are listed at a time.
 
-Each website is checked every 6 hours. With more than about 18 websites on
+Each website is checked every 6 hours. With more than about 15 websites on
 Cloudflare's Free plan, 36 on Workers Paid ([with `D1_QUERIES_PER_RUN`](../self-hosting/cloudflare.md#background-jobs)), or 280 elsewhere, each has its
-turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
+turn less often: on the Free plan about every 10 hours with 30 websites, and once a day with 45. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
 when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
 after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
 
@@ -54,7 +54,7 @@ pages once a day and reads their status, headers and HTML. It finds:
 **What it does to your website**
 
 - It only opens a website that had visits in the last 30 days. A domain without your tracking code gets no requests.
-- It asks for robots.txt, the sitemap and up to 8 pages: your home page, those with a problem, the most visited, those
+- It asks for robots.txt, the sitemap and up to 8 pages (4 on Cloudflare's Free plan): your home page, those with a problem, the most visited, those
   ads lead to, and up to 2 from your sitemap that nobody visited. The others take their turn on later days, and
   so do further sitemaps. That's 24
   requests a day at most, counted from the first one, redirects and second tries included, half a second apart.
@@ -79,9 +79,9 @@ pages once a day and reads their status, headers and HTML. It finds:
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
 One instance looks at about 45 websites a day on Cloudflare's Free plan, up to 140 on Workers Paid, and up to 280
-elsewhere. With more, each has its turn less often. A look takes about 15 ms of computing, and more with large pages. That's
-above the 10 ms Cloudflare's Free plan gives a scheduled run, so Cloudflare may stop it. That website's look is then lost
-for the day, and the other websites still have their turn. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
+elsewhere. With more, each has its turn less often. A look at 8 pages takes about 15 ms of computing, and more
+with large pages. Cloudflare's Free plan gives a scheduled run 10 ms, so there a look opens 4 pages. If Cloudflare stops it
+all the same, it's tried once more that day, about 20 minutes later. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
 ## What it can't see
