@@ -12,7 +12,7 @@ import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
 import type { Site } from "./services/sites";
 
-export const VERSION = "0.2.3";
+export const VERSION = "0.3.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */

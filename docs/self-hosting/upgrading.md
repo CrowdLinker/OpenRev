@@ -12,6 +12,30 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading to 0.3.0: payments
+
+- **Stripe webhooks on API version 2025-03-31 or later:** add the event `invoice_payment.paid` to your webhook in
+  Stripe. Then a subscription's refund is credited to the visit that made the sale. Without it, the customer's latest
+  visit gets it.
+- **Test payments don't count any more.** Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack say which payments
+  are tests. For Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks, open the connection of a test
+  account in **Settings → Revenue** and turn on **This is a test or sandbox account**. On a staging website, turn on
+  **Count test payments as revenue** in **Settings → General**. Tests recorded before the upgrade stay in your reports.
+- **Older sales can get a source.** OpenRev looks once more at stored payments without one, in the background. Some of
+  them move from "Unattributed" to a source.
+- **Trials and plan changes** count better from now on, so new customers and MRR can differ from what 0.2.3 would have
+  shown. Stored payments aren't changed. How each provider counts is in [its guide](../revenue/README.md#providers).
+
+### Upgrading to 0.3.0: settings and files
+
+- **Cloudflare, Workers Paid plan:** set `D1_QUERIES_PER_RUN` to `1000`. OpenRev counts the queries of its background
+  jobs now, and otherwise keeps to the Free plan's 50 per run ([more](cloudflare.md#background-jobs)). With `RAW_MAX_GB`
+  you don't need it.
+- **Docker Compose:** the new settings only reach the container with the new compose file. If you changed yours, add the
+  new lines of `environment`.
+- **The script through your own domain:** page speed, session replay and heatmaps are off until you turn them on, and
+  each needs its own file. Forward them too ([which ones](../tracking/proxy.md)).
+
 ### Upgrading to 0.2.3: Docker Compose passes every setting in `.env`
 
 The compose files used to pass only part of `.env` to the container, so settings such as `RETENTION_DAYS`,
