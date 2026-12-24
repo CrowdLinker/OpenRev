@@ -2,19 +2,34 @@ import { VERSION } from "../context";
 import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
 import { costPaths } from "./costs";
 
+/** Every route of a website takes this: an account token isn't tied to one. */
+const websiteId = { name: "websiteId", in: "query", schema: { type: "string" }, description: "Required when using an account token (ort_...)." };
+
 const rangeParams = [
   { name: "period", in: "query", schema: { type: "string", enum: ["today", "yesterday", "24h", "7d", "30d", "90d", "wtd", "mtd", "ytd", "12m", "all"] }, description: "Preset date range (default 7d)." },
   { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "Custom range start (YYYY-MM-DD), use with `to`." },
   { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Custom range end (inclusive)." },
   { name: "timezone", in: "query", schema: { type: "string" }, description: "IANA timezone, defaults to the website timezone." },
   { name: "filters", in: "query", schema: { type: "string" }, description: 'JSON array, e.g. [{"dim":"country","op":"is","values":["US"]}]. Ops: is, is_not, contains, not_contains.' },
-  { name: "websiteId", in: "query", schema: { type: "string" }, description: "Required when using an account token (ort_...)." },
+  {
+    name: "attribution",
+    in: "query",
+    schema: { type: "string", enum: ["last_non_direct", "last_touch", "first_touch"] },
+    description: "Which visit gets a payment's revenue. Defaults to the website's setting.",
+  },
+  websiteId,
   {
     name: "imported",
     in: "query",
     schema: { type: "boolean" },
     description: "Include history imported from Plausible or Google Analytics (default true; always left out when filters are set).",
   },
+];
+
+/** A list that comes in pages. */
+const pageParams = [
+  { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } },
+  { name: "offset", in: "query", schema: { type: "integer", minimum: 0, default: 0 } },
 ];
 
 const ok = (description: string) => ({ 200: { description, content: { "application/json": { schema: { $ref: "#/components/schemas/Envelope" } } } } });
@@ -58,10 +73,10 @@ export function openApiSpec(base: string) {
         },
         PaymentInput: {
           type: "object",
-          required: ["amount", "currency", "transaction_id"],
+          required: ["amount", "transaction_id"],
           properties: {
             amount: { type: "number", description: "Amount in major units, e.g. 29.99" },
-            currency: { type: "string", example: "USD" },
+            currency: { type: "string", example: "USD", description: "ISO 4217 code. Defaults to the website's currency." },
             transaction_id: { type: "string", description: "Unique id from your payment system (idempotency key)." },
             openrev_visitor_id: { type: "string", description: "Value of the openrev_visitor_id cookie. `visitor_id` and `datafast_visitor_id` are accepted too." },
             openrev_session_id: { type: "string" },
@@ -72,7 +87,8 @@ export function openApiSpec(base: string) {
             subscription_id: { type: "string", description: "Groups a subscription's payments (used for MRR)" },
             interval: { type: "string", description: "Billing interval: day, week, month or year (monthly, annually, quarterly… accepted)" },
             interval_count: { type: "integer", minimum: 1, description: "Intervals per payment, default 1; at most 3 years in all" },
-            refunded: { type: "boolean" },
+            refunded: { type: "boolean", description: "`true` for a refund: `amount` is what was paid back." },
+            related_transaction_id: { type: "string", description: "For a refund: the `transaction_id` of the payment, so that the refund counts for the same visit." },
             timestamp: { type: "string", description: "ISO 8601 or unix timestamp; defaults to now." },
             description: { type: "string" },
             provider: { type: "string", description: "Label for the payment source (default `api`)." },
@@ -81,11 +97,13 @@ export function openApiSpec(base: string) {
         GoalInput: {
           type: "object",
           required: ["name", "openrev_visitor_id"],
-          properties: { name: { type: "string" }, openrev_visitor_id: { type: "string" }, metadata: { type: "object", additionalProperties: { type: "string" } } },
+          properties: { name: { type: "string" }, openrev_visitor_id: { type: "string" }, metadata: { type: "object", additionalProperties: { type: "string" } }, timestamp: { type: "string", description: "ISO 8601 or unix timestamp; defaults to now." } },
         },
         IdentifyInput: {
           type: "object",
-          required: ["openrev_visitor_id", "user_id"],
+          description: "Needs `user_id` or `email`.",
+          required: ["openrev_visitor_id"],
+          anyOf: [{ required: ["user_id"] }, { required: ["email"] }],
           properties: { openrev_visitor_id: { type: "string" }, user_id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, image: { type: "string" } },
           additionalProperties: { type: "string" },
         },
@@ -211,8 +229,8 @@ export function openApiSpec(base: string) {
           responses: ok("Page speed report"),
         },
       },
-      "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Site Health") } },
-      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Realtime") } },
+      "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: [websiteId], responses: ok("Site Health") } },
+      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: [websiteId], responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
           summary: "Visitors and revenue broken down by a dimension",
@@ -236,14 +254,15 @@ export function openApiSpec(base: string) {
       "/visitors": {
         get: {
           summary: "Visitors in the range (with identity, first source and revenue)",
-          parameters: [...rangeParams, { name: "search", in: "query", schema: { type: "string" } }, { name: "customers", in: "query", schema: { type: "boolean" } }, { name: "goal", in: "query", schema: { type: "string" } }],
+          parameters: [...rangeParams, { name: "search", in: "query", schema: { type: "string" } }, { name: "customers", in: "query", schema: { type: "boolean" } }, { name: "goal", in: "query", schema: { type: "string" } }, ...pageParams],
           responses: ok("Visitors"),
         },
       },
-      "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }], responses: ok("Profile") } },
+      "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Profile") } },
       "/erase": {
         post: {
           summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          parameters: [websiteId],
           requestBody: {
             required: true,
             content: {
@@ -275,20 +294,21 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Payments in the range with attribution",
           description: `\`match_method\` says how a payment found its visitor (${MATCH_METHODS.join(", ")}), and \`match_reason\` why it isn't credited to a visit (${MATCH_REASONS.join(", ")}). Both are null for a payment that hasn't been looked at yet. \`match_set_by\` is set when the owner said where it came from: the id of the payment they said it about.`,
-          parameters: rangeParams,
+          parameters: [...rangeParams, ...pageParams],
           responses: ok("Payments"),
         },
         post: {
           summary: "Record a payment (any payment provider)",
+          parameters: [websiteId],
           requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/PaymentInput" } } } },
           responses: { 201: { description: "Created" }, 200: { description: "Already recorded (idempotent)" } },
         },
       },
-      "/payments/{id}": { delete: { summary: "Delete a payment by id or transaction id", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: ok("Deleted") } },
-      ...costPaths(rangeParams, ok),
+      "/payments/{id}": { delete: { summary: "Delete a payment by id or transaction id", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Deleted") } },
+      ...costPaths(rangeParams, websiteId, ok),
       "/goals": {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
-        post: { summary: "Track a goal server-side", requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
+        post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
       },
       "/goals/{goal}/properties": {
         get: {
@@ -301,6 +321,7 @@ export function openApiSpec(base: string) {
       "/crawls": {
         post: {
           summary: "Report requests from crawlers (AI crawlers, search engines) seen by your server; others are ignored",
+          parameters: [websiteId],
           requestBody: {
             required: true,
             content: {
@@ -320,8 +341,8 @@ export function openApiSpec(base: string) {
           responses: ok("Hits recorded and ignored"),
         },
       },
-      "/identify": { post: { summary: "Attach a user id, name, email and custom properties to a visitor", requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/IdentifyInput" } } } }, responses: ok("Identified") } },
-      "/funnels": { get: { summary: "List funnels", responses: ok("Funnels") } },
+      "/identify": { post: { summary: "Attach a user id, name, email and custom properties to a visitor", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/IdentifyInput" } } } }, responses: ok("Identified") } },
+      "/funnels": { get: { summary: "List funnels", parameters: [websiteId], responses: ok("Funnels") } },
       "/funnels/{funnelId}": { get: { summary: "Funnel conversion results", parameters: [{ name: "funnelId", in: "path", required: true, schema: { type: "string" } }, ...rangeParams], responses: ok("Funnel results") } },
       "/ltv": { get: { summary: "Customer lifetime value by first-touch source", parameters: [...rangeParams, { name: "group", in: "query", schema: { type: "string", enum: ["source", "channel", "country", "utm_campaign"] } }], responses: ok("LTV") } },
     },
