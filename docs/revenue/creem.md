@@ -23,7 +23,7 @@ OpenRev records Creem one-time payments, subscription payments (first charge and
    | `checkout.completed` | One-time purchases and first subscription payments |
    | `subscription.paid` | Subscription payments (renewals) |
    | `refund.created` | Refunds |
-   | `subscription.trialing`, `subscription.scheduled_cancel`, `subscription.canceled` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional) |
+   | `subscription.trialing`, `subscription.scheduled_cancel`, `subscription.canceled` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional). `subscription.trialing` also tells OpenRev about a free trial |
 
 4. Make sure the secret in OpenRev matches the endpoint's signing secret.
 
@@ -85,4 +85,4 @@ Creem redirects to your success URL with `?checkout_id=…`. If that page runs t
 ## Limitations
 
 - If a `subscription.paid` payload has no transaction details, the product price is used as the amount (it does not include tax or discounts).
-- A subscription payment is treated as the first one (not a renewal) when it happens within an hour of the subscription's creation.
+- A subscription payment is treated as the first one (not a renewal) when it happens within an hour of the subscription's creation, or is the first after a free trial and OpenRev received `subscription.trialing`.
