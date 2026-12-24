@@ -1,4 +1,4 @@
-import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink, PaymentRef } from "../services/payments";
 
 export interface ProviderField {
   key: string;
@@ -34,6 +34,8 @@ export interface ProviderResult {
   goals?: NormalizedGoal[];
   /** Payments that belong to a subscription, when the provider says so apart from the payment. */
   links?: PaymentLink[];
+  /** Other ids of payments, when refunds name a payment by one that the payment itself doesn't carry. */
+  refs?: PaymentRef[];
   /** Set when the event was valid but not relevant (shown in the integration log). */
   ignored?: string;
   /** The provider says this event is from its test mode. Left out when it doesn't say: a real sale is never taken for a test. */
@@ -78,4 +80,6 @@ export interface PaymentProvider {
   parse(req: WebhookRequest, config: ProviderConfig): Promise<ProviderResult>;
   /** Optional: import historical payments with API credentials (paginated). */
   importHistory?(config: ProviderConfig, cursor: string | null): Promise<ImportPage>;
+  /** Optional: the last checkout opened since a time (ms), paid or not, with the API key in field `apiKey`. For trying the checkout. */
+  lastCheckout?(config: ProviderConfig, since: number): Promise<NormalizedPayment | null>;
 }

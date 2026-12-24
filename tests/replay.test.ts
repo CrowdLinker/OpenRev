@@ -240,6 +240,33 @@ describe.each([
     expect(await replayUsage(db, (await getSite(db, siteId))!, NOW)).toMatchObject({ month: 6, fullToday: true, full: false });
   });
 
+  it("keeps to the monthly limit when visits start at once, and gives the place back when one fails", async () => {
+    await configure({ monthlyLimit: 10 });
+    for (let i = 0; i < 9; i++) await started(`session-${i}`, NOW - (12 - i) * DAY);
+    for (const id of ["session-a", "session-b", "session-c"]) await visit(id);
+    const broken = { ...rt, db: Object.assign(Object.create(db), { run: (sql: string, params?: never[]) => (sql.includes("INSERT INTO replay_recordings") ? Promise.reject(new Error("away")) : db.run(sql, params)) }) };
+    await expect(startRecording(broken, { sessionId: "session-a", href: "https://example.com/" }, { ip: "", userAgent: "Mozilla/5.0 Chrome/140.0.0.0", geo: null, optedOut: false }, NOW)).rejects.toThrow("away");
+    const results = await Promise.all(["session-a", "session-b", "session-c"].map((id) => start(id)));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect((await replayUsage(db, (await getSite(db, siteId))!, NOW)).month).toBe(10);
+  });
+
+  it("gets to every website, also when a run is cut short", async () => {
+    for (let i = 0; i < 3; i++) await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.org', 'x', 'UTC', 'USD', ?, 0)", [`rotate-${i}`, JSON.stringify({ replay: { enabled: true } })]);
+    const reached = new Set<unknown>();
+    for (let k = 0; k < 6; k++) {
+      let left = 1;
+      const run = (sql: string, params: unknown[] = []) => {
+        if (sql.startsWith("UPDATE replay_recordings") && left-- <= 0) throw new Error("too many queries");
+        if (sql.startsWith("UPDATE replay_recordings")) reached.add(params[1]);
+        return db.run(sql, params as never[]);
+      };
+      await maintainRecordings({ ...rt, db: Object.assign(Object.create(db), { run }) }, NOW + k * 600_000).catch(() => {});
+    }
+    for (let i = 0; i < 3; i++) expect(reached).toContain(`rotate-${i}`);
+    await db.run("DELETE FROM sites WHERE id LIKE 'rotate-%'");
+  });
+
   it("at the monthly limit, replaces the oldest ordinary recording and keeps those that matter", async () => {
     await configure({ monthlyLimit: 10 });
     const ids: string[] = [];

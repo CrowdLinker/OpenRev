@@ -277,28 +277,38 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   const day = await db.first<{ n: number }>(`SELECT ${column} AS n FROM replay_days WHERE site_id = ? AND day = ?`, [site.id, today]);
   if (Number(day?.n ?? 0) >= max) return matters ? no("daily_limit") : full(site.id, "daily_limit");
   // A full month: a visit that matters takes the place of an ordinary one.
-  if ((await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit) {
+  const over = (await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit;
+  if (over) {
     if (!matters) return full(site.id, "limit");
     if (!(await makeRoom(rt, site, settings, now))) return no("limit");
   }
+  // Both limits are checked again in the statement that counts, so that visits starting at once can't pass them. Today's
+  // row is the one that changes, and it's locked by then. After making room the month may still be over a lowered limit.
   const counted = await db.run(
     `INSERT INTO replay_days (site_id, day, ${column}) VALUES (?, ?, 1)
-     ON CONFLICT (site_id, day) DO UPDATE SET ${column} = replay_days.${column} + 1 WHERE replay_days.${column} < ?`,
-    [site.id, today, max],
+     ON CONFLICT (site_id, day) DO UPDATE SET ${column} = replay_days.${column} + 1 WHERE replay_days.${column} < ?
+       AND replay_days.ordinary + replay_days.matters - replay_days.removed
+         + (SELECT COALESCE(SUM(o.ordinary + o.matters - o.removed), 0) FROM replay_days o WHERE o.site_id = ? AND o.day >= ? AND o.day < ?) < ?`,
+    [site.id, today, max, site.id, `${today.slice(0, 7)}-01`, today, over ? Number.MAX_SAFE_INTEGER : settings.monthlyLimit],
   );
-  if (!counted.changes) return no("daily_limit");
+  if (!counted.changes) return no("limit");
+  const uncount = () => db.run(`UPDATE replay_days SET ${column} = ${column} - 1 WHERE site_id = ? AND day = ?`, [site.id, today]);
   const id = uuid();
   // Only while the visit and the website are still there: one deleted meanwhile must not get a recording after all.
-  const added = await db.run(
+  const adding = db.run(
     `INSERT INTO replay_recordings (id, site_id, session_id, visitor_id, started_at, last_at, entry_page)
      SELECT ?, s.site_id, s.id, s.visitor_id, CAST(? AS BIGINT), CAST(? AS BIGINT), ? FROM sessions s
       WHERE s.id = ? AND s.site_id = ? AND s.visitor_id = ? AND EXISTS (SELECT 1 FROM sites w WHERE w.id = s.site_id)
      ON CONFLICT (site_id, session_id) DO NOTHING`,
     [id, now, now, path, sessionId, site.id, session.visitor_id],
   );
+  const added = await adding.catch(async (err) => {
+    await uncount();
+    throw err;
+  });
   if (added.changes) return answer(id);
   // Another tab of the same visit was first, or the visit is gone.
-  await db.run(`UPDATE replay_days SET ${column} = ${column} - 1 WHERE site_id = ? AND day = ?`, [site.id, today]);
+  await uncount();
   const other = await existing();
   return other ? resume(other) : no("no_visit");
 }
@@ -562,9 +572,12 @@ export const deleteRecording = async (rt: Runtime, siteId: string, id: string) =
 
 export const deleteAllRecordings = (rt: Runtime, siteId: string) => deleteWhere(rt, "site_id = ?", [siteId]);
 
-/** Deletes every recording of a person. Call it before their sessions are deleted. */
-export const deleteVisitorRecordings = (rt: Runtime, siteId: string, visitorId: string) =>
-  deleteWhere(rt, "site_id = ? AND (visitor_id = ? OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?))", [siteId, visitorId, siteId, visitorId]);
+/** Deletes every recording of these visitors (up to 40). Call it before their sessions are deleted. */
+export function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds: string | string[]) {
+  const ids = [visitorIds].flat();
+  const own = `visitor_id IN (${ids.map(() => "?").join(", ")})`;
+  return deleteWhere(rt, `site_id = ? AND (${own} OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND ${own}))`, [siteId, ...ids, siteId, ...ids]);
+}
 
 /** An upload that began before the row was marked has ended by then. */
 const UPLOAD_MS = 2 * 60_000;
@@ -602,17 +615,19 @@ export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<nu
  * rows of those without files. Also runs without storage, when it was set up once.
  */
 export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise<void> {
-  // Only websites that ever saved replay settings can have recordings.
-  const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%'`);
+  await rt.db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
+  await rt.db.run("DELETE FROM jobs WHERE name LIKE 'replay-full:%' AND last_run_at < ?", [now - FULL_MS]);
+  await rt.db.run("DELETE FROM replay_days WHERE day < ?", [dayOf(now - 62 * 86_400_000)]);
+  // Only websites that ever saved replay settings can have recordings. Each run begins with another one, so that all
+  // get their turn when there are more than the queries D1 allows per run.
+  const sites = await rt.db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE settings LIKE '%"replay"%' ORDER BY id`);
+  sites.push(...sites.splice(0, Math.floor(now / 600_000) % (sites.length || 1)));
   for (const row of sites) {
     const settings = replaySettings(parseSettings(row.settings));
     const days = Math.min(settings.keepDays, rt.config.retentionDays && rt.config.retentionDays > 0 ? rt.config.retentionDays : Infinity);
     await rt.db.run(`UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL AND started_at < ?`, [now, row.id, now - days * 86_400_000]);
     if (settings.enabled) await markVisits(rt.db, row.id, settings, now - 3 * 86_400_000, now);
   }
-  await rt.db.run("DELETE FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? AND parts = 0", [now - 86_400_000]);
-  await rt.db.run("DELETE FROM jobs WHERE name LIKE 'replay-full:%' AND last_run_at < ?", [now - FULL_MS]);
-  await rt.db.run("DELETE FROM replay_days WHERE day < ?", [dayOf(now - 62 * 86_400_000)]);
 }
 
 /** Another server may have gone on recording for a moment after a website was deleted. Reads every row: once a day. */

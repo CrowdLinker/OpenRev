@@ -1,5 +1,6 @@
 /**
- * Outbound POSTs to user-configured URLs (alert webhooks) on Node.
+ * Outbound requests on Node to URLs that other people chose: alert webhooks (POST), and the descriptions of apps that
+ * ask to connect (GET).
  *
  * The connection uses an address that `publicLookup` has checked, so a hostname can't pass a check with
  * a public address and then resolve to an internal one for the actual request (DNS rebinding).
@@ -47,5 +48,27 @@ export function postPublic(url: URL, body: string, headers: Record<string, strin
     );
     req.on("error", reject);
     req.end(body);
+  });
+}
+
+/**
+ * GETs an https URL through `publicLookup`. Redirects aren't followed. Rejects when the answer is longer than
+ * `maxBytes` or takes longer than `timeoutMs`.
+ */
+export function getPublic(url: URL, headers: Record<string, string>, maxBytes: number, timeoutMs = 5000): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: "GET", headers, lookup: publicLookup as never, signal: AbortSignal.timeout(timeoutMs) }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxBytes) req.destroy(new Error("The answer is too long"));
+        else chunks.push(chunk);
+      });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
   });
 }

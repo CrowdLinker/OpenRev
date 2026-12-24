@@ -200,6 +200,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 - **CLI**: `npx openrev-cli stats`, `top pages`, `live`, `mrr` and more in your terminal, with `--json` for scripts ([guide](docs/guides/cli.md)).
 - **Social**: posts on 𝕏 (beta) and Hacker News that mention or link to you, with the visitors and revenue each one brings, link-in-bio attribution for 𝕏 profiles, and link-in-bio pages like Linktree as sources ([docs](docs/features/social.md)).
 - **AI crawlers**: which AI crawlers (GPTBot, ClaudeBot, ChatGPT-User…) read which pages, reported by a few lines of server middleware, next to the visitors and revenue that AI assistants send ([docs](docs/features/ai-crawlers.md)).
+- **Page speed**: how fast your pages load for real visitors (Core Web Vitals), whether slow visits buy less, and which page to fix first ([docs](docs/tracking/page-speed.md)).
 - **Team and sharing**: unlimited websites and members (owner, admin, viewer), a "Can see revenue" permission per member, invitation links, and public read-only dashboards that hide personal data, and revenue too if you choose.
 - **Live badge**: show "3 online · 1,297 visitors today" on your site, linking to your public dashboard ([docs](docs/features/live-badge.md)).
 - **Alerts**: new sales and refunds with source, country and journey, goal completions, traffic spikes, and daily or weekly digests to Slack, Discord, Telegram, email or webhooks.
@@ -261,7 +262,7 @@ curl "https://analytics.example.com/api/v1/analytics/breakdowns/source?period=30
   -H "Authorization: Bearer or_xxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-**MCP server.** Ask Claude, Cursor or any MCP client *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
+**MCP server.** [Connect ChatGPT or Claude](docs/guides/assistants.md) by signing in, or any MCP client with an API key, and ask *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
 ```bash
 claude mcp add --transport http openrev https://analytics.example.com/mcp \

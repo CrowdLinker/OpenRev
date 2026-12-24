@@ -1,10 +1,13 @@
 import type { Runtime } from "../context";
+import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
-import { deleteOldRows } from "./retention";
+import { deleteOldRows, passDays } from "./retention";
+import { rollUp } from "./rollups";
+import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
@@ -61,15 +64,17 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   await run("alert-secrets", 3_600_000, () => sealAlertSecrets(rt));
 
   // The syncs share one statement budget, since D1 runs about 1,000 queries per Worker invocation. They take turns
-  // going first, so neither can hold the other back.
+  // going first, so none can hold the others back.
   const budget = { left: SYNC_BUDGET, wrote: false };
   const syncs = [
     // Each round syncs a few days per connected website; recent days refresh every 6 hours, then history fills in.
     () => run("search-console", 10 * 60_000, () => syncAllSearchConsole(rt, now, budget)),
     // Hacker News is checked every hour and 𝕏 every 6 hours; each website keeps its own times.
     () => run("social", 10 * 60_000, () => syncAllSocial(rt, now, budget)),
+    // Ad accounts: the last days every 6 hours, 30 days once a day, then history.
+    () => run("ads", 10 * 60_000, () => syncAllAds(rt, now, budget)),
   ];
-  if (Math.floor(now / 600_000) % 2) syncs.reverse();
+  syncs.push(...syncs.splice(0, Math.floor(now / 600_000) % syncs.length));
   for (const sync of syncs) await sync();
 
   await run("speed-rates", 3 * 3_600_000, () => updateSpeedRates(rt.db, now));
@@ -80,6 +85,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
+    await cleanAssistants(rt.db, now);
     await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
     await deleteOldTestPayments(rt.db, now);
     await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
@@ -89,9 +95,15 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
+  // Daily totals of a database that's filling up. Before old rows go, so that their days are added up first.
+  if (rt.config.rawMaxGb) await run("rollups", 60_000, () => rollUp(rt, now));
+
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
-  if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+  if (days && days > 0) {
+    const cutoff = now - days * 86_400_000;
+    await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
+  }
 
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
   await run("replay", 10 * 60_000, () => maintainRecordings(rt, now));

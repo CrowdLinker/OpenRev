@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Smartphone } from "lucide-react";
 import { useLocationProperty } from "wouter/use-browser-location";
 import { encode } from "uqr";
+import { AssistantsSection, RemainingAccess } from "../components/Assistants";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { publicBase } from "../lib/base";
@@ -90,7 +91,10 @@ export function AccountPage() {
               </div>
             </form>
           </Section>
-          <Section title="Password">
+          <Section
+            title="Password"
+            description="A new password signs you out everywhere else and disconnects your assistants. API keys and account tokens keep working."
+          >
             <form
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={async (e) => {
@@ -121,10 +125,17 @@ export function AccountPage() {
                 <ErrorBox error={pwMsg} />
               </div>
             </form>
+            {pwOk && (
+              <div className="mt-4">
+                <RemainingAccess />
+              </div>
+            )}
           </Section>
         </>
       )}
       {showsPhone && <PhoneSection onPaired={() => setPaired((n) => n + 1)} />}
+      {/* A new password ends the connections: the list loads again. */}
+      <AssistantsSection key={String(pwOk)} />
       <Section title="Account tokens" description="Account tokens (ort_…) work across all your websites with the API, CLI tools and MCP. Pass websiteId with each request.">
         <KeysList version={paired} label="Account token" listPath="/api/account/tokens" createPath="/api/account/tokens" deletePath={(id) => `/api/account/tokens/${id}`} />
       </Section>
@@ -369,6 +380,8 @@ interface UsageMonth {
 interface UsageReport {
   months: UsageMonth[];
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
+  problems?: { site: string; day: string; since: string; differs: string[] }[];
+  waitingDays?: number;
 }
 
 /** "2026-12" → "Dec 2026" */
@@ -419,6 +432,20 @@ function UsageSection() {
         <Loading />
       ) : (
         <div className="space-y-6">
+          {data?.problems?.map((p) => (
+            <div key={p.site} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              <p>
+                The visits of <strong>{data.sites.find((s) => s.id === p.site)?.name ?? p.site}</strong> on {p.day} can't be added up since {p.since.slice(0, 10)}. Until that's
+                solved, its old visits stay and the database keeps growing. RETENTION_DAYS, if it's set, deletes a day that keeps failing for three days, without keeping its totals.
+              </p>
+              <p className="mt-1 break-words text-xs">{p.differs.join("; ")}</p>
+            </div>
+          ))}
+          {!!data?.waitingDays && (
+            <p className="text-sm text-zinc-500">
+              {num(data.waitingDays, false)} {data.waitingDays === 1 ? "day is" : "days are"} older than RETENTION_DAYS, and will be deleted once {data.waitingDays === 1 ? "it's" : "they're"} added up.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <UsageTile label="This month so far" month={current} />
             <UsageTile label="Last month" month={previous} />

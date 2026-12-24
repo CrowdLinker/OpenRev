@@ -586,6 +586,82 @@ CREATE INDEX IF NOT EXISTS payment_links_subscription ON payment_links (site_id,
 `,
   },
   {
+    id: 17,
+    name: "daily totals",
+    // Totals per website and day, for websites too big to keep every visit for ever (services/rollups.ts). A row of
+    // rollup_days is written last, once the day's totals were checked against the raw rows. rollup_hours has the same
+    // totals per hour, and rollup_stats per value of a dimension (source, page, country...). g1 to g8 say how long ago
+    // the day's visitors came before, so visitors can be counted over many days without counting anyone twice.
+    // sites.rolled_until: every day before it has totals. sites.raw_from: raw rows before it may be gone.
+    // sites.rollup_version changes when a day that's being added up is out of date. rollup_days.redo: to be added up again.
+    // Rows are kept in the order of their key alone (WITHOUT ROWID), which halves their size; PostgreSQL has no such
+    // tables, so migrationSql leaves those words out there.
+    sql: `
+ALTER TABLE sites ADD COLUMN rolled_until BIGINT;
+ALTER TABLE sites ADD COLUMN raw_from BIGINT;
+ALTER TABLE sites ADD COLUMN rollup_version TEXT;
+CREATE TABLE IF NOT EXISTS rollup_days (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  ts_end BIGINT NOT NULL,
+  visitors INTEGER NOT NULL,
+  new_visitors INTEGER NOT NULL,
+  visits INTEGER NOT NULL,
+  pageviews INTEGER NOT NULL,
+  bounces INTEGER NOT NULL,
+  duration BIGINT NOT NULL,
+  views INTEGER NOT NULL,
+  goals INTEGER NOT NULL,
+  outbounds INTEGER NOT NULL,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  redo INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_hours (
+  site_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  visitors INTEGER NOT NULL DEFAULT 0,
+  new_visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rollup_stats (
+  site_id TEXT NOT NULL,
+  dim TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  value TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '',
+  visitors INTEGER NOT NULL DEFAULT 0,
+  visits INTEGER NOT NULL DEFAULT 0,
+  pageviews INTEGER NOT NULL DEFAULT 0,
+  bounces INTEGER NOT NULL DEFAULT 0,
+  duration BIGINT NOT NULL DEFAULT 0,
+  events INTEGER NOT NULL DEFAULT 0,
+  g1 INTEGER NOT NULL DEFAULT 0,
+  g2 INTEGER NOT NULL DEFAULT 0,
+  g3 INTEGER NOT NULL DEFAULT 0,
+  g4 INTEGER NOT NULL DEFAULT 0,
+  g5 INTEGER NOT NULL DEFAULT 0,
+  g6 INTEGER NOT NULL DEFAULT 0,
+  g7 INTEGER NOT NULL DEFAULT 0,
+  g8 INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, dim, ts, value, meta)
+) WITHOUT ROWID;
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
@@ -597,6 +673,19 @@ ALTER TABLE payments ADD COLUMN match_reason TEXT;
 ALTER TABLE payments ADD COLUMN origin TEXT;
 CREATE INDEX IF NOT EXISTS payments_unexplained ON payments (site_id, ts, id)
   WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL);
+`,
+  },
+  {
+    id: 20,
+    name: "link payments later and by hand",
+    // match_set_by: the payment whose source the owner set by hand, on it and on those of the same customer that followed.
+    // match_before: how it was linked until then, for undoing it. The reasons are worked out again, since a payment
+    // now follows its customer's others (services/link.ts).
+    sql: `
+ALTER TABLE payments ADD COLUMN match_set_by TEXT;
+ALTER TABLE payments ADD COLUMN match_before TEXT;
+CREATE INDEX IF NOT EXISTS payments_set_by ON payments (match_set_by) WHERE match_set_by IS NOT NULL;
+UPDATE payments SET match_reason = NULL WHERE last_session_id IS NULL AND match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced', 'unknown');
 `,
   },
   {
@@ -623,6 +712,92 @@ CREATE TABLE IF NOT EXISTS test_payments (
 );
 CREATE INDEX IF NOT EXISTS test_payments_last ON test_payments (site_id, integration_id, received_at);
 CREATE INDEX IF NOT EXISTS test_payments_old ON test_payments (received_at);
+`,
+  },
+  {
+    id: 22,
+    name: "connected assistants",
+    // Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in (services/assistants.ts).
+    // assistant_clients: apps that can ask. `id` is their client ID: made up here for apps that register themselves,
+    // or the address of the app's own description (`fetched_at` says when it was read). `opened_at`: someone signed in
+    // opened its consent page. `used_at`: someone allowed it.
+    // assistants: one row each time a person allows an app. It's connected once the app has exchanged its code.
+    // `resource` is the MCP server's address its tokens are for. `ended_at`: OpenRev ended the connection because a code
+    // or refresh token was used twice; the row stays a while to tell the person.
+    // assistant_sites: the websites the person picked, and whether they allowed (and had) revenue there.
+    // assistant_codes and assistant_tokens: `id` is the SHA-256 of the code or token, which isn't stored. `used_at` is
+    // when a code or refresh token was exchanged: a second try with it means that someone copied it. `claim` is which
+    // request exchanged it last. `parent` is the refresh token a token came from, and `reuses` how often a used one
+    // gave new tokens again.
+    sql: `
+CREATE TABLE IF NOT EXISTS assistant_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  fetched_at BIGINT,
+  opened_at BIGINT,
+  used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistant_clients_unused ON assistant_clients (created_at) WHERE used_at IS NULL AND opened_at IS NULL;
+CREATE TABLE IF NOT EXISTS assistants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  connected_at BIGINT,
+  last_used_at BIGINT,
+  ended_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS assistants_user ON assistants (user_id);
+CREATE INDEX IF NOT EXISTS assistants_client ON assistants (client_id);
+CREATE TABLE IF NOT EXISTS assistant_sites (
+  assistant_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  revenue INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (assistant_id, site_id)
+);
+CREATE INDEX IF NOT EXISTS assistant_sites_site ON assistant_sites (site_id);
+CREATE TABLE IF NOT EXISTS assistant_codes (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT
+);
+CREATE INDEX IF NOT EXISTS assistant_codes_assistant ON assistant_codes (assistant_id);
+CREATE TABLE IF NOT EXISTS assistant_tokens (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  claim TEXT,
+  parent TEXT,
+  reuses INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS assistant_tokens_assistant ON assistant_tokens (assistant_id);
+CREATE INDEX IF NOT EXISTS assistant_tokens_parent ON assistant_tokens (parent);
+`,
+  },
+  {
+    id: 23,
+    name: "who ended or opened an assistant",
+    // assistants.ended_by: 'app' when the app ended its own connection, 'openrev' when a code or refresh token was used
+    // twice. Empty on rows that ended before this, all of them by OpenRev. assistant_clients.opened_by: who last
+    // opened the app's consent page, so that only the last few they never allowed are kept. assistant_tokens_recent: for
+    // counting a connection's latest refreshes.
+    sql: `
+ALTER TABLE assistants ADD COLUMN ended_by TEXT;
+ALTER TABLE assistant_clients ADD COLUMN opened_by TEXT;
+CREATE INDEX IF NOT EXISTS assistant_clients_opened ON assistant_clients (opened_by, opened_at) WHERE used_at IS NULL AND opened_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS assistant_tokens_recent ON assistant_tokens (assistant_id, kind, expires_at);
 `,
   },
   {
@@ -670,6 +845,70 @@ CREATE TABLE IF NOT EXISTS cost_versions (
 `,
   },
   {
+    id: 25,
+    name: "ad accounts",
+    // ad_accounts: the ad account a website reads, one per platform (services/ads.ts). ad_costs: what each campaign and
+    // ad group or ad cost per day of the website; '' where the platform has none. `amount` is in the account's
+    // currency, `cost` in the website's. ad_names: their latest names. ad_tags: the utm_campaign visits of a campaign
+    // carried, '' for none. ad_accounts.version changes with every write, so that a slow sync can't undo a later one. On visits:
+    // which ad they came from, by the platform's own ids (lib/ad-ids.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS ad_accounts (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT,
+  login_id TEXT,
+  currency TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  config TEXT NOT NULL,
+  auto_tagging INTEGER,
+  oldest TEXT,
+  newest TEXT,
+  recent_synced_at BIGINT,
+  settled_at BIGINT,
+  last_error TEXT,
+  retry_at BIGINT,
+  version TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform)
+);
+CREATE TABLE IF NOT EXISTS ad_costs (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  day TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  ad_group_id TEXT NOT NULL DEFAULT '',
+  ad_id TEXT NOT NULL DEFAULT '',
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  cost BIGINT NOT NULL,
+  clicks BIGINT NOT NULL DEFAULT 0,
+  impressions BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, ad_platform, day, campaign_id, ad_group_id, ad_id)
+);
+CREATE TABLE IF NOT EXISTS ad_names (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  level TEXT NOT NULL,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform, level, id)
+);
+CREATE TABLE IF NOT EXISTS ad_tags (
+  site_id TEXT NOT NULL,
+  ad_platform TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (site_id, ad_platform, campaign_id, tag)
+);
+ALTER TABLE sessions ADD COLUMN ad_platform TEXT;
+ALTER TABLE sessions ADD COLUMN campaign_id TEXT;
+ALTER TABLE sessions ADD COLUMN ad_group_id TEXT;
+ALTER TABLE sessions ADD COLUMN ad_id TEXT;
+`,
+  },
+  {
     id: 27,
     name: "how payments came in",
     // How a payment reached OpenRev: 'webhook' (signed), 'webhook_token' (only a secret address), 'import' or 'api'.
@@ -697,6 +936,36 @@ CREATE TABLE IF NOT EXISTS speed_stats (
 ${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => `  ${m}${i} INTEGER NOT NULL DEFAULT 0,`)).join("\n")}
   PRIMARY KEY (site_id, dim, ts, value, device)
 ) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 30,
+    name: "trials and plan prices on payment links",
+    // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
+    // trial ended. plan_amount: the plan's full price per billing period, before tax, in the payment's minor units.
+    // plan_interval: how often it bills. partial_tax: only set when the payment is for just part of a billing period, its
+    // total divided by its total before tax.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN trial_ended_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN plan_amount BIGINT;
+ALTER TABLE payment_links ADD COLUMN partial_tax DOUBLE PRECISION;
+ALTER TABLE payment_links ADD COLUMN plan_interval TEXT;
+ALTER TABLE payment_links ADD COLUMN plan_interval_count INTEGER;
+`,
+  },
+  {
+    id: 31,
+    name: "other ids of payments",
+    // Another id that a provider's refunds use for a payment: a Stripe invoice's PaymentIntent.
+    sql: `
+CREATE TABLE IF NOT EXISTS payment_refs (
+  site_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, provider, ref)
+);
 `,
   },
   {
@@ -773,6 +1042,23 @@ CREATE TABLE IF NOT EXISTS seller_reports (
 CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
 ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
 `,
   },
 ];

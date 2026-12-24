@@ -18,14 +18,16 @@ import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref 
 import { pagePolicy } from "../server/lib/page-policy";
 import { isReportPath, REPORT_HEADERS } from "../server/lib/seller-report";
 import type { Database } from "../server/db/types";
+import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
-import { postPublic } from "./public-post";
+import { getPublic, postPublic } from "./public-post";
 
 type Env = Record<string, string | undefined>;
 
@@ -89,10 +91,12 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           resendApiKey: env.RESEND_API_KEY || undefined,
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
           ...googleOAuthConfigFromEnv(env),
+          ...adsConfigFromEnv(env),
           provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+          rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
@@ -101,6 +105,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         },
         waitUntil: (p) => keepAlive(p.catch((err) => console.error("[openrev] background task failed:", err))),
         postPublic: (url, body, headers) => postPublic(url, body, headers),
+        getPublic,
         smtpConnect: connectNodeSocket,
         replay: replayStorage(env),
       }),
@@ -138,7 +143,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   async function dashboard(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (!indexHtml || (request.method !== "GET" && request.method !== "HEAD")) return null;
-    if (/^\/(api|mcp)(\/|$)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
+    if (/^\/((api|mcp)(\/|$)|\.well-known\/(oauth|openid)-)/.test(path) || !(isDashboardRoute(path) || path === "/index.html")) return null;
     // With proxy sign-in, OpenRev's own sign-in pages go to the proxy's login page: the app answers them.
     if (proxyAuthEnabled({ proxyAuth }) && isProxyOffPage(path)) return null;
     const basePath = requestBasePath(request.headers.get("x-forwarded-prefix"), prefixConfig);
