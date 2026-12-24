@@ -3,6 +3,7 @@
  *
  *   node scripts/bench-rollups.mjs fill bench.db --pageviews 1000000 --months 12
  *   node scripts/bench-rollups.mjs roll bench.db     gives every day its totals (RAW_MAX_GB), and times it
+ *   node scripts/bench-rollups.mjs compare bench.db  times 12-month reports on raw rows and on the totals, and compares them
  *
  * Visits, pages per visit, sources, countries, returning visitors, goals and payments follow rough real-world shapes: a
  * few pages and sources get most of the traffic, and most visitors come once. The same seed gives the same visits, with other IDs.
@@ -193,9 +194,51 @@ async function roll() {
   await db.close();
 }
 
+/** The reports of the dashboard over the last 12 months, once from the raw rows and once from the daily totals. */
+async function compare() {
+  const { nodeSqliteDatabase, stats, getSite, buildStatsQuery } = await load();
+  const db = await nodeSqliteDatabase(file);
+  const { id } = await db.first("SELECT id FROM sites LIMIT 1");
+  const site = await getSite(db, id);
+  if (!site.rolled_until) throw new Error("Run roll first");
+  const end = new Date(site.rolled_until).toISOString().slice(0, 10);
+  const start = new Date(site.rolled_until - 364 * 86_400_000).toISOString().slice(0, 10);
+  const sources = { raw: { ...site, rolled_until: undefined, raw_from: undefined }, totals: site };
+  const reports = {
+    overview: (q) => stats.overview(db, q, false),
+    chart: (q) => stats.timeseries(db, q),
+    ...Object.fromEntries(["source", "page", "entry_page", "city", "country", "goal"].map((dim) => [`breakdown ${dim}`, (q) => stats.breakdown(db, q, dim, { limit: 100 })])),
+  };
+  const worst = {};
+  for (const [name, run] of Object.entries(reports)) {
+    const out = {};
+    const ms = {};
+    for (const [source, from] of Object.entries(sources)) {
+      const q = await buildStatsQuery(db, from, { from: start, to: end }, { revenue: true });
+      const t = performance.now();
+      out[source] = await run(q);
+      ms[source] = Math.round(performance.now() - t);
+    }
+    const flat = (r) => (Array.isArray(r) ? r.map((x) => [`${x.date ?? `${x.value}|${name === "breakdown city" ? x.meta : ""}`}`, x]) : [["", r.current]]);
+    const other = new Map(flat(out.totals));
+    let different = 0;
+    let off = 0;
+    for (const [key, a] of flat(out.raw)) {
+      const b = other.get(key);
+      // A value near the end of a top 100 by visitors can be just outside the other one.
+      if (!b) continue;
+      if (["sessions", "pageviews", "completions", "revenue", "payments", "customers"].some((k) => a[k] !== undefined && a[k] !== b[k])) different++;
+      if (a.visitors > 1000) off = Math.max(off, Math.abs(b.visitors / a.visitors - 1));
+    }
+    worst[name] = off;
+    console.log(`${name.padEnd(22)} raw ${String(ms.raw).padStart(6)} ms, totals ${String(ms.totals).padStart(5)} ms. Rows with other totals: ${different}. Visitors at most ${(off * 100).toFixed(1)}% off`);
+  }
+  await db.close();
+}
+
 const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 
-const commands = { fill, roll };
+const commands = { fill, roll, compare };
 if (!file || !commands[command]) {
   console.log(`Usage: node scripts/bench-rollups.mjs <${Object.keys(commands).join("|")}> <file.db> [--pageviews 1000000] [--months 12]`);
   process.exit(1);
