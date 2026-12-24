@@ -21,7 +21,8 @@ export function openPage(raw: URL, headers: Record<string, string>, opts: { time
       // A connection of its own: a kept one could have been opened without the check.
       { method: "GET", agent: false, headers: { ...headers, "Accept-Encoding": "identity" }, lookup: publicLookup as never, signal: AbortSignal.timeout(opts.timeoutMs) },
       (res) => {
-        const ends = url.protocol === "https:" ? Date.parse((res.socket as TLSSocket).getPeerCertificate?.()?.valid_to ?? "") : NaN;
+        const certificate = url.protocol === "https:" ? (res.socket as TLSSocket).getPeerCertificate?.() : undefined;
+        const time = (v: string | undefined) => (Number.isFinite(Date.parse(v ?? "")) ? Date.parse(v!) : null);
         const chunks: Buffer[] = [];
         let size = 0;
         let done = false;
@@ -33,7 +34,8 @@ export function openPage(raw: URL, headers: Record<string, string>, opts: { time
             headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")])),
             body: Buffer.concat(chunks).subarray(0, opts.maxBytes).toString("utf8"),
             truncated,
-            certificateEnds: Number.isFinite(ends) ? ends : null,
+            certificateEnds: time(certificate?.valid_to),
+            certificateStarts: time(certificate?.valid_from),
           });
         };
         res.on("data", (chunk: Buffer) => {

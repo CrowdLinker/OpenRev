@@ -35,7 +35,7 @@ interface HealthResponse {
   pageviews: number;
   enough: boolean;
   status_share: number | null;
-  site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | null; pages: number };
+  site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | "slow" | null; pages: number };
   problems: Problem[];
   ignored: Problem[];
   ended: Problem[];
@@ -144,6 +144,7 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
           refused: `Your website turned OpenRev away (${timeAgo(check.checked_at)}), so this can't tell much. If you use a firewall or bot protection, allow "OpenRevBot".`,
           not_allowed: `Your robots.txt asks OpenRevBot to stay away (${timeAgo(check.checked_at)}), so OpenRev doesn't look.`,
           no_visits: "OpenRev looks once visits to your website came in, so that it only opens websites with your tracking code.",
+          slow: `OpenRev ran out of time ${timeAgo(check.checked_at)}: your website answers slowly, or this server's network has a problem. It tries again later.`,
           no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again soon.`,
         }[check.outcome ?? "ok"];
   return (

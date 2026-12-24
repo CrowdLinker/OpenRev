@@ -101,6 +101,7 @@ export interface PublicResponse {
   truncated: boolean;
   /** When the website's certificate ends (Node and Vercel). */
   certificateEnds: number | null;
+  certificateStarts?: number | null;
 }
 
 export interface Runtime {
