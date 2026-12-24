@@ -79,6 +79,16 @@ export function usageCountQuery(now: number, previous: number) {
           WHERE site_id IN (SELECT id FROM sites) AND type = 'pageview' AND ts >= ? AND ts < ?
           GROUP BY site_id, m`,
     params: [...inner, starts[0], now + 1],
+    // Websites whose older raw rows are gone: hours of the daily totals before that day, and events from it on. Hours
+    // start on the hour in UTC (services/rollups.ts), so months are made of whole ones.
+    rolled: (site: { id: string; raw_from: number }) => ({
+      sql: `SELECT x.m AS m, SUM(x.n) AS n FROM (
+              SELECT ${month} AS m, SUM(views) AS n FROM rollup_hours WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY m
+              UNION ALL
+              SELECT ${month} AS m, COUNT(*) AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? AND ts < ? GROUP BY m
+            ) x GROUP BY x.m`,
+      params: [...inner, site.id, starts[0], Math.min(site.raw_from, now + 1), ...inner, site.id, Math.max(site.raw_from, starts[0]), now + 1],
+    }),
   };
 }
 
@@ -87,9 +97,9 @@ const withProblems = (problems: NonNullable<UsageReport["problems"]>) => (proble
 /** Pageviews in the current UTC month so far and the `months` whole months before it. */
 export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
   const now = opts.now ?? Date.now();
-  const { starts, labels, sql, params } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
+  const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
   const [sites, counts, problems, waiting] = await Promise.all([
-    db.all<{ id: string; name: string; domain: string; timezone: string }>("SELECT id, name, domain, timezone FROM sites ORDER BY created_at ASC, id ASC"),
+    db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
     retentionWaiting(db, now),
@@ -97,7 +107,13 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
 
   const perSite = new Map(sites.map((s) => [s.id, labels.map(() => 0)]));
   const total = labels.map(() => 0);
-  for (const row of counts) {
+  const gone = sites.filter((s) => s.raw_from !== null && Number(s.raw_from) > starts[0]).map((s) => ({ id: s.id, raw_from: Number(s.raw_from) }));
+  const all = counts.filter((row) => !gone.some((s) => s.id === row.site_id));
+  for (const s of gone) {
+    const q = rolled(s);
+    all.push(...(await db.all<{ m: number; n: number }>(q.sql, q.params)).map((row) => ({ ...row, site_id: s.id })));
+  }
+  for (const row of all) {
     const m = Number(row.m);
     const n = Number(row.n);
     const site = perSite.get(row.site_id);

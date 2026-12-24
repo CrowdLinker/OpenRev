@@ -23,7 +23,7 @@ interface CrawlerRow {
 
 interface CrawlerResponse {
   currency: string;
-  range: { from: number; to: number; interval: string };
+  range: { from: number; to: number; interval: string; estimated?: boolean };
   summary: Record<Category, number> & { hits: number; crawlers: number; pages: number; ai_visitors: number; ai_sessions: number; ai_revenue: number };
   timeseries: ({ date: string; start: number } & Record<Category, number>)[];
   crawlers: CrawlerRow[];
@@ -95,7 +95,7 @@ export function CrawlersPage() {
                 {CATEGORIES.map((c) => (
                   <Tile key={c.key} label={c.label} value={num(s[c.key], false)} sub={c.sub} help={c.help} dot={c.dot} />
                 ))}
-                <Tile label="Visitors from AI" value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants" />
+                <Tile label={d.range.estimated ? "Visitors from AI (about)" : "Visitors from AI"} value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants" />
                 {!hideRevenue && <Tile label="Revenue from AI" value={money(s.ai_revenue, cur)} sub="from those visits" tone="money" />}
               </div>
 

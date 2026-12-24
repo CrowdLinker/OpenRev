@@ -20,7 +20,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
@@ -259,7 +259,7 @@ export function v1Routes() {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await mrrReport(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
+    return ok(c, await mrrReport(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/profit", async (c) => {
@@ -267,7 +267,7 @@ export function v1Routes() {
     requireRevenue(c);
     const q = await query(c, s);
     const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
-    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q) });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
   });
 
   app.get("/analytics/search-keywords", async (c) => {
@@ -278,21 +278,21 @@ export function v1Routes() {
       limit: Number(c.req.query("limit") || 50),
       sort: sort === "revenue" || sort === "impressions" ? sort : "clicks",
     });
-    return ok(c, report.rows, { totals: report.totals, currency: s.currency, range: rangeInfo(q) });
+    return ok(c, report.rows, { totals: report.totals, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/crawlers", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
     const report = await crawlerReport(c.get("rt").db, q, { timezone: s.timezone, category: c.req.query("category") });
-    return ok(c, report, { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, report, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
   });
 
   app.get("/analytics/social", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
     const report = await socialReport(c.get("rt").db, q, { platform: c.req.query("platform"), limit: Number(c.req.query("limit")) || undefined });
-    return ok(c, report, { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, report, { currency: s.currency, range: rangeInfo(q, "visits") });
   });
 
   app.get("/analytics/speed", async (c) => {
@@ -312,20 +312,20 @@ export function v1Routes() {
     requireRevenue(c);
     const q = await query(c, s);
     const group = mrrGroup(c.req.query("group"));
-    return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q) });
+    return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/traced", async (c) => {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/installs", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
-    return ok(c, await installReport(c.get("rt").db, q, installGroup(c.req.query("group"))), { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, await installReport(c.get("rt").db, q, installGroup(c.req.query("group"))), { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/breakdowns/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));
@@ -344,7 +344,7 @@ export function v1Routes() {
       limit: Number(c.req.query("limit") || 50),
       offset: Number(c.req.query("offset") || 0),
     });
-    return ok(c, rows, { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, rows, { currency: s.currency, range: rangeInfo(q, customersOnly ? "payments" : "visits") });
   });
 
   app.get("/visitors/:visitorId", async (c) => {
@@ -366,7 +366,7 @@ export function v1Routes() {
     const q = await query(c, s);
     return ok(c, await stats.listPayments(c.get("rt").db, q, { limit: Number(c.req.query("limit") || 50), offset: Number(c.req.query("offset") || 0) }), {
       currency: s.currency,
-      range: rangeInfo(q),
+      range: rangeInfo(q, "payments"),
     });
   });
 
@@ -439,7 +439,7 @@ export function v1Routes() {
   app.get("/notes", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
-    return ok(c, await stats.notesInRange(c.get("rt").db, q), { range: rangeInfo(q) });
+    return ok(c, await stats.notesInRange(c.get("rt").db, q), { range: rangeInfo(q, "payments") });
   });
 
   app.post("/identify", async (c) => {
@@ -473,14 +473,14 @@ export function v1Routes() {
     if (!row) fail(404, "Funnel not found");
     const q = await query(c, s);
     const steps = JSON.parse(row.steps);
-    return ok(c, await stats.funnelResults(c.get("rt").db, q, steps), { funnel: { id: row.id, name: row.name, steps }, range: rangeInfo(q) });
+    return ok(c, await stats.funnelResults(c.get("rt").db, q, steps), { funnel: { id: row.id, name: row.name, steps }, range: rangeInfo(q, "visits") });
   });
 
   app.get("/ltv", async (c) => {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await stats.customerLtv(c.get("rt").db, q, (c.req.query("group") as "source") ?? "source"), { currency: s.currency, range: rangeInfo(q) });
+    return ok(c, await stats.customerLtv(c.get("rt").db, q, (c.req.query("group") as "source") ?? "source"), { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   return app;

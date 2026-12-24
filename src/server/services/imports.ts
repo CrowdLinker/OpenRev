@@ -80,7 +80,7 @@ export async function getImport(db: Database, siteId: string, id: string): Promi
 
 /** The first day OpenRev itself recorded a visit for the website, or null. Imports must end before it. */
 export async function firstNativeDate(db: Database, site: Site): Promise<string | null> {
-  const row = await db.first<{ t: number | null }>("SELECT MIN(started_at) AS t FROM sessions WHERE site_id = ?", [site.id]);
+  const row = await db.first<{ t: number | null }>("SELECT MIN(t) AS t FROM (SELECT MIN(started_at) AS t FROM sessions WHERE site_id = ? UNION ALL SELECT MIN(ts) AS t FROM rollup_days WHERE site_id = ?) first", [site.id, site.id]);
   if (row?.t === null || row?.t === undefined) return null;
   return new Intl.DateTimeFormat("en-CA", { timeZone: site.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(Number(row.t));
 }
