@@ -138,7 +138,12 @@ describe("where the check may go", () => {
   it("stops after a number of requests, and when its time is up", async () => {
     const many = client({});
     for (let i = 0; i < 40; i++) await many.http.get(new URL(`https://shop.test/${i}`));
-    expect(many.asked).toHaveLength(24);
+    expect(many.asked).toHaveLength(18);
+    // And 24 a day, with what earlier looks asked.
+    const more: string[] = [];
+    const again = checker({ openPage: async (u) => (more.push(u.href), answer({})), platform: "node" }, site(), { deadline: Date.now() + 60_000, pauseMs: 0, spent: { n: 18 } });
+    for (let i = 0; i < 40; i++) await again.get(new URL(`https://shop.test/${i}`));
+    expect(more).toHaveLength(6);
     const asked: string[] = [];
     const late = checker({ openPage: async (u) => (asked.push(u.href), answer({})), platform: "node" }, site(), { deadline: Date.now(), pauseMs: 0 });
     expect(await late.get(new URL("https://shop.test/"))).toMatchObject({ failed: "limit" });
