@@ -1,0 +1,17 @@
+import type { Database } from "../src/server/db/types";
+
+/** Something to do for each scheduled job that otherwise doesn't start (services/scheduled-work.ts). */
+export async function giveWork(db: Database): Promise<void> {
+  const settings = JSON.stringify({ siteCheck: true });
+  await db.batch([
+    { sql: "INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at, share_token) VALUES ('work', 'work.test', 'Work', 'UTC', 'USD', ?, 0, 'work-share-token')", params: [settings] },
+    { sql: "INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES ('work', 'work', 'traffic_spike', 'webhook', '{}', 1, 0)" },
+    // Connected by websites that are gone, so there's nothing to ask anyone.
+    { sql: "INSERT INTO search_console (site_id, property, config, created_at) VALUES ('gone', 'x', '{}', 0)" },
+    { sql: "INSERT INTO social_config (site_id, created_at) VALUES ('gone', 0)" },
+    { sql: "INSERT INTO ad_accounts (site_id, ad_platform, account_id, currency, timezone, config, created_at) VALUES ('gone', 'google_ads', '1', 'USD', 'UTC', '{}', 0)" },
+    { sql: "INSERT INTO installs (site_id, id, visitor_id, ts, app_id, kind, basis, try_at) VALUES ('gone', 'i', 'v', 0, 'app', 'install', 'none', 1)" },
+    { sql: "INSERT INTO replay_days (site_id, day) VALUES ('gone', '2999-01-01')" },
+    { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at) VALUES ('work', 'work', 'stripe', 'work', 0, 'new', 1, 'USD', 1, 'USD', 0)" },
+  ]);
+}

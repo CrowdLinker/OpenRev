@@ -1240,12 +1240,15 @@ function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promi
 }
 
 export async function migrate(db: Database): Promise<void> {
-  await migrationStep(db, (tx) =>
-    tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
-  );
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
   const readApplied = async () => new Set((await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations")).map((r) => Number(r.id)));
-  let applied = await readApplied();
+  // Nearly always there, so it's read first: on Cloudflare every new isolate does this, and each query takes computing time.
+  let applied = await readApplied().catch(async () => {
+    await migrationStep(db, (tx) =>
+      tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
+    );
+    return readApplied();
+  });
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
     if (db.limitedQueries) {

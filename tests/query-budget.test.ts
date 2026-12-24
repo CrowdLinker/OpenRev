@@ -6,6 +6,7 @@ import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
+import { giveWork } from "./job-work";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -76,6 +77,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       const errors = offline();
       const base = await testDb();
       await fill(base, websites);
+      await giveWork(base);
       const { db, seen } = counted(base);
       const ran = new Set<string>();
       const counts: number[] = [];
@@ -97,7 +99,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       expect(await left("SELECT COUNT(*) AS n FROM payments WHERE match_method = 'success_page'")).toBe(3 * websites);
       expect(await left(`SELECT COUNT(*) AS n FROM sessions WHERE started_at < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM events WHERE ts < ${T - 30 * DAY}`)).toBe(0);
-      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites);
+      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites + 2);
       expect(errors.mock.calls.filter(([m]) => String(m).startsWith("[openrev] scheduled job"))).toEqual([]);
       await base.close?.();
     }, 120_000);

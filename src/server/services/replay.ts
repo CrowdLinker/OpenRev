@@ -619,7 +619,7 @@ export function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds:
 }
 
 /** An upload that began before the row was marked has ended by then. */
-const UPLOAD_MS = 2 * 60_000;
+export const UPLOAD_MS = 2 * 60_000;
 
 /** Deletes the files of marked recordings. Returns how many recordings lost their last file. */
 export async function purgeRecordings(rt: Runtime, now = Date.now()): Promise<number> {

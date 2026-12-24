@@ -1,6 +1,6 @@
 import type { PublicResponse, Runtime } from "../context";
 import { queriesLeft } from "../db/query-budget";
-import type { Database, SqlValue } from "../db/types";
+import type { Database, SqlValue, Statement } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
 import { sendWaitingHealthAlerts } from "./alerts";
@@ -901,6 +901,12 @@ async function readSpent(db: Database, domain: string, now: number): Promise<Spe
 /** What looking at one website can take, alerts apart. */
 export const SITE_CHECK_QUERIES = 30;
 
+/** The websites whose turn it is. */
+const DUE = `FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'check' LEFT JOIN jobs j ON j.name = 'site-check:' || s.domain
+       WHERE s.settings LIKE '%"siteCheck":true%' AND (r.ran_at IS NULL OR r.ran_at <= ?)
+         AND (j.last_run_at IS NULL OR j.last_run_at <= ? OR r.result LIKE '%"soon":true%')`;
+export const siteChecksDue = (now: number): Statement => ({ sql: `SELECT 1 ${DUE}`, params: [now - DAY, now - DAY] });
+
 /** Looks at the websites whose turn it is, one after the other. */
 export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pauseMs?: number } = {}): Promise<void> {
   if (rt.config.siteChecksOff) return;
@@ -914,9 +920,7 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     // When that was is kept by domain, so it outlives a website that's deleted or emptied, and a new one waits its turn.
     const row = await rt.db.first<Parameters<typeof parseSite>[0] & { ran_at: number | null; soon: number; result: string | null }>(
       `SELECT s.*, r.ran_at, r.result, CASE WHEN r.result LIKE '%"soon":true%' THEN 1 ELSE 0 END AS soon
-       FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'check' LEFT JOIN jobs j ON j.name = 'site-check:' || s.domain
-       WHERE s.settings LIKE '%"siteCheck":true%' AND (r.ran_at IS NULL OR r.ran_at <= ?)
-         AND (j.last_run_at IS NULL OR j.last_run_at <= ? OR r.result LIKE '%"soon":true%')
+       ${DUE}
        ORDER BY COALESCE(r.ran_at, s.created_at), s.id LIMIT 1`,
       [now - DAY, now - DAY],
     );

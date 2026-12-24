@@ -1,9 +1,11 @@
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
+import type { Statement } from "../db/types";
 import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { forgetSealed, settleInstalls } from "./installs";
+import { claimJob, dueBetween, giveUp, MAX_STOPS, readJob } from "./job-claims";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
@@ -13,6 +15,7 @@ import { makeRoom } from "./raw-rows";
 import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteBudget, deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
+import { type JobRows, readJobs, scheduledWork } from "./scheduled-work";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -26,34 +29,35 @@ const SYNC_BUDGET = 600;
 /** Queries makeRoom() may need in one run. */
 const ROOM_QUERIES = 170;
 
-/**
- * Claims a job's run in one statement, so two instances calling runScheduled at once (Vercel functions, Node
- * replicas sharing a PostgreSQL database) can't both run it.
- */
-async function due(rt: Runtime, name: string, everyMs: number, now: number): Promise<boolean> {
-  const res = await rt.db.run(
-    "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
-    [name, now, now - everyMs],
-  );
-  return res.changes > 0;
+interface Job {
+  name: string;
+  everyMs: number;
+  /** The queries it must have left to start, which matters on Cloudflare only (db/query-budget.ts). */
+  needs: number;
+  fn: () => Promise<unknown>;
+  /** Finds a row if it has something to do (scheduled-work.ts). Without one it starts whenever it's due. */
+  work?: Statement;
 }
 
 /** What has to be done, in this order. On Cloudflare, what waited longest goes first: there may be too few queries for all. */
-async function waiting<T extends { name: string; everyMs: number }>(rt: Runtime, jobs: T[], now: number): Promise<T[]> {
-  const last = new Map<string, number>();
+async function waiting(rt: Runtime, jobs: Job[], now: number): Promise<(Job & { last: number; stops: number })[]> {
+  let read: JobRows = { last: new Map(), idle: new Set() };
   try {
-    const rows = await rt.db.all<{ name: string; last_run_at: number }>(
-      `SELECT name, last_run_at FROM jobs WHERE name IN (${jobs.map(() => "?").join(", ")})`,
-      jobs.map((j) => j.name),
-    );
-    for (const r of rows) last.set(r.name, Number(r.last_run_at));
+    read = await readJobs(rt, jobs);
   } catch (err) {
     // Then each is asked for by itself.
     console.error("[openrev] reading the scheduled jobs failed:", err);
   }
-  const dueAt = (j: T) => (last.has(j.name) ? last.get(j.name)! + j.everyMs : 0);
-  const list = jobs.filter((j) => dueAt(j) <= now);
-  return rt.queriesLeft ? list.sort((a, b) => dueAt(a) - dueAt(b)) : list;
+  const list = jobs
+    .filter((j) => !read.idle.has(j.name))
+    .map((j) => {
+      const last = read.last.get(j.name);
+      return { ...j, last: last ?? 0, ...(last === undefined ? { dueAt: 0, stops: 0 } : readJob(last, j.everyMs)) };
+    })
+    .filter((j) => j.dueAt <= now);
+  // Alerts whose run was stopped go first: they'd come too late behind jobs that have waited for longer.
+  const turn = (j: (typeof list)[number]) => (j.stops && j.name.startsWith("alerts:") ? -1 : j.dueAt);
+  return rt.queriesLeft ? list.sort((a, b) => turn(a) - turn(b)) : list;
 }
 
 /**
@@ -61,14 +65,14 @@ async function waiting<T extends { name: string; everyMs: number }>(rt: Runtime,
  * requests on Vercel. Safe to call as often as you like: every job tracks its own last run.
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
-  const jobs: { name: string; everyMs: number; needs: number; fn: () => Promise<unknown> }[] = [];
-  /** `needs`: the queries it must have left to start, which matters on Cloudflare only (db/query-budget.ts). */
-  const job = (name: string, everyMs: number, needs: number, fn: () => Promise<unknown>) => jobs.push({ name, everyMs, needs, fn });
+  const jobs: Job[] = [];
+  const work = scheduledWork(rt, now);
+  const job = (name: string, everyMs: number, needs: number, fn: () => Promise<unknown>) => jobs.push({ name, everyMs, needs, fn, work: work[name.replace(/:.*/, "")] });
 
   // Alerts (traffic spikes, digests) are evaluated a few minutes after each hour.
   const minute = new Date(now).getUTCMinutes();
   if (minute >= 2) {
-    job(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, 39, () => runScheduledAlerts(rt, now));
+    job(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, 41, () => runScheduledAlerts(rt, now));
   }
 
   job("fx-rates", 6 * 3_600_000, 12, async () => {
@@ -118,7 +122,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldHealth(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await deleteLeftoverRecordings(rt.db, now);
-    await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
+    await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at BETWEEN ? AND ?", dueBetween(now - 2 * 86_400_000, 0));
   });
 
   // Daily totals of a database that's filling up, then the raw rows of its oldest days once it's too big. Before old
@@ -168,22 +172,41 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
 
   // Waits for other people's servers, up to half a minute.
-  job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
+  if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
 
   const ran: string[] = [];
-  for (const { name, everyMs, needs, fn } of await waiting(rt, jobs, now)) {
+  // The end of a job is written with the claim of the next one, in one trip to the database.
+  let ended: Statement[] = [];
+  for (const { name, everyMs, needs, fn, last, stops } of await waiting(rt, jobs, now)) {
     // It stays due, and comes before the jobs of this run in the next one.
     if (queriesLeft(rt) < needs) continue;
     // A job that fails, even to be claimed, doesn't stop the ones after it.
     try {
-      if (!(await due(rt, name, everyMs, now))) continue;
-      const result = await fn();
-      ran.push(name);
-      // Due again in the next run, but after the jobs that didn't get to start in this one.
-      if (result === UNFINISHED) await rt.db.run("UPDATE jobs SET last_run_at = ? WHERE name = ? AND last_run_at = ?", [now - everyMs + 1, name, now]);
+      if (stops >= MAX_STOPS) {
+        if (await giveUp(rt.db, name, last, now)) {
+          console.error(`[openrev] scheduled job ${name} was stopped ${stops} times in a row before it was done, so it waits its usual time. On Cloudflare's Free plan, a run may only compute for 10 ms.`);
+        }
+        continue;
+      }
+      const claim = claimJob(name, everyMs, now);
+      const changes = (await rt.db.batch([...ended, claim.take])).at(-1)!.changes;
+      ended = [];
+      if (!changes) continue;
+      // Nothing ends a run here, however long it takes.
+      const release = rt.queriesLeft ? null : claim.renew(rt.db);
+      let endedAt = now;
+      try {
+        // Unfinished: due again in the next run, but after the jobs that didn't get to start in this one.
+        if ((await fn()) === UNFINISHED) endedAt = now - everyMs + 1;
+        ran.push(name);
+      } finally {
+        await release?.();
+        ended = [claim.finish(endedAt)];
+      }
     } catch (err) {
       console.error(`[openrev] scheduled job ${name} failed:`, err);
     }
   }
+  if (ended.length) await rt.db.batch(ended).catch((err) => console.error("[openrev] noting that a scheduled job is done failed:", err));
   return ran;
 }

@@ -460,12 +460,15 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   return old.last_pageview ? news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))) : [];
 }
 
+/** The websites whose turn it is. */
+const DUE = "FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data' WHERE (r.ran_at IS NULL OR r.ran_at <= ?)";
+export const healthDue = (now: number): Statement => ({ sql: `SELECT 1 ${DUE}`, params: [now - EVERY_MS] });
+
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
   if (!(await sendWaitingHealthAlerts(rt))) return;
   const rows = await rt.db.all<Parameters<typeof parseSite>[0] & { ran_at: number | null }>(
-    `SELECT s.*, r.ran_at FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data'
-     WHERE r.ran_at IS NULL OR r.ran_at <= ? ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${sitesPerRun(rt)}`,
+    `SELECT s.*, r.ran_at ${DUE} ORDER BY COALESCE(r.ran_at, 0), s.id LIMIT ${sitesPerRun(rt)}`,
     [now - EVERY_MS],
   );
   for (const { ran_at: _ranAt, ...row } of rows) {

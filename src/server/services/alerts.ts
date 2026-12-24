@@ -672,7 +672,7 @@ const MAX_HEALTH_LINES = 5;
 /** What sending one can take, and writing down which are left. */
 const HEALTH_ALERT_QUERIES = 8;
 /** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
-const HEALTH_WAITING = "health-alerts-waiting";
+export const HEALTH_WAITING = "health-alerts-waiting";
 
 async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message): Promise<string[]> {
   // One by one where the queries of a run are limited.
@@ -692,8 +692,10 @@ export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Pr
   const { siteId, ids, msg, at } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message; at: number };
   const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
   const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
+  // Before they're sent: a run that's stopped in between must not send them again.
+  await setInstanceValue(rt.db, HEALTH_WAITING, "");
   const left = site ? await deliverHealth(rt, site, alerts, msg) : [];
-  await setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
+  if (left.length) await setInstanceValue(rt.db, HEALTH_WAITING, JSON.stringify({ siteId, ids: left, msg, at }));
   return false;
 }
 
@@ -743,6 +745,9 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
     const recent = Number(r.recent);
     const avgHourly = Number(r.baseline) / (7 * 24);
     if (recent >= minVisitors && recent >= Math.max(1, avgHourly) * multiplier) {
+      // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
+      const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
+      if (!claimed.changes) return;
       await trigger(rt, alert, site, {
         title: `🚀 Traffic spike from ${r.source}`,
         lines: [
@@ -861,7 +866,7 @@ const SPIKES_STOPPED = "alerts-stopped";
 const SPIKES_LATE_HOURS = 3;
 /** What one can take. A digest takes 30 with a KPI goal and a second email, for members who may not see revenue. */
 const DIGEST_QUERIES = 34;
-const SPIKE_QUERIES = 8;
+const SPIKE_QUERIES = 9;
 
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   const job = (kind: string) => `LEFT JOIN jobs ${kind} ON ${kind}.name = 'digest-${kind}:' || a.id`;
@@ -906,13 +911,16 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
       /* recorded in alert_history by trigger() */
     }
   };
+  // Noted before anything is done, so that the hour isn't lost if this run is stopped and the next hour begins.
+  const from = spikes.length ? `${Math.floor(spikes[0].at / 3_600_000)} ${spikes[0].alert.id}` : "";
+  if (rt.queriesLeft && from && from !== `${was} ${next}`) await setInstanceValue(rt.db, SPIKES_STOPPED, from);
   // A digest first and then the spikes, so that where queries are limited, neither has to wait for all of the others.
   if (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   const count = spikes.length;
   while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) await each(spikes.shift()!, checkTrafficSpike);
   while (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
   // Written also when they're done: the hour isn't over, and the digests bring this job back.
-  if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {
+  if (rt.queriesLeft && count) {
     await setInstanceValue(rt.db, SPIKES_STOPPED, spikes.length ? `${Math.floor(spikes[0].at / 3_600_000)} ${spikes[0].alert.id}` : `${hour} done`);
   }
   return spikes.length || digests.length ? UNFINISHED : undefined;
