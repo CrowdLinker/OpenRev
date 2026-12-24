@@ -20,6 +20,7 @@ import java.net.URL
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -104,25 +105,28 @@ class IntegrationTest {
         class Process {
             private val loop = ThreadLoop { throw it }
             @Volatile private var dead = false
-            private val waiting = java.util.concurrent.atomic.AtomicInteger()
+            private val waiting = AtomicInteger()
+            private val sent = AtomicInteger()
             private val http = HttpTransport(endpointOf(base)!!, "openrev-android/test")
             val client = Client(
                 AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"),
                 Store { folder },
-                { body, done -> waiting.incrementAndGet(); http.send(body) { if (!dead) done(it); waiting.decrementAndGet() } },
+                { body, done -> sent.incrementAndGet(); waiting.incrementAndGet(); http.send(body) { if (!dead) done(it); waiting.decrementAndGet() } },
                 object : Loop by loop {
                     override fun post(block: () -> Unit) = loop.post { if (!dead) block() }
                     override fun postDelayed(ms: Long, block: () -> Unit) = loop.postDelayed(ms) { if (!dead) block() }
                 },
             )
 
-            /** Waits until it has nothing to send, or can't. */
+            /** Waits until it has handled every call and answer, however slow the device, and sends nothing more for now. */
             fun settle() {
-                var quiet = 0
-                while (quiet < 10) {
-                    Thread.sleep(50)
-                    quiet = if (waiting.get() == 0) quiet + 1 else 0
-                }
+                do {
+                    while (waiting.get() > 0) Thread.sleep(20)
+                    val before = sent.get()
+                    val handled = CountDownLatch(1)
+                    loop.post { handled.countDown() }
+                    assertTrue("the SDK's thread is stuck", handled.await(30, TimeUnit.SECONDS))
+                } while (sent.get() != before)
             }
 
             fun kill() {
