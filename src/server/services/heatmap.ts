@@ -1,4 +1,5 @@
 import type { Runtime } from "../context";
+import { queriesLeft } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
 import { startOfLocalDay } from "../lib/time";
 import { countedPath, deletePictures, deviceOf, pictureWanted, type Device } from "./heat-pictures";
@@ -220,13 +221,18 @@ function* countsOf(data: string): Generator<[string, string, number]> {
 /** Page views and rows of totals in one go. On D1's Free plan all scheduled jobs together have 50 queries: this takes 7. */
 const FOLD_VIEWS = 90;
 const FOLD_ROWS = 96;
-/** Elsewhere it goes on for this long. */
+/** With more queries it goes on for this long. */
 const FOLD_MS = 5000;
+/** And leaves these to the other jobs. */
+const LEAVE_QUERIES = 50;
 
-/** Adds page views that waited long enough to their day's totals. On D1 a little per minute, else until there are none. */
+/**
+ * Adds page views that waited long enough to their day's totals: for FOLD_MS, or until there are none or too few queries
+ * left. On D1's Free plan that's one go per run, and a run comes every 10 minutes.
+ */
 export async function foldAll(rt: Runtime, now = Date.now()): Promise<void> {
   const until = Date.now() + FOLD_MS;
-  while ((await foldViews(rt, now)) && rt.platform !== "cloudflare" && Date.now() < until);
+  while ((await foldViews(rt, now)) && queriesLeft(rt) > LEAVE_QUERIES && Date.now() < until);
 }
 
 /**

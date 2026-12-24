@@ -25,7 +25,10 @@ time, and desktop, phone or tablet.
   this.
 - The page is shown as it was when the picture was made. A new picture is made after two weeks. Clicks on something that
   isn't on the picture, such as a closed menu, count as "elsewhere". An owner or admin can delete a picture; the next
-  visitor who opens the page makes a new one.
+  visitor who opens the page directly or reloads it makes a new one.
+- **In a single-page app**, a page gets its picture only from a visit that opens it directly or reloads it, not from one
+  that reaches it inside the app. Until then the list has the numbers, without a picture. To get one, open the page's
+  address yourself, in a browser that isn't excluded and that allows tracking.
 - Pictures and styles come from your website, as in [recordings](session-replay.md#watching).
 
 Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links and API keys can't.
@@ -43,6 +46,11 @@ Owners and admins can see heatmaps. Viewers can if you allow it in the settings.
 - In a single-page app, each page counts on its own. Pages you exclude, and those under "Pages never to record", are
   left out.
 - Visits are counted as always, also when nothing is measured.
+- **On Cloudflare with 50 queries per run** (the Free plan), OpenRev adds up about 3,000 page views a day, for all your
+  websites together. With three or more busy ones it falls behind, and page views that wait for 14 days are deleted
+  without being added. On Workers Paid, set
+  [`D1_QUERIES_PER_RUN`](../self-hosting/cloudflare.md#background-jobs) to `1000`: then each run
+  goes on for up to 5 seconds.
 
 ## Privacy
 

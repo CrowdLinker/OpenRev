@@ -121,6 +121,8 @@ export async function addPicture(rt: Runtime, id: string, data: Uint8Array, now 
   try {
     await store.put(pictureFile(rt, row.site_id, id), data);
   } catch (err) {
+    // The storage is full or gone: no visit makes a picture for nothing for an hour.
+    remember(full, row.site_id, now + 3_600_000);
     await rt.db.run("UPDATE heat_pictures SET deleted_at = ? WHERE id = ?", [now, id]);
     throw err;
   }

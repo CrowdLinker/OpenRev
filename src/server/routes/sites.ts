@@ -277,10 +277,12 @@ export function siteRoutes() {
     const timezone = updates.timezone ?? null;
     const currency = updates.currency ?? null;
     let applied = false;
+    let pathsBefore: string[] = [];
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
       // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
       const stored = body.settings ? await rt.db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]) : null;
       if (body.settings && !stored) fail(404, "Website not found");
+      if (stored) pathsBefore = parseSettings(stored.settings).excludedPaths ?? [];
       const values: Record<string, string> = stored ? { ...updates, settings: settingsFrom(parseSettings(stored.settings)) } : updates;
       const cols = Object.keys(values);
       // A new timezone restarts the Search Console history in the same transaction. With the website's row locked
@@ -314,9 +316,9 @@ export function siteRoutes() {
     // The live badge follows the tabs the link shows. Every token is cleared: the link may have been created, with a new
     // token, after this request read the website.
     if (body.settings?.shareSections !== undefined) clearBadgeCache();
-    // A page that's excluded from now on mustn't be seen on a heatmap either.
-    if (body.settings?.excludedPaths !== undefined) await deleteAllPictures(rt.db, site.id);
     const updated = (await getSite(rt.db, site.id))!;
+    // A page that's excluded from now on mustn't be seen on a heatmap either. The form sends the list with every save.
+    if (body.settings?.excludedPaths !== undefined && JSON.stringify(stringList(body.settings.excludedPaths)) !== JSON.stringify(pathsBefore)) await deleteAllPictures(rt.db, site.id);
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if (currencyChanged) {

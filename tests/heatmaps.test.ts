@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import { limitQueries } from "../src/server/db/query-budget";
 import type { Database } from "../src/server/db/types";
 import { startOfLocalDay } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
@@ -267,9 +268,12 @@ describe.each([
     expect(asked).toBeLessThanOrEqual(5);
     await age(8);
     asked = 0;
-    await foldAll({ ...rt, db: counting, platform: "cloudflare" });
+    // One go with the 50 queries of D1's Free plan, and as many as it needs with 1,000.
+    await foldAll(limitQueries({ ...rt, db: counting, platform: "cloudflare" }, 50));
     expect([asked <= 13, await count("heat_views")]).toEqual([true, 1501 - 90]);
-    await foldAll(rt);
+    const paid = limitQueries({ ...rt, platform: "cloudflare" }, 1000);
+    await foldAll(paid);
+    expect(paid.queriesLeft!()).toBeGreaterThan(50);
     expect(await count("heat_views")).toBe(0);
     expect(Number((await db.first<{ n: number }>("SELECT SUM(others) AS n FROM heat_totals WHERE kind = 'view'"))!.n)).toBe(1501);
   });
@@ -394,8 +398,15 @@ describe.each([
     expect([await shown(), await count("heat_views")]).toEqual([null, 0]);
     id = await take();
     await post(`/api/heat/${id}`, await zipped("a page"));
+    // The form sends the paths with everything else that's excluded.
+    expect(await call("PATCH", "", { settings: { excludedPaths: [], excludedIps: ["203.0.113.7"] } })).toBe(200);
+    expect(await shown()).toBe(id);
     expect(await call("PATCH", "", { settings: { excludedPaths: ["/x"] } })).toBe(200);
     expect(await shown()).toBe(null);
+    id = await take();
+    await post(`/api/heat/${id}`, await zipped("a page"));
+    expect(await call("PATCH", "", { settings: { excludedPaths: ["/x"], excludedIps: [] } })).toBe(200);
+    expect(await shown()).toBe(id);
   });
 
   it("stops asking for pictures that don't come", async () => {
@@ -419,6 +430,21 @@ describe.each([
     await open("f", "/new");
     expect(await start("f", "/new")).toBeUndefined();
     expect((await open("g", "/other")).load).toEqual(["heatmap"]);
+  });
+
+  it("asks nobody for a picture for an hour after one couldn't be stored", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await open("a");
+    const { picture } = (await post("/api/replay", { sessionId: uuid("sa"), href: "https://site.example.com/" })).json;
+    const { put } = rt.replay!.store!;
+    rt.replay!.store!.put = async () => Promise.reject(new Error("no space left"));
+    expect((await post(`/api/heat/${picture}`, await zipped("a page"))).status).toBe(503);
+    rt.replay!.store!.put = put;
+    error.mockRestore();
+    expect((await open("b")).load).toEqual(["heatmap"]);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_700_000);
+    expect((await open("c")).load).toContain("replay");
+    vi.restoreAllMocks();
   });
 
   it("asks only one of several visits at the same moment", async () => {
@@ -484,8 +510,9 @@ describe.each([
     const first = (await event({ type: "pageview", sessionId })).json;
     expect(first.load).toContain("heatmap");
     expect((await post("/api/heat", { sessionId, href: "https://site.example.com/", view: "aaaaaa", depth: 1 })).json.ok).toBe(true);
+    expect((await post("/api/replay", { sessionId, href: "https://site.example.com/" })).json.picture).toBeTruthy();
     await event({ type: "consent", visitorId: uuid("va"), sessionId });
-    expect((await db.first<{ visitor_id: string }>("SELECT visitor_id FROM heat_views"))!.visitor_id).toBe(uuid("va"));
+    for (const table of ["heat_views", "heat_pictures"]) expect([table, (await db.first<{ visitor_id: string }>(`SELECT visitor_id FROM ${table}`))!.visitor_id]).toEqual([table, uuid("va")]);
   });
 
   it("deletes a visitor's page views and pictures, a website's, and what's old", async () => {
