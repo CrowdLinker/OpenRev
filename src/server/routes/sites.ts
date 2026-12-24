@@ -1031,12 +1031,15 @@ export function siteRoutes() {
         row.config,
         row.enabled,
       ]);
-      if (res.changes > 0) break;
+      if (res.changes > 0) {
+        const other = (k: "hour" | "frequency") => (config[k] ?? null) !== ((a.config as Record<string, unknown>)[k] ?? null);
+        if (row.type === "digest" && (other("hour") || other("frequency") || (enabled && !row.enabled))) await alertChanged(db, row.id);
+        break;
+      }
       row = await read();
       if (!row) fail(404, "Alert not found");
       if (attempt === 2) fail(409, "This alert changed while saving. Reload and try again.");
     }
-    if (row.type === "digest") await alertChanged(db, row.id);
     invalidateAlerts(site.id);
     return c.json({ alert: await publicAlert(c.get("rt"), (await db.first<AlertRow>("SELECT * FROM alerts WHERE id = ?", [row.id]))!) });
   });

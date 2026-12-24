@@ -8,7 +8,7 @@ import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
 import { withoutRevenue } from "../lib/revenue";
-import { formatLocalDate, localParts, resolveRange } from "../lib/time";
+import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail } from "./email";
 import type { PaymentRow } from "./payments";
 import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
@@ -721,7 +721,8 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
 // Scheduled: traffic spikes & digests
 // ---------------------------------------------------------------------------
 
-async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number) {
+/** `now`: a time in the hour after the one it looks at. */
+async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: number, sentAt = now) {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const multiplier = cfg.multiplier && cfg.multiplier > 1 ? cfg.multiplier : 4;
   const minVisitors = cfg.minVisitors && cfg.minVisitors > 0 ? cfg.minVisitors : 20;
@@ -752,6 +753,8 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
         event: "traffic.spike",
         data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
       });
+      // Sent late: the next hour has a check of its own.
+      if (now !== sentAt) await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ?", [now, alert.id]);
       return;
     }
   }
@@ -816,7 +819,8 @@ function digestSlot(rt: Runtime, alert: Scheduled, now: number): number | null {
   const local = localParts(alert.timezone, now);
   const late = (local.hour - hour + 24) % 24;
   if (late > (rt.queriesLeft ? DIGEST_LATE_HOURS : 0)) return null;
-  const start = now - (late * 60 + local.minute) * 60_000 - (now % 60_000);
+  // By the calendar, since an hour more or less on the day the clocks change could be another day.
+  const start = zonedTime(alert.timezone, local.year, local.month, local.day - (local.hour < hour ? 1 : 0), hour);
   const slot = late ? start : now;
   const day = localParts(alert.timezone, slot);
   if (cfg.frequency === "weekly" && new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay() !== 1) return null; // Mondays
@@ -884,9 +888,10 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   let spikes = all.map((alert) => ({ alert, at: now }));
   const [was, next] = (rt.queriesLeft && all.length && (await getInstanceValue(rt.db, SPIKES_STOPPED))?.split(" ")) || [];
   if (next) {
-    // What an hour still lacks comes first, and looks at that hour.
-    const left = next === "done" || Number(was) < hour - SPIKES_LATE_HOURS ? [] : all.filter((a) => a.id >= next);
+    // What an hour still lacks comes first, and looks at that hour. When that's too long ago, those only come first.
+    const left = next === "done" ? [] : all.filter((a) => a.id >= next);
     if (Number(was) === hour) spikes = left.map((alert) => ({ alert, at: now }));
+    else if (Number(was) < hour - SPIKES_LATE_HOURS) spikes = [...left, ...all.filter((a) => !left.includes(a))].map((alert) => ({ alert, at: now }));
     else spikes.unshift(...left.map((alert) => ({ alert, at: Number(was) * 3_600_000 + 5 * 60_000 })));
   }
 

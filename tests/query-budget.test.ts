@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { limitQueries, queriesPerRunFromEnv, queriesLeft } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
-import { alertChanged, runScheduledAlerts } from "../src/server/services/alerts";
+import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 
@@ -179,16 +180,77 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     }
   }, 60_000);
 
-  it("doesn't take a digest for late that was turned on or changed after its hour", async () => {
+  it("doesn't take a digest for late whose hour was changed after it, or that was off then", async () => {
     offline();
     const db = await testDb();
     await fill(db, 1);
-    await alertChanged(db, "d0", T + 3 * HOUR);
+    const rt = await testRuntime(db);
+    const app = createApp(() => rt);
+    let cookie = "";
+    const call = async (path: string, method: string, body: object) => {
+      vi.useFakeTimers({ now: T + 3 * HOUR, toFake: ["Date"] });
+      try {
+        const res = await app.fetch(new Request(`https://o.test${path}`, { method, headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body) }));
+        expect(res.status, await res.clone().text()).toBeLessThan(300);
+        cookie ||= res.headers.get("set-cookie")?.split(";")[0] ?? "";
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    await call("/api/auth/signup", "POST", { email: "a@shop.test", password: "supersecret", name: "A" });
+    const patch = (body: object) => call("/api/sites/s0/alerts/d0", "PATCH", body);
     const sent = async () => (await db.all("SELECT id FROM alert_history WHERE alert_id = 'd0'")).length;
-    await runScheduledAlerts(await cloudflare(db, 50), T + 4 * HOUR);
+    const at = async (ts: number) => runScheduledAlerts(await cloudflare(db, 50), ts);
+    await patch({ enabled: false });
+    await patch({ enabled: true });
+    await at(T + 4 * HOUR);
     expect(await sent()).toBe(0);
-    await runScheduledAlerts(await cloudflare(db, 50), T + DAY);
+    await at(T + DAY);
     expect(await sent()).toBe(1);
+    // Another address changes nothing about when it's due.
+    await db.run("DELETE FROM jobs WHERE name LIKE 'digest%'");
+    await patch({ config: { url: "https://hooks.test/y", hour: 8 } });
+    await at(T + 4 * HOUR);
+    expect(await sent()).toBe(2);
+    await db.close?.();
+  });
+
+  it("is about the right day also when the clocks change", async () => {
+    offline();
+    for (const [hour, now, day] of [
+      // New York: Saturday's at 23:00, sent on Sunday after the hour that comes twice. Then one for Sunday's midnight, after the hour that's missing.
+      [23, Date.UTC(2026, 10, 1, 8, 5), "2026-10-30"],
+      [0, Date.UTC(2026, 2, 8, 8, 5), "2026-03-07"],
+    ] as const) {
+      const db = await testDb();
+      await fill(db, 1);
+      await db.run("UPDATE sites SET timezone = 'America/New_York'");
+      await db.run("UPDATE alerts SET config = ? WHERE id = 'd0'", [JSON.stringify({ url: "https://hooks.test/x", hour })]);
+      await runScheduledAlerts(await cloudflare(db, 50), now);
+      expect((await db.first<{ message: string }>("SELECT message FROM alert_history WHERE alert_id = 'd0'"))?.message).toContain(day);
+      await db.close?.();
+    }
+  });
+
+  it("reports a spike in each of two hours when the first check comes late", async () => {
+    offline();
+    const db = await testDb();
+    await fill(db, 1);
+    await db.run("DELETE FROM alerts");
+    for (let i = 0; i < 25; i++) await db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, 's0', 'traffic_spike', 'webhook', ?, 1, 0)", [`t${String(i).padStart(2, "0")}`, JSON.stringify({ url: "https://hooks.test/x", minVisitors: 5 })]);
+    for (const h of [0, 1]) for (let k = 0; k < 9; k++) await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel, entry_page, pageviews) VALUES (?, 's0', ?, ?, ?, ?, 'Direct', '/', 1)", [`h${h}-${k}`, `h${h}-${k}`, T - 30 * MIN + h * HOUR, T, `source${h}`]);
+    // 25 alerts, a few per run: the last ones look at the first hour in the second.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const at of [T, ...Array.from({ length: 13 }, (_, i) => T + HOUR + i * 4 * MIN)]) {
+        vi.setSystemTime(at);
+        await runScheduledAlerts(await cloudflare(db, 50), at);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    const n = async (source: string) => (await db.all("SELECT DISTINCT alert_id FROM alert_history WHERE message LIKE ?", [`%${source}%`])).length;
+    expect([await n("source0"), await n("source1")]).toEqual([25, 25]);
     await db.close?.();
   });
 
