@@ -15,6 +15,10 @@ interface OptionalApi {
   api: string;
   /** Every page viewed since the page loaded: its address, when, the visit's id, and visibilityState then. */
   pages: [string, number, string, string][];
+  /** How many of the pages were viewed before consent was withdrawn. */
+  dropped?: number;
+  /** Consent was withdrawn, and not given again. */
+  denied?: boolean;
   /** Set when the recorder runs, so that a page that loads it twice isn't recorded twice. */
   recorder?: boolean;
 }
@@ -282,6 +286,8 @@ const SETTLE_MS = 1000;
   }
 
   async function start() {
+    // Consent was withdrawn. Given again, it's for the next page viewed: the last one's visit is the one before.
+    if (tracker!.denied || tracker!.dropped === tracker!.pages.length) return;
     if (busy || id || left || optedOut()) return;
     busy = true;
     const mine = ++run;

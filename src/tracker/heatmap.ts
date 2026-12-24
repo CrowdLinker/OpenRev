@@ -10,6 +10,10 @@ import { optedOut, paths, watchClicks } from "./clicks";
 interface OptionalApi {
   api: string;
   pages: [string, number, string, string][];
+  /** How many of the pages were viewed before consent was withdrawn. */
+  dropped?: number;
+  /** Consent was withdrawn, and not given again. */
+  denied?: boolean;
   /** Set when this runs, so that a page that loads it twice isn't counted twice. */
   heatmap?: boolean;
 }
@@ -56,12 +60,13 @@ const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
   /** Elements to say nothing about, and pages to stop on. Null until the server has said so: until then nothing is measured. */
   let hide: string[] | null = null;
   let excluded: string[] = [];
-  /** Consent was withdrawn. */
-  let stopped = false;
+  /** Consent was withdrawn. Given again, it's for the next page viewed: the last one's visit is the one before. */
+  const stopped = () => tracker.denied || tracker.dropped === tracker.pages.length;
   let asking = false;
   let moved = false;
 
   async function start() {
+    if (stopped()) return;
     if (asking) return void (moved = true);
     asking = true;
     moved = false;
@@ -70,7 +75,6 @@ const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
       if (!ok || !Array.isArray(more) || !Array.isArray(excludedPaths)) return;
       // One that isn't a selector: better nothing than what it should have hidden.
       for (const selector of more) d.createElement("p").matches(selector);
-      if (stopped) return;
       excluded = excludedPaths;
       hide = ["[data-openrev-block]", "[data-openrev-mask]", ...more];
       begin(!moved);
@@ -85,7 +89,7 @@ const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
 
   function begin(settled = false) {
     now = null;
-    if (!hide || isExcluded()) return;
+    if (!hide || stopped() || isExcluded()) return;
     const view: View = (now = {
       view: Math.random().toString(36).slice(2, 12).padEnd(6, "0"),
       session: tracker!.pages[tracker!.pages.length - 1][2],
@@ -239,15 +243,11 @@ const STEP = /^>[a-z][a-z0-9-]{0,40}:nth-of-type\(\d{1,4}\)$/;
     { capture: true, passive: true },
   );
   w.addEventListener("openrev", (e) => {
-    const { type, value } = (e as CustomEvent<{ type: string; value: unknown }>).detail || {};
-    // Withdrawn: nothing more until it's given again. Given: the visit has another id, so the next page view starts anew.
-    if (type === "consent") {
-      now = null;
-      stopped = value !== true;
-    } else if (type === "pageview") {
+    const { type } = (e as CustomEvent<{ type: string }>).detail || {};
+    if (type === "consent") now = null;
+    else if (type === "pageview") {
       send();
       now = null;
-      if (stopped) return;
       if (hide) begin();
       else void start();
     }

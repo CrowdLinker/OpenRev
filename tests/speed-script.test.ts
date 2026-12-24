@@ -36,7 +36,15 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
   const own = Object.assign(new HTMLScriptElement(), { src: opts.src ?? "https://openrev.example/js/script.js", nonce: "n0nce", attrs: { "data-website-id": "site-1" } });
   const added: HTMLScriptElement[] = [];
   class Document {
-    cookie = "";
+    jar = new Map<string, string>();
+    get cookie() {
+      return [...this.jar].map(([name, value]) => `${name}=${value}`).join("; ");
+    }
+    set cookie(text: string) {
+      const [, name, value, age] = /^([^=]+)=([^;]*).*?max-age=(\d+)/.exec(text)!;
+      if (age === "0") this.jar.delete(name);
+      else this.jar.set(name, value);
+    }
     referrer = "";
     visibilityState = "visible";
     readyState = opts.readyState ?? "complete";

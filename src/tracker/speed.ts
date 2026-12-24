@@ -15,6 +15,8 @@ interface OptionalApi {
   send: (type: string, data: Record<string, unknown>, beacon?: boolean) => void;
   /** Every page viewed since the page loaded: its address, when (performance.now()), the visit's id, and visibilityState then. */
   pages: [string, number, string, string][];
+  /** How many of the pages were viewed before consent was withdrawn. */
+  dropped?: number;
   sessionId: () => string;
 }
 
@@ -80,7 +82,7 @@ const REPORTED_FROM = 40;
     if ((!start && views[0][3] === "hidden") || (!visibility.length && d.visibilityState === "hidden")) hiddenAt = 0;
 
     /** Views before this one were sent. */
-    let sent = 0;
+    let sent = api.dropped || 0;
     // Whether an earlier visit is measured, or its consent was taken back, isn't known: start with this one.
     const session = api.sessionId();
     while (sent < views.length && views[sent][2] !== session) sent++;

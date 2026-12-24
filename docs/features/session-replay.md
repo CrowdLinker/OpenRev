@@ -86,7 +86,9 @@ Two more things to know:
 
 - With the [consent mode](../tracking/privacy-and-cookies.md) nothing is recorded before `openrev("consent", true)`, unless you
   also record visitors tracked without cookies. After
-  `openrev("consent", false)` recording stops at once, and what wasn't sent yet is dropped.
+  `openrev("consent", false)` recording stops at once, and what wasn't sent yet is dropped. It begins again with the next
+  page after `openrev("consent", true)`. If you also record visitors tracked without cookies, a visitor who withdrew is
+  one of them from the next page that loads anew.
 - A recording shows much more than a visit in the statistics. In many countries you need consent for it, also if you don't
   for counting. Say so in your privacy policy: that you record how pages are used, what's hidden, and for how long you
   keep it.

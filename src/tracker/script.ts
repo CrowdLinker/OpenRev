@@ -114,6 +114,16 @@ interface Payload {
   // The consent build stays cookieless until openrev("consent", true), or, with data-consent="google", until Google
   // Consent Mode grants analytics_storage. Until then it doesn't read or write any cookie but its own consent flag.
   let cookieless = __CONSENT__ ? alwaysCookieless || getCookie(CONSENT_COOKIE) !== "1" : alwaysCookieless;
+  /** The consent flag is in a cookie. (Not where the browser blocks cookies: then its absence says nothing.) */
+  let flagged = __CONSENT__ ? !cookieless : undefined;
+  /** Consent can be withdrawn in another tab, or on a later page before the visitor comes back to this one. */
+  const checkConsent = __CONSENT__
+    ? () => {
+        if (flagged && getCookie(CONSENT_COOKIE) !== "1") setConsent!(false);
+      }
+    : null;
+  /** Links with the visitor's ids in them: the link, its address before and after. */
+  const tagged: [HTMLAnchorElement, string, string][] = [];
 
   // In-memory ids keep events of this page consistent even if cookies are blocked.
   const mem: { v: string | null; s: string | null } = { v: null, s: null };
@@ -153,6 +163,7 @@ interface Payload {
   })();
 
   function visitorId(): string | null {
+    if (__CONSENT__) checkConsent!();
     if (cookieless) return null;
     let id = getCookie(VISITOR_COOKIE) || getCookie("datafast_visitor_id") || mem.v;
     if (!validId(id)) id = uuid();
@@ -161,6 +172,7 @@ interface Payload {
     return id;
   }
   function sessionId(): string {
+    if (__CONSENT__) checkConsent!();
     let id: string | null;
     if (cookieless) {
       try {
@@ -285,6 +297,7 @@ interface Payload {
   let engaged = 0;
 
   function flushEngagement() {
+    if (__CONSENT__) checkConsent!();
     if (visibleSince) {
       engaged += Date.now() - visibleSince;
       visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
@@ -336,8 +349,10 @@ interface Payload {
       flushEngagement();
     } else {
       visibleSince = Date.now();
+      if (__CONSENT__) checkConsent!();
     }
   });
+  if (__CONSENT__) ["pageshow", "focus"].forEach((type) => w.addEventListener(type, checkConsent!));
   w.addEventListener("pagehide", flushEngagement);
 
   // ---------------------------------------------------------------------------
@@ -398,7 +413,9 @@ interface Payload {
         changed = true;
       }
     }
-    if (changed) a.href = url.toString();
+    if (!changed) return;
+    if (__CONSENT__ && vid) tagged.push([a, a.href, url.toString()]);
+    a.href = url.toString();
   }
 
   function onClick(e: Event) {
@@ -527,8 +544,15 @@ interface Payload {
           const sid = sessionId();
           cookieless = false;
           setCookie(CONSENT_COOKIE, "1", 31536000);
+          flagged = getCookie(CONSENT_COOKIE) === "1";
           mem.s = sid;
           setCookie(SESSION_COOKIE, sid, SESSION_TTL);
+          // The visit's id is the consented one's from now on: after a withdrawal in another tab, this one mustn't find it.
+          try {
+            sessionStorage.removeItem(SESSION_COOKIE);
+          } catch {
+            /* storage unavailable */
+          }
           // Retry a few times if it doesn't get through, or the visit stays split between the two visitor ids.
           const adopt = (attempt: number) =>
             send("consent")?.then((ok) => {
@@ -547,8 +571,17 @@ interface Payload {
             /* storage unavailable */
           }
           cookieless = true;
+          flagged = false;
+          // What was measured until now isn't sent any more.
+          engaged = 0;
+          if (visibleSince) visibleSince = Date.now();
+          tagged.reverse().forEach(([a, before, after]) => a.href === after && (a.href = before));
+          tagged.length = 0;
+          // For the optional files, also those that load only now: the visit of these pages is over.
+          api$.dropped = pages.length;
           log("Consent withdrawn: cookies removed, cookieless from now on");
         }
+        api$.denied = !granted;
         tell("consent", granted);
       }
     : null;
@@ -611,6 +644,10 @@ interface Payload {
     send?: typeof send;
     pages?: typeof pages;
     api?: string;
+    /** How many of the pages were viewed before consent was withdrawn. */
+    dropped?: number;
+    /** Consent was withdrawn, and not given again. */
+    denied?: boolean;
   };
   api$.visitorId = api$.getVisitorId = visitorId;
   api$.sessionId = api$.getSessionId = sessionId;

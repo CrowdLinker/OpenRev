@@ -78,7 +78,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     html = `<!doctype html><html><head><title>Shop</title>${opts.head ?? ""}</head><body>${body}</body></html>`;
     page = await (await browser.newContext()).newPage();
     await page.addInitScript(`window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, "session-1", "visible"]] };
-      window.tell = (type, value) => dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
+      window.tell = (type, value) => { if (type === "consent" && !value) openrev.dropped = openrev.pages.length; if (type === "consent") openrev.denied = !value; dispatchEvent(new CustomEvent("openrev", { detail: { type, value } })); };
       window.go = (path) => { history.pushState(null, "", path); openrev.pages.push([location.href, 1, openrev.pages.at(-1)[2], "visible"]); setTimeout(() => tell("pageview", location.href)); };
       ${opts.init ?? ""}`);
     await page.goto(base + (opts.path ?? "/"));
