@@ -33,9 +33,21 @@ If you use another script variant (`script.hash.js`, `script.cookieless.js`…),
 
 The configs below follow these rules. Don't use the OpenRev instance's own URL as `src` anymore once the proxy works.
 
-## Using a different path
+## Files and addresses for optional features
 
-[Page speed](page-speed.md), when you turn it on, uses one more file: `script.speed.js`, next to `script.js`. If your proxy forwards only `/js/script.js`, add a rule for it, with the same cache time. The answer of `POST /api/events` must reach the browser too: it tells the script whether to load that file.
+These are off until you turn them on for a website. If your proxy forwards only the two paths above, add what the feature needs:
+
+| Feature | Also forward |
+| --- | --- |
+| [Page speed](page-speed.md) | `GET /js/script.speed.js` |
+| [Session replay](../features/session-replay.md) | `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/replay/*` with its query string |
+
+- The files come from the same folder as `script.js` and can be cached for as long. The addresses under `/api/` come from the same place as `/api/events`, so with `data-api-url="/_or/api/events"` they're under `/_or/api/`.
+- Forward the visitor's `User-Agent` and address with them, like for events.
+- Pass the answer of `POST /api/events` back to the browser: it tells the script which files to load.
+- Recordings are compressed, although they're sent as `text/plain`. Forward the bytes as they are: code that reads the body as text, like some of the examples below do for events, breaks them (use `request.arrayBuffer()` instead of `request.text()`). Allow bodies of up to 2 MB: Nginx stops at 1 MB unless you set `client_max_body_size 2m`.
+
+## Using a different path
 
 If your app already uses `/api/events` or `/js/script.js`, pick other paths and tell the script where to send events with `data-api-url`:
 
