@@ -97,6 +97,17 @@ class AppTestCase: XCTestCase {
         return element
     }
 
+    /// Chooses a figure for the chart. On a busy machine a tap can get lost while the page still fills in.
+    func choose(metric: String) {
+        let tile = scroll(to: element("metric-\(metric)"))
+        for _ in 0..<3 {
+            settled(tile).tap()
+            let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: tile)
+            if XCTWaiter().wait(for: [chosen], timeout: 8) == .completed { return }
+        }
+        XCTFail("\(metric) can't be chosen")
+    }
+
     func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }
 
     /// Saves a picture where the job picks it up, and in the test's results.

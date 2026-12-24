@@ -55,7 +55,7 @@ final class ReportsUITests: AppTestCase {
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.6, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
 
         for _ in 0..<4 where !element("metric-revenue").isHittable { app.swipeDown() }
-        element("metric-revenue").tap()
+        choose(metric: "revenue")
         let all = element("all-channel")
         scroll(to: all).tap()
         let search = wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Organic Search'")).firstMatch, 70)
@@ -135,7 +135,8 @@ final class ReportsUITests: AppTestCase {
     func testSpeaksFigures() throws {
         try open(as: key("OWNER_TOKEN"))
         go(to: "reports")
-        wait(element("metric-revenue"), 70).tap()
+        wait(element("metric-revenue"), 70)
+        choose(metric: "revenue")
         wait(element("chart"), 70)
         let day = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS ', 20' AND value BEGINSWITH '$'")).firstMatch
         if !day.waitForExistence(timeout: 20) {
@@ -274,7 +275,7 @@ final class ReportsUITests: AppTestCase {
         try open(as: key("OWNER_TOKEN"))
         go(to: "reports")
         wait(element("chart"), 70)
-        settled(scroll(to: element("metric-goal"))).tap()
+        choose(metric: "goal")
         shot("goal-chart")
         let all = scroll(to: element("all-goal"))
         settled(all).tap()
