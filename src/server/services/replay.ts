@@ -334,8 +334,7 @@ const unwanted = new Map<string, number>();
  */
 export async function replayWanted(rt: Runtime, site: Site, body: IncomingEvent, now = Date.now()): Promise<boolean> {
   const type = body.type ?? "pageview";
-  // Nothing reads the answer when a visitor leaves by a link.
-  // It may lead to a checkout: ask again when the visitor is back.
+  // Nothing reads the answer when a visitor leaves by a link. It may lead to a checkout: ask again when they're back.
   if (type === "outbound") unwanted.delete(`${site.id} ${body.sessionId}`);
   if (!rt.replay?.store || !["pageview", "goal", "consent"].includes(type) || !isValidClientId(body.sessionId)) return false;
   const settings = replaySettings(site.settings);
