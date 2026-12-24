@@ -669,6 +669,30 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
 // ---------------------------------------------------------------------------
 
 const MAX_HEALTH_LINES = 5;
+/** What sending one can take, and writing down which are left. */
+const HEALTH_ALERT_QUERIES = 8;
+/** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
+const HEALTH_WAITING = "health-alerts-waiting";
+
+async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message): Promise<string[]> {
+  // One by one where the queries of a run are limited.
+  const size = rt.queriesLeft ? 1 : alerts.length;
+  const left = [...alerts];
+  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) await Promise.allSettled(left.splice(0, size).map((a) => trigger(rt, a, site, msg)));
+  return left.map((a) => a.id);
+}
+
+/** Sends what an earlier run couldn't. False while some still wait: then nothing new is looked for. */
+export async function sendWaitingHealthAlerts(rt: Runtime): Promise<boolean> {
+  const value = rt.queriesLeft && (await getInstanceValue(rt.db, HEALTH_WAITING));
+  if (!value) return true;
+  const { siteId, ids, msg } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message };
+  const site = await getSite(rt.db, siteId);
+  const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
+  const left = site ? await deliverHealth(rt, site, alerts, msg) : [];
+  await setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg }) : "");
+  return !left.length;
+}
 
 /** New problems of a website, worst first. They hold nothing about revenue, so everyone gets the same. */
 export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<void> {
@@ -686,7 +710,8 @@ export async function sendHealthAlerts(rt: Runtime, site: Site, problems: { kind
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
-  await Promise.allSettled(alerts.map((a) => trigger(rt, a, site, msg)));
+  const ids = await deliverHealth(rt, site, alerts, msg);
+  if (ids.length) await setInstanceValue(rt.db, HEALTH_WAITING, JSON.stringify({ siteId: site.id, ids, msg }));
 }
 
 // ---------------------------------------------------------------------------
@@ -770,58 +795,83 @@ export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" 
 /** The least time between two scheduled digests of one alert: under a day, so a clock change can't skip one. */
 const DIGEST_GAP_MS = 20 * 3_600_000;
 
-async function checkDigest(rt: Runtime, alert: AlertRow, site: Site, now: number) {
+/** How many hours late a digest may go out, where the queries of a run are limited and others were before it. */
+const DIGEST_LATE_HOURS = 12;
+
+/** Whether an alert's digest is due now. `sentAt`: when the last scheduled one was sent. */
+function digestDue(rt: Runtime, alert: AlertRow, timezone: string, sentAt: number | null, now: number): boolean {
   const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   const hour = Number.isFinite(cfg.hour) ? Number(cfg.hour) : 8;
-  const local = localParts(site.timezone, now);
-  if (local.hour !== hour) return;
+  const local = localParts(timezone, now);
+  const late = local.hour - hour;
+  if (late < 0 || late > (rt.queriesLeft ? DIGEST_LATE_HOURS : 0)) return false;
   const weekday = new Date(Date.UTC(local.year, local.month - 1, local.day)).getUTCDay();
-  if (cfg.frequency === "weekly" && weekday !== 1) return; // Mondays
+  if (cfg.frequency === "weekly" && weekday !== 1) return false; // Mondays
+  const since = now - (late * 60 + local.minute) * 60_000 - (now % 60_000);
+  // Made after today's hour: it begins tomorrow.
+  if (late > 0 && Number(alert.created_at) > since) return false;
   // One digest per day, counted by the scheduled sends themselves. `last_triggered_at` also moves when someone presses
-  // "Send test", which would otherwise cancel the next morning's digest. The claim is one statement, so two instances
-  // running the scheduler at once send one digest.
-  const job = `digest:${alert.id}`;
-  const before = await rt.db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [job]);
+  // "Send test", which would otherwise cancel the next morning's digest.
+  if (sentAt !== null) return sentAt <= now - DIGEST_GAP_MS;
   // A digest an earlier version sent earlier this hour is known from `last_triggered_at` only.
-  if (!before && alert.last_triggered_at && Number(alert.last_triggered_at) >= now - (local.minute * 60_000 + (now % 60_000))) return;
-  if (before && Number(before.last_run_at) > now - DIGEST_GAP_MS) return;
+  return !(alert.last_triggered_at && Number(alert.last_triggered_at) >= since);
+}
+
+async function sendDigest(rt: Runtime, alert: AlertRow, site: Site, now: number) {
+  const cfg = JSON.parse(alert.config || "{}") as AlertConfig;
   // The message is built before the claim: if its reports fail, nothing is claimed and the next run tries again.
   const frequency = cfg.frequency === "weekly" ? "weekly" : "daily";
   const message = await digestMessage(rt, site, frequency, now);
+  // One statement, so two instances running the scheduler at once send one digest.
   const claimed = await rt.db.run(
     "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at WHERE jobs.last_run_at <= ?",
-    [job, now, now - DIGEST_GAP_MS],
+    [`digest:${alert.id}`, now, now - DIGEST_GAP_MS],
   );
   if (!claimed.changes) return;
   await trigger(rt, alert, site, message, () => digestMessage(rt, site, frequency, now, { revenue: false }));
 }
 
-/** The alert at which a run stopped, since Cloudflare limits its queries, and the hour. */
-const ALERTS_STOPPED = "alerts-stopped";
-/** What one can take. A digest with a second email, for members who may not see revenue, takes 19. */
-const ALERT_QUERIES = { digest: 22, traffic_spike: 8 };
+/** Where the checks for traffic spikes go on when a run stops for want of queries: the hour, the alert, and how many are left. */
+const SPIKES_STOPPED = "alerts-stopped";
+/** What one can take. A digest takes 28 with a KPI goal and a second email, for members who may not see revenue. */
+const DIGEST_QUERIES = 34;
+const SPIKE_QUERIES = 8;
 
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
-  const all = await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE enabled = 1 AND type IN ('traffic_spike', 'digest') ORDER BY id");
-  const hour = Math.floor(now / 3_600_000);
-  const stopped = rt.queriesLeft && all.length > 1 ? (await getInstanceValue(rt.db, ALERTS_STOPPED))?.split(" ") : undefined;
-  const alerts = stopped?.[0] === String(hour) ? all.filter((a) => a.id >= stopped[1]) : all;
+  const rows = await rt.db.all<AlertRow & { timezone: string; digest_at: number | null }>(
+    `SELECT a.*, s.timezone, j.last_run_at AS digest_at FROM alerts a JOIN sites s ON s.id = a.site_id LEFT JOIN jobs j ON j.name = 'digest:' || a.id
+     WHERE a.enabled = 1 AND a.type IN ('traffic_spike', 'digest') ORDER BY a.id`,
+  );
+  const sentAt = (a: (typeof rows)[number]) => (a.digest_at === null ? null : Number(a.digest_at));
+  const digests = rows.filter((a) => a.type === "digest" && digestDue(rt, a, a.timezone, sentAt(a), now)).sort((a, b) => (sentAt(a) ?? 0) - (sentAt(b) ?? 0));
+  let spikes = rows.filter((a) => a.type === "traffic_spike");
+  const hour = String(Math.floor(now / 3_600_000));
+  const stopped = rt.queriesLeft && spikes.length ? (await getInstanceValue(rt.db, SPIKES_STOPPED))?.split(" ") : undefined;
+  if (stopped) {
+    spikes = [...spikes.filter((a) => a.id >= stopped[1]), ...spikes.filter((a) => a.id < stopped[1])];
+    if (stopped[0] === hour) spikes.length = Math.min(spikes.length, Number(stopped[2]));
+  }
+
   const sites = new Map<string, Site | null>();
-  for (const alert of alerts) {
-    if (queriesLeft(rt) < ALERT_QUERIES[alert.type as keyof typeof ALERT_QUERIES]) {
-      await setInstanceValue(rt.db, ALERTS_STOPPED, `${hour} ${alert.id}`);
-      return UNFINISHED;
-    }
+  const each = async (alert: AlertRow, fn: (rt: Runtime, alert: AlertRow, site: Site, now: number) => Promise<unknown>) => {
     if (!sites.has(alert.site_id)) sites.set(alert.site_id, await getSite(rt.db, alert.site_id));
     const site = sites.get(alert.site_id);
-    if (!site) continue;
+    if (!site) return;
     try {
-      if (alert.type === "traffic_spike") await checkTrafficSpike(rt, alert, site, now);
-      else await checkDigest(rt, alert, site, now);
+      await fn(rt, alert, site, now);
     } catch {
       /* recorded in alert_history by trigger() */
     }
-  }
+  };
+  // A digest first and then the spikes, so that where queries are limited, neither has to wait for all of the others.
+  const first = digests.length && queriesLeft(rt) >= DIGEST_QUERIES ? digests.shift() : undefined;
+  if (first) await each(first, sendDigest);
+  let last = "";
+  while (spikes.length && queriesLeft(rt) >= SPIKE_QUERIES) await each(spikes[0], checkTrafficSpike), (last = spikes.shift()!.id);
+  while (digests.length && queriesLeft(rt) >= DIGEST_QUERIES) await each(digests.shift()!, sendDigest);
+  if (!spikes.length && !digests.length) return;
+  if (spikes.length || last) await setInstanceValue(rt.db, SPIKES_STOPPED, `${hour} ${spikes[0]?.id ?? last} ${spikes.length}`);
+  return UNFINISHED;
 }
 
 /** Sends a sample message so users can check their configuration. */

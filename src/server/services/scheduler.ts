@@ -23,7 +23,7 @@ import { deleteOldTestPayments } from "./test-payments";
 const SYNC_BUDGET = 600;
 
 /** Queries makeRoom() may need in one run. */
-const ROOM_QUERIES = 150;
+const ROOM_QUERIES = 170;
 
 /**
  * Claims a job's run in one statement, so two instances calling runScheduled at once (Vercel functions, Node
@@ -67,7 +67,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Alerts (traffic spikes, digests) are evaluated a few minutes after each hour.
   const minute = new Date(now).getUTCMinutes();
   if (minute >= 2) {
-    job(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, 26, () => runScheduledAlerts(rt, now));
+    job(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, 39, () => runScheduledAlerts(rt, now));
   }
 
   job("fx-rates", 6 * 3_600_000, 12, async () => {
@@ -99,7 +99,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   syncs.push(...syncs.splice(0, Math.floor(now / 600_000) % syncs.length));
   for (const sync of syncs) sync();
 
-  job("speed-rates", 3 * 3_600_000, 5, () => updateSpeedRates(rt.db, now));
+  job("speed-rates", 3 * 3_600_000, 10, () => updateSpeedRates(rt.db, now));
 
   // Before the clean-up deletes old success-page hints; the ones still waiting for this stay until it reaches them.
   job("checkout-hints", 24 * 3_600_000, 10, () => relinkCheckoutHints(rt));
@@ -127,6 +127,8 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
       job("raw-limit", 24 * 3_600_000, 1, async () =>
         console.error("[openrev] RAW_MAX_GB does nothing: it needs more queries per run than D1_QUERIES_PER_RUN allows. On the Workers Paid plan, set that to 1000 or leave it out."),
       );
+      // So RETENTION_DAYS doesn't wait for totals that nobody makes.
+      rt = { ...rt, config: { ...rt.config, rawMaxGb: undefined } };
     } else {
       // About 17 queries per day that's added up, and a day that changed later can come on top.
       job("rollups", 60_000, 50, () => rollUp(rt, now, { days: Math.min(8, Math.floor((queriesLeft(rt) - 25) / 17)), until: Date.now() + 20_000 }));
@@ -156,7 +158,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
   job("replay", 10 * 60_000, 12, () => maintainRecordings(rt, now));
-  if (rt.replay?.store) job("replay-delete", 60_000, 5, () => purgeRecordings(rt, now));
+  if (rt.replay?.store) job("replay-delete", 60_000, 9, () => purgeRecordings(rt, now));
 
   // A few websites per run, each of them every 6 hours.
   job("health", 10 * 60_000, 34, () => runHealthChecks(rt, now));

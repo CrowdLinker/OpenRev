@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../src/server/context";
 import { limitQueries, queriesPerRunFromEnv, queriesLeft } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
-import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 
@@ -58,6 +57,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
   const offline = () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       if (String(url).startsWith("https://hooks.test/")) return new Response("ok");
+      if (String(url).startsWith("https://api.resend.com/")) return Response.json({ id: "x" });
       throw new Error("no network in tests");
     });
     return vi.spyOn(console, "error").mockImplementation(() => {});
@@ -99,17 +99,66 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     }, 120_000);
   }
 
-  it("sends every digest once, over as many runs as they take", async () => {
+  /** D1 refuses what's above the limit. */
+  function strict(db: Database) {
+    const c = counted(db);
+    const guard = <K extends "all" | "first" | "run" | "batch">(k: K) =>
+      ((...args: unknown[]) => (c.seen.n >= 50 ? (c.seen.n++, Promise.reject(new Error("Too many API requests"))) : (c.db[k] as (...a: unknown[]) => unknown)(...args))) as Database[K];
+    return { seen: c.seen, db: { ...c.db, all: guard("all"), first: guard("first"), run: guard("run"), batch: guard("batch") } as Database };
+  }
+
+  it("sends every digest once a day, however many there are for one hour, and checks every website for spikes", async () => {
     offline();
-    const db = await testDb();
-    await fill(db, 5);
-    let runs = 0;
-    for (; runs < 10; runs++) if (typeof (await runScheduledAlerts(await cloudflare(db, 50), T + runs * MIN)) !== "symbol") break;
-    expect(runs).toBeGreaterThan(1);
-    const sent = await db.all<{ alert_id: string }>("SELECT alert_id FROM alert_history ORDER BY alert_id");
-    expect(sent.map((r) => r.alert_id)).toEqual(["d0", "d1", "d2", "d3", "d4"]);
-    await db.close?.();
-  });
+    const base = await testDb();
+    await fill(base, 20);
+    // The costliest: a KPI goal, and a second email for a member who may not see revenue.
+    for (const [id, revenue] of [["a", 1], ["b", 0]] as const) {
+      await base.run("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)", [id, `${id}@shop.test`]);
+      await base.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES ('s7', ?, 'viewer', ?, 0)", [id, revenue]);
+    }
+    await base.run("UPDATE sites SET settings = ? WHERE id = 's7'", [JSON.stringify({ kpiGoal: "signup" })]);
+    await base.run("UPDATE alerts SET channel = 'email', config = ? WHERE id = 'd7'", [JSON.stringify({ email: "a@shop.test,b@shop.test", hour: 8 })]);
+    for (let i = 0; i < 20; i++) await base.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'traffic_spike', 'webhook', ?, 1, 0)", [`t${i}`, `s${i}`, JSON.stringify({ url: "https://hooks.test/x", minVisitors: 5 })]);
+    // Made at noon for eight: it begins tomorrow.
+    await base.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES ('new', 's0', 'digest', 'webhook', ?, 1, ?)", [JSON.stringify({ url: "https://hooks.test/x", hour: 8 }), T + 4 * HOUR]);
+    // 20 visitors at once on every website.
+    for (let i = 0; i < 20; i++) for (let k = 0; k < 20; k++) await base.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel, entry_page, pageviews) VALUES (?, ?, ?, ?, ?, 'spike', 'Direct', '/', 1)", [`spike${i}-${k}`, `s${i}`, `w${k}`, T - 30 * MIN, T - 30 * MIN]);
+    const { db, seen } = strict(base);
+    for (let i = 0; i < 6 * 15; i++) {
+      seen.n = 0;
+      const rt = await cloudflare(db, 50);
+      await runScheduled({ ...rt, config: { ...rt.config, resendApiKey: "k", emailFrom: "openrev@shop.test" } }, T + i * 10 * MIN);
+      expect(seen.n).toBeLessThanOrEqual(50);
+    }
+    const sent = await base.all<{ alert_id: string; status: string }>("SELECT alert_id, status FROM alert_history ORDER BY alert_id");
+    expect(sent.filter((r) => r.status !== "sent")).toEqual([]);
+    expect(sent.map((r) => r.alert_id).filter((id) => id.startsWith("d")).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `d${i}`).sort());
+    expect(sent.map((r) => r.alert_id)).not.toContain("new");
+    // All within the hour they're about, or they'd find nothing.
+    expect(sent.filter((r) => r.alert_id.startsWith("t")).length).toBeGreaterThan(8);
+    await base.close?.();
+  }, 120_000);
+
+  it("sends news from Site Health to everyone, in the next runs if need be", async () => {
+    offline();
+    const base = await testDb();
+    await fill(base, 1);
+    await base.run("DELETE FROM alerts WHERE type = 'digest'");
+    for (let i = 1; i < 25; i++) await base.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, 's0', 'health', 'webhook', ?, 1, 0)", [`h${i}`, JSON.stringify({ url: "https://hooks.test/x" })]);
+    const { db, seen } = strict(base);
+    await runScheduled(await testRuntime(base), T);
+    for (let k = 0; k < 5; k++) await base.batch([
+      { sql: "INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, source, channel, entry_page, pageviews) VALUES (?, 's0', ?, ?, ?, 'x', 'Direct', '/gone', 1)", params: [`g${k}`, `g${k}`, T + HOUR, T + HOUR] },
+      { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path, status, hostname) VALUES (?, 's0', ?, ?, ?, 'pageview', '/gone', 404, 'shop0.test')", params: [`g${k}`, `g${k}`, `g${k}`, T + HOUR] },
+    ]);
+    for (let i = 0; i < 24; i++) {
+      seen.n = 0;
+      await runScheduled(await cloudflare(db, 50), T + 7 * HOUR + i * 10 * MIN);
+    }
+    const sent = await base.all<{ alert_id: string }>("SELECT alert_id FROM alert_history WHERE status = 'sent'");
+    expect(sent.map((r) => r.alert_id).sort()).toEqual(Array.from({ length: 25 }, (_, i) => `h${i}`).sort());
+    await base.close?.();
+  }, 60_000);
 
   it("starts first what waited longest, and lets two runs at once do each job once", async () => {
     offline();
@@ -141,9 +190,12 @@ describe("the scheduled jobs within D1's limit of queries", () => {
   it("says once a day that RAW_MAX_GB needs more queries, and does without it", async () => {
     const errors = offline();
     const db = await testDb();
+    await fill(db, 1);
     const said = () => errors.mock.calls.filter(([m]) => String(m).includes("RAW_MAX_GB does nothing")).length;
-    for (let i = 0; i < 4; i++) expect(await runScheduled(await cloudflare(db, 50, { rawMaxGb: 1 }), T + i * 10 * MIN)).not.toContain("rollups");
+    for (let i = 0; i < 4; i++) expect(await runScheduled(await cloudflare(db, 50, { rawMaxGb: 1, retentionDays: 30 }), T + i * 10 * MIN)).not.toContain("rollups");
     expect(said()).toBe(1);
+    // Old visits don't wait for totals that nobody makes.
+    expect(await db.all("SELECT id FROM sessions WHERE started_at < ?", [T - 30 * DAY])).toEqual([]);
     await runScheduled(await cloudflare(db, 50, { rawMaxGb: 1 }), T + 25 * HOUR);
     expect(said()).toBe(2);
     expect(await runScheduled(await cloudflare(db, 1000, { rawMaxGb: 1 }), T + 26 * HOUR)).toEqual(expect.arrayContaining(["rollups", "make-room"]));

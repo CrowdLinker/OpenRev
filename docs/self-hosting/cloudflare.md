@@ -114,10 +114,12 @@ If you used the Deploy button, pull upstream changes into your copy of the repos
 
 Every 10 minutes, OpenRev checks alerts, syncs connected services, cleans up and so on. Cloudflare lets one such run send
 50 queries to D1 on the Free plan and 1,000 on Workers Paid. OpenRev counts them and stops in time. What's left is done
-in the next runs, and what waited longest goes first. So with many websites on the Free plan, things can come a bit
-later: a daily summary, for example, some minutes after its hour, or a sync every 20 to 40 minutes instead of every 10.
+in the next runs, and what waited longest goes first. So with many websites on the Free plan, things come later: a sync
+every 20 to 40 minutes instead of every 10, for example. Each run sends one or two daily or weekly summaries, so with
+more than about 5 for the same hour, some come hours later, up to 12. With more than about 30, some are left out.
 
-On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000` so that more is done in each run. With `RAW_MAX_GB`, which needs the
+**On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
+OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the
 Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
 the jobs that need them fail.
 
