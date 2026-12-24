@@ -180,6 +180,17 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
       if (!own(p.email)) others.emails.add(cleanEmail(p.email!));
     }
   }
+  // An install can have two visitors: the website's, and the app's own from before a link said who it was. What they did
+  // until then stays with the second. Someone else can have opened the link, so it's for a person to decide.
+  for (const part of related ? chunks([...visitors.keys()], 40) : []) {
+    const rows = await db.all<{ visitor_id: string; app_visitor_id: string }>(
+      `SELECT visitor_id, app_visitor_id FROM installs WHERE site_id = ? AND app_visitor_id IS NOT NULL AND (${inList("visitor_id", part)} OR ${inList("app_visitor_id", part)}) LIMIT ${MANY}`,
+      [siteId, ...part, ...part],
+    );
+    const ids = unique(rows.flatMap((i) => [i.visitor_id, i.app_visitor_id])).filter((id) => !visitors.has(id) && !others.visitors.some((v) => v.id === id));
+    const named = new Map((await byId(ids)).map((v) => [v.id, v]));
+    for (const id of ids) others.visitors.push(named.get(id) ?? { id, name: null, email: null, user_id: null });
+  }
   for (const row of visitors.values()) {
     if (related && row?.email && !own(row.email)) others.emails.add(cleanEmail(row.email));
     if (related && row?.user_id && !userIds.includes(row.user_id)) others.userIds.add(row.user_id);
@@ -210,7 +221,7 @@ async function hasVisits(db: Database, siteId: string, visitors: string[]): Prom
     `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND ${own}) OR EXISTS (SELECT 1 FROM events WHERE site_id = ? AND ${own})
        OR EXISTS (SELECT 1 FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND ${own})`,
     [siteId, ...part, siteId, ...part, siteId, ...part],
-  ));
+  )) || !!(await db.first(`SELECT 1 AS yes FROM installs WHERE site_id = ? AND (${own} OR ${inList("app_visitor_id", part)}) LIMIT 1`, [siteId, ...part, ...part]));
 }
 
 async function count(db: Database, siteId: string, person: Person): Promise<EraseCounts> {
@@ -313,6 +324,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       own("test_payments"),
       own("checkout_refs"),
       own("events"),
+      { sql: `DELETE FROM installs WHERE site_id = ? AND (${theirs} OR ${inList("app_visitor_id", part)})`, params: [site.id, ...part, ...part] },
       own("sessions"),
       { sql: `DELETE FROM visitors WHERE site_id = ? AND ${inList("id", part)}`, params: [site.id, ...part] },
     ]);

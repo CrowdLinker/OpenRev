@@ -162,6 +162,15 @@ export function openApiSpec(base: string) {
           responses: ok("Revenue traced"),
         },
       },
+      "/analytics/installs": {
+        get: {
+          summary: "App installs by where they came from, and the revenue from those people since",
+          description:
+            "`rows` has one entry per source and campaign (or `group`), with `installs`, of which `clicks` and `views` of an ad, `reinstalls`, `revenue` to date and paying `customers`. `basis` says what the source rests on: `play` (Google Play's install referrer), `meta` (Meta's encrypted part of it), `meta_sealed` (the same, without a key that opens it), `apple_ads` (Apple's answer), `website` (the visit whose link carried the visitor into the app) or `none`. `apple_totals` are Apple's own anonymous totals, which can't be matched with the installs: don't add them up. Filters don't apply.",
+          parameters: [...rangeParams, { name: "group", in: "query", schema: { type: "string", enum: ["campaign", "ad_group", "ad"] } }],
+          responses: ok("App installs"),
+        },
+      },
       "/analytics/search-keywords": {
         get: {
           summary: "Google Search Console keywords: clicks, impressions, CTR, position, top landing page and estimated revenue",

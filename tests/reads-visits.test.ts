@@ -29,6 +29,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
   "services/imports.ts": [["totals"], "the first day OpenRev counted itself"],
   "services/ingest.ts": [["recent", "job"], "stores visits; a late goal is added to its day's totals"],
+  "services/installs.ts": [["recent"], "which visit led to an install, once, when the app is first opened: what is left; the report reads installs and payments only"],
   "services/match.ts": [["totals", "paid"], "why a payment has no source: the first day comes from the totals too"],
   "services/mrr.ts": [["paid"], "the visits of subscribers"],
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],

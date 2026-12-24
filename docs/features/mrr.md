@@ -44,6 +44,7 @@ webhook event so that a subscription's first payment counts ([details](../revenu
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
   MRR until its next full renewal. For Stripe, `customer.subscription.updated` tells the plan's full price, so MRR uses
   that (plus the charge's tax rate) instead, unless the subscription has a discount or usage-based or tiered prices.
+  Paddle's transaction lists the prices that changed, so MRR moves by the difference between them.
   With Stripe's default, prorations are added to the next invoice instead, and MRR is only off for that one period.
 
 ### Billing intervals

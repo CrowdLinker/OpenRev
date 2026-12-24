@@ -2,7 +2,7 @@ import { UserX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
-import { num } from "../lib/format";
+import { num, visitorName } from "../lib/format";
 import { Button, ErrorBox, Loading, Modal, Toggle } from "./ui";
 
 interface Counts {
@@ -52,7 +52,7 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
         setCounts(c);
         const o = c.others;
         const found = [
-          ...(o?.visitors ?? []).map((v) => ({ kind: "visitor_ids" as const, id: v.id, label: `The visitor ${[v.name, v.email ?? v.user_id].filter(Boolean).join(", ")}` })),
+          ...(o?.visitors ?? []).map((v) => ({ kind: "visitor_ids" as const, id: v.id, label: `The visitor ${[v.name, v.email ?? v.user_id].filter(Boolean).join(", ") || visitorName(v.id)}` })),
           ...(o?.emails ?? []).map((id) => ({ kind: "emails" as const, id, label: `The email ${id}` })),
           ...(o?.user_ids ?? []).map((id) => ({ kind: "user_ids" as const, id, label: `The user id ${id}` })),
         ];

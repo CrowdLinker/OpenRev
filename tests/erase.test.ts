@@ -54,7 +54,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
   const NAMELESS = { visitor_id: null, first_session_id: null, last_session_id: null, touch_session_id: null, email: null, name: null, ref: null, description: null, match_method: null, match_reason: "erased" };
   /** Every value the website's tables hold, as text. */
   const everything = async () => {
-    const tables = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "test_payments", "replay_recordings", "erased"];
+    const tables = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "test_payments", "replay_recordings", "installs", "erased"];
     return JSON.stringify(await Promise.all(tables.map((t) => db.all(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id]))));
   };
   /** Jane on her laptop, where she bought, and on her phone; and Bob. */
@@ -183,6 +183,47 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await db.run("DELETE FROM visitors WHERE site_id = ? AND id = 'visitor-rest'", [site.id]);
     expect(await erasePerson(rt, site, { visitorId: "visitor-rest" })).toMatchObject({ visits: 1 });
     expect(await count("events")).toBe(0);
+  });
+
+  const install = (id: string, visitorId: string, appVisitorId: string | null = null) =>
+    db.run("INSERT INTO installs (site_id, id, visitor_id, app_visitor_id, ts, app_id, kind, basis) VALUES (?, ?, ?, ?, 0, 'com.example', 'install', 'none')", [site.id, id, visitorId, appVisitorId]);
+
+  it("deletes the installs of the visitor", async () => {
+    await people();
+    await install("install-jane", "visitor-phone");
+    await install("install-bob", "visitor-bob");
+    await erasePerson(rt, site, { visitorId: "visitor-laptop" });
+    expect(await count("installs")).toBe(1);
+    expect(await count("installs", "id = 'install-bob'")).toBe(1);
+    expect(await everything()).not.toMatch(/visitor-phone|install-jane/);
+  });
+
+  it("deletes the installs that had the visitor before a link said who it was", async () => {
+    await event("visitor-app");
+    await install("install-jane", "visitor-web", "visitor-app");
+    await install("install-bob", "visitor-bob", "visitor-bobs-app");
+    await erasePerson(rt, site, { visitorId: "visitor-app" });
+    expect(await count("installs")).toBe(1);
+    expect(await everything()).not.toMatch(/visitor-app|install-jane/);
+  });
+
+  it("offers the app's own visitor of an install, and the website's", async () => {
+    await people();
+    await event("visitor-app");
+    await pay("tx-app", { visitorId: "visitor-app" });
+    await install("install-jane", "visitor-laptop", "visitor-app");
+    expect(await previewErase(rt, site, { visitorId: "visitor-laptop" })).toMatchObject({ visitors: 2, payments: 1, others: { visitors: [{ id: "visitor-app" }] } });
+    expect((await previewErase(rt, site, { visitorId: "visitor-app" }))!.others.visitors).toMatchObject([{ id: "visitor-laptop", email: JANE }]);
+    expect((await previewErase(rt, site, { visitorId: "visitor-laptop" }, { related: false }))!.others.visitors).toEqual([]);
+    expect(await erasePerson(rt, site, { visitorId: "visitor-laptop" }, { also: { visitorIds: ["visitor-app"] } })).toMatchObject({ visitors: 3, payments: 2, others: { visitors: [] } });
+    expect(await everything()).not.toMatch(/visitor-app|visitor-laptop|install-jane/);
+  });
+
+  it("finds a visitor of whom only an install is left", async () => {
+    await install("install-old", "visitor-old", "visitor-older");
+    expect(await previewErase(rt, site, { visitorId: "visitor-older" })).toMatchObject({ visits: 0 });
+    expect(await erasePerson(rt, site, { visitorId: "visitor-old" })).toMatchObject({ visits: 0 });
+    expect(await count("installs")).toBe(0);
   });
 
   it("lets someone else use the browser afterwards", async () => {
