@@ -3,7 +3,7 @@ import { DatabaseBusyError, normalizeParams, splitSql, type Database, type SqlVa
 /** The subset of the Cloudflare D1 binding API that OpenRev uses. */
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
-  all<T = unknown>(): Promise<{ results: T[] }>;
+  all<T = unknown>(): Promise<{ results: T[]; meta?: { size_after?: number } }>;
   first<T = unknown>(): Promise<T | null>;
   run(): Promise<{ meta: { changes?: number } }>;
 }
@@ -87,6 +87,10 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
       if (statements.length === 0) return [];
       const results = (await call(false, () => d1.batch(statements.map((s) => prep(s.sql, s.params))))) as { meta?: { changes?: number } }[];
       return results.map((r) => ({ changes: r.meta?.changes ?? 0 }));
+    },
+    async size() {
+      // D1 refuses SQLite's own size PRAGMAs, but says the database's size after every query.
+      return (await call(true, () => d1.prepare("SELECT 1").all())).meta?.size_after ?? 0;
     },
     async exec(sql: string) {
       const statements = splitSql(sql);

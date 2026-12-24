@@ -115,7 +115,8 @@ export async function undoByHand(rt: Runtime, site: Site, paymentId: string): Pr
 async function traceAgain(rt: Runtime, site: Site, undone: PaymentRow[], by: string): Promise<void> {
   const db = rt.db;
   const ids = undone.slice(0, LOOK_AGAIN).map((r) => r.id);
-  const rows = await db.all<PaymentRow>(`SELECT * FROM payments WHERE site_id = ? AND id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL`, [site.id, ...ids]);
+  // By id alone: they're this website's payments already, and with site_id SQLite would read all payments of the website.
+  const rows = await db.all<PaymentRow>(`SELECT * FROM payments WHERE id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL`, ids);
   // Sales first: refunds follow them.
   rows.sort((a, b) => Number(a.type === "refund") - Number(b.type === "refund") || Number(a.ts) - Number(b.ts));
   const left: PaymentRow[] = [];

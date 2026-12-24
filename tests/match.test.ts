@@ -282,6 +282,25 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     const { share_token } = await call(`/api/sites/${id}/share`, { enabled: true });
     for (const values of Object.values(await rows(`/api/share/${share_token}`))) expect(values).toEqual([null, null, null]);
   });
+
+  it.each([undefined, 20])("knows from the totals that there were visits which are deleted by now (RETENTION_DAYS %s)", async (days) => {
+    rt.config.retentionDays = days;
+    await visit("visitor-back", 2 * DAY);
+    for (const [ago, visits] of [[60, 0], [50, 3]])
+      await rt.db.run("INSERT INTO rollup_hours (site_id, ts, visits) VALUES (?, ?, ?)", [site.id, now - ago * DAY, visits]);
+    // As long as every visit is kept, the first one says it to the minute.
+    if (!days) expect((await pay("all kept", { timestamp: now - 40 * DAY })).match_reason).toBe("before_script");
+    await rt.db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [now - 20 * DAY, site.id]);
+    invalidateSite(site.id);
+    site = (await getSite(rt.db, site.id))!;
+    // With RETENTION_DAYS, days may also have gone without totals.
+    expect((await pay("before the first visits", { timestamp: now - 50 * DAY - 2 * HOUR })).match_reason).toBe(days ? "unknown" : "before_script");
+    expect((await pay("no id", { timestamp: now - 40 * DAY })).match_reason).toBe("no_visitor_id");
+    expect((await pay("not a visitor", { timestamp: now - 40 * DAY, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
+    // Their visit before the sale may be deleted; without old visits deleted there was none.
+    expect((await pay("came back", { timestamp: now - 40 * DAY, visitorId: "visitor-back" })).match_reason).toBe("unknown");
+    expect((await pay("came later", { timestamp: now - 10 * DAY, visitorId: "visitor-back" })).match_reason).toBe("no_visit");
+  });
 });
 
 describe("where the provider says a sale was made", () => {

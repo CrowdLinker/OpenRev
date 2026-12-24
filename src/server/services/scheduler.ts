@@ -4,7 +4,8 @@ import { convertWaitingCosts } from "./costs";
 import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { explainOldPayments } from "./match";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
-import { deleteOldRows } from "./retention";
+import { deleteOldRows, passDays } from "./retention";
+import { rollUp } from "./rollups";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -92,9 +93,15 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
+  // Daily totals of a database that's filling up. Before old rows go, so that their days are added up first.
+  if (rt.config.rawMaxGb) await run("rollups", 60_000, () => rollUp(rt, now));
+
   // Old rows go in small batches, a limited number per run, so a big backlog can't time out or hold up other queries.
   const days = rt.config.retentionDays;
-  if (days && days > 0) await run("retention", 60_000, () => deleteOldRows(rt.db, now - days * 86_400_000, undefined, Math.floor(now / 60_000)));
+  if (days && days > 0) {
+    const cutoff = now - days * 86_400_000;
+    await run("retention", 60_000, async () => deleteOldRows(rt.db, cutoff, undefined, await passDays(rt, cutoff, now)));
+  }
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   // Last, so that a backlog can't take the queries D1 allows per run from the jobs above.
