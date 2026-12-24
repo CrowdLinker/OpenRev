@@ -153,10 +153,35 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 - **Where data lives:** on your OpenRev server and database. For the tracking data OpenRev collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.
 - **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention OpenRev in your privacy policy and have a legal basis for it.
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
-- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)).
+- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
 - **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
-- **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API. **Settings → Data** can reset or delete a whole website's data.
+- **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+
+### Erasing a person from the archive
+
+This is only for you if you set [`RAW_MAX_GB`](../self-hosting/busy-websites.md) and keep an archive of the visits it
+deletes. [Erasing a person](../features/dashboard.md#erasing-a-person) takes them out of the database, but not out of
+the archive. That has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came.
+
+1. **Write down their visitor ids first.** Once they're erased, you can't look them up any more. Search for the person
+   under **Visitors**, by name, email or user id, and open each profile: its address ends with the id. One person can
+   have several, one for each browser.
+2. Erase them in OpenRev.
+3. Take them out of the archive:
+
+   ```bash
+   node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
+   ```
+
+   For an R2 bucket, copy it to a folder first and back afterwards, for example with
+   [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
+
+Keep this order: a day that is archived before you erase them still has their visits.
+
+**Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. Days that still have
+all their visits are added up again without the person. Older ones stay as they are. If you put personal data in paths or
+goal properties, look for it in the table `rollup_stats` (columns `value` and `meta`).
 
 ## Choosing a mode
 

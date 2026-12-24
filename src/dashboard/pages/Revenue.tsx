@@ -108,36 +108,38 @@ export function RevenuePage() {
           ) : !ltv.data?.rows.length ? (
             <Empty title="No customers in this period" />
           ) : (
-            <table className="w-full text-sm">
-              <thead className="text-xs text-zinc-500">
-                <tr>
-                  <th className="pb-2 text-left font-medium">First touch</th>
-                  <th className="pb-2 text-right font-medium">Customers</th>
-                  <th className="pb-2 text-right font-medium">LTV</th>
-                  <th className="pb-2 text-right font-medium">Avg LTV</th>
-                  <th className="pb-2 text-right font-medium">Repeat</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ltv.data.rows.map((r) => {
-                  const dim = group === "utm_campaign" ? "utm_campaign" : group;
-                  const row = { ...r, visitors: 0, payments: 0, conversion_rate: 0, revenue_per_visitor: 0 } as never;
-                  return (
-                    <tr key={String(r.value)} className="border-t border-zinc-100 dark:border-zinc-800">
-                      <td className="py-2">
-                        <span className="flex items-center gap-2">
-                          <RowIcon dim={dim} row={row} /> <span className="truncate">{rowLabel(dim, row)}</span>
-                        </span>
-                      </td>
-                      <td className="py-2 text-right tabular">{num(r.customers, false)}</td>
-                      <td className="py-2 text-right font-medium tabular text-money-600 dark:text-money-400">{money(r.revenue, cur)}</td>
-                      <td className="py-2 text-right tabular">{money(r.avg_ltv, cur)}</td>
-                      <td className="py-2 text-right tabular">{pct(r.repeat_rate, 0)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="scrollbar-thin overflow-x-auto">
+              <table className="w-full text-sm [&_td+td]:pl-3 [&_th+th]:pl-3">
+                <thead className="text-xs text-zinc-500">
+                  <tr>
+                    <th className="pb-2 text-left font-medium">First touch</th>
+                    <th className="pb-2 text-right font-medium">Customers</th>
+                    <th className="pb-2 text-right font-medium">LTV</th>
+                    <th className="pb-2 text-right font-medium">Avg LTV</th>
+                    <th className="pb-2 text-right font-medium">Repeat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ltv.data.rows.map((r) => {
+                    const dim = group === "utm_campaign" ? "utm_campaign" : group;
+                    const row = { ...r, visitors: 0, payments: 0, conversion_rate: 0, revenue_per_visitor: 0 } as never;
+                    return (
+                      <tr key={String(r.value)} className="border-t border-zinc-100 dark:border-zinc-800">
+                        <td className="py-2">
+                          <span className="flex items-center gap-2">
+                            <RowIcon dim={dim} row={row} /> <span className="truncate">{rowLabel(dim, row)}</span>
+                          </span>
+                        </td>
+                        <td className="py-2 text-right tabular">{num(r.customers, false)}</td>
+                        <td className="py-2 text-right font-medium tabular text-money-600 dark:text-money-400">{money(r.revenue, cur)}</td>
+                        <td className="py-2 text-right tabular">{money(r.avg_ltv, cur)}</td>
+                        <td className="py-2 text-right tabular">{pct(r.repeat_rate, 0)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </Card>
       </div>

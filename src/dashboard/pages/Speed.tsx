@@ -118,7 +118,7 @@ function SpeedChart({ points, metric, interval }: { points: SpeedResponse["times
   const [hover, setHover] = useState<number | null>(null);
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(280, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);
@@ -334,7 +334,8 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
       {!rows.length ? (
         <Empty title="Nothing measured in this period" />
       ) : (
-        <div className="overflow-x-auto">
+        // relative: or the hidden words of the ratings stick out of the box, and widen the page.
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm [&_td+td]:pl-4 [&_th+th]:pl-4">
             <thead className="text-xs whitespace-nowrap text-zinc-500">
               <tr>
@@ -472,7 +473,7 @@ export function SpeedPage() {
                 <p className="mb-3 text-xs text-zinc-500">{info(metric).help}</p>
                 <SpeedChart points={d.timeseries} metric={metric} interval={d.interval} />
               </Card>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <FixFirst d={d} />
                 <FastSlowCard d={d} />
               </div>
