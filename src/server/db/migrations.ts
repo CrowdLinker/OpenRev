@@ -1263,22 +1263,38 @@ export function migrationSql(migration: { sql: string }, dialect: Database["dial
 
 export const LATEST_MIGRATION = migrations[migrations.length - 1].id;
 
-const migrated = new WeakMap<object, Promise<void>>();
+/** The check of each connection, running or finished. It doesn't reject when the check fails: it says why. */
+const migrated = new WeakMap<object, Promise<{ error?: unknown }>>();
 
 /**
  * Applies pending migrations once per process / isolate. Safe to call on every request.
  * `key` identifies the underlying connection (e.g. the D1 binding) so the check is cached.
  */
-export function ensureMigrated(db: Database, key: object = db): Promise<void> {
-  let p = migrated.get(key);
-  if (!p) {
-    p = migrate(db).catch((err) => {
-      migrated.delete(key);
-      throw err;
-    });
-    migrated.set(key, p);
+export async function ensureMigrated(db: Database, key: object = db): Promise<void> {
+  for (;;) {
+    let check = migrated.get(key);
+    if (!check) {
+      check = migrate(db).then(
+        () => ({}),
+        (error: unknown) => {
+          migrated.delete(key);
+          return { error };
+        },
+      );
+      migrated.set(key, check);
+    }
+    let result: { error?: unknown };
+    try {
+      result = await check;
+    } catch {
+      // Only on Workers: the request that started the check has ended (its visitor left), so the check never will, and
+      // waiting for it fails. Without a new one, every later request of the isolate would fail too.
+      if (migrated.get(key) === check) migrated.delete(key);
+      continue;
+    }
+    if ("error" in result) throw result.error;
+    return;
   }
-  return p;
 }
 
 /** Identifies OpenRev's migrations among the database's advisory locks (any constant works; this one is arbitrary). */
