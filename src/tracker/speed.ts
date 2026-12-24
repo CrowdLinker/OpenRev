@@ -15,6 +15,10 @@ interface OptionalApi {
   send: (type: string, data: Record<string, unknown>, beacon?: boolean) => void;
   /** Every page viewed since the page loaded: its address, when (performance.now()), the visit's id, and visibilityState then. */
   pages: [string, number, string, string][];
+  /** How many of the pages were viewed before consent was withdrawn. */
+  dropped?: number;
+  /** Notices a consent that was withdrawn in another tab. Only in the consent build. */
+  check?: () => void;
   sessionId: () => string;
 }
 
@@ -80,7 +84,7 @@ const REPORTED_FROM = 40;
     if ((!start && views[0][3] === "hidden") || (!visibility.length && d.visibilityState === "hidden")) hiddenAt = 0;
 
     /** Views before this one were sent. */
-    let sent = 0;
+    let sent = api.dropped || 0;
     // Whether an earlier visit is measured, or its consent was taken back, isn't known: start with this one.
     const session = api.sessionId();
     while (sent < views.length && views[sent][2] !== session) sent++;
@@ -147,6 +151,7 @@ const REPORTED_FROM = 40;
 
     /** Sends the views that weren't sent yet. */
     function report() {
+      api.check?.();
       observers.forEach(([o, take]) => (o.takeRecords() as Entry[]).forEach(take));
       while (sent < views.length) reportVisit(views[sent][2]);
     }
@@ -181,9 +186,9 @@ const REPORTED_FROM = 40;
     }
 
     addEventListener("openrev", (e) => {
-      const { type, value } = (e as CustomEvent<{ type: string; value: unknown }>).detail;
+      const { type } = (e as CustomEvent<{ type: string }>).detail;
       // The visitor took their consent back: what's left of the visit so far is dropped.
-      if (type === "consent" && !value) sent = views.length;
+      if (type === "consent") sent = Math.max(sent, api.dropped || 0);
       if (type !== "pageview") return;
       const i = views.length - 1;
       (live[i] = live[i] || blank()).before = perf.interactionCount;

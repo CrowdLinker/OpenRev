@@ -15,6 +15,12 @@ interface OptionalApi {
   api: string;
   /** Every page viewed since the page loaded: its address, when, the visit's id, and visibilityState then. */
   pages: [string, number, string, string][];
+  /** How many of the pages were viewed before consent was withdrawn. */
+  dropped?: number;
+  /** The visitor said no, and not yes since. */
+  denied?: boolean;
+  /** Notices a consent that was withdrawn in another tab. Only in the consent build. */
+  check?: () => void;
   /** Set when the recorder runs, so that a page that loads it twice isn't recorded twice. */
   recorder?: boolean;
 }
@@ -54,6 +60,8 @@ const SETTLE_MS = 1000;
   /** Goes up when a recording ends. What was under way for the last one then knows that it's over. */
   let run = 0;
   let busy = false;
+  /** The visit that was asked about once more, as the server didn't know it yet. */
+  let early = "";
   /** An excluded page was shown since the page loaded. */
   let left = false;
   let reason = "";
@@ -120,6 +128,7 @@ const SETTLE_MS = 1000;
   }
 
   async function flush() {
+    tracker!.check?.();
     clearTimeout(timer);
     soon = false;
     if (!id) return;
@@ -145,6 +154,7 @@ const SETTLE_MS = 1000;
    * that second aren't.
    */
   function leave() {
+    tracker!.check?.();
     if (!id) return;
     if (isExcluded()) exclude();
     clearTimeout(timer);
@@ -282,6 +292,8 @@ const SETTLE_MS = 1000;
   }
 
   async function start() {
+    // Consent was withdrawn. Given again, it's for the next page viewed: the last one's visit is the one before.
+    if (tracker!.denied || tracker!.dropped === tracker!.pages.length) return;
     if (busy || id || left || optedOut()) return;
     busy = true;
     const mine = ++run;
@@ -303,6 +315,12 @@ const SETTLE_MS = 1000;
       }
       reason = answer.ok ? "" : answer.reason || "";
       left ||= reason === "excluded";
+      // The page view that begins the visit can still be on its way.
+      if (reason === "no_visit" && early !== visit) {
+        early = visit;
+        clearTimeout(waiting);
+        waiting = setTimeout(start, 2000);
+      }
       if (answer.ok || answer.picture) {
         masker = createMasker(answer, nodeOf, words);
         excluded = answer.excludedPaths;
