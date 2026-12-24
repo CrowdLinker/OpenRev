@@ -9,7 +9,7 @@ import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { installGroup, installReport } from "../services/installs";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -246,36 +246,36 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { visitors_online: r.visitors, sessions: r.sessions.slice(0, 50), recent_payments: r.payments, ...money };
     }
     case "list_visitors":
-      return { range: rangeInfo(q), ...money, visitors: await stats.listVisitors(rt.db, q, { search: args.search as string, customersOnly: !!args.customers_only, goal: (args.goal as string) ?? null }) };
+      return { range: rangeInfo(q, args.customers_only && canSeeRevenue ? "payments" : "visits"), ...money, visitors: await stats.listVisitors(rt.db, q, { search: args.search as string, customersOnly: !!args.customers_only, goal: (args.goal as string) ?? null }) };
     case "get_visitor":
       return { ...money, ...(await stats.visitorProfile(rt.db, site, String(args.visitor_id), { revenue: canSeeRevenue })) };
     case "list_payments":
-      return { range: rangeInfo(q), ...money, payments: await stats.listPayments(rt.db, q, { limit: Number(args.limit ?? 50) }) };
+      return { range: rangeInfo(q, "payments"), ...money, payments: await stats.listPayments(rt.db, q, { limit: Number(args.limit ?? 50) }) };
     case "get_ltv":
-      return { range: rangeInfo(q), ...money, rows: await stats.customerLtv(rt.db, q, (args.group_by as "source") ?? "source") };
+      return { range: rangeInfo(q, "payments"), ...money, rows: await stats.customerLtv(rt.db, q, (args.group_by as "source") ?? "source") };
     case "get_mrr":
-      return { range: rangeInfo(q), ...money, ...(await mrrReport(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await mrrReport(rt.db, q)) };
     case "get_mrr_breakdown": {
       const group = mrrGroup(args.group_by);
-      return { range: rangeInfo(q), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
+      return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_profit":
-      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
-      return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":
-      return { range: rangeInfo(q), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
-      return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });
-      return { range: rangeInfo(q), ...money, ...report };
+      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report };
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
-      return { range: rangeInfo(q), ...money, ...report };
+      return { range: rangeInfo(q, "visits"), ...money, ...report };
     }
     case "get_page_speed": {
       const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
@@ -288,10 +288,10 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "get_funnel": {
       const row = await rt.db.first<{ steps: string; name: string }>("SELECT name, steps FROM funnels WHERE id = ? AND site_id = ?", [String(args.funnel_id), site.id]);
       if (!row) throw new Error("Funnel not found");
-      return { name: row.name, range: rangeInfo(q), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
+      return { name: row.name, range: rangeInfo(q, "visits"), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
     }
     case "list_costs":
-      return { range: rangeInfo(q), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
     case "add_costs": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
       if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);

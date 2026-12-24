@@ -1,6 +1,7 @@
 import type { Database, SqlValue, Statement } from "../db/types";
 import { CRAWLER_CATEGORIES, CRAWLER_PATTERN, CRAWLERS, crawlerByName, matchCrawler, type CrawlerCategory } from "../lib/crawlers";
 import { localParts, planBuckets, startOfLocalDay, zonedTime, type Interval } from "../lib/time";
+import { splitRange, valueTotals, type Split } from "./rollup-reports";
 import type { Site } from "./sites";
 import { attributionColumn, includesRevenue, type StatsQuery } from "./stats";
 
@@ -70,6 +71,12 @@ type ByCategory = Record<CrawlerCategory, number>;
 const emptyCategories = (): ByCategory => ({ ai_training: 0, ai_search: 0, ai_user: 0, search: 0 });
 const categoryOf = (bot: string): CrawlerCategory => crawlerByName(bot)?.category ?? "ai_training";
 
+/** The AI visits from the daily totals (services/rollup-reports.ts), with what they paid. */
+async function aiTotals(db: Database, q: StatsQuery, split: Split, revenue: { sql: string; params: SqlValue[] } | null) {
+  const [rows, paid] = await Promise.all([valueTotals(db, q.site, split, "channel", "AI"), revenue && db.first<{ revenue: number }>(revenue.sql, revenue.params)]);
+  return { visitors: Number(rows[0]?.visitors ?? 0), sessions: Number(rows[0]?.sessions ?? 0), revenue: Number(paid?.revenue ?? 0) };
+}
+
 /**
  * Crawler hits in the range: totals per category, over time, per crawler and per page, next to the visits and revenue
  * that AI assistants sent (the AI channel). Filters don't apply: crawler hits have no visitor attributes.
@@ -96,6 +103,7 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
   // Pages are added up in SQL: a large website can have tens of thousands of crawled paths in a range.
   const names = category ? CRAWLERS.filter((c) => c.category === category).map((c) => c.name) : [];
   const botFilter = category ? ` AND bot IN (${names.map(() => "?").join(", ")})` : "";
+  const split = splitRange(q.site, q.range.from, q.range.to);
   const [series, bots, topPages, pageCount, ai] = await Promise.all([
     db.all<{ b: number; bot: string; hits: number }>(
       `SELECT ${plan.sql("ts")} AS b, bot, SUM(hits) AS hits FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY b, bot`,
@@ -112,7 +120,7 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
       [...base, ...names],
     ),
     db.first<{ n: number }>("SELECT COUNT(DISTINCT path) AS n FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ?", base),
-    db.first<{ visitors: number; sessions: number; revenue: number }>(
+    split ? aiTotals(db, q, split, withRevenue ? { sql: `SELECT ${aiRevenue} AS revenue`, params: exact } : null) : db.first<{ visitors: number; sessions: number; revenue: number }>(
       `SELECT COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(DISTINCT s.id) AS sessions, ${aiRevenue} AS revenue
        FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ? AND s.channel = 'AI'`,
       withRevenue ? [...exact, ...exact] : exact,

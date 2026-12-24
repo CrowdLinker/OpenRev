@@ -115,6 +115,14 @@ describe.each(DATABASES)("the set-up checklist (%s)", (name, makeDb) => {
     expect(await states()).toBe("done done done done done");
   });
 
+  it("doesn't start over when only daily totals are left of the visits", async () => {
+    const totals = ["visitors", "new_visitors", "visits", "pageviews", "bounces", "duration", "views", "goals", "outbounds"];
+    await rt.db.run(`INSERT INTO rollup_days (site_id, ts, ts_end, ${totals.join(", ")}, created_at) VALUES (?, 0, 86400000, ${totals.map(() => 1).join(", ")}, 1)`, [site.id]);
+    await noteRefusal(rt.db, site.id, "hostname_not_allowed", "https://staging.example.net/");
+    expect(await steps()).toMatchObject({ visit: { state: "done" } });
+    expect(await rt.db.first("SELECT key FROM instance WHERE key LIKE ?", [`%${site.id}%`])).toBeFalsy();
+  });
+
   it("a buyer found by email doesn't show that the checkout works, except without cookies", async () => {
     await send("https://example.com/");
     await rt.db.run("UPDATE visitors SET email = 'a@example.com' WHERE site_id = ?", [site.id]);

@@ -4,6 +4,7 @@ import { dayOf, positionOf } from "../lib/cost-days";
 import { adAccounts, adCostsBetween, adNames, adTags, coveringAccount, uncoveredCost, VISITS, type AdCost } from "./ads";
 import { costSpan, costsInRange, type CostRow } from "./costs";
 import { UNLISTED } from "./meta-ads";
+import { rawWindow } from "./rollup-reports";
 import { attributionColumn, breakdown, includesRevenue, sessionFilterSql, UNATTRIBUTED, type Filter, type StatsQuery } from "./stats";
 import type { AttributionModel } from "./sites";
 
@@ -106,6 +107,9 @@ function costPasses(c: Pick<CostRow, "channel" | "source" | "campaign">, f: Filt
 const n = (v: unknown) => Number(v ?? 0) || 0;
 /** Names are compared without case: links are tagged by hand. */
 const fold = (v: string | null | undefined) => (v ?? "").toLowerCase();
+
+/** What the report has to say about its visitors: those of ad groups and ads aren't in the daily totals. The money is exact. */
+export const profitNotes = (group: ProfitGroup): "visits" | "totals" => (group === "ad_group" || group === "ad" ? "visits" : "totals");
 
 /** Visits are kept at least this long, unless RETENTION_DAYS is shorter. */
 const RAW_DAYS = 35 * 86_400_000;
@@ -390,6 +394,8 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const visits = new Map<string, number>();
   const seenBy = { ...q, filters: await visitFilters(db, q), revenue: false };
   const seen = level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
+  // Of days whose visits were deleted, those of people who paid are still there: counted alone, they'd say too little.
+  const counting = rawWindow(q).range;
   // Visits that carry a campaign's id, whatever they're tagged with
   const byId = new Map<string, number>();
   const grouped = new Set<string>();
@@ -407,7 +413,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
                 CASE WHEN ${level === "ad" ? "s.ad_id" : "s.ad_group_id"} IS NULL THEN 0 ELSE 1 END AS told_apart
          FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ? AND s.campaign_id IS NOT NULL${f.sql}
        ) x GROUP BY x.ad_platform, x.campaign_id, x.ad_group_id, x.ad_id`,
-      [...(level === "campaign" ? [] : [q.site.id]), ...(level === "ad" ? [q.site.id, q.site.id] : []), q.site.id, q.range.from, q.range.to, ...f.params],
+      [...(level === "campaign" ? [] : [q.site.id]), ...(level === "ad" ? [q.site.id, q.site.id] : []), q.site.id, counting.from, counting.to, ...f.params],
     );
     for (const v of counted) {
       byId.set([v.ad_platform, v.campaign_id, v.ad_group_id, v.ad_id].join("|"), n(v.visitors));
@@ -422,17 +428,24 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     const counted = await db.all<{ nth: number; visitors: number }>(
       `SELECT v.column3 AS nth, COUNT(DISTINCT s.visitor_id) AS visitors FROM sessions s JOIN (VALUES ${values.join(", ")}) AS v ON v.column1 = s.ad_platform AND v.column2 = s.campaign_id
        WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ?${f.sql} GROUP BY v.column3`,
-      [q.site.id, q.range.from, q.range.to, ...f.params],
+      [q.site.id, counting.from, counting.to, ...f.params],
     );
     for (const c of counted) together.set(several[Number(c.nth)], n(c.visitors));
   }
   const seenAds = new Set([...byId.keys()].map((k) => k.split("|")[0]));
   for (const v of seen) visits.set(fold(v.value), (visits.get(fold(v.value)) ?? 0) + v.visitors);
+  // Which channel a visit came from isn't known any more once it was deleted and only its day's totals are left. Then a
+  // name counts as seen when it had visits in any channel.
+  const gone = q.range.from < (q.site.raw_from ?? 0);
+  // With only RETENTION_DAYS, nobody notes which days are gone.
+  const old = q.site.raw_from ? gone : q.range.from < now - RAW_DAYS;
+  const ever = gone && level === "campaign" && seenBy.filters.length ? await breakdown(db, { ...seenBy, filters: [] }, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : seen;
+  const everSeen = new Set(ever.map((v) => fold(v.value)));
   const hasPaid = (s: Sums) => s.first !== 0 || s.renewal !== 0 || s.refunds !== 0;
   // Untagged ads arrive as the same source's free visits, so a source with a channel needs visits in that channel.
   const inChannel = new Map<string, Set<string>>();
   for (const s of sums.values()) {
-    if (group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
+    if (gone || group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
     const some = await breakdown(db, { ...seenBy, filters: [...seenBy.filters, { dim: "channel", op: "is", values: [s.channel] }] }, "source", { limit: 1000, sort: "visitors" });
     inChannel.set(s.channel, new Set(some.map((v) => fold(v.value))));
   }
@@ -448,13 +461,13 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     const there = s.channel ? inChannel.get(s.channel) : undefined;
     // An ad account's visits can show up elsewhere, as those of a YouTube ad do: their ids tell.
     const elsewhere = level === "campaign" && group !== "utm_campaign" && !!s.ad && seenAds.has(s.ad.ad_platform);
-    const unseen = !elsewhere && (there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000);
+    const unseen = !elsewhere && (gone && level === "campaign" ? visitors === 0 && ever.length < 1000 && !everSeen.has(fold(s.value)) : there ? there.size < 1000 && !there.has(fold(s.value)) : visitors === 0 && seen.length < 1000);
     // Old visits of people who never paid may be deleted. That the campaign had visits is still known.
-    const gone = !!s.ad && q.range.from < now - RAW_DAYS && [...s.campaigns, `${s.ad.ad_platform}|${s.ad.campaign_id}`].some((c) => stored.has(c));
+    const known = !!s.ad && old && [...s.campaigns, `${s.ad.ad_platform}|${s.ad.campaign_id}`].some((c) => stored.has(c));
     const untagged = level !== "campaign" && !!s.ad?.ad_group_id && !grouped.has(s.ad.ad_platform);
     const paid = hasPaid(s);
     const unlisted = s.ad?.campaign_id === UNLISTED && (level !== "campaign" || group === "utm_campaign");
-    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !gone ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
+    const note = unlisted ? null : unnamed ? "not_comparable" : s.cost > 0 ? (paid ? null : unseen && !known ? (untagged ? "ad_groups_not_tagged" : "costs_without_visits") : "costs_without_revenue") : paid && !unmatched.length ? "revenue_without_costs" : null;
     // The platform's own spelling, also when a link's tag came first
     const value = group === "utm_campaign" && s.ad && s.value ? s.ad.campaign : s.value;
     return { value, ...(group === "source" ? { channel: s.channel } : {}), meta: s.meta, visitors, ...(s.ad && (level !== "campaign" || group === "utm_campaign") ? (s.campaigns.size > 1 ? { clicks: s.ad.clicks, impressions: s.ad.impressions } : adFields(s.ad, level)) : {}), ...numbers, note };
