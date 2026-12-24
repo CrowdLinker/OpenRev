@@ -1307,10 +1307,16 @@ export async function migrate(db: Database): Promise<void> {
     await migrationStep(db, (tx) =>
       tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
     );
-    return readApplied();
   };
-  // Nearly always there, so on D1 it's read first: every new isolate does this, and each query takes computing time.
-  let applied = await (db.limitedQueries ? readApplied().catch(create) : create());
+  let applied: Set<number>;
+  if (db.limitedQueries) {
+    // Nearly always there, so it's read first: every new isolate does this, and each query takes computing time.
+    // When it can't be read, none counts as applied: one that was fails on its key below, and then they're read again.
+    applied = await readApplied().catch(() => create().then(() => new Set<number>()));
+  } else {
+    await create();
+    applied = await readApplied();
+  }
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
     if (db.limitedQueries) {
