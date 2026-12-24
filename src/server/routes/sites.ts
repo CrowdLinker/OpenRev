@@ -54,6 +54,7 @@ import {
 import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
 import { ignoreProblem } from "../services/health";
+import { stopSiteChecks } from "../services/health-check";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
@@ -241,6 +242,8 @@ export function siteRoutes() {
       if (s.excludedHostnames !== undefined) next.excludedHostnames = stringList(s.excludedHostnames).map((h) => h.toLowerCase().replace(/^www\./, ""));
       if (s.cookieless !== undefined) next.cookieless = !!s.cookieless;
       if (s.speed !== undefined) next.speed = !!s.speed;
+      if (s.siteCheck && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
+      if (s.siteCheck !== undefined) next.siteCheck = !!s.siteCheck;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
       if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
@@ -321,6 +324,7 @@ export function siteRoutes() {
     if (body.settings?.excludedPaths !== undefined && JSON.stringify(stringList(body.settings.excludedPaths)) !== JSON.stringify(pathsBefore)) await deleteAllPictures(rt.db, site.id);
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
+    if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
       rt.waitUntil(recomputeCosts(rt, updated).catch(() => {}));

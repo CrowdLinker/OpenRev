@@ -6,6 +6,7 @@ import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { forgetSealed, settleInstalls } from "./installs";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
+import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom } from "./raw-rows";
@@ -171,6 +172,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
   // Page views into the heatmaps' daily totals.
   job("heatmaps", 60_000, 7, () => foldAll(rt, now));
+
+  // Waits for other people's servers, up to half a minute.
+  job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
 
   const ran: string[] = [];
   for (const { name, everyMs, needs, fn } of await waiting(rt, jobs, now)) {

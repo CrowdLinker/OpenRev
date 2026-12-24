@@ -25,7 +25,7 @@ function counted(db: Database) {
 }
 
 async function fill(db: Database, websites: number) {
-  const settings = JSON.stringify({ speed: true, replay: { enabled: true } });
+  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true });
   for (let i = 0; i < websites; i++) {
     const s = `s${i}`;
     const rows: Statement[] = [
@@ -60,6 +60,8 @@ describe("the scheduled jobs within D1's limit of queries", () => {
   const offline = () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       if (String(url).startsWith("https://hooks.test/")) return new Response("ok");
+      // The daily look: health-check.test.ts has what it does, and how many queries that takes.
+      if (String(url).endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /");
       if (String(url).startsWith("https://api.resend.com/")) return Response.json({ id: "x" });
       throw new Error("no network in tests");
     });
@@ -86,7 +88,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       for (let i = 0; i < 6; i++) await start(T + i * 10 * MIN);
       // None starves: each had its turn within an hour.
       expect([...ran].sort()).toEqual(
-        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "social", "speed-rates"].sort(),
+        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
       );
       for (let i = 6; i < 120; i++) await start(T + i * 10 * MIN);
       expect(Math.max(...counts)).toBeLessThanOrEqual(50);
@@ -97,7 +99,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       expect(await left(`SELECT COUNT(*) AS n FROM sessions WHERE started_at < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM events WHERE ts < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM heat_views WHERE ts < ${T - 30 * DAY}`)).toBe(0);
-      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(websites);
+      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites);
       expect(errors.mock.calls.filter(([m]) => String(m).startsWith("[openrev] scheduled job"))).toEqual([]);
       await base.close?.();
     }, 120_000);

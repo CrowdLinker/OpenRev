@@ -60,6 +60,8 @@ export interface AppConfig extends BasePathConfig {
    * 0 / unset = every visit is kept for ever.
    */
   rawMaxGb?: number;
+  /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
+  siteChecksOff?: boolean;
   /**
    * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
    * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
@@ -90,6 +92,18 @@ export interface AppConfig extends BasePathConfig {
   proxyAuth?: ProxyAuthConfig;
 }
 
+/** The answer to a GET request to a website's own page (Site Health). Header names are lowercase. */
+export interface PublicResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  /** The body was longer than was read. */
+  truncated: boolean;
+  /** When the website's certificate ends (Node and Vercel). */
+  certificateEnds: number | null;
+  certificateStarts?: number | null;
+}
+
 export interface Runtime {
   platform: "cloudflare" | "node" | "vercel";
   db: Database;
@@ -112,6 +126,11 @@ export interface Runtime {
    * Rejects when the answer is longer than `maxBytes` or slow. Without it, plain fetch is used on Cloudflare only.
    */
   getPublic?: (url: URL, headers: Record<string, string>, maxBytes: number) => Promise<{ status: number; body: string }>;
+  /**
+   * GETs a page without following redirects, connecting only to public addresses (Node). Without it, Site Health
+   * uses plain fetch on Cloudflare, where private networks can't be reached, and opens nothing elsewhere.
+   */
+  openPage?: (url: URL, headers: Record<string, string>, opts: { timeoutMs: number; maxBytes: number }) => Promise<PublicResponse>;
   /**
    * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
    * settings are ignored.

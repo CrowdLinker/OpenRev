@@ -27,6 +27,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
   "services/health.ts": [["recent", "paid"], "Site Health: visits of the last 30 days at most, and which pages the buyers of those days had seen before"],
   "services/heat-pictures.ts": [["recent"], "the visit that is going on: which page it's on, for a picture of it"],
   "services/heatmap.ts": [["recent"], "the visit that is being measured; who bought comes from payments, which stay"],

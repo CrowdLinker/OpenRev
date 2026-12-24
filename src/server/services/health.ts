@@ -13,12 +13,16 @@ import { tracedRevenue } from "./traced";
 /**
  * Site Health: what's wrong with a website, and what to do about it. The checks here only read what OpenRev already
  * has; they ask nothing of the website. The scheduler runs them for each website every few hours, and keeps every
- * problem with when it began and ended.
+ * problem with when it began and ended. The daily look at the website itself is in health-check.ts, and keeps its
+ * problems here too.
  */
 
-export const HEALTH_KINDS = ["script_quiet", "page_error", "not_found", "payments_untraced", "page_quiet", "slow_page"] as const;
+const DATA_KINDS = ["script_quiet", "page_error", "not_found", "payments_untraced", "page_quiet", "slow_page"] as const;
+/** What the daily look at the website finds. */
+export const CHECK_KINDS = ["site_down", "certificate", "no_https", "robots_blocked", "broken_page", "tags_lost", "noindex", "no_script", "mixed_content", "canonical_away", "missing_tags", "no_sitemap"] as const;
+export const HEALTH_KINDS = [...DATA_KINDS, ...CHECK_KINDS] as const;
 export type HealthKind = (typeof HEALTH_KINDS)[number];
-export type HealthLevel = "high" | "medium";
+export type HealthLevel = "high" | "medium" | "low";
 
 /** A problem found now. `target` tells problems of one kind apart: a page's path, or a reason. */
 export interface Found {
@@ -32,7 +36,7 @@ export interface Found {
   detail: Record<string, unknown>;
 }
 
-interface ProblemRow {
+export interface ProblemRow {
   kind: HealthKind;
   target: string;
   started_at: number;
@@ -101,12 +105,12 @@ function web(site: Site): { sql: string; params: SqlValue[] } {
 }
 
 /** Pages are named by path, and by host too when it isn't the website's own domain. */
-const pageName = (site: Site, host: string | null, path: string) => (!host || host === site.domain ? path : host + path);
+export const pageName = (site: Site, host: string | null, path: string) => (!host || host === site.domain ? path : host + path);
 const isExcludedPath = (site: Site, path: string) => !!site.settings.excludedPaths?.some((p) => p.trim() && matchPath(p.trim(), path));
 const pathOf = (target: string) => target.slice(Math.max(0, target.indexOf("/")));
 
 /** The same time of day so many weeks ago, also when the clocks changed in between. */
-function weeksAgo(tz: string, t: number, weeks: number): number {
+export function weeksAgo(tz: string, t: number, weeks: number): number {
   const then = t - weeks * 7 * DAY;
   return then + offsetAt(tz, t) - offsetAt(tz, then);
 }
@@ -320,10 +324,10 @@ async function slowPages(db: Database, site: Site, known: ProblemRow[], ignored:
 }
 
 /** What visitors who saw each page paid in the last 30 days, like the dashboard's Pages report. */
-async function pageRevenue(db: Database, site: Site, found: Found[], now: number): Promise<void> {
-  // Broken pages are of one host; the others are paths, on any host.
-  const onHost = (f: Found) => f.kind === "not_found" || f.kind === "page_error";
-  const mine = found.filter((f) => f.kind !== "script_quiet" && f.kind !== "payments_untraced");
+export async function pageRevenue(db: Database, site: Site, found: Found[], now: number): Promise<void> {
+  // Slow pages and those without visits are paths, on any host; the others are of one host.
+  const onHost = (f: Found) => f.kind !== "slow_page" && f.kind !== "page_quiet";
+  const mine = found.filter((f) => f.target.includes("/"));
   for (const [some, byHost] of [[mine.filter(onHost), true], [mine.filter((f) => !onHost(f)), false]] as const) {
     const paths = [...new Set(some.map((f) => pathOf(f.target)))].slice(0, 90);
     if (!paths.length) continue;
@@ -353,6 +357,63 @@ interface RunResult {
   speed_at?: number;
 }
 
+const problemKey = (f: { kind: string; target: string }) => `${f.kind} ${f.target}`;
+
+/** The problems that are there, or ended so lately that they'd go on, and those someone ignored. */
+export async function knownProblems(db: Database, siteId: string, now: number) {
+  const [rows, ignored] = await Promise.all([
+    db.all<ProblemRow>("SELECT * FROM health_problems WHERE site_id = ? AND (ended_at IS NULL OR ended_at > ?) ORDER BY started_at", [siteId, now - SAME_PROBLEM_MS]),
+    db.all<{ kind: string; target: string }>("SELECT DISTINCT kind, target FROM health_problems WHERE site_id = ? AND ignored = 1 LIMIT 1000", [siteId]),
+  ]);
+  return { rows, ignored: new Set(ignored.map(problemKey)) };
+}
+
+/** The statements that write what began, changed and ended among the problems of `kinds`, and which are new. */
+export function problemChanges(siteId: string, found: Found[], known: Awaited<ReturnType<typeof knownProblems>>, kinds: readonly HealthKind[], now: number): { statements: Statement[]; news: Found[] } {
+  const key = problemKey;
+  // The latest of each: one that ended and began again within three days is one problem.
+  const rows = new Map(known.rows.map((r) => [key(r), r]));
+  const seen = new Set(found.map(key));
+  // Ignored stays ignored, however often it ends and comes back.
+  const { ignored } = known;
+  const statements: Statement[] = [];
+  const news: Found[] = [];
+  for (const f of found) {
+    const row = rows.get(key(f));
+    const values: SqlValue[] = [f.level, f.visits, f.revenue, JSON.stringify(f.detail)];
+    if (!row) {
+      if (!ignored.has(key(f))) news.push(f);
+      statements.push({
+        sql: `INSERT INTO health_problems (site_id, kind, target, started_at, level, visits, revenue, detail, ignored) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT (site_id, kind, target, started_at) DO NOTHING`,
+        params: [siteId, f.kind, f.target, now, ...values, ignored.has(key(f)) ? 1 : 0],
+      });
+    } else if (row.ended_at !== null || row.level !== f.level || n(row.visits) !== f.visits || n(row.revenue) !== f.revenue || row.detail !== values[3]) {
+      statements.push({
+        sql: "UPDATE health_problems SET level = ?, visits = ?, revenue = ?, detail = ?, ended_at = NULL WHERE site_id = ? AND kind = ? AND target = ? AND started_at = ?",
+        params: [...values, siteId, f.kind, f.target, n(row.started_at)],
+      });
+    }
+  }
+  for (const r of known.rows) {
+    if (r.ended_at !== null || seen.has(key(r)) || !kinds.includes(r.kind)) continue;
+    statements.push({
+      sql: "UPDATE health_problems SET ended_at = ? WHERE site_id = ? AND kind = ? AND target = ? AND started_at = ?",
+      params: [now, siteId, r.kind, r.target, n(r.started_at)],
+    });
+  }
+  return { statements, news };
+}
+
+/** Sends alerts about new problems. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
+export async function tellNews(rt: Runtime, site: Site, news: Found[]): Promise<void> {
+  const shown = news
+    .filter((f) => f.kind !== "payments_untraced" && f.level !== "low")
+    .map((f) => ({ ...f, revenue: 0 }))
+    .sort(worstFirst);
+  if (shown.length) await sendHealthAlerts(rt, site, shown.map((f) => describe(f, site.timezone)));
+}
+
 /**
  * Checks one website, and writes what began, changed and ended. Returns the problems that are new, except on the first
  * run: what was already wrong then isn't news.
@@ -360,17 +421,14 @@ interface RunResult {
 export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<Found[]> {
   const db = rt.db;
   const w = web(site);
-  const [before, open, ignoredRows, lastRow] = await Promise.all([
+  const [before, known, lastRow] = await Promise.all([
     db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'data'", [site.id]),
-    db.all<ProblemRow>("SELECT * FROM health_problems WHERE site_id = ? AND (ended_at IS NULL OR ended_at > ?) ORDER BY started_at", [site.id, now - SAME_PROBLEM_MS]),
-    db.all<{ kind: string; target: string }>("SELECT DISTINCT kind, target FROM health_problems WHERE site_id = ? AND ignored = 1 LIMIT 1000", [site.id]),
+    knownProblems(db, site.id, now),
     db.first<{ ts: number }>(`SELECT e.ts FROM events e WHERE e.site_id = ? AND e.type = 'pageview'${w.sql} AND e.ts > ? ORDER BY e.ts DESC LIMIT 1`, [site.id, ...w.params, now - 30 * DAY]),
   ]);
   const old = JSON.parse(before?.result ?? "{}") as RunResult;
+  const { rows: open, ignored } = known;
   const last = n(lastRow?.ts ?? old.last_pageview);
-  const key = (f: { kind: string; target: string }) => `${f.kind} ${f.target}`;
-  // Ignored stays ignored, however often it ends and comes back.
-  const ignored = new Set(ignoredRows.map(key));
 
   const result: RunResult = { at: now, last_pageview: last || undefined };
   const found: Found[] = [];
@@ -392,39 +450,14 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
     await pageRevenue(db, site, found, now);
   }
 
-  // The latest of each: one that ended and began again within three days is one problem.
-  const known = new Map(open.map((r) => [key(r), r]));
-  const seen = new Set(found.map(key));
-  const statements: Statement[] = [];
-  const news: Found[] = [];
-  for (const f of found) {
-    const row = known.get(key(f));
-    const values: SqlValue[] = [f.level, f.visits, f.revenue, JSON.stringify(f.detail)];
-    if (!row) {
-      if (!ignored.has(key(f))) news.push(f);
-      statements.push({
-        sql: `INSERT INTO health_problems (site_id, kind, target, started_at, level, visits, revenue, detail, ignored) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT (site_id, kind, target, started_at) DO NOTHING`,
-        params: [site.id, f.kind, f.target, now, ...values, ignored.has(key(f)) ? 1 : 0],
-      });
-    } else if (row.ended_at !== null || row.level !== f.level || n(row.visits) !== f.visits || n(row.revenue) !== f.revenue || row.detail !== values[3]) {
-      statements.push({
-        sql: "UPDATE health_problems SET level = ?, visits = ?, revenue = ?, detail = ?, ended_at = NULL WHERE site_id = ? AND kind = ? AND target = ? AND started_at = ?",
-        params: [...values, site.id, f.kind, f.target, n(row.started_at)],
-      });
-    }
-  }
-  for (const r of open) {
-    if (r.ended_at !== null || seen.has(key(r)) || (skipSpeed && r.kind === "slow_page")) continue;
-    statements.push({
-      sql: "UPDATE health_problems SET ended_at = ? WHERE site_id = ? AND kind = ? AND target = ? AND started_at = ?",
-      params: [now, site.id, r.kind, r.target, n(r.started_at)],
-    });
-  }
+  const kinds = DATA_KINDS.filter((k) => !(skipSpeed && k === "slow_page"));
+  const { statements, news } = problemChanges(site.id, found, known, kinds, now);
   statements.push({ sql: "UPDATE health_runs SET result = ? WHERE site_id = ? AND kind = 'data'", params: [JSON.stringify(result), site.id] });
   await db.batch(statements);
   // The first time there are visits, what was already wrong isn't news.
-  return old.last_pageview ? news : [];
+  // Nor what the daily look at the website already told.
+  const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
+  return old.last_pageview ? news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))) : [];
 }
 
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
@@ -440,12 +473,7 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
     await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'data', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [row.id, now]);
     try {
       const site = parseSite(row);
-      // Nothing about payments in alerts, nor an order that tells of revenue: they go to people who may not see it.
-      const news = (await checkSite(rt, site, now))
-        .filter((f) => f.kind !== "payments_untraced")
-        .map((f) => ({ ...f, revenue: 0 }))
-        .sort(worstFirst);
-      if (news.length) await sendHealthAlerts(rt, site, news.map((f) => describe(f, site.timezone)));
+      await tellNews(rt, site, await checkSite(rt, site, now));
     } catch (err) {
       console.error(`[openrev] health check of ${row.id} failed:`, err);
     }
@@ -454,7 +482,12 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
 
 export function deleteOldHealth(db: Database, now = Date.now()) {
   // An ignored one is how OpenRev knows to stay quiet about it.
-  return db.run("DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", [now - KEEP_MS]);
+  return db.batch([
+    { sql: "DELETE FROM health_problems WHERE ended_at < ? AND ignored = 0", params: [now - KEEP_MS] },
+    { sql: "DELETE FROM jobs WHERE name LIKE 'site-check:%' AND last_run_at < ?", params: [now - 2 * DAY] },
+    // This one isn't a time: see readSpent.
+    { sql: "DELETE FROM jobs WHERE name LIKE 'site-asked:%' AND last_run_at < ?", params: [Math.floor((now - 2 * DAY) / 1000) * 100] },
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +495,7 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
 // ---------------------------------------------------------------------------
 
 function worstFirst(a: Found, b: Found): number {
-  const order = (f: Found) => (f.kind === "script_quiet" ? 0 : f.level === "high" ? 1 : 2);
+  const order = (f: Found) => (f.kind === "script_quiet" || f.kind === "site_down" ? 0 : f.level === "high" ? 1 : f.level === "medium" ? 2 : 3);
   return order(a) - order(b) || b.revenue - a.revenue || b.visits - a.visits || a.target.localeCompare(b.target);
 }
 
@@ -544,26 +577,102 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
             : "Send the openrev_visitor_id cookie with your checkout, and put the tracking code on its success page.";
       return say("Payments aren't linked to visits", text, fix);
     }
+    case "site_down":
+      return d.status === "certificate"
+        ? say("Browsers may refuse to open your website", "Its certificate isn't valid, so browsers warn visitors and most turn back. OpenRev saw it twice, and no pageviews came in meanwhile.", "Renew the certificate at your host, and check that it covers your domain, also with www.")
+        : say(
+            "Your website doesn't answer",
+            `${typeof d.status === "number" ? `It answers with an error (${d.status}).` : "OpenRev couldn't reach it."} It tried at least twice, half an hour apart or more, and no pageviews came in meanwhile.`,
+            "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
+          );
+    case "certificate":
+      if (d.apex)
+        return say("Browsers refuse your address without www", "The certificate there isn't valid for it. Visitors who type your domain without www get a warning, and most turn back.", "Get a certificate for both addresses, with and without www, at your host.");
+      return say(
+        d.ended ? "Your website's certificate has ended" : "Your website's certificate ends soon",
+        `It ${d.ended ? "was" : "is"} valid until ${new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric" }).format(n(d.ends))}. ${d.ended ? "Browsers now" : "After that, browsers"} warn visitors before they open your website.`,
+        "Most hosts renew it by themselves about a month ahead, so that probably failed. Renew it at your host.",
+      );
+    case "no_https":
+      return say("Your website also opens without https", "Visitors who type your address or follow an old link get it over http. Browsers call that not secure.", "Turn on the redirect from http to https at your host.");
+    case "robots_blocked":
+      return say("robots.txt keeps Google out", "It asks Google not to open your home page, so your website can disappear from the results.", 'Look for "Disallow: /" in your robots.txt. It\'s often left over from before the website was public.');
+    case "broken_page": {
+      const why = d.status === "circles" ? "redirects in circles" : n(d.status) >= 500 ? `gives an error (${n(d.status)})` : `doesn't exist (${n(d.status)})`;
+      return say(
+        `${page} ${why}`,
+        `OpenRev opened it and got no page.${f.visits ? ` It had ${count(f.visits, "pageview")} in the last 7 days.` : d.listed ? " It's in your sitemap, so search engines send people there." : ""}`,
+        f.visits || !d.listed ? "Open it to check. Put the page back, or redirect its address to the right one." : "Put the page back, or take it out of your sitemap.",
+      );
+    }
+    case "tags_lost":
+      return say(
+        `${page} loses campaign tags`,
+        "It redirects, and drops what comes after the ? in the address. Visits from your ads and campaigns then count as direct, and ad clicks can't be matched.",
+        "Use the final address in your ads and links, or make the redirect keep the whole address.",
+      );
+    case "noindex":
+      return say(`${page} is hidden from search engines`, `The page asks search engines to leave it out of their results (noindex). It had ${count(f.visits, "pageview")} in the last 7 days.`, "Fine if you meant it: then ignore this. Otherwise remove the noindex tag or header.");
+    case "no_script":
+      return say(`${page} has no tracking code`, "Your other pages have it in their HTML, and no visit to this one came in for a month.", "Add the tracking code to this page. On a page after checkout, OpenRev needs it to link the payment to the visit.");
+    case "mixed_content":
+      return say(`${page} loads files without https`, `${count(d.count, "file")} on it ${n(d.count) === 1 ? "has an address" : "have addresses"} that ${n(d.count) === 1 ? "starts" : "start"} with http://. Browsers block some of those, so parts of the page can be missing.`, "Change these addresses to https://.");
+    case "canonical_away":
+      return say(`${page} points search engines to another website`, `Its canonical address is on ${oneLine(d.canonical)}, so search engines show that website instead.`, "Fine if the original is there: then ignore this. Otherwise set the canonical link to the page's own address.");
+    case "missing_tags": {
+      const names: Record<string, string> = { title: "title", description: "description", canonical: "canonical link" };
+      const missing = (d.missing as string[]).map((m) => names[m]);
+      return say(
+        `${page} has no ${missing.join(" and no ")}`,
+        "OpenRev didn't find it in the page's HTML. Search engines show the title and description in their results; the canonical link tells them which address counts when a page has several.",
+        "Add it in your website's page settings. If a script adds it later, ignore this.",
+      );
+    }
+    case "no_sitemap":
+      return say("There's no sitemap", "OpenRev found none at /sitemap.xml or in robots.txt. A sitemap helps search engines find all your pages.", "Most website builders can make one. Name its address in robots.txt if it's somewhere else.");
   }
 }
 
+/** What the daily look at the website keeps about how it went (health-check.ts). */
+export interface CheckState {
+  at?: number;
+  refused?: boolean;
+  notAllowed?: boolean;
+  noVisits?: boolean;
+  late?: number;
+  down?: unknown;
+  /** When it last looked at everything. */
+  full?: number;
+  pages?: { at: number }[];
+}
+
+function checkSummary(on: boolean, r: CheckState) {
+  const at = r.at ?? null;
+  return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.noVisits ? ("no_visits" as const) : r.late ? ("slow" as const) : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at >= (r.full ?? at)).length : 0 };
+}
+
 /** What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments. */
-export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; now?: number }) {
+export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; now?: number; checksOff?: boolean }) {
   const now = opts.now ?? Date.now();
   const visible = opts.revenue ? "" : " AND kind <> 'payments_untraced'";
-  const [run, open, over] = await Promise.all([
-    db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'data'", [site.id]),
+  const [runs, open, over] = await Promise.all([
+    db.all<{ kind: string; result: string | null }>("SELECT kind, result FROM health_runs WHERE site_id = ?", [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at IS NULL${visible}`, [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ?${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
   ]);
-  const result = JSON.parse(run?.result ?? "{}") as RunResult;
+  const resultOf = (kind: string) => JSON.parse(runs.find((r) => r.kind === kind)?.result ?? "{}");
+  const result = resultOf("data") as RunResult;
   const problem = (r: ProblemRow): HealthProblem => ({
     ...describe({ kind: r.kind, target: r.target, level: r.level, visits: n(r.visits), revenue: opts.revenue ? n(r.revenue) : 0, detail: JSON.parse(r.detail) }, site.timezone),
     started_at: n(r.started_at),
     ended_at: r.ended_at === null ? null : n(r.ended_at),
     ignored: !!r.ignored,
   });
-  const current = open.map(problem).sort(worstFirst);
+  // Turned off just while it was looking, the last look may have left some.
+  const looks = !!site.settings.siteCheck && !opts.checksOff;
+  // And a broken page that visitors' browsers told of is listed once, as that.
+  const told = new Set(open.filter((r) => r.kind === "not_found" || r.kind === "page_error").map((r) => r.target));
+  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target))).map(problem).sort(worstFirst);
   const report = {
     checked_at: result.at ?? null,
     last_pageview: result.last_pageview ?? null,
@@ -573,6 +682,8 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     enough: n(result.views) >= MIN_EXPECTED,
     /** The share of those pageviews whose page's status is known: broken pages rest on these. */
     status_share: result.views ? n(result.known) / result.views : null,
+    /** The daily look at the website itself. */
+    site_check: checkSummary(looks, resultOf("check") as CheckState),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
     ended: over.map(problem),
