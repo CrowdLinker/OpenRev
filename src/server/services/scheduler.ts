@@ -1,5 +1,5 @@
 import type { Runtime } from "../context";
-import { queriesLeft, UNFINISHED } from "../db/query-budget";
+import { queriesLeft, UNFINISHED, writeTogether } from "../db/query-budget";
 import type { Statement } from "../db/types";
 import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
@@ -27,6 +27,14 @@ import { deleteOldTestPayments } from "./test-payments";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
+
+/**
+ * On Cloudflare's Free plan a run may compute for 10 ms, and each query takes about 1 ms. So after this many a run starts
+ * nothing more, and a job that needs many starts only near the beginning: two of them never share a run.
+ */
+const FREE_RUN_QUERIES = 10;
+const HEAVY = 26;
+const HEAVY_AFTER = 5;
 
 /** Queries makeRoom() may need in one run. */
 const ROOM_QUERIES = 170;
@@ -68,6 +76,7 @@ async function waiting(rt: Runtime, jobs: Job[], now: number): Promise<(Job & { 
  */
 export async function runScheduled(rt: Runtime, now = Date.now()): Promise<string[]> {
   const began = Date.now();
+  const atStart = queriesLeft(rt);
   const jobs: Job[] = [];
   const work = scheduledWork(rt, now);
   const job = (name: string, everyMs: number, needs: number, fn: () => Promise<unknown>) => jobs.push({ name, everyMs, needs, fn, work: work[name.replace(/:.*/, "")] });
@@ -112,22 +121,22 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Before the clean-up deletes old success-page hints; the ones still waiting for this stay until it reaches them.
   job("checkout-hints", 24 * 3_600_000, 10, () => relinkCheckoutHints(rt));
 
-  job("cleanup", 24 * 3_600_000, 32, async () => {
-    await forgetSealed(rt.db, now);
-    await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
-    await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
-    await rt.db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
-    await cleanAssistants(rt.db, now);
-    await deleteOldCheckoutHints(rt.db, now - 60 * 86_400_000);
-    await deleteOldTestPayments(rt.db, now);
-    await rt.db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
-    await deleteOldSpeed(rt.db, now);
-    await deleteOldHealth(rt.db, now);
-    await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
-    await deleteLeftoverRecordings(rt.db, now);
-    await deleteOldHeat(rt, now);
-    await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at BETWEEN ? AND ?", dueBetween(now - 2 * 86_400_000, 0));
-  });
+  job("cleanup", 24 * 3_600_000, 32, () => writeTogether(rt.db, async (db) => {
+    await forgetSealed(db, now);
+    await db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
+    await db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
+    await db.run("DELETE FROM invite_sends WHERE ts < ?", [now - 86_400_000]);
+    await cleanAssistants(db, now);
+    await deleteOldCheckoutHints(db, now - 60 * 86_400_000);
+    await deleteOldTestPayments(db, now);
+    await db.run("DELETE FROM salts WHERE day < ?", [new Date(now - 3 * 86_400_000).toISOString().slice(0, 10)]);
+    await deleteOldSpeed(db, now);
+    await deleteOldHealth(db, now);
+    await db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
+    await deleteLeftoverRecordings(db, now);
+    await deleteOldHeat({ ...rt, db }, now);
+    await db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at BETWEEN ? AND ?", dueBetween(now - 2 * 86_400_000, 0));
+  }));
 
   // Daily totals of a database that's filling up, then the raw rows of its oldest days once it's too big. Before old
   // rows go, so that their days are added up first.
@@ -187,6 +196,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   for (const { name, everyMs, needs, fn, last, stops } of await waiting(rt, jobs, now)) {
     // It stays due, and comes before the jobs of this run in the next one.
     if (queriesLeft(rt) < needs) continue;
+    if (rt.freePlan && atStart - queriesLeft(rt) > (needs >= HEAVY ? HEAVY_AFTER : FREE_RUN_QUERIES)) continue;
     // A job that fails, even to be claimed, doesn't stop the ones after it.
     try {
       if (stops >= MAX_STOPS) {

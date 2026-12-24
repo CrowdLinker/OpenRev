@@ -123,7 +123,8 @@ that day. Checks for traffic spikes can come up to 3 hours late, and with more t
 out in some hours.
 
 The Free plan also lets a run compute for 10 ms only, and stops one that often takes more. Most runs find nothing to do,
-and see that with one query. A job that was stopped begins again about 20 minutes later. After three stops in a row it
+and see that with one query. The checks of Site Health, its daily look at a website, the clean-up and summaries need more,
+so only one of them runs at a time, and the next one 10 minutes later. A job that was stopped begins again about 20 minutes later. After three stops in a row it
 waits its usual time, and the Worker's log names it.
 
 **On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
