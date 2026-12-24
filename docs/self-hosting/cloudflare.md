@@ -107,7 +107,7 @@ If you used the Deploy button, pull upstream changes into your copy of the repos
 
 ## Limits & scaling
 
-- D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. On a busy website, set `RAW_MAX_GB=8` to [stay below that for years](busy-websites.md), or `RETENTION_DAYS` to delete old visits altogether.
+- D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. On a busy website, set `RAW_MAX_GB=8` to [stay below 10 GB for years](busy-websites.md) (Paid plan only), or `RETENTION_DAYS` to delete old visits altogether.
 - The free Workers plan allows 100k requests/day. Sites with more traffic should use the Workers Paid plan ($5/month for 10M requests).
 - Queries run directly on D1; dashboards stay fast up to several million events per month. For very large sites, consider [PostgreSQL on Node/Docker](docker.md).
 

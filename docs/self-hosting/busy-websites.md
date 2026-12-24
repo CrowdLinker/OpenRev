@@ -9,7 +9,9 @@ about 24 MB a day, or 9 GB a year. That fills a D1 database (at most 10 GB), and
 RAW_MAX_GB=8
 ```
 
-On Cloudflare it's a variable of the Worker. For D1, 8 leaves room for a busy day and for what is kept for ever.
+On Cloudflare it's a variable of the Worker. For D1, 8 leaves room for a busy day and for what is kept for ever. It needs
+the **Workers Paid plan**: a run can take a few hundred database queries, and the free plan allows 50. A free database
+is at most 500 MB, which is too small to need this.
 
 ## What happens
 
