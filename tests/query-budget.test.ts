@@ -6,6 +6,7 @@ import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
+import { giveWork } from "./job-work";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -77,6 +78,9 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       const errors = offline();
       const base = await testDb();
       await fill(base, websites);
+      await giveWork(base);
+      // Not so old that the clean-up takes it first.
+      await base.run("INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES ('y', 'v', 's0', 'v', '/', 'desktop', 0, ?, '{}')", [T - 10 * DAY]);
       const { db, seen } = counted(base);
       const ran = new Set<string>();
       const counts: number[] = [];
@@ -99,7 +103,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       expect(await left(`SELECT COUNT(*) AS n FROM sessions WHERE started_at < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM events WHERE ts < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM heat_views WHERE ts < ${T - 30 * DAY}`)).toBe(0);
-      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites);
+      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites + 2);
       expect(errors.mock.calls.filter(([m]) => String(m).startsWith("[openrev] scheduled job"))).toEqual([]);
       await base.close?.();
     }, 120_000);

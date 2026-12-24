@@ -183,11 +183,14 @@ export async function deletePicture(db: Database, siteId: string, id: string): P
   return changes > 0;
 }
 
+/** A picture that was just marked may still be on its way. */
+export const PICTURE_WAIT_MS = 2 * 60_000;
+
 /** Deletes files of hidden pictures. An upload that began before one was hidden has ended after two minutes. */
 export async function purgePictures(rt: Runtime, now = Date.now()): Promise<void> {
   const store = rt.replay?.store;
   if (!store) return;
-  const rows = await rt.db.all<{ id: string; site_id: string }>("SELECT id, site_id FROM heat_pictures WHERE deleted_at IS NOT NULL AND deleted_at < ? ORDER BY deleted_at LIMIT ?", [now - 2 * 60_000, DELETE_AT_ONCE]);
+  const rows = await rt.db.all<{ id: string; site_id: string }>("SELECT id, site_id FROM heat_pictures WHERE deleted_at IS NOT NULL AND deleted_at < ? ORDER BY deleted_at LIMIT ?", [now - PICTURE_WAIT_MS, DELETE_AT_ONCE]);
   if (!rows.length) return;
   await store.delete(rows.map((r) => pictureFile(rt, r.site_id, r.id)));
   await rt.db.run(`DELETE FROM heat_pictures WHERE id IN (${rows.map(() => "?").join(", ")})`, rows.map((r) => r.id));

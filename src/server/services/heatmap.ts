@@ -218,6 +218,9 @@ function* countsOf(data: string): Generator<[string, string, number]> {
   for (const kind of KINDS) for (const [target, n] of view[kind] ?? []) yield [kind, target, n];
 }
 
+/** The oldest page view that waited long enough. */
+export const foldDue = (rt: Runtime, now: number): Statement => ({ sql: "SELECT 1 FROM heat_views WHERE ts < ? ORDER BY ts", params: [now - atMost(WAIT_DAYS, rt.config.retentionDays) * DAY] });
+
 /** Page views and rows of totals in one go. On D1's Free plan all scheduled jobs together have 50 queries: this takes 7. */
 const FOLD_VIEWS = 90;
 const FOLD_ROWS = 96;
