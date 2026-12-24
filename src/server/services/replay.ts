@@ -23,6 +23,8 @@ export interface ReplayStorage {
   kind?: "r2" | "s3" | "folder";
   /** Comes before every key (REPLAY_PREFIX), so that several instances can share a bucket. */
   prefix?: string;
+  /** Recordings a month (UTC) of all websites together (REPLAY_MONTHLY_MAX). Not set: no limit. */
+  monthlyMax?: number;
   /** Storage is set up, but can't work: what's wrong with it. */
   problem?: string;
 }
@@ -31,10 +33,13 @@ export interface ReplayStorage {
 export function replayStorage(env: Record<string, unknown>, own?: ReplayStorage | null, fallback?: () => ReplayStorage): ReplayStorage {
   const prefix = typeof env.REPLAY_PREFIX === "string" ? env.REPLAY_PREFIX.trim().replace(/^\/+|\/+$/g, "") : "";
   if (prefix && !/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(prefix)) return { problem: "REPLAY_PREFIX can have letters, digits, - _ and / only" };
-  if (own) return { ...own, prefix };
+  const max = String(env.REPLAY_MONTHLY_MAX ?? "").trim();
+  if (max && !/^\d{1,9}$/.test(max)) return { problem: "REPLAY_MONTHLY_MAX must be a whole number, 0 or more" };
+  const monthlyMax = max ? Number(max) : undefined;
+  if (own) return { ...own, prefix, monthlyMax };
   const s3 = s3ConfigFromEnv(env);
-  if (s3) return "problem" in s3 ? s3 : { store: s3Store(s3.config), kind: "s3", prefix };
-  return fallback ? { ...fallback(), prefix } : {};
+  if (s3) return "problem" in s3 ? s3 : { store: s3Store(s3.config), kind: "s3", prefix, monthlyMax };
+  return fallback ? { ...fallback(), prefix, monthlyMax } : {};
 }
 
 const partKey = (rt: Runtime, siteId: string, id: string, part: number) => `${rt.replay?.prefix ? `${rt.replay.prefix}/` : ""}replay/${siteId}/${id}/${part}.gz`;
@@ -276,13 +281,16 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   const [column, max] = matters ? (["matters", dailyMaxMatters(settings.monthlyLimit)] as const) : (["ordinary", dailyMax(settings.monthlyLimit)] as const);
   const day = await db.first<{ n: number }>(`SELECT ${column} AS n FROM replay_days WHERE site_id = ? AND day = ?`, [site.id, today]);
   if (Number(day?.n ?? 0) >= max) return matters ? no("daily_limit") : full(site.id, "daily_limit");
-  // A full month: a visit that matters takes the place of an ordinary one.
+  // A full month, for this website or for all together: a visit that matters takes the place of an ordinary one here.
+  const together = rt.replay.monthlyMax;
+  if (together === 0) return full(site.id, "limit");
   const over = (await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit;
-  if (over) {
+  if (over || (together !== undefined && (await recordedByAll(db, now)) >= together)) {
     if (!matters) return full(site.id, "limit");
     if (!(await makeRoom(rt, site, settings, now))) return no("limit");
   }
-  // Both limits are checked again in the statement that counts, so that visits starting at once can't pass them. Today's
+  // Both limits are checked again in the statement that counts, so that visits starting at once can't pass them. (The one
+  // for all websites isn't: visits that start on several in the same moment may pass it by a few.) Today's
   // row is the one that changes, and it's locked by then. After making room the month may still be over a lowered limit.
   const counted = await db.run(
     `INSERT INTO replay_days (site_id, day, ${column}) VALUES (?, ?, 1)
@@ -390,6 +398,8 @@ export async function addPart(rt: Runtime, id: string, body: Uint8Array, counts:
   if (!settings?.enabled) return "stop";
   const max = dailyBytes(settings.monthlyLimit);
   if (Number(found!.day_bytes ?? 0) >= max) return "stop";
+  const together = rt.replay!.monthlyMax;
+  if (together === 0 || (together !== undefined && (await bytesOfAll(rt.db, today)) >= dailyBytes(together))) return "stop";
   const data = compressed ? body : await gzip(body);
   const room = await rt.db.run(
     `INSERT INTO replay_days (site_id, day, bytes) VALUES (?, ?, ?)
@@ -421,6 +431,23 @@ export async function recordedThisMonth(db: Database, siteId: string, now: numbe
     `${dayOf(now).slice(0, 7)}-01`,
     dayOf(now),
   ]);
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * What all websites together recorded this month, for REPLAY_MONTHLY_MAX. The list of websites lets the database use the
+ * table's key, website by website, instead of reading every row.
+ */
+async function recordedByAll(db: Database, now: number): Promise<number> {
+  const row = await db.first<{ n: number }>("SELECT COALESCE(SUM(ordinary + matters - removed), 0) AS n FROM replay_days WHERE site_id IN (SELECT id FROM sites) AND day >= ? AND day <= ?", [
+    `${dayOf(now).slice(0, 7)}-01`,
+    dayOf(now),
+  ]);
+  return Number(row?.n ?? 0);
+}
+/** What all websites together uploaded on a day. */
+async function bytesOfAll(db: Database, day: string): Promise<number> {
+  const row = await db.first<{ n: number }>("SELECT COALESCE(SUM(bytes), 0) AS n FROM replay_days WHERE site_id IN (SELECT id FROM sites) AND day = ?", [day]);
   return Number(row?.n ?? 0);
 }
 
@@ -468,7 +495,7 @@ async function makeRoom(rt: Runtime, site: Site, settings: ReplaySettings, now: 
     // One of them may have paid since the scheduled job last looked.
     const [from, to] = [Number(rows[0].started_at), Number(rows[rows.length - 1].started_at)];
     await markVisits(rt.db, site.id, settings, from, to);
-    rows = await ordinary(from, to, Math.min(40, Math.ceil(settings.monthlyLimit / 100)));
+    rows = await ordinary(from, to, Math.min(40, Math.ceil(Math.min(settings.monthlyLimit, rt.replay?.monthlyMax ?? Infinity) / 100)));
   }
   if (!rows.length) {
     await rt.db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", [fullJob(site.id), now]);
@@ -508,11 +535,13 @@ export interface ReplayUsage {
   fullToday: boolean;
   /** Today's uploads reached their limit: nothing more is stored until tomorrow (UTC). */
   stoppedToday: boolean;
+  /** The same for all websites together, when REPLAY_MONTHLY_MAX is set. */
+  together: { month: number; monthlyLimit: number; full: boolean; stoppedToday: boolean } | null;
 }
 
-export async function replayUsage(db: Database, site: Site, now = Date.now()): Promise<ReplayUsage> {
+export async function replayUsage(db: Database, site: Site, now = Date.now(), monthlyMax?: number): Promise<ReplayUsage> {
   const { monthlyLimit } = replaySettings(site.settings);
-  const [all, month, today, spare] = await Promise.all([
+  const [all, month, today, spare, monthOfAll, todayOfAll] = await Promise.all([
     db.first<{ n: number; bytes: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL", [site.id]),
     recordedThisMonth(db, site.id, now),
     db.first<{ ordinary: number; bytes: number }>("SELECT ordinary, bytes FROM replay_days WHERE site_id = ? AND day = ?", [site.id, dayOf(now)]),
@@ -520,17 +549,21 @@ export async function replayUsage(db: Database, site: Site, now = Date.now()): P
       site.id,
       Date.parse(`${dayOf(now).slice(0, 7)}-01T00:00:00Z`),
     ]),
+    monthlyMax === undefined ? 0 : recordedByAll(db, now),
+    monthlyMax === undefined ? 0 : bytesOfAll(db, dayOf(now)),
   ]);
   const full = month >= monthlyLimit;
+  const together = monthlyMax === undefined ? null : { month: monthOfAll, monthlyLimit: monthlyMax, full: monthOfAll >= monthlyMax, stoppedToday: todayOfAll >= dailyBytes(monthlyMax) };
   return {
     recordings: Number(all?.n ?? 0),
     bytes: Number(all?.bytes ?? 0),
     month,
     monthlyLimit,
     full,
-    replacing: full && !!spare,
+    replacing: (full || !!together?.full) && !!spare && monthlyMax !== 0,
     fullToday: Number(today?.ordinary ?? 0) >= dailyMax(monthlyLimit),
     stoppedToday: Number(today?.bytes ?? 0) >= dailyBytes(monthlyLimit),
+    together,
   };
 }
 

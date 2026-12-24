@@ -93,7 +93,7 @@ export function replayRoutes() {
       settings: replaySettings(site.settings),
       defaults: REPLAY_DEFAULTS,
       max: REPLAY_MAX,
-      usage: await replayUsage(db, site),
+      usage: await replayUsage(db, site, undefined, replay?.monthlyMax),
     });
   });
 
@@ -114,7 +114,7 @@ export function replayRoutes() {
       const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
       if (!saved.changes) continue;
       invalidateSite(site.id);
-      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!) });
+      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!, undefined, replay?.monthlyMax) });
     }
     fail(409, "The settings changed while saving. Reload and try again.");
   });

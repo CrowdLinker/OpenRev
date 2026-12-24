@@ -176,6 +176,7 @@ with a lot of HTML cost more.
 |---|---|
 | Share of visits recorded | 100% |
 | Recordings per website and month (UTC) | 1,000 |
+| Recordings of all websites together and month | none. `REPLAY_MONTHLY_MAX` sets one, for an OpenRev for several people or teams. `0` records nothing. |
 | Kept for | 30 days, 365 at most. `RETENTION_DAYS` applies too when it's shorter. |
 | Recordings per website and day | a tenth of the monthly limit for ordinary visits, a quarter for visits with a goal or a checkout |
 | Uploads per website and day | 0.5 MB for each recording in the monthly limit, at least 50 MB |
@@ -185,6 +186,9 @@ with a lot of HTML cost more.
   wasn't in the share. When the month is full, only these visits are still recorded. They take the place of the oldest
   ordinary recordings: those without a payment, a checkout, a goal, an error or repeated angry clicks. When none are
   left, nothing more is recorded that month. Deleting recordings yourself makes room again.
+- **A limit for all websites** works the same way: once it's reached, a visit that matters takes the place of an ordinary
+  recording of its own website. Together they can upload 0.5 MB a day for each recording in it, at least 50 MB. Everyone
+  who can change a website's replay settings sees how many of the shared recordings are used, but not by which website.
 - **A limit only stops recording.** Visits are still counted.
 - **Uploads come from browsers, so anyone can send some.** OpenRev only takes them for visits it counted and picked, and
   only up to the limits above. Those are also the most someone could use up on purpose: 500 MB a day per website with
