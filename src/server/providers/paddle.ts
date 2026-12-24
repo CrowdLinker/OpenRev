@@ -88,8 +88,12 @@ function fullPrice(l: Line, lines: Line[], t: Obj): number {
       // The bill's own period, unless a moved billing date made it longer or shorter than a cycle: months differ in length.
       const [from, to] = [toMs(t.billing_period?.starts_at), toMs(t.billing_period?.ends_at)];
       const cycle = intervalMs(l.interval);
-      if (unit === "month" || unit === "year") start.setUTCMonth(start.getUTCMonth() - count * (unit === "year" ? 12 : 1));
-      else start.setUTCDate(start.getUTCDate() - count * (unit === "week" ? 7 : 1));
+      if (unit === "month" || unit === "year") {
+        const day = start.getUTCDate();
+        start.setUTCMonth(start.getUTCMonth() - count * (unit === "year" ? 12 : 1));
+        // A shorter month doesn't have that day, so JavaScript went on into the next one: back to the month's last day.
+        if (start.getUTCDate() !== day) start.setUTCDate(0);
+      } else start.setUTCDate(start.getUTCDate() - count * (unit === "week" ? 7 : 1));
       const whole = from && to && Math.abs(to - l.to) < 60_000 && Math.abs(to - from - cycle) < cycle * 0.1 ? to - from : l.to - start.getTime();
       rate = (l.to - l.from) / whole;
     }

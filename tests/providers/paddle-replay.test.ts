@@ -169,6 +169,14 @@ describe("Paddle transactions that aren't just the plan's price", () => {
     expect(r.links![0].planChange).toBe(-5000);
   });
 
+  it("takes the last day of a shorter month when a moved date hides how long the period was", async () => {
+    // The bill's period is longer than a month, so the month before March 31 is counted back: from February 28, 31 days.
+    const extra = { billing_period: { starts_at: "2026-02-10T00:00:00Z", ends_at: "2026-03-31T00:00:00Z" } };
+    const line = [p50, -1, -Math.round((5000 * 15) / 31), "0.99995"] as Item;
+    const r = await read("subscription_update", [line], { totals: { grand_total: "0" }, ...extra, window: ["2026-03-16T00:00:00Z", "2026-03-31T00:00:00Z"] });
+    expect(r.links![0].planChange! / -5000).toBeCloseTo(1, 3);
+  });
+
   it("keeps the subscriber when more is taken away than MRR knew of", () => {
     const month = { unit: "month", count: 1 } as const;
     const removed = { ts: 5 * DAY, revenue: 0, interval: null, partial: { plan: null, change: -5000, interval: month }, session: null };
