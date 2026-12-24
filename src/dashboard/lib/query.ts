@@ -54,6 +54,8 @@ export function toSearch(q: DashQuery, extra: Record<string, string | undefined>
   return p.toString();
 }
 
+const OWN = ["period", "from", "to", "interval", "filters"];
+
 /** Dashboard date range + filters, stored in the URL so views are shareable. */
 export function useDashQuery(): [DashQuery, (patch: Partial<DashQuery>) => void] {
   const search = useSearch();
@@ -67,9 +69,11 @@ export function useDashQuery(): [DashQuery, (patch: Partial<DashQuery>) => void]
         next.to = undefined;
       }
       if (patch.period || patch.from) next.interval = patch.interval;
-      navigate(`${location}?${toSearch(next)}`, { replace: true });
+      // What a page asks for besides the period and filters stays, such as one visitor's recordings.
+      const own = Object.fromEntries([...new URLSearchParams(search)].filter(([k]) => !OWN.includes(k)));
+      navigate(`${location}?${toSearch(next, own)}`, { replace: true });
     },
-    [q, location, navigate],
+    [q, search, location, navigate],
   );
   return [q, update];
 }

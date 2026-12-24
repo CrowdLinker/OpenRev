@@ -1,6 +1,7 @@
-import { BarChart3, Bot, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Radio, Repeat, Settings, Users } from "lucide-react";
+import { BarChart3, Bot, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
+import { useReplay } from "../components/RecordingsLink";
 import { cx, Empty, ErrorBox, Loading } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, SiteContext, useSite } from "../lib/context";
@@ -11,6 +12,7 @@ import { FunnelsPage } from "./Funnels";
 import { HealthPage } from "./Health";
 import { MrrPage } from "./Mrr";
 import { RealtimePage } from "./Realtime";
+import { RecordingPage, RecordingsPage } from "./Recordings";
 import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
 import { SellerReportPage } from "./SellerReports";
@@ -38,10 +40,12 @@ export function SiteNav({
   sections?: readonly ShareSection[];
 }) {
   const [location] = useLocation();
+  const replay = useReplay();
   const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean }[] = [
     { href: "/", label: "Dashboard", icon: BarChart3, section: "dashboard" as const, match: (l: string) => l === "/" || l === "" },
     { href: "/realtime", label: "Realtime", icon: Radio, section: "realtime" as const },
     ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users, section: "visitors" as const }] : []),
+    ...(replay.on && replay.watch ? [{ href: "/recordings", label: "Recordings", icon: Video }] : []),
     ...(hideRevenue
       ? []
       : [
@@ -112,6 +116,8 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/realtime" component={RealtimePage} />
         <Route path="/visitors" component={VisitorsPage} />
         <Route path="/visitors/:visitorId">{(p) => <VisitorProfilePage visitorId={p.visitorId} />}</Route>
+        <Route path="/recordings" component={RecordingsPage} />
+        <Route path="/recordings/:id">{(p) => <RecordingPage id={p.id} />}</Route>
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />

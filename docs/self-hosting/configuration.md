@@ -29,6 +29,7 @@
 | `REPLAY_S3_REGION` | `auto` with an endpoint, `us-east-1` without | The bucket's region. Amazon S3 needs it. |
 | `REPLAY_S3_ACCESS_KEY_ID` / `REPLAY_S3_SECRET_ACCESS_KEY` | — | A key that can read, write and delete objects in that bucket, and nothing else. |
 | `REPLAY_PREFIX` | — | Comes before every recording's name in the bucket or folder, for a bucket that also holds other files. |
+| `REPLAY_MONTHLY_MAX` | — (no limit) | Session recordings a month (UTC) of all websites together, for an OpenRev for several people or teams. `0` records nothing. Each website's own limit still applies. See [Limits](../features/session-replay.md#limits). |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
@@ -61,6 +62,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `OPENREV_EMAIL_FROM` | var |
 | `RETENTION_DAYS` | var |
 | `REPLAY_S3_ENDPOINT`, `REPLAY_S3_BUCKET`, `REPLAY_S3_REGION`, `REPLAY_S3_ACCESS_KEY_ID`, `REPLAY_PREFIX` | var, optional: only when session recordings go to another S3-compatible service than an [R2 binding](../features/session-replay.md#cloudflare) |
+| `REPLAY_MONTHLY_MAX` | var, optional |
 | `REPLAY_S3_SECRET_ACCESS_KEY` | secret, optional |
 | `RAW_MAX_GB` | var |
 | `D1_QUERIES_PER_RUN` | var, optional: see [background jobs](cloudflare.md#background-jobs) |

@@ -16,6 +16,7 @@ For each visit, OpenRev records:
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |
 | Activity | Pageviews, engaged time (added to the session duration), outbound link clicks, goals and their properties. |
 | Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
+| Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
 | Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
 | Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
 
