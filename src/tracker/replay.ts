@@ -96,6 +96,20 @@ const SETTLE_MS = 1000;
   }
   const isOutside = (at: { pathname: string; hash: string }) => paths(at).some((path) => excluded.some((pattern) => matchPath(pattern, path)));
 
+  /**
+   * Every address this page has had: not each of them is a page view, such as those after a #, and what an excluded page
+   * showed can still be there. Of those before this file loaded, the browser may know more than the tracker.
+   */
+  const addresses = new Set<string>([location.href]);
+  for (const entry of (w as unknown as { navigation?: { entries(): { url: string | null; sameDocument: boolean }[] } }).navigation?.entries() ?? []) {
+    if (entry.sameDocument && entry.url) addresses.add(entry.url);
+  }
+  const wasOutside = () => [...tracker.pages.map(([href]) => href), ...addresses].some((href) => isOutside(new URL(href, location.href)));
+  function moved() {
+    addresses.add(location.href);
+    if (isExcluded()) exclude();
+  }
+
   // ---- sending ------------------------------------------------------------------
 
   function take(plain = false): { text: string; query: string } | null {
@@ -265,9 +279,10 @@ const SETTLE_MS = 1000;
       return;
     }
     const mine = run;
-    // Some apps draw an excluded page a moment before the address changes.
+    const views = tracker!.pages.length;
+    // Some apps draw a page a moment before the address changes.
     setTimeout(async () => {
-      if (mine !== run || left || isExcluded() || paths()[0] !== path) return;
+      if (mine !== run || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path) return;
       const text = `{"v":1,"page":"${page}","n":0,"events":[${events.join(",")}]}`;
       if (events.length < 2 || text.length > PAGE_SIZE) return;
       const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
@@ -290,6 +305,7 @@ const SETTLE_MS = 1000;
     clearTimeout(timer);
     clearTimeout(waiting);
     id = "";
+    counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
     buffer = [];
     size = 0;
     again = null;
@@ -334,7 +350,7 @@ const SETTLE_MS = 1000;
         checked = "";
         if (answer.ok) id = answer.id;
         // What an excluded page showed can still be there.
-        left ||= tracker!.pages.some(([href]) => isOutside(new URL(href, location.href)));
+        left ||= wasOutside();
         // Copying a big page takes a slow phone some tenths of a second: not while it's busy.
         await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
         // In a single-page app the last page can still be on the screen.
@@ -426,7 +442,15 @@ const SETTLE_MS = 1000;
       true,
     );
   }
-  w.addEventListener("hashchange", () => isExcluded() && exclude());
+  for (const type of ["hashchange", "popstate"]) w.addEventListener(type, moved);
+  // Nothing else tells of these two.
+  for (const name of ["pushState", "replaceState"] as const) {
+    const change = history[name];
+    history[name] = function (...args) {
+      change.apply(this, args);
+      moved();
+    };
+  }
   d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && leave());
   w.addEventListener("pagehide", leave);
 
