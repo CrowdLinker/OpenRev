@@ -428,6 +428,8 @@ async function trigger(
   msg: Message,
   restricted?: (() => Promise<Message>) | null,
   historyId?: string,
+  /** What the alert is sent about, if that's earlier. */
+  at = Date.now(),
 ): Promise<boolean> {
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
@@ -480,7 +482,7 @@ async function trigger(
   }
   const message = (error ? `${msg.title} — ${error}` : msg.title).slice(0, 500);
   await rt.db.batch([
-    { sql: "UPDATE alerts SET last_triggered_at = ? WHERE id = ?", params: [Date.now(), alert.id] },
+    { sql: "UPDATE alerts SET last_triggered_at = ? WHERE id = ?", params: [at, alert.id] },
     historyId
       ? { sql: "UPDATE alert_history SET status = ?, message = ? WHERE id = ?", params: [status, message, historyId] }
       : {
@@ -670,15 +672,20 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
 
 const MAX_HEALTH_LINES = 5;
 /** What sending one can take, and writing down which are left. */
-const HEALTH_ALERT_QUERIES = 8;
+const HEALTH_ALERT_QUERIES = 9;
 /** Alerts a run had no queries left for: the problems are written down by then, and wouldn't be new to the next one. */
-const HEALTH_WAITING = "health-alerts-waiting";
+export const HEALTH_WAITING = "health-alerts-waiting";
 
-async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message): Promise<string[]> {
+/** `note` is told what will be left, before each send. */
+async function deliverHealth(rt: Runtime, site: Site, alerts: AlertRow[], msg: Message, note?: (left: string[]) => Promise<unknown>): Promise<string[]> {
   // One by one where the queries of a run are limited.
   const size = rt.queriesLeft ? 1 : alerts.length;
   const left = [...alerts];
-  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) await Promise.allSettled(left.splice(0, size).map((a) => trigger(rt, a, site, msg)));
+  while (left.length && queriesLeft(rt) >= HEALTH_ALERT_QUERIES) {
+    const some = left.splice(0, size);
+    await note?.(left.map((a) => a.id));
+    await Promise.allSettled(some.map((a) => trigger(rt, a, site, msg)));
+  }
   return left.map((a) => a.id);
 }
 
@@ -692,8 +699,10 @@ export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Pr
   const { siteId, ids, msg, at } = JSON.parse(value) as { siteId: string; ids: string[]; msg: Message; at: number };
   const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
   const alerts = site ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "health" && ids.includes(a.id)) : [];
-  const left = site ? await deliverHealth(rt, site, alerts, msg) : [];
-  await setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
+  const note = (left: string[]) => setInstanceValue(rt.db, HEALTH_WAITING, left.length ? JSON.stringify({ siteId, ids: left, msg, at }) : "");
+  // Before each is sent, so that a run that's stopped in between neither sends one again nor forgets the others.
+  if (site && alerts.length) await deliverHealth(rt, site, alerts, msg, note);
+  else await note([]);
   return false;
 }
 
@@ -743,6 +752,9 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
     const recent = Number(r.recent);
     const avgHourly = Number(r.baseline) / (7 * 24);
     if (recent >= minVisitors && recent >= Math.max(1, avgHourly) * multiplier) {
+      // Before it's sent, in one statement: this can run twice for the same hour, when a run was stopped halfway.
+      const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
+      if (!claimed.changes) return;
       await trigger(rt, alert, site, {
         title: `🚀 Traffic spike from ${r.source}`,
         lines: [
@@ -752,9 +764,8 @@ async function checkTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: 
         url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
         event: "traffic.spike",
         data: { source: r.source, visitors_last_hour: recent, average_hourly: avgHourly, landing_page: r.landing },
-      });
-      // Sent late: the next hour has a check of its own.
-      if (now !== sentAt) await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ?", [now, alert.id]);
+        // Sent late, it leaves the next hour a check of its own.
+      }, undefined, undefined, now !== sentAt ? now : undefined);
       return;
     }
   }
@@ -810,6 +821,8 @@ type Scheduled = AlertRow & {
   digest_at: number | null;
   tried_at: number | null;
   changed_at: number | null;
+  /** last_run_at of the job of the hour before: below zero if it was begun and never ended. The same in every row. */
+  hour_before: number | null;
 };
 
 /** The time an alert's digest is for when it's due: now, or its hour when that was missed. Null when it isn't due. */
@@ -861,14 +874,19 @@ const SPIKES_STOPPED = "alerts-stopped";
 const SPIKES_LATE_HOURS = 3;
 /** What one can take. A digest takes 30 with a KPI goal and a second email, for members who may not see revenue. */
 const DIGEST_QUERIES = 34;
-const SPIKE_QUERIES = 8;
+const SPIKE_QUERIES = 9;
+
+/** Each hour's alerts are a job of their own. */
+export const alertsJob = (now: number) => `alerts:${Math.floor(now / 3_600_000)}`;
 
 export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   const job = (kind: string) => `LEFT JOIN jobs ${kind} ON ${kind}.name = 'digest-${kind}:' || a.id`;
   const rows = await rt.db.all<Scheduled>(
-    `SELECT a.*, s.timezone, sent.last_run_at AS digest_at, tried.last_run_at AS tried_at, changed.last_run_at AS changed_at
+    `SELECT a.*, s.timezone, sent.last_run_at AS digest_at, tried.last_run_at AS tried_at, changed.last_run_at AS changed_at,
+            (SELECT last_run_at FROM jobs WHERE name = ?) AS hour_before
      FROM alerts a JOIN sites s ON s.id = a.site_id LEFT JOIN jobs sent ON sent.name = 'digest:' || a.id ${job("tried")} ${job("changed")}
      WHERE a.enabled = 1 AND a.type IN ('traffic_spike', 'digest')`,
+    [alertsJob(now - 3_600_000)],
   );
   const digests = rows
     .filter((a) => a.type === "digest")
@@ -895,6 +913,13 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
     else spikes.unshift(...left.map((alert) => ({ alert, at: Number(was) * 3_600_000 + 5 * 60_000 })));
   }
 
+  // The hour before, if its last run was stopped (its claim never ended, job-claims.ts). After this hour's own checks: if
+  // it's an alert here that stops the run, it must not keep the others from being checked.
+  const before = rt.queriesLeft && Number(rows[0]?.hour_before ?? 0) < 0
+    ? all.filter((a) => !spikes.some((s) => s.alert === a && s.at !== now)).map((alert) => ({ alert, at: (hour - 1) * 3_600_000 + 5 * 60_000 }))
+    : [];
+  spikes.push(...before);
+
   const sites = new Map<string, Site | null>();
   const each = async ({ alert, at }: { alert: AlertRow; at: number }, fn: (rt: Runtime, alert: AlertRow, site: Site, at: number, now: number) => Promise<unknown>) => {
     if (!sites.has(alert.site_id)) sites.set(alert.site_id, await getSite(rt.db, alert.site_id));
@@ -915,6 +940,8 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
   if (rt.queriesLeft && count && (spikes.length || digests.length || next)) {
     await setInstanceValue(rt.db, SPIKES_STOPPED, spikes.length ? `${Math.floor(spikes[0].at / 3_600_000)} ${spikes[0].alert.id}` : `${hour} done`);
   }
+  // Reached: from here on, what's noted above says how far it got.
+  if (before.length && spikes.length <= before.length) await rt.db.run("UPDATE jobs SET last_run_at = ? WHERE name = ? AND last_run_at < 0", [now, alertsJob(now - 3_600_000)]);
   return spikes.length || digests.length ? UNFINISHED : undefined;
 }
 

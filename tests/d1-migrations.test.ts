@@ -85,14 +85,14 @@ describe("migrations on local D1", () => {
     // The next isolate only looks.
     const next = counted(d1);
     await migrate(next.db);
-    expect(next.seen.n).toBe(2);
+    expect(next.seen.n).toBe(1);
 
     const old = fresh();
     await withMigrations(migrations.filter((m) => m.id <= V0_2_3), () => migrate(counted(old).db));
     const upgrade = counted(old);
     expect(await appliedIds(d1Database(old))).toHaveLength(V0_2_3);
     await migrate(upgrade.db);
-    expect(upgrade.seen.n).toBe(migrations.length - V0_2_3 + 2);
+    expect(upgrade.seen.n).toBe(migrations.length - V0_2_3 + 1);
     expect(await appliedIds(upgrade.db)).toEqual(all);
     expect(await schema(upgrade.db)).toEqual(await schema(first.db));
 
@@ -102,7 +102,7 @@ describe("migrations on local D1", () => {
     const run = counted(cron);
     const rt = limitQueries({ ...(await testRuntime(run.db)), platform: "cloudflare" }, FREE);
     await migrate(rt.db);
-    expect(run.seen.n).toBe(migrations.length - V0_2_3 + 2);
+    expect(run.seen.n).toBe(migrations.length - V0_2_3 + 1);
   }, 60_000);
 
   it("leave neither the change nor its row when the queries run out or a statement fails, and finish later", async () => {
@@ -131,7 +131,7 @@ describe("migrations on local D1", () => {
   it("are applied once when two isolates start together, or the answer to a batch gets lost", async () => {
     const d1 = fresh();
     const [a, b] = [d1Database(d1), d1Database(d1)];
-    // Both have read an empty list before either applies anything.
+    // Both have looked, and found no list, before either applies anything.
     let waiting = 0;
     let go = () => {};
     const both = new Promise<void>((resolve) => (go = resolve));
@@ -140,13 +140,15 @@ describe("migrations on local D1", () => {
       return {
         ...db,
         all: async (sql, params) => {
-          const rows = await db.all(sql, params);
-          if (first) {
-            first = false;
-            if (++waiting === 2) go();
-            await both;
+          try {
+            return (await db.all(sql, params)) as never;
+          } finally {
+            if (first) {
+              first = false;
+              if (++waiting === 2) go();
+              await both;
+            }
           }
-          return rows as never;
         },
       };
     };
