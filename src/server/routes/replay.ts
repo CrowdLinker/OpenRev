@@ -8,6 +8,7 @@ import {
   deleteAllRecordings,
   deleteRecording,
   MAX_PART_BYTES,
+  readPart,
   REPLAY_DEFAULTS,
   REPLAY_MAX,
   replaySettings,
@@ -15,9 +16,11 @@ import {
   startRecording,
   type StartInput,
 } from "../services/replay";
+import { listRecordings, PAGE, recordingDetails, SHOWS, type RecordingFilter } from "../services/recordings";
 import { getSite, invalidateSite, parseSettings } from "../services/sites";
-import { fail, readJson, siteForUser } from "./helpers";
-import { requestMeta } from "./public";
+import type { FunnelStep } from "../services/stats";
+import { buildStatsQuery, fail, readJson, siteForUser } from "./helpers";
+import { optedOut, requestMeta } from "./public";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -26,11 +29,8 @@ const cors = {
   "Access-Control-Max-Age": "86400",
 };
 
-/** Do Not Track or Global Privacy Control. */
-const optedOut = (c: Context) => c.req.header("sec-gpc") === "1" || c.req.header("dnt") === "1";
-
-/** Page loads that ask to be recorded, per address and website. An office behind one address stays well under it. */
-const STARTS = 300;
+/** Page loads that ask to be recorded, per address. An office behind one address stays well under it. */
+const STARTS = 600;
 const starts = new RateLimiter(10 * 60_000);
 
 /** Where the recorder in a visitor's browser sends recordings. Public, like /api/events. */
@@ -50,7 +50,7 @@ export function replayUploadRoutes() {
     }
     if (!body || typeof body !== "object") return c.json({ ok: false, reason: "invalid" }, 400, cors);
     const meta = await requestMeta(c);
-    const key = `${meta.ip ?? ""} ${String(body.websiteId).slice(0, 64)}`;
+    const key = meta.ip ?? "";
     if (starts.limited(key, STARTS)) return c.json({ ok: false, reason: "busy" }, 429, cors);
     starts.record(key);
     const result = await startRecording(c.get("rt"), body, { ...meta, optedOut: optedOut(c) });
@@ -93,7 +93,7 @@ export function replayRoutes() {
       settings: replaySettings(site.settings),
       defaults: REPLAY_DEFAULTS,
       max: REPLAY_MAX,
-      usage: await replayUsage(db, site),
+      usage: await replayUsage(db, site, undefined, replay?.monthlyMax),
     });
   });
 
@@ -114,9 +114,63 @@ export function replayRoutes() {
       const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
       if (!saved.changes) continue;
       invalidateSite(site.id);
-      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!) });
+      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!, undefined, replay?.monthlyMax) });
     }
     fail(409, "The settings changed while saving. Reload and try again.");
+  });
+
+  /** Owners and admins can watch, viewers only when the owner lets them. Share links and API keys never can. */
+  const watcher = async (c: Context<AppEnv>) => {
+    if (c.get("apiKey")) fail(403, "Recordings can't be read with an API key");
+    const access = await siteForUser(c, siteId(c));
+    if (access.role === "viewer" && !replaySettings(access.site.settings).viewers) fail(403, "Only owners and admins can watch recordings of this website");
+    // Recordings show people: nothing between the server and the browser keeps them.
+    c.header("Cache-Control", "no-store");
+    return access;
+  };
+
+  app.get("/recordings", async (c) => {
+    const { site, canSeeRevenue } = await watcher(c);
+    const { db } = c.get("rt");
+    const query = c.req.query();
+    const show = SHOWS.find((s) => s === query.show) ?? "all";
+    if (!canSeeRevenue && (show === "paid" || show === "left" || query.payment)) fail(403, "Revenue is hidden for you, and who paid with it");
+    const filter: RecordingFilter = { show, goal: query.goal, page: query.page, visitor: query.visitor, session: query.session, payment: query.payment, device: query.on };
+    if (query.funnel) {
+      const row = await db.first<{ steps: string }>("SELECT steps FROM funnels WHERE id = ? AND site_id = ?", [query.funnel, site.id]);
+      if (!row) fail(404, "Funnel not found");
+      filter.funnel = { steps: JSON.parse(row.steps) as FunnelStep[], step: Math.max(0, Math.floor(Number(query.step)) || 0), left: query.left === "1" };
+    }
+    const q = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue });
+    const whole = (value: string | undefined) => Math.max(0, Math.floor(Number(value)) || 0);
+    const result = await listRecordings(db, q, filter, { revenue: canSeeRevenue, offset: whole(query.offset), limit: Math.min(whole(query.limit) || PAGE, 200) });
+    if (!result) fail(400, "This funnel has no such step");
+    if (result === "too_many") fail(400, "Too many filters for a funnel this long. Remove some.");
+    return c.json({ currency: site.currency, ...result });
+  });
+
+  app.get("/recordings/:id", async (c) => {
+    const { site, role, canSeeRevenue } = await watcher(c);
+    const recording = await recordingDetails(c.get("rt").db, site, c.req.param("id"), canSeeRevenue);
+    if (!recording) fail(404, "Recording not found. It may have been deleted since.");
+    return c.json({ currency: site.currency, canDelete: role !== "viewer", ...recording });
+  });
+
+  /** A part as the visitor's browser sent it. Hostile: only a file to download, never a page. */
+  app.get("/recordings/:id/parts/:part", async (c) => {
+    const { site } = await watcher(c);
+    const id = c.req.param("id");
+    const part = Number(c.req.param("part"));
+    const { db } = c.get("rt");
+    const row = await db.first<{ parts: number }>("SELECT parts FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL", [id, site.id]);
+    if (!row || !Number.isInteger(part) || part < 1 || part > Number(row.parts)) fail(404, "Part not found");
+    const data = await readPart(c.get("rt"), site.id, id, part);
+    if (!data) fail(404, "Part not found");
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": "attachment",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    });
   });
 
   app.delete("/recordings", async (c) => {

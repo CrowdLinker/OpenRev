@@ -1,6 +1,7 @@
 import { History, StickyNote, Star, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
+import { WatchLink } from "../components/RecordingsLink";
 import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { ProfitStrip } from "../components/Profit";
@@ -235,6 +236,7 @@ function GoalModal({ goal, onClose, onFilter, onSetKpi, isKpi, canEdit: editable
             <Star className="h-4 w-4" /> {isKpi ? "Remove as #1 KPI" : "Set as #1 KPI"}
           </Button>
         )}
+        <WatchLink find={{ goal: goal.value }} label="Watch these visits" className="mr-auto text-sm" />
         <Button variant="primary" onClick={onFilter}>
           Filter dashboard
         </Button>
@@ -252,7 +254,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function FunnelBars({ results, currency, showRevenue }: { results: FunnelResult[]; currency: string; showRevenue: boolean }) {
+export function FunnelBars({ results, currency, showRevenue, funnelId }: { results: FunnelResult[]; currency: string; showRevenue: boolean; funnelId?: string }) {
   const max = Math.max(1, results[0]?.visitors ?? 1);
   return (
     <div className="space-y-2.5">
@@ -266,12 +268,13 @@ export function FunnelBars({ results, currency, showRevenue }: { results: Funnel
             <span className="shrink-0 text-xs text-zinc-500 tabular">
               {num(r.visitors, false)} · {pct(r.conversion_rate)}
               {showRevenue && r.revenue > 0 && <span className="ml-1 text-money-600"> · {money(r.revenue, currency, { compact: true })}</span>}
+              {funnelId && r.visitors > 0 && <WatchLink find={{ funnel: funnelId, step: String(i) }} className="ml-2" />}
             </span>
           </div>
           <div className="h-6 overflow-hidden rounded-md bg-zinc-100 dark:bg-zinc-800">
             <div className="h-full rounded-md bg-gradient-to-r from-brand-500 to-brand-400" style={{ width: `${(r.visitors / max) * 100}%` }} />
           </div>
-          {i > 0 && r.dropoff > 0 && <div className="mt-0.5 text-[11px] text-red-500">−{num(r.dropoff, false)} dropped ({pct(1 - r.step_conversion_rate)})</div>}
+          {i > 0 && r.dropoff > 0 && <div className="mt-0.5 text-[11px] text-red-500">−{num(r.dropoff, false)} dropped ({pct(1 - r.step_conversion_rate)}){funnelId && <WatchLink find={{ funnel: funnelId, step: String(i - 1), left: "1" }} label="Watch them" className="ml-2" />}</div>}
         </div>
       ))}
     </div>
@@ -400,7 +403,10 @@ export function DashboardPage() {
     <div className="space-y-4">
       <SetupChecklist />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <FilterBar />
+        <div className="flex flex-wrap items-center gap-3">
+          <FilterBar />
+          {q.filters.length > 0 && <WatchLink find={{}} label="Watch these visits" />}
+        </div>
         <div className="flex items-center gap-2">
           {!isPublic && canEdit(role) && (
             <Button size="sm" variant="ghost" onClick={() => setNoteOpen(true)} title="Add a note to the chart">

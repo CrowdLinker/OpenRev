@@ -141,6 +141,10 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     // With proxy sign-in, OpenRev's own sign-in, password and invitation routes don't exist.
     if (proxyAuth && isProxyOffRoute(path)) return c.json({ error: "Not found" }, 404);
     if (UNAUTHENTICATED_PREFIXES.some((p) => path.startsWith(p))) return next();
+    // Only the dashboard's own code and people opening a link need these. A picture, style or font is never one: a
+    // recording (anyone can send one) could ask for it with the sign-in of whoever watches. Browsers say so over HTTPS.
+    const dest = c.req.header("sec-fetch-dest");
+    if (dest && dest !== "empty" && dest !== "document") return c.json({ error: "This address can't be loaded as part of a page" }, 403);
     if (proxyAuth) {
       // The signed identity from the proxy is the only sign-in: the session cookie is ignored. A token that fails any
       // check counts as no token, and nothing from it is logged or sent back.

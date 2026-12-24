@@ -1,6 +1,7 @@
 import { DollarSign } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
+import { WatchLink } from "../components/RecordingsLink";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { SetByHand, type Sale } from "../components/ByHand";
 import { ErasePerson } from "../components/ErasePerson";
@@ -192,6 +193,7 @@ export function RevenuePage() {
                         ) : (
                           who
                         )}
+                        {pay.visitor_id && <WatchLink find={{ payment: String(pay.id) }} className="ml-2" />}
                         {pay.email && !isPublic && (
                           <div className="flex items-center gap-1 text-xs text-zinc-500">
                             {pay.email}

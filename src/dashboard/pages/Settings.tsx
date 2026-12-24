@@ -17,6 +17,7 @@ import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
+import { ReplaySettings } from "../components/ReplaySettings";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
@@ -26,6 +27,7 @@ const TABS = [
   { value: "tracking", label: "Tracking code" },
   { value: "revenue", label: "Revenue" },
   { value: "exclusions", label: "Exclusions" },
+  { value: "replay", label: "Session replay" },
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
@@ -52,16 +54,18 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 space-y-6">
-        {tab === "general" && <GeneralSettings key={site.id} site={site} />}
+      {/* Forms start with a website's values: with another website they start anew, or they'd save the first one's there. */}
+      <div key={site.id} className="min-w-0 space-y-6">
+        {tab === "general" && <GeneralSettings site={site} />}
         {tab === "tracking" && <TrackingSettings site={site} />}
         {tab === "revenue" && <RevenueSettings site={site} />}
         {tab === "exclusions" && <ExclusionSettings site={site} />}
+        {tab === "replay" && <ReplaySettings site={site} />}
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
         {tab === "report" && <SellerReportSettings site={site} />}
-        {tab === "data" && <DataSettings key={site.id} site={site} />}
+        {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
   );

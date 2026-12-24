@@ -1,7 +1,8 @@
-import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Search, Target } from "lucide-react";
+import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ErasePerson } from "../components/ErasePerson";
+import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
@@ -138,6 +139,10 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
   const { statsBase, meta } = useSite();
   const [, navigate] = useLocation();
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
+  const { site } = useSite();
+  const { on, watch } = useReplay();
+  // As many as the journey has visits.
+  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
@@ -234,6 +239,7 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
           <div className="space-y-6">
             {data.sessions.map((s) => {
               const events = [...(eventsBySession.get(String(s.id)) ?? [])].reverse();
+              const recording = recorded.data?.recordings.find((r) => r.session_id === s.id);
               const sessionPayments = payments.filter((p) => p.last_session_id === s.id || p.touch_session_id === s.id);
               return (
                 <div key={String(s.id)} className="relative border-l-2 border-zinc-200 pl-5 dark:border-zinc-800">
@@ -248,6 +254,11 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                     <span className="text-xs text-zinc-400">
                       <Flag country={s.country} /> {s.city || countryName(s.country)} · {s.browser} · {duration(Number(s.duration) / 1000)}
                     </span>
+                    {site && recording && (
+                      <a href={recordingLink(site.id, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
+                        <Play className="h-3 w-3" /> Watch
+                      </a>
+                    )}
                   </div>
                   <div className="mt-2 space-y-1">
                     {events.map((e) => (
