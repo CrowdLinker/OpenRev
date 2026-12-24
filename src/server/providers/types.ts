@@ -36,7 +36,7 @@ export interface ProviderResult {
   links?: PaymentLink[];
   /** Other ids of payments, when refunds name a payment by one that the payment itself doesn't carry. */
   refs?: PaymentRef[];
-  /** Set when the event was valid but not relevant (shown in the integration log). */
+  /** Set when the event was valid but not relevant (the answer to the webhook says it). */
   ignored?: string;
   /** The provider says this event is from its test mode. Left out when it doesn't say: a real sale is never taken for a test. */
   test?: boolean;

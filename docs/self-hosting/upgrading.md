@@ -4,11 +4,13 @@
 
 | Deployment | Command |
 |---|---|
-| Any (installed with the wizard) | `npm run update` |
+| Installed with the wizard (Cloudflare, Docker or Node.js) | `npm run update`. On Node.js, restart the server afterwards |
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
+| Vercel | Update your copy of the repository and push: [the steps](vercel.md#updating) |
+| Node.js | `git pull && npm install && npm run build`, then restart the server |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently (on PostgreSQL, instances that start at the same moment take turns: each migration runs in a transaction under an advisory lock, and applies once), and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare and Vercel). They are safe to run concurrently (on PostgreSQL, instances that start at the same moment take turns: each migration runs in a transaction under an advisory lock, and applies once), and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
 
@@ -122,7 +124,7 @@ except posts that link to your website or that visits were credited to, and does
 | Database | Backup |
 |---|---|
 | SQLite | Copy `data/openrev.db` (use `sqlite3 data/openrev.db ".backup backup.db"` while running), or snapshot the Docker volume. |
-| PostgreSQL | `pg_dump "$DATABASE_URL" > openrev.sql` |
+| PostgreSQL, also Neon on Vercel | `pg_dump "$DATABASE_URL" > openrev.sql` |
 | Cloudflare D1 | `npx wrangler d1 export openrev --remote --output openrev.sql` (and D1 Time Travel). |
 
 [Session recordings](../features/session-replay.md#storage) aren't in the database: back up their folder or bucket separately if you want to keep them.

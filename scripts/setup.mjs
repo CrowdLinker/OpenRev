@@ -133,7 +133,7 @@ async function ensureDeps() {
 
 async function cloudflare(state) {
   step("Deploying to Cloudflare Workers + D1");
-  log(c.dim("Free tier friendly: Workers (100k requests/day) and D1 (5 GB). Analytics data stays in your own Cloudflare account."));
+  log(c.dim("Free tier friendly: Workers (100k requests/day) and D1 (500 MB per database). Analytics data stays in your own Cloudflare account."));
   await ensureDeps();
 
   const who = spawnSync("npx", ["wrangler", "whoami"], { encoding: "utf8", shell: process.platform === "win32" });

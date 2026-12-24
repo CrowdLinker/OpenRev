@@ -27,7 +27,7 @@ Rules are checked in this order; the first match wins.
 
 | # | Channel | When |
 | --- | --- | --- |
-| 1 | **Paid Search** | Landing URL has `gclid`, `gbraid`, `wbraid` (Google Ads) or `msclkid` (Microsoft Ads); or a paid `utm_medium` (below) with a search engine source; or `utm_medium=paidsearch` / `paid_search` / `paid-search` / `sem` (any source) |
+| 1 | **Paid Search** | Landing URL has `gclid`, `gbraid`, `wbraid` or `gad_campaignid` (Google Ads) or `msclkid` (Microsoft Ads); or a paid `utm_medium` (below) with a search engine source; or `utm_medium=paidsearch` / `paid_search` / `paid-search` / `sem` (any source) |
 | 2 | **Paid Social** | Landing URL has `ttclid` (TikTok), `li_fat_id` (LinkedIn), `twclid` (X), `sccid` (Snapchat), `epik` (Pinterest) or `rdt_cid` (Reddit); or a paid `utm_medium` with a social source; or `utm_medium` like `paid_social`, `paid-social`, `paidsocial` |
 | 3 | **Display** | `utm_medium` is `display`, `banner`, `cpm` or `programmatic` |
 | 4 | **Paid Other** | Any other paid `utm_medium` |

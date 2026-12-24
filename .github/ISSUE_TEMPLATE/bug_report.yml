@@ -29,6 +29,7 @@ body:
       label: Where does it run?
       options:
         - Cloudflare Workers
+        - Vercel
         - Docker
         - Node.js
         - Other
@@ -48,8 +49,8 @@ body:
     id: version
     attributes:
       label: Version or commit
-      description: The commit you deployed, or the Docker image tag.
-      placeholder: e.g. main at 7576259, or ghcr.io/crowdlinker/openrev:latest
+      description: The version (GET /api/health on your instance shows it), or the commit you deployed.
+      placeholder: e.g. 0.3.1
   - type: input
     id: provider
     attributes:

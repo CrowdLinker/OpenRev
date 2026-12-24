@@ -96,7 +96,7 @@ Two more things to know:
 
 ## What visitors notice
 
-The recorder is a file of its own, `script.replay.js`, 32 KB compressed. It loads after the page is done, and only for visits that are
+The recorder is a file of its own, `script.replay.js`, 34 KB compressed. It loads after the page is done, and only for visits that are
 recorded. Without it, nothing changes: the tracking code stays small.
 
 - On a page of 3,000 elements, a slow phone needs about 0.4 seconds once, to copy the page. The recorder waits for a

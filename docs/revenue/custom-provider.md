@@ -86,7 +86,7 @@ Result: a €49.00 **renewal** attributed to that visitor.
 
 Read the `openrev_visitor_id` cookie on your server (or `window.openrev.visitorId()` in the browser) when you create the checkout, and store it wherever your provider keeps custom data (metadata, notes, custom fields, passthrough…). Make sure it comes back in the webhook payload.
 
-The integration log (Settings → Revenue) shows why an event was ignored, e.g. `amount not found at data.amount`.
+OpenRev's answer to the webhook says why an event was ignored, e.g. `"ignored": "amount not found at data.amount"`. Most providers show the answer in their list of sent webhooks.
 
 ---
 
@@ -176,7 +176,7 @@ Rules (see `NormalizedPayment` in `src/server/services/payments.ts`):
 - `amount` is in **minor units** and always positive; refunds use `type: "refund"`. Convert decimal strings with `toMinor(major, currency)` from `src/server/lib/currency.ts`.
 - `transactionId` must be unique per provider and identical for retries. If the provider sends two events for the same money (e.g. an order and a subscription payment for a subscription's first charge), map both to the same id or skip one of them.
 - `type`: `new` for first purchases, `renewal` for recurring charges, `refund` for refunds. Set `relatedTransactionId` on refunds and `cumulative: true` when the provider reports cumulative refunded totals.
-- Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason appears in the integration log.
+- Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason goes into the answer to the webhook.
 - `signsWebhooks: () => false` if webhooks prove themselves with a secret address (`urlTokenMatches`) instead of a signature. OpenRev keeps this with each payment.
 - `ownerRun: true` if the website's owner runs the system behind the provider, like WooCommerce, or types in the address of its API. Its payments are then only what the owner says.
 - Optional `goals`: `free_trial`, `trial_started`, `subscription_cancel_scheduled`, `subscription_ended`, `trial_converted`.
