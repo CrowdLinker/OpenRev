@@ -39,6 +39,8 @@ async function newVisitor(browser: Browser) {
     failing: 0,
     /** How many times the recorder gets no answer it can read. */
     silent: 0,
+    /** The server takes no more parts of this recording. */
+    ended: "",
     /** Paths and visits it was asked about. */
     asked: [] as string[],
     parts: [] as Part[],
@@ -65,6 +67,7 @@ async function newVisitor(browser: Browser) {
       if (url.pathname.startsWith("/api/replay/")) {
         v.tries++;
         if (v.failing-- > 0) return json({}, 500);
+        if (url.pathname.endsWith(v.ended || "/none")) return json({ ok: false, stop: true });
         v.parts.push({ id: url.pathname.slice(12), pages: Number(url.searchParams.get("p") ?? 0), text, query: url.search, events: JSON.parse(text).events });
         return json({ ok: true });
       }
@@ -524,5 +527,90 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
     expect(await v.leave()).toContain("second page");
     expect(v.parts.length).toBeGreaterThan(0);
+  });
+
+  // A picture is copied first and sent a second later.
+  const BREAKS = (nth: number) => `const text = JSON.stringify; let n = 0; JSON.stringify = (v, ...a) => { if (v && v.type === 2) { if (++n === ${nth}) throw new Error("broken"); window.copied = n; } if (v && v.type === 3 && window.broken) throw new Error("broken"); return text(v, ...a); }; 0`;
+  test.concurrent.for(["as it starts", "on a later page"])("sends no picture when the masking breaks after the copy: %s", async (when, { v }) => {
+    if (when === "as it starts") {
+      v.answer = { ...ON, picture };
+      v.early = BREAKS(0);
+      await v.open("/", 0);
+    } else {
+      await v.open();
+      await v.page.evaluate(BREAKS(0));
+      v.answer = { ...ON, picture };
+      await v.next("/two", "second page");
+    }
+    // Both copies: the picture's and the recording's.
+    await v.page.waitForFunction("window.copied === 2", undefined, { timeout: 8000, polling: 20 });
+    await v.page.evaluate(`window.broken = true; document.body.append("and more")`);
+    await v.page.waitForTimeout(2500);
+    expect(v.pictures).toEqual([]);
+  });
+
+  test.concurrent.for(["as it starts", "on a later page"])("nor when it breaks as the recording begins after it: %s", async (when, { v }) => {
+    if (when === "as it starts") {
+      v.answer = { ...ON, picture };
+      v.early = BREAKS(2);
+      await v.open("/", 0);
+    } else {
+      await v.open();
+      await v.page.evaluate(BREAKS(2));
+      v.answer = { ...ON, picture };
+      await v.next("/two", "second page");
+    }
+    await v.page.waitForFunction("window.copied === 1", undefined, { timeout: 8000, polling: 20 });
+    await v.page.waitForTimeout(2500);
+    expect(v.pictures).toEqual([]);
+  });
+
+  test.concurrent("nor when newer rules arrive after the copy", async ({ v }) => {
+    v.more = `<p class="name">Marigold</p>`;
+    v.early = BREAKS(0);
+    v.answer = { ...OFF, reason: "not_sampled", picture };
+    await v.open("/", 0);
+    v.answer = { ...ON, mask: [".name"] };
+    // A goal a moment ago: the server is asked again just after the copy.
+    await v.page.evaluate(`const wait = setTimeout; window.setTimeout = (f, ms, ...a) => wait(f, ms === 1500 ? 0 : ms, ...a); const t = setInterval(() => { if (window.copied) { clearInterval(t); tell("goal", "signup"); } }, 5); 0`);
+    await v.asks(2);
+    await v.page.waitForTimeout(2500);
+    expect(v.pictures).toEqual([]);
+    expect(await v.leave()).not.toContain("Marigold");
+    expect(v.parts.length).toBeGreaterThan(0);
+  });
+
+  test.concurrent("follows newer rules also from an answer that only wants a picture, of a page that was left", async ({ v }) => {
+    await v.open();
+    v.delay = 500;
+    v.answer = { ...OFF, reason: "too_long", picture, mask: [".name"] };
+    await v.next("/one", "page one");
+    await v.asks(2);
+    await v.page.evaluate(`go("/two", "page two")`);
+    await v.page.waitForTimeout(1000);
+    await v.page.evaluate(`document.body.insertAdjacentHTML("beforeend", "<p class=name>Marigold</p><p>and more</p>")`);
+    const text = await v.leave();
+    expect(text).toContain("and more");
+    expect(text).not.toContain("Marigold");
+  });
+
+  test.concurrent("doesn't begin a recording again that the server ended, but still takes pictures", async ({ v }) => {
+    v.ended = "rec-00000001";
+    v.answer = { ...ON, picture };
+    await v.open();
+    await vi.waitFor(() => expect(v.tries).toBe(1), { timeout: 8000 });
+    await v.page.waitForTimeout(500);
+    for (const [i, path] of ["/two", "/three"].entries()) {
+      await v.next(path, `page ${path}`);
+      await vi.waitFor(() => expect(v.pictures).toHaveLength(i + 2), { timeout: 8000 });
+    }
+    await v.page.waitForTimeout(4500);
+    expect(v.tries).toBe(1);
+    // The next visit is another matter.
+    v.answer = { ...ON, id: "rec-00000002" };
+    await v.page.evaluate(`visit = "session-2"; go("/four", "fourth page")`);
+    await v.asks(4);
+    await v.page.waitForTimeout(1000);
+    expect(await v.leave()).toContain("fourth page");
   });
 });

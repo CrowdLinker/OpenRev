@@ -62,6 +62,8 @@ const SETTLE_MS = 1000;
   let busy = false;
   /** The visit that was asked about once more, as the server didn't know it yet. */
   let early = "";
+  /** The visit whose recording the server ended: it doesn't begin again on a later page. */
+  let ended = "";
   /** What to do once that is over. */
   let wanted: (() => Promise<void>) | undefined;
   /** An excluded page was shown since the page loaded. */
@@ -150,7 +152,10 @@ const SETTLE_MS = 1000;
     try {
       const res = await fetch(`${url}/${to}?${query}`, { method: "POST", body, signal: requests.signal, keepalive: last && body.size < LAST_SIZE, headers: { "Content-Type": "text/plain" } });
       const answer = (await res.json()) as { ok?: boolean; stop?: boolean };
-      if (answer.stop && to === id) stop();
+      if (answer.stop && to === id) {
+        ended = visit;
+        stop();
+      }
       if (answer.ok || answer.stop) return true;
     } catch {
       /* offline, or the server is */
@@ -312,16 +317,21 @@ const SETTLE_MS = 1000;
       broken = true;
     }
     if (broken) return fail();
-    // Consent that's withdrawn or given ends this too. A recording that begins meanwhile doesn't.
+    // A recording that begins meanwhile doesn't end this. One that ends, newer rules and a change of consent do.
+    const mine = dropped;
     const { signal } = requests;
     const views = tracker!.pages.length;
+    const isOff = () => {
+      tracker!.check?.();
+      return mine !== dropped || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path;
+    };
     // Some apps draw a page a moment before the address changes.
     setTimeout(async () => {
-      tracker!.check?.();
-      if (signal.aborted || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path) return;
+      if (isOff()) return;
       const text = `{"v":1,"page":"${page}","n":0,"events":[${events.join(",")}]}`;
       if (events.length < 2 || text.length > PAGE_SIZE) return;
       const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+      if (isOff()) return;
       fetch(new URL(`heat/${to}`, tracker!.api).href, { method: "POST", body, signal, headers: { "Content-Type": "text/plain" } }).catch(() => {});
     }, HOLD_MS);
   }
@@ -440,7 +450,7 @@ const SETTLE_MS = 1000;
             // The page was recorded until now, as the rules in use didn't say so.
             drop();
             exclude();
-          } else if (picture || (answer.ok && textOf(answer) !== rules)) {
+          } else if (picture || ((answer.ok || answer.picture) && textOf(answer) !== rules)) {
             // Two copies can't be made at once.
             paused = !!stopRecording;
             pause();
@@ -512,7 +522,7 @@ const SETTLE_MS = 1000;
           if (wanted === pictureNow) wanted = undefined;
         }
         if (mine !== run) return;
-        if (answer.ok) {
+        if (answer.ok && ended !== visit) {
           id = answer.id;
           resume();
         }
@@ -557,6 +567,7 @@ const SETTLE_MS = 1000;
       requests.abort();
       requests = new AbortController();
       stop();
+      ended = "";
       // This visit had consent and doesn't any more. A visit without cookies gets an id of its own.
       visit = session();
       // The visit first has to move to the visitor's new id.

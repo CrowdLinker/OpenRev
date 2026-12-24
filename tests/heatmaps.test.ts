@@ -517,6 +517,17 @@ describe.each([
     expect((await get("owner")).json.picture.id).toBe(pictures[0]);
   });
 
+  it("asks a visit for no more pictures once it made five", async () => {
+    for (let i = 1; i <= 6; i++) {
+      expect((await open("a", `/p${i}`)).picture).toBe(true);
+      const { json } = await post("/api/replay", { sessionId: uuid("sa"), href: `https://site.example.com/p${i}` });
+      expect(!!json.picture).toBe(i <= 5);
+    }
+    // Known by now, so its pages don't ask for nothing. Others still do.
+    expect(await open("a", "/p7")).toEqual({ ok: true, load: ["heatmap"] });
+    expect((await open("b", "/p7")).picture).toBe(true);
+  });
+
   it("asks one visit for a picture, takes it once, and shows it only as a file", async () => {
     expect((await open("a")).load).toEqual(["heatmap", "replay"]);
     const start = (id: string) => post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" });
