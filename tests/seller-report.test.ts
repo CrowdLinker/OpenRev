@@ -9,6 +9,8 @@ import { createUser } from "../src/server/services/auth";
 import { encryptConfig } from "../src/server/services/integrations";
 import { linkSubscription } from "../src/server/services/payments";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { invalidateSite } from "../src/server/services/sites";
+import { fullRuntime, rollUpAll } from "./rollup-data";
 import { pgliteDb } from "./pglite";
 
 const DATABASES: [string, () => Promise<Database>][] = [
@@ -464,6 +466,24 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const { traffic } = (await s.make()).data;
     expect(traffic!.since).toBe("2026-03");
     expect(traffic!.months.map((m) => m.month)).toEqual(["2026-03"]);
+  });
+
+  it("says that visitors are an estimate when they come from daily totals", async () => {
+    const s = await setup(make);
+    await shop(s);
+    const before = (await s.make()).data.traffic!;
+    expect(before.estimated).toBeUndefined();
+    await rollUpAll(await fullRuntime(s.rt.db), at("2026-12-01"));
+    // The visits themselves are gone.
+    await s.rt.db.run("UPDATE sites SET raw_from = rolled_until");
+    await s.rt.db.run("DELETE FROM sessions");
+    invalidateSite(s.site);
+    const after = (await s.make()).data.traffic!;
+    expect(after.estimated).toBe(true);
+    const exact = (t: typeof before) => t.months.map(({ month, visits, pageviews }) => ({ month, visits, pageviews }));
+    expect(exact(after)).toEqual(exact(before));
+    // Never came more than once here, so even they're the same.
+    expect(after.channels).toEqual(before.channels);
   });
 
   it("never calls test payments real ones", async () => {
