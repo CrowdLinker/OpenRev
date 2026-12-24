@@ -131,6 +131,8 @@ const DEAD_MS = 2500;
     clearTimeout(timer);
     soon = false;
     if (!id) return;
+    // Not every change of the address is a page view.
+    if (isExcluded()) exclude();
     if (stopRecording) timer = setTimeout(flush, PART_MS);
     const retry = again;
     again = null;
@@ -189,9 +191,11 @@ const DEAD_MS = 2500;
 
   /** An excluded page is on, or was a moment ago: it can still be on the screen when the address is another one. */
   function exclude() {
+    if (left) return;
     left = true;
     pause();
-    const before = Date.now() - HOLD_MS;
+    // The address may have changed a while ago, but not before the last event: each one looks at it.
+    const before = (buffer.length ? buffer[buffer.length - 1].at : 0) - HOLD_MS;
     buffer = buffer.filter((e) => e.at < before);
   }
 
@@ -377,11 +381,12 @@ const DEAD_MS = 2500;
       type,
       (e) => {
         const field = e.composedPath()[0];
-        if (field instanceof Element) masker.sawTyped(field);
+        if (field instanceof Element) masker.sawTyped(field, type === "input" && e.isTrusted);
       },
       true,
     );
   }
+  w.addEventListener("hashchange", () => id && isExcluded() && exclude());
   d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && leave());
   w.addEventListener("pagehide", leave);
 
