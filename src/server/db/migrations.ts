@@ -662,6 +662,17 @@ CREATE TABLE IF NOT EXISTS rollup_stats (
 `,
   },
   {
+    id: 18,
+    name: "deleting raw rows",
+    // cleared_at: when a day's raw rows were deleted, after sites.raw_from moved past it (services/raw-rows.ts).
+    // erased: a person's rows were taken out of the day, so adding it up again may give fewer (eraseStatements). The index finds out whether a visitor is a customer.
+    sql: `
+ALTER TABLE rollup_days ADD COLUMN cleared_at BIGINT;
+ALTER TABLE rollup_days ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS customers_visitor ON customers (site_id, visitor_id);
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
