@@ -94,8 +94,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     await page.waitForTimeout(150);
   };
   /** Hides the page, which sends what's waiting. */
-  const leave = async () => {
-    await page.waitForTimeout(250);
+  const leave = async (wait = 250) => {
+    await page.waitForTimeout(wait);
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -458,8 +458,102 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     sent = [];
     await open("<main>Home</main>");
     await page.evaluate("go('/about'); document.querySelector('main').textContent = 'About'");
-    expect(await leave()).toContain("About");
+    expect(await leave(1150)).toContain("About");
     expect(custom("page").map((e) => (e.data.payload as { path: string }).path)).toEqual(["/about"]);
+  });
+
+  it("keeps back what the page just drew when it's hidden, but not the last clicks", async () => {
+    rules = { excludedPaths: ["/account/*"] };
+    await open("<main>Home</main><button>Go</button>");
+    await page.waitForTimeout(1100);
+    await page.evaluate("document.querySelector('main').textContent = 'secret-early'");
+    await page.click("button");
+    // The page is hidden before the address changes.
+    const text = await leave(50);
+    expect(text).toContain("Home");
+    expect(text).not.toContain("secret");
+    expect(events().some((e) => e.type === 3 && (e.data.source as unknown) === 2)).toBe(true);
+    await page.evaluate("go('/account/me')");
+    await page.waitForTimeout(1300);
+    expect(sent.map((s) => s.text).join()).not.toContain("secret");
+    await page.context().close();
+
+    // Only another tab for a moment: it comes after all, once.
+    sent = [];
+    await open("<main>Home</main>");
+    await page.waitForTimeout(1100);
+    await page.evaluate("document.querySelector('main').textContent = 'About'");
+    expect(await leave(50)).not.toContain("About");
+    await vi.waitFor(() => expect(sent.map((s) => s.text).join().split("About")).toHaveLength(2), 4000);
+  }, 20_000);
+
+  it("knows what's in every editor and field from the start, also in shadow roots", async () => {
+    await open(
+      `<div contenteditable>Hannah <b>Smithson</b></div><div role="textbox">Rosalind</div><div data-openrev-block contenteditable>Blockhead</div>
+      <x-field></x-field><x-editor role="textbox"></x-editor>${'<input value="one">'.repeat(600)}<input value="Lastfield"><form><input name="childNodes" value="x"><input name="shadowRoot"></form>
+      <p>Preview: Hannah, Smithson, Rosalind, Blockhead, Shadowfield, Shadoweditor, Lastfield and Friend</p>
+      <script>document.querySelector("x-field").attachShadow({ mode: "open" }).innerHTML = "<div><input value='Shadowfield'></div>";
+        document.querySelector("x-editor").attachShadow({ mode: "open" }).innerHTML = "<p>Shadoweditor</p>";</script>`,
+    );
+    const text = await leave();
+    expect(text).toMatch(/Preview: (•+, ){6}•+ and Friend/);
+    expect(leaks(text, /Hannah|Smithson|Rosalind|Blockhead|Shadowfield|Shadoweditor|Lastfield/)).toEqual([]);
+  });
+
+  it("knows what a script puts into a field, and what editors draw themselves", async () => {
+    await open(`<input id="i"><p id="p"></p><div id="e" contenteditable></div>
+      <script>document.getElementById("e").addEventListener("beforeinput", (e) => { e.preventDefault(); e.target.append(e.data); document.getElementById("p").textContent = "Draft: " + e.target.textContent; });</script>`);
+    await page.evaluate(() => {
+      const say = (text: string) => (document.getElementById("p")!.textContent = text);
+      (document.getElementById("i") as HTMLInputElement).value = "Hannah";
+      say("Hello Hannah");
+      return new Promise((done) => setTimeout(done, 50)).then(() => {
+        const late = document.createElement("input");
+        late.value = "Rosalind";
+        document.body.append(late);
+        say("Hello Rosalind");
+      });
+    });
+    await page.click("#e");
+    await page.keyboard.type("Smithson");
+    const text = await leave();
+    expect(text).toContain("Hello ••");
+    expect(text).toContain("Draft: ••");
+    expect(leaks(text, /Hannah|Rosalind|Smithson/)).toEqual([]);
+  });
+
+  it("still knows in a new recording what was typed before it began", async () => {
+    answer = () => (starts.length > 1 ? { ok: true, id: "rec-00000002", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] } : { ok: false, reason: "not_sampled" });
+    await open(`<input id="i"><p id="p">Hello</p>`);
+    await page.click("#i");
+    await page.keyboard.type("Hannah");
+    await page.evaluate("document.getElementById('i').value = ''; document.getElementById('p').textContent = 'Thanks, Hannah'; tell('goal', 'signup')");
+    await vi.waitFor(() => expect(starts).toHaveLength(2), 4000);
+    // And another one, for the next visit.
+    await page.waitForTimeout(300);
+    await page.evaluate("openrev.pages.push([location.href, 1, 'session-2', 'visible']); tell('pageview')");
+    await vi.waitFor(() => expect(starts).toHaveLength(3));
+    await page.waitForTimeout(300);
+    const text = await leave();
+    expect(text).toContain("Thanks, ••");
+    expect(leaks(text, /Hannah/)).toEqual([]);
+  });
+
+  it("hides all text once more was typed than it can remember", async () => {
+    await open(`<title>Shop</title><textarea></textarea><p data-openrev-unmask>Before</p><p id="p"></p>`);
+    await page.waitForTimeout(1100);
+    await page.evaluate(() => {
+      const field = document.querySelector("textarea")!;
+      field.value = "x ".repeat(25_001) + "Hannah";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("p")!.textContent = "Saved: Hannah";
+      document.querySelector("p")!.textContent = "Hello Hannah";
+      dispatchEvent(new ErrorEvent("error", { message: "No Hannah" }));
+    });
+    const text = await leave();
+    expect(text).toContain("Before");
+    expect(text).toContain("****** ******");
+    expect(leaks(text, /Hannah|Saved|Hello/)).toEqual([]);
   });
 
   it("isn't started by leaving an excluded page the visit began on", async () => {
@@ -560,6 +654,14 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     expect(await leave()).toContain("Hello");
   });
 
+  it("isn't started by an earlier goal once consent is withdrawn", async () => {
+    answer = () => ({ ok: false, reason: "not_sampled" });
+    await open("<p>Hello</p>");
+    await page.evaluate("tell('goal', 'one'); tell('goal', 'two'); tell('consent', false)");
+    await page.waitForTimeout(2000);
+    expect(starts).toHaveLength(1);
+  });
+
   it("counts clicks, rage clicks, dead clicks and errors", async () => {
     await open(`<button id="dead">Nothing</button><button id="live" onclick="document.body.append('x')">Works</button>`);
     await page.click("#live");
@@ -588,13 +690,14 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     await vi.waitFor(() => expect(sent.length).toBe(2), 6000);
     expect(sent.every((s) => s.gzip)).toBe(true);
     expect(sent.map((s) => JSON.parse(s.text).n)).toEqual([0, 1]);
-    partAnswer = () => [202, { ok: false, stop: true }];
+    let stops = 0;
+    partAnswer = () => (stops++, [202, { ok: false, stop: true }]);
     await page.evaluate(`document.body.append('${"z".repeat(1_100_000)}')`);
-    await page.waitForTimeout(500);
-    const before = calls;
+    await vi.waitFor(() => expect(stops).toBe(1), 6000);
+    await page.waitForTimeout(200);
     await page.evaluate("document.body.append('after')");
     await leave();
-    expect(calls).toBe(before);
+    expect(stops).toBe(1);
   }, 20_000);
 
   it("works under a strict Content Security Policy, and breaks nothing when the server is gone", async () => {

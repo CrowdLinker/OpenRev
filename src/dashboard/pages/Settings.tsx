@@ -54,8 +54,9 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 space-y-6">
-        {tab === "general" && <GeneralSettings key={site.id} site={site} />}
+      {/* Forms start with a website's values: with another website they start anew, or they'd save the first one's there. */}
+      <div key={site.id} className="min-w-0 space-y-6">
+        {tab === "general" && <GeneralSettings site={site} />}
         {tab === "tracking" && <TrackingSettings site={site} />}
         {tab === "revenue" && <RevenueSettings site={site} />}
         {tab === "exclusions" && <ExclusionSettings site={site} />}
@@ -64,7 +65,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
         {tab === "report" && <SellerReportSettings site={site} />}
-        {tab === "data" && <DataSettings key={site.id} site={site} />}
+        {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
   );

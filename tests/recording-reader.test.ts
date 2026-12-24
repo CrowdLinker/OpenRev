@@ -89,7 +89,7 @@ describe("what may be drawn", () => {
     for (const ok of ["https://a.example/x.png", "http://a.example/", "#a", "data:image/png;base64,AA", "blob:https://a.example/1"]) expect([ok, safeUrl(ok)]).toEqual([ok, true]);
     for (const bad of ["javascript:alert(1)", " JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "\u0001javascript:alert(1)", "vbscript:x", "data:text/html,x", "data:application/xhtml+xml,x", "file:///etc/passwd", "view-source:x", "/x.png", "x.png", "//a.example/x.png"]) expect([bad, safeUrl(bad)]).toEqual([bad, false]);
     // Nothing from the dashboard itself: that request would carry the viewer's cookies.
-    for (const own of ["https://stats.example/api/x", "HTTPS://Stats.example", "https://stats.example?x"]) expect([own, safeUrl(own, "https://stats.example")]).toEqual([own, false]);
+    for (const own of ["https://stats.example/api/x", "HTTPS://Stats.example", "https://stats.example?x", "https:///stats.example/api/x", "https://stats.example:443/api/x", "https://user@stats.example/api/x", "https://stats.example\\api/x", "blob:https://stats.example/1"]) expect([own, safeUrl(own, "https://stats.example")]).toEqual([own, false]);
     expect(safeUrl("https://stats.example.org/x.png", "https://stats.example")).toBe(true);
   });
 
@@ -108,6 +108,36 @@ describe("what may be drawn", () => {
     expect(shown(el("constructor"))).not.toContain("constructor");
     expect(shown(el("img", {}, [], { isShadowHost: true }))).not.toContain("isShadowHost");
     for (const tag of ["div", "my-box"]) expect(shown(el(tag, {}, [], { isShadowHost: true }))).toContain("isShadowHost");
+  });
+
+  it("follows a style sheet's changes, but lets no other link load anything", () => {
+    const known = nothingKnown();
+    const [sheet, icon] = [el("link", { rel: "stylesheet", href: "https://shop.example/light.css" }), el("link", { rel: "icon", href: "https://shop.example/i.png" })];
+    expect(JSON.stringify(safeEvent(page([sheet, icon]), known))).not.toContain("i.png");
+    const set = (id: number, attributes: Record<string, unknown>) => (safeEvent(change({ source: 0, attributes: [{ id, attributes }] }), known)!.data.attributes as { attributes: unknown }[])[0].attributes;
+    expect(set(sheet.id, { href: "https://shop.example/dark.css" })).toEqual({ href: "https://shop.example/dark.css" });
+    expect(set(sheet.id, { media: "all" })).toEqual({ media: "all" });
+    expect(set(sheet.id, { rel: "preload", href: "https://evil.example" })).toEqual({});
+  });
+
+  it("drops what would stop the player, and plays the rest", () => {
+    const evil = { toString: 1 };
+    const odd = [{ type: 0, id: 800, childNodes: [] }, { type: 1, id: 801 }, el(evil as never), { ...text("x"), textContent: evil }, el("iframe", { width: evil }), el("style", {}, [{ ...text(""), textContent: evil }])];
+    const played = toPlayable([{ page: "p", n: 0, events: [page([...odd, text("fine")]), change({ source: 0, texts: [{ id: 5, value: evil }] }), ...[-1, 11, 99].map((type) => change({ source: 2, type, id: 1 }))] }]);
+    expect(played.events).toHaveLength(3);
+    const out = JSON.stringify(played.events);
+    expect(out).toContain("fine");
+    expect(out).not.toMatch(/"id":80[01]|toString/);
+  });
+
+  it("doesn't draw a page's changes into the page before", () => {
+    const big = page(Array.from({ length: 200_001 }, () => text("x")), 5000);
+    const played = toPlayable([
+      { page: "a", n: 0, events: [page([text("fine")]), change({ source: 3, id: 1 })] },
+      { page: "b", n: 0, events: [big, change({ source: 3, id: 1 }, 6000), { type: 5, timestamp: 6500, data: { tag: "rage" } }, page([], 7000), change({ source: 3, id: 1 }, 8000)] },
+    ]);
+    expect(played.events.filter((e) => e.type === 3)).toHaveLength(2);
+    expect(played.marks).toHaveLength(1);
   });
 
   it("holds changes to the same rules, whatever they change", () => {
@@ -230,5 +260,7 @@ describe("the time line", () => {
     const at = (t: number, source: number) => change({ source }, t);
     // Changes of the page itself aren't something the visitor did.
     expect(idleTimes([page([], 0), at(1000, 1), at(8000, 0), at(20_000, 2), at(21_000, 3)], 40_000)).toEqual([[2000, 19_500], [22_000, 40_000]]);
+    // What the player lists isn't skipped, nor the second before it.
+    expect(idleTimes([page([], 0), at(10_000, 2), at(40_000, 2)], 40_000, [20_000])).toEqual([[1000, 9500], [11_000, 19_000], [21_000, 39_500]]);
   });
 });

@@ -18,6 +18,7 @@ export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: 
   const load: string[] = [];
   // Decided per pageview: a visit is measured from its start or not at all.
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
-  if (!optedOut && (await replayWanted(rt, site, body))) load.push("replay");
+  // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
+  if (!optedOut && (await replayWanted(rt, site, body).catch(() => false))) load.push("replay");
   return load.length ? { load } : {};
 }

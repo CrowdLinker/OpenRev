@@ -205,6 +205,9 @@ describe.each([
     expect(first.json.more).toBe(true);
     const second = await get("owner", "?offset=30");
     expect([second.json.recordings.length, second.json.more]).toEqual([2, false]);
+    const all = await get("owner", "?limit=200");
+    expect([all.json.recordings.length, all.json.more]).toEqual([32, false]);
+    expect((await get("owner", "?offset=100001")).json).toMatchObject({ recordings: [], more: false });
     expect((await get("owner", "/r0")).json.others.map((o: { id: string }) => o.id)).toEqual(["r1"]);
   });
 });

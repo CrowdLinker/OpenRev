@@ -335,6 +335,8 @@ const unwanted = new Map<string, number>();
 export async function replayWanted(rt: Runtime, site: Site, body: IncomingEvent, now = Date.now()): Promise<boolean> {
   const type = body.type ?? "pageview";
   // Nothing reads the answer when a visitor leaves by a link.
+  // It may lead to a checkout: ask again when the visitor is back.
+  if (type === "outbound") unwanted.delete(`${site.id} ${body.sessionId}`);
   if (!rt.replay?.store || !["pageview", "goal", "consent"].includes(type) || !isValidClientId(body.sessionId)) return false;
   const settings = replaySettings(site.settings);
   if (!settings.enabled) return false;
@@ -353,10 +355,12 @@ export async function replayWanted(rt: Runtime, site: Site, body: IncomingEvent,
   }
   if (inSample(body.sessionId, settings.sample) && !(Number(reached.get(site.id)) > now)) return true;
   if (Number(unwanted.get(key)) > now) return false;
-  // A visit that's being recorded goes on, and one with a goal starts.
+  // A visit that's being recorded goes on, and one with a goal, or back from a checkout, starts.
+  const checkout = checkoutSql(settings, "?", "?");
   const wanted = await rt.db.first(
-    "SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM replay_recordings WHERE site_id = ? AND session_id = ?) OR EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND goals > 0)",
-    [site.id, body.sessionId, body.sessionId, site.id],
+    `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM replay_recordings WHERE site_id = ? AND session_id = ?)
+     OR EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND goals > 0) OR ${checkout.sql}`,
+    [site.id, body.sessionId, body.sessionId, site.id, body.sessionId, site.id, ...checkout.params],
   );
   if (!wanted) {
     if (unwanted.size >= 5000) unwanted.clear();

@@ -37,7 +37,7 @@ Everything here happens in the visitor's browser. What's hidden never reaches yo
 | Passwords, cards, one-time codes | Not even that something was typed. |
 | What people choose | In a list to choose from (`select`): hidden. Ticked checkboxes, radio buttons and switches: shown, unless they're under "Also hide". |
 | Frames: payment forms, chats, videos | Left out, also those from your own website. |
-| The same words elsewhere on the page | Hidden too: "No results for …", a preview, a copy in an attribute. Words of three letters or more, until the next page loads. In Chinese, Japanese, Thai and others written without spaces, two characters or more. Part of a longer word isn't found: after typing "jane", "janedoe" is shown. |
+| The same words elsewhere on the page | Hidden too: "No results for …", a preview, a copy in an attribute. Words of three letters or more, until the next page loads. In Chinese, Japanese, Korean, Thai and others written without spaces, two characters or more. Part of a longer word isn't found: after typing "jane", "janedoe" is shown. |
 | Emails, digits and long keys in the page's text | Shown as `***`: "Order 4815" becomes "Order ****". That includes descriptions of pictures, error messages, goals and text in styles. |
 | Attributes OpenRev doesn't know | Only their name, unless the value is one plain word: `data-user="Jane Doe"` becomes `data-user=""`. |
 | Addresses of links | Left out. Pictures and styles keep theirs, without what follows the `?`. |
@@ -65,20 +65,27 @@ What OpenRev can't know, hide yourself with `data-openrev-block`:
   sees as editable or that has the role of a text box. Others show what's in them, except for words typed in this page.
 - **A field in a closed shadow root**, as some payment and chat widgets use. OpenRev can't look into it, so nothing in it is
   recorded, but it can't recognise the typed words elsewhere on the page either.
-- **An email split over several elements**, such as `<b>jane</b>@<i>example.com</i>`.
+- **An email or a typed word split over several elements**, such as `<b>jane</b>@<i>example.com</i>`, or letters that
+  appear one by one.
+- **Typed words that the page changes** before it shows them: "Janes order", a translation, a postcode's town.
+- **What was typed somewhere else**: on the page before ("No results for …" after a form was sent), in the first moments
+  of a page before the recorder is there, in a frame, or in a box the browser itself opens.
+- **A picture whose address has the typed text in it**, such as a preview of an engraving.
 
 Two more things to know:
 
 - Pictures aren't in a recording, except for small icons that are part of the page itself. The player loads them from your website again. A picture that shows something private at
   a public address needs `data-openrev-block`.
 - Class names and ids of elements are kept, because styles need them. Don't put personal data in them.
+- The recorder remembers what's typed to hide it where the page repeats it. When that's too much to remember (a very long
+  text, or thousands of different words), it hides all text on the page from then on.
 - The recorder gets your rules and the paths you excluded, so visitors can read those lists in their browser.
 
 ## Consent
 
-- With the [consent mode](../tracking/privacy-and-cookies.md) nothing is recorded before `openrev.consent(true)`, unless you
+- With the [consent mode](../tracking/privacy-and-cookies.md) nothing is recorded before `openrev("consent", true)`, unless you
   also record visitors tracked without cookies. After
-  `openrev.consent(false)` recording stops at once, and what wasn't sent yet is dropped.
+  `openrev("consent", false)` recording stops at once, and what wasn't sent yet is dropped.
 - A recording shows much more than a visit in the statistics. In many countries you need consent for it, also if you don't
   for counting. Say so in your privacy policy: that you record how pages are used, what's hidden, and for how long you
   keep it.

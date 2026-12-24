@@ -70,9 +70,13 @@ export function RecordingsPage() {
   const [, navigate] = useLocation();
   const asked = new URLSearchParams(useSearch());
   const [show, setShow] = useState("all");
-  const [page, setPage] = useState(0);
   const { on, watch } = useReplay();
   const extra = Object.fromEntries(ASKED.map((k) => [k, asked.get(k) ?? undefined]));
+  // A page of this list only: other dates or filters start with their first one.
+  const list = `${site?.id} ${show} ${toSearch(q, extra)}`;
+  const [turned, setTurned] = useState({ list, page: 0 });
+  const page = turned.list === list ? turned.page : 0;
+  const setPage = (to: number) => setTurned({ list, page: to });
   const { data, loading, error } = useApi<{ recordings: Row[]; more: boolean; currency: string }>(
     site && watch ? `/api/sites/${site.id}/replay/recordings?${toSearch(q, { ...extra, show, offset: page ? String(page * 30) : undefined })}` : null,
   );
@@ -91,7 +95,9 @@ export function RecordingsPage() {
           ? `Visits that reached ${extra.goal}`
           : extra.page
             ? `Visits that saw ${extra.page}`
-            : "";
+            : extra.session
+              ? "One visit"
+              : "";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -104,10 +110,7 @@ export function RecordingsPage() {
             className="input !w-auto"
             aria-label="Which recordings"
             value={show}
-            onChange={(e) => {
-              setShow(e.target.value);
-              setPage(0);
-            }}
+            onChange={(e) => setShow(e.target.value)}
           >
             {SHOWS.filter((s) => canSeeRevenue || !s.revenue).map((s) => (
               <option key={s.value} value={s.value}>

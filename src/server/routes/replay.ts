@@ -16,7 +16,7 @@ import {
   startRecording,
   type StartInput,
 } from "../services/replay";
-import { listRecordings, recordingDetails, SHOWS, type RecordingFilter } from "../services/recordings";
+import { listRecordings, PAGE, recordingDetails, SHOWS, type RecordingFilter } from "../services/recordings";
 import { getSite, invalidateSite, parseSettings } from "../services/sites";
 import type { FunnelStep } from "../services/stats";
 import { buildStatsQuery, fail, readJson, siteForUser } from "./helpers";
@@ -142,7 +142,8 @@ export function replayRoutes() {
       filter.funnel = { steps: JSON.parse(row.steps) as FunnelStep[], step: Math.max(0, Math.floor(Number(query.step)) || 0), left: query.left === "1" };
     }
     const q = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue });
-    const result = await listRecordings(db, q, filter, { revenue: canSeeRevenue, offset: Math.max(0, Math.floor(Number(query.offset)) || 0) });
+    const whole = (value: string | undefined) => Math.max(0, Math.floor(Number(value)) || 0);
+    const result = await listRecordings(db, q, filter, { revenue: canSeeRevenue, offset: whole(query.offset), limit: Math.min(whole(query.limit) || PAGE, 200) });
     if (!result) fail(400, "This funnel has no such step");
     if (result === "too_many") fail(400, "Too many filters for a funnel this long. Remove some.");
     return c.json({ currency: site.currency, ...result });
