@@ -60,16 +60,21 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
     expect((await worker.fetch(cronRequest(), env, c)).status).toBe(401);
     expect((await worker.fetch(cronRequest({ headers: { Authorization: "Bearer wrong" } }), env, c)).status).toBe(401);
 
+    // The first call sets up the empty database, which takes most of a run's queries. So most jobs wait for the next one.
+    const setUp = await worker.fetch(cronRequest({ headers: { Authorization: "Bearer cron-secret-for-tests" } }), env, c);
+    const first = (await setUp.json()) as { ok: boolean; ran: string[] };
+    expect(first.ok).toBe(true);
+    expect(first.ran).not.toContain("fx-rates");
     const res = await worker.fetch(cronRequest({ headers: { Authorization: "Bearer cron-secret-for-tests" } }), env, c);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; ran: string[] };
     expect(body.ok).toBe(true);
-    expect(body.ran).toEqual(expect.arrayContaining(["cleanup"]));
+    expect(body.ran).toEqual(expect.arrayContaining(["fx-rates"]));
     // Each job records its last run, so an immediate second call repeats none of them.
     const again = (await (await worker.fetch(cronRequest({ headers: { Authorization: "Bearer cron-secret-for-tests" } }), env, c)).json()) as {
       ran: string[];
     };
-    expect(again.ran).not.toContain("cleanup");
+    expect(again.ran).not.toContain("fx-rates");
     // The rest of the app is unaffected.
     const health = await worker.fetch(new Request("https://t-a1.openrev.si/api/health"), env, c);
     expect(await health.json()).toMatchObject({ ok: true, platform: "cloudflare" });

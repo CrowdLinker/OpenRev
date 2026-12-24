@@ -130,7 +130,11 @@ export interface SellerReport {
   traffic?: {
     /** From the first month with a visit. `since` is that month when the report starts earlier. */
     since: string | null;
+    /** The first day with a visit, a total or an import, when the report starts earlier. Missing in older reports. */
+    since_day?: string | null;
     months: { month: string; visitors: number; visits: number; pageviews: number }[];
+    /** `true`: visitors were counted from daily totals, so they are an estimate. */
+    estimated?: true;
     channels: { name: string; visitors: number }[];
     /** Share of visits that came from Google Analytics or Plausible, not from OpenRev's own script. */
     imported: Share;

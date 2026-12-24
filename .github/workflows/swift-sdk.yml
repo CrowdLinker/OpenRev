@@ -11,6 +11,8 @@ on:
       - src/server/services/ingest.ts
       - .github/workflows/swift-sdk.yml
   pull_request:
+    # Closed too: that run does nothing but stop the others of the pull request, which keep Macs busy.
+    types: [opened, synchronize, reopened, closed]
     paths: *paths
   workflow_dispatch:
 
@@ -22,13 +24,16 @@ defaults:
   run:
     shell: bash
 
+# A push to a pull request replaces its older run. On main, a run that has started finishes, and only the newest waits.
+# By number: when a pull request is merged, its ref is main's.
 concurrency:
-  group: swift-sdk-${{ github.ref }}
-  cancel-in-progress: true
+  group: swift-sdk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: ${{ matrix.device }}
+    if: github.event.action != 'closed'
     runs-on: macos-15
     timeout-minutes: 40
     strategy:

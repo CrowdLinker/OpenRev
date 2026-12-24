@@ -33,9 +33,28 @@ export function openApiSpec(base: string) {
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
       schemas: {
+        Range: {
+          type: "object",
+          description: "What a report covers.",
+          properties: {
+            period: { type: "string" },
+            from: { type: "integer", description: "Epoch milliseconds." },
+            to: { type: "integer", description: "Epoch milliseconds, exclusive." },
+            fromDate: { type: "string", format: "date" },
+            toDate: { type: "string", format: "date" },
+            interval: { type: "string", enum: ["hour", "day", "week", "month"] },
+            timezone: { type: "string" },
+            estimated: { type: "boolean", description: "`true`: visitors are an estimate, counted from daily totals. Other numbers are exact. Left out otherwise." },
+            limitedFrom: {
+              type: "string",
+              format: "date",
+              description: "The report only covers visits from this date on: of the days before, only daily totals are kept, and this report (or its filters) needs the visits. Left out when it covers the whole range.",
+            },
+          },
+        },
         Envelope: {
           type: "object",
-          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
+          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, range: { $ref: "#/components/schemas/Range" }, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
         },
         PaymentInput: {
           type: "object",
@@ -125,7 +144,7 @@ export function openApiSpec(base: string) {
       "/analytics/profit": {
         get: {
           summary:
-            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units.",
+            "Costs next to the revenue they brought in, by channel, source or campaign: profit, return (`roas`, and `new_roas` without renewals), cost per new customer and payback. Amounts are in minor units. Rows of connected ad accounts can have `app_installs`: installs, cost per install and what those people have paid since.",
           parameters: [
             ...rangeParams,
             { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"], default: "channel" }, description: "`ad_group` (at Meta: ad set) and `ad` are only for connected ad accounts." },
@@ -141,6 +160,15 @@ export function openApiSpec(base: string) {
             "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider. Filters don't apply.",
           parameters: rangeParams,
           responses: ok("Revenue traced"),
+        },
+      },
+      "/analytics/installs": {
+        get: {
+          summary: "App installs by where they came from, and the revenue from those people since",
+          description:
+            "`rows` has one entry per source and campaign (or `group`), with `installs`, of which `clicks` and `views` of an ad, `reinstalls`, `revenue` to date and paying `customers`. `basis` says what the source rests on: `play` (Google Play's install referrer), `meta` (Meta's encrypted part of it), `meta_sealed` (the same, without a key that opens it), `apple_ads` (Apple's answer), `website` (the visit whose link carried the visitor into the app) or `none`. `apple_totals` are Apple's own anonymous totals, which can't be matched with the installs: don't add them up. Filters don't apply.",
+          parameters: [...rangeParams, { name: "group", in: "query", schema: { type: "string", enum: ["campaign", "ad_group", "ad"] } }],
+          responses: ok("App installs"),
         },
       },
       "/analytics/search-keywords": {
@@ -183,6 +211,7 @@ export function openApiSpec(base: string) {
           responses: ok("Page speed report"),
         },
       },
+      "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Site Health") } },
       "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.slice(-1), responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
@@ -212,6 +241,36 @@ export function openApiSpec(base: string) {
         },
       },
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }], responses: ok("Profile") } },
+      "/erase": {
+        post: {
+          summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  description: "One of visitor_id, email or user_id.",
+                  properties: {
+                    visitor_id: { type: "string" },
+                    email: { type: "string" },
+                    user_id: { type: "string" },
+                    related: { type: "boolean", description: "Also visitors and payments with the same email or user id (default true)." },
+                    preview: { type: "boolean", description: "Only count what would go (default false)." },
+                    also: {
+                      type: "object",
+                      description: "From the answer's `others`: what turned out to be the same person. Up to 10 of each.",
+                      properties: Object.fromEntries(["visitor_ids", "emails", "user_ids"].map((key) => [key, { type: "array", maxItems: 10, items: { type: "string" } }])),
+                    },
+                    confirm_many: { type: "boolean", description: "Erase although so many share the email or user id that it may be a placeholder (`many` in the answer; 409 otherwise)." },
+                  },
+                },
+              },
+            },
+          },
+          responses: ok("What was erased"),
+        },
+      },
       "/payments": {
         get: {
           summary: "Payments in the range with attribution",

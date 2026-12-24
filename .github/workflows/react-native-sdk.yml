@@ -10,6 +10,8 @@ on:
       - scripts/sdk-e2e.mjs
       - .github/workflows/react-native-sdk.yml
   pull_request:
+    # Closed too: that run does nothing but stop the others of the pull request, which keep Macs busy.
+    types: [opened, synchronize, reopened, closed]
     paths: *paths
   workflow_dispatch:
 
@@ -21,9 +23,11 @@ defaults:
   run:
     shell: bash
 
+# A push to a pull request replaces its older run. On main, a run that has started finishes, and only the newest waits.
+# By number: when a pull request is merged, its ref is main's.
 concurrency:
-  group: react-native-sdk-${{ github.ref }}
-  cancel-in-progress: true
+  group: react-native-sdk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   OPENREV_E2E_URL: http://localhost:3999
@@ -31,6 +35,7 @@ env:
 jobs:
   android:
     name: Android, ${{ matrix.version }}
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -57,6 +62,14 @@ jobs:
       - name: Make the app
         timeout-minutes: 10
         run: packages/react-native/e2e/create.sh ${{ matrix.version }} android "$RUNNER_TEMP/app"
+      # Maven Central refuses downloads when there are too many.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: react-native-gradle-${{ matrix.version }}-${{ hashFiles('packages/react-native/e2e/create.sh', 'packages/react-native/package.json') }}
+          restore-keys: react-native-gradle-${{ matrix.version }}-
       - name: Build it
         timeout-minutes: 25
         run: |
@@ -95,6 +108,7 @@ jobs:
 
   ios:
     name: iOS, ${{ matrix.version }}
+    if: github.event.action != 'closed'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:

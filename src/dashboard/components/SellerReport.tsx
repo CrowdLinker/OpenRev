@@ -58,6 +58,7 @@ const tensOf = (v: number | null) => (v === null ? "–" : v === 100 ? "100%" : 
 /** `some`: there is something there, so 0 means less than 1. */
 const pc = (v: number | null, some = false) => (v === null ? "–" : v === 0 && some ? "<1%" : `${v}%`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayName = (d: string) => `${Number(d.slice(8, 10))} ${monthName(d.slice(0, 7))}`;
 export const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const span = (from: string, to: string) =>
   from === to ? monthName(from) : from.slice(0, 4) === to.slice(0, 4) ? `${MONTHS[Number(from.slice(5, 7)) - 1]}–${monthName(to)}` : `${monthName(from)} – ${monthName(to)}`;
@@ -496,12 +497,16 @@ export function SellerReportView({ data, expected }: { data: string; expected: s
       )}
 
       {r.traffic && (
-        <Block title="Traffic" intro={`${r.traffic.imported === 100 ? "Imported from another analytics tool." : r.traffic.imported !== 0 ? "Counted by OpenRev's script on the website, and partly imported from another analytics tool." : "Counted by OpenRev's script on the website."} No outside service confirms it. Without cookies, and in imported data, the same person counts again on another day, so visitors can be too high.`}>
-          {r.traffic.since && <p className="text-sm text-zinc-600 dark:text-zinc-400">OpenRev has no visits from before {monthName(r.traffic.since)}: its script wasn't there yet, or old visits were deleted. That month may not be complete.</p>}
-          <Columns label="Visitors" data={r.traffic.months.map((m) => ({ label: monthName(m.month), value: m.visitors }))} format={(v) => num(v, false)} />
-          <Table head={["Month", "Visitors", "Visits", "Pageviews"]} rows={r.traffic.months.map((m) => [monthName(m.month), num(m.visitors, false), num(m.visits, false), num(m.pageviews, false)])} />
+        <Block title="Traffic" intro={`${r.traffic.imported === 100 ? "Imported from another analytics tool." : r.traffic.imported !== 0 ? "Counted by OpenRev's script on the website, and partly imported from another analytics tool." : "Counted by OpenRev's script on the website."} No outside service confirms it. Without cookies, and in imported data, the same person counts again on another day, so visitors can be too high.${r.traffic.estimated ? " Visitors are an estimate, usually within 1%. Visits and pageviews are exact." : ""}`}>
+          {(r.traffic.since_day || r.traffic.since) && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              OpenRev has no visits from before {r.traffic.since_day ? dayName(r.traffic.since_day) : monthName(r.traffic.since!)}: its script wasn't there yet, old visits were deleted, or nobody came. {r.traffic.since_day ? "All numbers here count from that day on." : "That month may not be complete."}
+            </p>
+          )}
+          <Columns label={r.traffic.estimated ? "Visitors (about)" : "Visitors"} data={r.traffic.months.map((m) => ({ label: monthName(m.month), value: m.visitors }))} format={(v) => num(v, false)} />
+          <Table head={["Month", r.traffic.estimated ? "Visitors (about)" : "Visitors", "Visits", "Pageviews"]} rows={r.traffic.months.map((m) => [monthName(m.month), num(m.visitors, false), num(m.visits, false), num(m.pageviews, false)])} />
           <Table
-            head={["Channel", "Visitors"]}
+            head={["Channel", r.traffic.estimated ? "Visitors (about)" : "Visitors"]}
             rows={r.traffic.channels.map((x) => [x.name, num(x.visitors, false)])}
             foot={r.traffic.imported ? `${pc(r.traffic.imported, true)} of the visits were imported.` : undefined}
           />

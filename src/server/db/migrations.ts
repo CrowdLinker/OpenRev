@@ -1,4 +1,4 @@
-import { unlimitedReads, type Database } from "./types";
+import { splitSql, unlimitedReads, type Database } from "./types";
 
 /**
  * Schema migrations. Every statement must be valid on both SQLite (D1 / node:sqlite)
@@ -662,6 +662,17 @@ CREATE TABLE IF NOT EXISTS rollup_stats (
 `,
   },
   {
+    id: 18,
+    name: "deleting raw rows",
+    // cleared_at: when a day's raw rows were deleted, after sites.raw_from moved past it (services/raw-rows.ts).
+    // erased: a person's rows were taken out of the day, so adding it up again may give fewer (eraseStatements). The index finds out whether a visitor is a customer.
+    sql: `
+ALTER TABLE rollup_days ADD COLUMN cleared_at BIGINT;
+ALTER TABLE rollup_days ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS customers_visitor ON customers (site_id, visitor_id);
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
@@ -939,6 +950,37 @@ ${["l", "i", "c", "f", "t"].flatMap((m) => Array.from({ length: 12 }, (_, i) => 
 `,
   },
   {
+    id: 29,
+    name: "site health",
+    // events.status: the HTTP status of a pageview's page, when the browser tells it (NULL otherwise).
+    // health_problems: what's wrong with a website, from when to when (services/health.ts). `target` is a page's path
+    // or a reason; an open problem has no ended_at.
+    // health_runs: when each kind of check last ran for a website, and what it needs to remember (JSON).
+    sql: `
+ALTER TABLE events ADD COLUMN status INTEGER;
+CREATE TABLE IF NOT EXISTS health_problems (
+  site_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  level TEXT NOT NULL,
+  visits INTEGER NOT NULL DEFAULT 0,
+  revenue BIGINT NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL,
+  ignored INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, kind, target, started_at)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS health_runs (
+  site_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ran_at BIGINT NOT NULL,
+  result TEXT,
+  PRIMARY KEY (site_id, kind)
+) WITHOUT ROWID;
+`,
+  },
+  {
     id: 30,
     name: "trials and plan prices on payment links",
     // What a provider's events say about a payment besides the payment itself. trial_ended_at: when the subscription's free
@@ -966,6 +1008,187 @@ CREATE TABLE IF NOT EXISTS payment_refs (
   created_at BIGINT NOT NULL,
   PRIMARY KEY (site_id, provider, ref)
 );
+`,
+  },
+  {
+    id: 32,
+    name: "session recordings",
+    // One row per recorded visit; the recording itself is in object storage, in `parts` files (services/replay.ts).
+    // `goals`, `checkout` and `paid` are kept up to date by a scheduled job. A row with `deleted_at` is hidden, and goes
+    // a day after its files. replay_days counts the recordings started per day (UTC), for the limits: `matters` those
+    // of visits that had reached a goal or a checkout, `ordinary` the others, and `removed` those that no longer count
+    // towards the month. `bytes` is what was uploaded that day.
+    sql: `
+CREATE TABLE IF NOT EXISTS replay_recordings (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  last_at BIGINT NOT NULL,
+  entry_page TEXT,
+  parts INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  rage INTEGER NOT NULL DEFAULT 0,
+  dead INTEGER NOT NULL DEFAULT 0,
+  goals INTEGER NOT NULL DEFAULT 0,
+  checkout INTEGER NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  deleted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS replay_recordings_session ON replay_recordings (site_id, session_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_started ON replay_recordings (site_id, started_at);
+CREATE INDEX IF NOT EXISTS replay_recordings_visitor ON replay_recordings (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_deleted ON replay_recordings (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS replay_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ordinary INTEGER NOT NULL DEFAULT 0,
+  matters INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
+  {
+    id: 33,
+    name: "heatmaps",
+    // heat_views: what one page view did, for a week, until it's known who bought. Then it goes into heat_totals, which
+    // names nobody: per day (its start in the website's timezone), page, device, `kind` (view, depth, click, rage, dead)
+    // and `target` (a place on the page, or a tenth of its height), how many by buyers and by others. heat_days: page views
+    // taken in per day, the share of visits asked (percent), and when the day was full. heat_pictures: the pages they're
+    // drawn on, kept in object storage; `taken_at` is 0 until the picture has arrived, `rules` says under which privacy
+    // settings it was asked for (services/heat-pictures.ts).
+    sql: `
+CREATE TABLE IF NOT EXISTS heat_views (
+  session_id TEXT NOT NULL,
+  view_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  day BIGINT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (session_id, view_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS heat_views_ts ON heat_views (ts);
+CREATE INDEX IF NOT EXISTS heat_views_page ON heat_views (site_id, day, path);
+CREATE INDEX IF NOT EXISTS heat_views_visitor ON heat_views (site_id, visitor_id);
+CREATE TABLE IF NOT EXISTS heat_totals (
+  site_id TEXT NOT NULL,
+  day BIGINT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  buyers INTEGER NOT NULL DEFAULT 0,
+  others INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day, path, device, kind, target)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS heat_totals_page ON heat_totals (site_id, path, day);
+CREATE TABLE IF NOT EXISTS heat_days (
+  site_id TEXT NOT NULL,
+  day BIGINT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  rate DOUBLE PRECISION NOT NULL DEFAULT 100,
+  full_at BIGINT,
+  PRIMARY KEY (site_id, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS heat_pictures (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  device TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  asked_at BIGINT NOT NULL,
+  taken_at BIGINT NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  rules TEXT NOT NULL DEFAULT '',
+  deleted_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS heat_pictures_page ON heat_pictures (site_id, path, device);
+`,
+  },
+  {
+    id: 34,
+    name: "app_installs",
+    // installs: one row per install of an app, and what is known about where it came from (services/installs.ts).
+    // kind: 'install' or 'reinstall'. basis: what the source rests on: 'play' (Google Play's referrer), 'meta' (the
+    // part of it that Meta encrypts), 'meta_sealed' (the same, without a key that opens it), 'apple_ads' (Apple's
+    // answer), 'website' (the visit whose link carried the visitor into the app) or 'none'. interaction: 'click' or
+    // 'view' of the ad. clicked_at: when. apple_token: asked about until Apple answers, then deleted. sealed: Meta's
+    // encrypted part, kept until a key opens it. try_at: when to try either again. app_visitor_id: the app's own visitor
+    // id, from before a link said who the visitor is; what they paid until then stays under it.
+    // payments.refund_of: for a refund, the provider's id of the payment it's for, which can arrive after it.
+    // install_settings: config holds Meta's decryption keys, encrypted; hints their last characters; app_store_ids the
+    // apps whose postbacks count.
+    sql: `
+CREATE TABLE IF NOT EXISTS installs (
+  site_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  app_visitor_id TEXT,
+  session_id TEXT,
+  ts BIGINT NOT NULL,
+  app_id TEXT NOT NULL,
+  os TEXT,
+  kind TEXT NOT NULL,
+  basis TEXT NOT NULL,
+  source TEXT,
+  ad_platform TEXT,
+  campaign_id TEXT,
+  campaign TEXT,
+  ad_group_id TEXT,
+  ad_group TEXT,
+  ad_id TEXT,
+  ad TEXT,
+  interaction TEXT,
+  clicked_at BIGINT,
+  apple_token TEXT,
+  sealed TEXT,
+  try_at BIGINT,
+  PRIMARY KEY (site_id, id)
+);
+CREATE INDEX IF NOT EXISTS installs_site_ts ON installs (site_id, ts);
+CREATE INDEX IF NOT EXISTS installs_visitor ON installs (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS installs_try ON installs (try_at) WHERE try_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS install_settings (
+  site_id TEXT PRIMARY KEY,
+  config TEXT,
+  hints TEXT NOT NULL DEFAULT '[]',
+  app_store_ids TEXT NOT NULL DEFAULT '[]',
+  updated_at BIGINT NOT NULL
+);
+ALTER TABLE payments ADD COLUMN refund_of TEXT;
+`,
+  },
+  {
+    id: 35,
+    name: "ad_postbacks",
+    // What Apple's devices report about ads (lib/apple-postbacks.ts), each once. They name no person, so they are never
+    // added to installs. sequence: 0 for the install itself, 1 and 2 for later updates of the same one. conversion:
+    // 'download', 'redownload' or 're-engagement'.
+    sql: `
+CREATE TABLE IF NOT EXISTS ad_postbacks (
+  site_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  ts BIGINT NOT NULL,
+  kind TEXT NOT NULL,
+  app_store_id TEXT NOT NULL,
+  network TEXT NOT NULL,
+  source_identifier TEXT,
+  conversion TEXT NOT NULL,
+  interaction TEXT,
+  PRIMARY KEY (site_id, id, sequence)
+);
+CREATE INDEX IF NOT EXISTS ad_postbacks_site_ts ON ad_postbacks (site_id, ts);
 `,
   },
   {
@@ -998,6 +1221,37 @@ CREATE TABLE IF NOT EXISTS seller_reports (
 CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
 ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
+`,
+  },
+  {
+    id: 38,
+    name: "plan changes on payment links",
+    // How much more or less a subscription costs per month since the payment, tax included, in the payment's minor units:
+    // for providers whose invoice of a mid-cycle change lists only what changed. billed_at: when a bill came to nothing (a
+    // downgrade, or credit paid for all of it). There's no payment then, but MRR needs it.
+    // paid_until: when the period that the bill belongs to ends.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN plan_change BIGINT;
+ALTER TABLE payment_links ADD COLUMN billed_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN paid_until BIGINT;
+CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, billed_at) WHERE billed_at IS NOT NULL;
 `,
   },
 ];
@@ -1035,7 +1289,8 @@ export const MIGRATION_LOCK = 4_170_301_990;
  * instances, replicas), so each step runs in a transaction that first takes a transaction-level advisory lock: the
  * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
  * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
- * Elsewhere `fn` runs directly: SQLite has one writer, and D1 can't hold a transaction open across calls.
+ * Elsewhere `fn` runs directly: SQLite has one writer. D1 can't hold a transaction open across calls, so there `migrate`
+ * sends each migration as one batch.
  */
 function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
   if (db.dialect !== "postgres" || !db.transaction) return fn(db);
@@ -1046,14 +1301,39 @@ function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promi
 }
 
 export async function migrate(db: Database): Promise<void> {
-  await migrationStep(db, (tx) =>
-    tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
-  );
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
-  const rows = await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations");
-  const applied = new Set(rows.map((r) => Number(r.id)));
+  const readApplied = async () => new Set((await unlimitedReads(db).all<{ id: number }>("SELECT id FROM _migrations")).map((r) => Number(r.id)));
+  const create = async () => {
+    await migrationStep(db, (tx) =>
+      tx.exec("CREATE TABLE IF NOT EXISTS _migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)"),
+    );
+  };
+  let applied: Set<number>;
+  if (db.limitedQueries) {
+    // Nearly always there, so it's read first: every new isolate does this, and each query takes computing time.
+    // When it can't be read, none counts as applied: one that was fails on its key below, and then they're read again.
+    applied = await readApplied().catch(() => create().then(() => new Set<number>()));
+  } else {
+    await create();
+    applied = await readApplied();
+  }
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
+    if (db.limitedQueries) {
+      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
+      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
+      try {
+        // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
+        await db.batch([
+          { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
+          ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
+        ]);
+      } catch (err) {
+        applied = await readApplied().catch(() => applied);
+        if (!applied.has(m.id)) throw err;
+      }
+      continue;
+    }
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;

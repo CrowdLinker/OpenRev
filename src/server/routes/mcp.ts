@@ -8,11 +8,13 @@ import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
-import { profitGroup, profitReport } from "../services/profit";
+import { installGroup, installReport } from "../services/installs";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
@@ -94,7 +96,7 @@ const TOOLS = [
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
-      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came.",
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came. By utm_campaign, ad_group and ad, their rows also have app_installs: installs, cost_per_install, and the revenue from those people since, which is no part of the row's revenue, so don't add the two. When complete is false, some installs don't say which ad it was: there may be more, and each may have cost less. unmatched_installs says how many and why.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
   },
   {
@@ -102,6 +104,12 @@ const TOOLS = [
     description:
       "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
     inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } },
+  },
+  {
+    name: "get_app_installs",
+    description:
+      "Mobile app installs of a period by source, campaign, ad group or ad: installs (clicks and views of the ad apart), reinstalls, and the revenue from those people since. basis says what the source rests on, and none means nobody knows it. apple_totals are Apple's own anonymous totals: never add them to the installs. Filters don't apply.",
+    inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to, group_by: { type: "string", enum: ["campaign", "ad_group", "ad"] } } },
   },
   {
     name: "get_search_keywords",
@@ -130,6 +138,12 @@ const TOOLS = [
       "How fast the website's pages load for real visitors (Core Web Vitals: LCP, INP, CLS, plus FCP and TTFB, 75th percentile with Google's good / needs work / poor), per page, device, country and browser; which pages to fix first by the revenue that passes through them; and how often fast and slow visits convert. A difference between them is a link, not proof that speed caused it.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, device: { type: "string", enum: ["desktop", "mobile", "tablet"] }, limit: { type: "number" } } },
   },
+  {
+    name: "get_site_health",
+    description:
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
+    inputSchema: { type: "object", properties: { ...websiteProp } },
+  },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
   ...COST_TOOLS(websiteProp, rangeProps),
@@ -146,8 +160,9 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
+  "get_site_health",
 ]);
 
 /** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
@@ -239,39 +254,43 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { visitors_online: r.visitors, sessions: r.sessions.slice(0, 50), recent_payments: r.payments, ...money };
     }
     case "list_visitors":
-      return { range: rangeInfo(q), ...money, visitors: await stats.listVisitors(rt.db, q, { search: args.search as string, customersOnly: !!args.customers_only, goal: (args.goal as string) ?? null }) };
+      return { range: rangeInfo(q, args.customers_only && canSeeRevenue ? "payments" : "visits"), ...money, visitors: await stats.listVisitors(rt.db, q, { search: args.search as string, customersOnly: !!args.customers_only, goal: (args.goal as string) ?? null }) };
     case "get_visitor":
       return { ...money, ...(await stats.visitorProfile(rt.db, site, String(args.visitor_id), { revenue: canSeeRevenue })) };
     case "list_payments":
-      return { range: rangeInfo(q), ...money, payments: await stats.listPayments(rt.db, q, { limit: Number(args.limit ?? 50) }) };
+      return { range: rangeInfo(q, "payments"), ...money, payments: await stats.listPayments(rt.db, q, { limit: Number(args.limit ?? 50) }) };
     case "get_ltv":
-      return { range: rangeInfo(q), ...money, rows: await stats.customerLtv(rt.db, q, (args.group_by as "source") ?? "source") };
+      return { range: rangeInfo(q, "payments"), ...money, rows: await stats.customerLtv(rt.db, q, (args.group_by as "source") ?? "source") };
     case "get_mrr":
-      return { range: rangeInfo(q), ...money, ...(await mrrReport(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await mrrReport(rt.db, q)) };
     case "get_mrr_breakdown": {
       const group = mrrGroup(args.group_by);
-      return { range: rangeInfo(q), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
+      return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_profit":
-      return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
     case "get_revenue_traced":
-      return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
+    case "get_app_installs":
+      return { range: rangeInfo(q, "payments"), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
-      return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });
-      return { range: rangeInfo(q), ...money, ...report };
+      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report };
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
-      return { range: rangeInfo(q), ...money, ...report };
+      return { range: rangeInfo(q, "visits"), ...money, ...report };
     }
     case "get_page_speed": {
       const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
       return { range: rangeInfo(q), ...money, ...report };
     }
+    case "get_site_health":
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, checksOff: rt.config.siteChecksOff })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));
@@ -279,10 +298,10 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "get_funnel": {
       const row = await rt.db.first<{ steps: string; name: string }>("SELECT name, steps FROM funnels WHERE id = ? AND site_id = ?", [String(args.funnel_id), site.id]);
       if (!row) throw new Error("Funnel not found");
-      return { name: row.name, range: rangeInfo(q), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
+      return { name: row.name, range: rangeInfo(q, "visits"), results: await stats.funnelResults(rt.db, q, JSON.parse(row.steps)) };
     }
     case "list_costs":
-      return { range: rangeInfo(q), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await listCosts(rt.db, q.site, q.range, { limit: Number(args.limit), offset: Number(args.offset) })) };
     case "add_costs": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding costs requires the admin role");
       if (!Array.isArray(args.costs) || !args.costs.length || args.costs.length > MAX_COSTS_PER_REQUEST) throw new Error(`Send between 1 and ${MAX_COSTS_PER_REQUEST} costs`);

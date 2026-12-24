@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import type { ReplaySettings } from "./replay";
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
@@ -28,6 +29,8 @@ export interface SiteSettings {
   cookieless?: boolean;
   /** Measure how fast pages load for visitors (services/speed.ts). Off unless turned on. */
   speed?: boolean;
+  /** Open a few of the website's own pages each day (services/health-check.ts). Off unless turned on. */
+  siteCheck?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */
@@ -47,6 +50,8 @@ export interface SiteSettings {
   appIds?: string[];
   /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
   shareSections?: ShareSection[];
+  /** Session replay (services/replay.ts). Unset until someone saves its settings. */
+  replay?: Partial<ReplaySettings>;
 }
 
 export interface Site {

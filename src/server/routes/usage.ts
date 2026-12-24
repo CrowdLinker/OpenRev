@@ -34,7 +34,10 @@ export function usageRoutes() {
     await requireUsageReader(c);
     const months = parseUsageMonths(c.req.query("months"));
     if (months === null) fail(400, `\`months\` must be a whole number from 1 to ${USAGE_MONTHS_MAX}`);
-    return c.json(await pageviewUsage(c.get("rt").db, { months }));
+    const rt = c.get("rt");
+    const { problems, full, ...usage } = await pageviewUsage(rt.db, { months });
+    // Without RAW_MAX_GB those jobs don't run, so what they said last isn't news.
+    return c.json(rt.config.rawMaxGb ? { ...usage, ...(problems ? { problems } : {}), ...(full ? { full } : {}) } : usage);
   });
 
   return app;

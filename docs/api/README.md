@@ -125,6 +125,8 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 
 By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
+With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two more things. `"estimated": true`: visitors are an estimate, counted from daily totals (other numbers are exact). `"limitedFrom": "2026-08-01"`: the report only covers visits from that date on, because of the days before only daily totals are kept. That goes for filters, funnels, visitors and social posts. In `/analytics/profit` by `ad_group` or `ad` it's only about `visitors`: costs and revenue cover the whole range. `previous` is then `null` when it would start before that date.
+
 ### `GET /analytics/timeseries`
 
 Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, payments, customers, conversions? }]` — one point per bucket, including empty ones.
@@ -171,9 +173,12 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 | `payback_days` | Days after their first payment by which they had paid the costs back; `null` if they haven't. |
 | `visitors` | With `group=source`: of the source in all its channels. |
 | `ad_platform`, `campaign_id`, `ad_group_id`, `ad_id`, `clicks`, `impressions` | With `group=utm_campaign`, `ad_group` or `ad`, for campaigns of a connected ad account: its own ids and counts. A row that adds up several campaigns of the same name has only the counts. |
+| `app_installs` | With `group=utm_campaign`, `ad_group` or `ad`, for campaigns of a connected ad account, once its ads led to [app installs](../tracking/app-installs.md): `installs` in the range, `cost_per_install`, and the `revenue` from those people since the install, up to today, with how many paid (`customers`). That revenue isn't a part of the row's `revenue`: don't add the two. When `complete` is `false`, some installs don't say which one it was, so there may be more and each may have cost less. `installs` is `null` then instead of 0. |
 | `note` | `costs_without_visits`, `ad_groups_not_tagged` (the ads' links don't say which one it was: tag them for [Google](../revenue/ad-accounts.md#tag-your-links) or [Meta](../revenue/meta-ads.md#tag-your-ads)), `costs_without_revenue`, `revenue_without_costs`, `not_comparable` (costs and revenue that both name no campaign or source, so no return is worked out) or `null`. |
 
 `attribution` is the model in use. `ad_platforms` lists the connected ad accounts. By ad group or ad, only their rows are listed (Google's costs come by ad group, so `ad` has one row for each of those), and `totals` still has everything. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
+
+`unmatched_installs` lists the app installs a connected ad platform led to that are in no row, by `ad_platform` and `reason`: `meta_sealed` (Meta encrypts the name, and [no key](../tracking/app-installs.md#meta-ads-on-android) opened it), `no_campaign` (the platform doesn't say, as with Google's app campaigns) `unknown_campaign` (OpenRev has no costs for that campaign) or `iphone` (Apple [reported installs](../tracking/app-installs.md#totals-from-apple) from these ads, which never say the campaign; `installs` is `null`, as some may be counted elsewhere). It's `null` where installs aren't in the report: by channel or source, without a connected ad account, and with filters costs can't follow.
 
 ### `GET /analytics/traced`
 
@@ -186,6 +191,16 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
 
+### `GET /analytics/installs`
+
+[App installs](../tracking/app-installs.md) of the range by where they came from. `group` is `campaign` (the default), `ad_group` or `ad`. `data` has:
+
+- `installs`, `reinstalls` (not in the installs) and `unknown` (the installs nobody said anything about).
+- `rows`: per `source` and `basis`, with `ad_platform` (`google_ads`, `meta_ads`, `apple_ads` or `tiktok_ads`), `campaign_id` and `campaign` (and the same for `ad_group` and `ad`), `installs`, of which `clicks` and `views` of an ad, `reinstalls`, and `revenue` and `customers`: what these people have paid since, to date.
+- `apple_totals`: [Apple's own totals](../tracking/app-installs.md#totals-from-apple) per `network` and `source_identifier`. Some are the same installs as in `rows`, so don't add them up.
+
+`basis` is what the source rests on: `play` (Google Play), `meta` and `meta_sealed` (Meta's part of it, read or not), `apple_ads`, `website` or `none`. Filters don't apply. Public share links don't have this report.
+
 ### `GET /analytics/search-keywords`
 
 Google search keywords in the range, when [Search Console is connected](../features/search-console.md). Each row has `query`, `clicks`, `impressions`, `ctr`, `position` (average), `page` (the landing page with the most clicks) and `revenue`: an estimate, from the revenue of Google organic visits to each landing page shared between its keywords by clicks. `sort` is `clicks` (default), `revenue` or `impressions`; `limit` defaults to 50. `meta.totals` has `clicks`, `impressions`, `revenue` (shared out) and `organic_revenue` (Google organic revenue on all landing pages). Filters don't apply.
@@ -194,9 +209,13 @@ Google search keywords in the range, when [Search Console is connected](../featu
 
 Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel. `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `pages` and `last_seen` per crawler, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
 
+### `GET /analytics/health`
+
+What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, or a reason, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. No date range or filters.
+
 ### `GET /analytics/speed`
 
-[Page speed](../tracking/page-speed.md) from real visitors. `data.summary` has `lcp`, `inp`, `cls`, `fcp` and `ttfb`, each with `p75` (ms; a plain number for CLS), `rating` (`good`, `needs_work`, `poor`), `samples`, `few` (fewer than 50 samples) and the shares `good`, `needs_work` and `poor`, or `null` when nothing was measured. `data.timeseries` has the same per day, week or month (`data.interval`), and `data.pages`, `data.devices`, `data.countries` and `data.browsers` per value. Pages also have `visitors`, `revenue` and `visits`: the `fast` and `slow` visits with their `conversions`, `conversion_rate` and `revenue` (new purchases, before refunds), and a `verdict` (`fast` or `slow` converts more often, `none`: no clear difference, `too_little` data). `data.visits` is that for whole visits, `data.converted_by` says what a conversion is (`purchase`, `goal` or `null`), and `data.fix_first` lists up to five pages to fix first. `data.enabled` and `data.sample_rate` say whether visits are measured now, and which share. `device` (`desktop`, `mobile`, `tablet`) narrows everything but `data.devices`; `limit` (default 100, up to 500) the lists. Metrics cover every website day the range overlaps, visits and revenue the exact range. Filters don't apply.
+[Page speed](../tracking/page-speed.md) from real visitors. `data.summary` has `lcp`, `inp`, `cls`, `fcp` and `ttfb`, each with `p75` (ms; a plain number for CLS), `rating` (`good`, `needs_work`, `poor`), `samples`, `few` (fewer than 50 samples) and the shares `good`, `needs_work` and `poor`, or `null` when nothing was measured. `data.timeseries` has the same per day, week or month (`data.interval`), and `data.pages`, `data.devices`, `data.countries` and `data.browsers` per value. Pages also have `visitors`, `revenue` and `visits`: the `fast` and `slow` visits with their `conversions`, `conversion_rate` and `revenue` (new purchases, before refunds), and a `verdict` (`fast` or `slow` converts more often, `none`: no clear difference, `too_little` data). `data.visits` is that for whole visits, `data.visits_from` the date from which those comparisons count when only daily totals are left of the days before (else `null`), `data.converted_by` says what a conversion is (`purchase`, `goal` or `null`), and `data.fix_first` lists up to five pages to fix first. `data.enabled` and `data.sample_rate` say whether visits are measured now, and which share. `device` (`desktop`, `mobile`, `tablet`) narrows everything but `data.devices`; `limit` (default 100, up to 500) the lists. Metrics cover every website day the range overlaps, visits and revenue the exact range. Filters don't apply.
 
 ### `GET /analytics/social`
 
@@ -215,6 +234,24 @@ Visitors seen in the range, with identity, first-touch source and lifetime reven
 ### `GET /visitors/{visitorId}`
 
 Full profile: `visitor` (identity and custom properties), `sessions`, `events` (pageviews, goals, outbound clicks), `payments`, `revenue`. Visitors identified with the same `user_id` are merged (cross-device).
+
+## Erase
+
+### `POST /erase`
+
+Erases a person: visitors, visits, events, goals, app installs, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
+
+```json
+{ "email": "jane@example.com", "preview": true }
+```
+
+Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
+
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `payments`, `emails` and `user_ids` if the key can see revenue. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
+
+`others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
+
+`many: true` means that more than 20 visitors or customers, or more than 3 names, share the email or user id, so it may be a placeholder. Erasing answers `409` then, unless you send `"confirm_many": true`. Without access to revenue it's always `true`, because the difference would tell who paid. `more: true` means that one call wasn't enough: send it again until it's `false` or the answer is `404`.
 
 ## Payments
 
@@ -414,9 +451,10 @@ curl https://analytics.example.com/api/usage?months=2 -H "Authorization: Bearer 
 ```
 
 With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, the answer has `problems` when a day of a website can't be
-added up after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
-That website's later days wait for it, so the database keeps growing. It's a good thing to have an alert on. Without
-problems the field isn't there.
+added up, archived or deleted after three tries: `[{ "site": "k3j9x0q2m1ab", "day": "2026-08-01", "since": "2026-10-02T04:10:00.000Z", "differs": ["goal events: 11 instead of 12"] }]`.
+That website's later days wait for it, so the database keeps growing. It also has
+`full` (`since`, and `size` and `max` in bytes) while the database is bigger than `RAW_MAX_GB` with nothing left to
+delete. Both are good to have an alert on. When all is well, neither is there.
 
 With `RETENTION_DAYS` too, `waitingDays` is how many days are old enough to be deleted, but wait to be added up first.
 It goes down while the job catches up, and isn't there when nothing waits.
@@ -459,6 +497,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

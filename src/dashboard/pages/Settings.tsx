@@ -4,6 +4,7 @@ import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
+import { InstallSettings } from "../components/Installs";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
 import { LastTest, TestAccount, type LastTestPayment } from "../components/TestPayments";
@@ -16,6 +17,7 @@ import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
+import { ReplaySettings } from "../components/ReplaySettings";
 import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
@@ -25,6 +27,7 @@ const TABS = [
   { value: "tracking", label: "Tracking code" },
   { value: "revenue", label: "Revenue" },
   { value: "exclusions", label: "Exclusions" },
+  { value: "replay", label: "Session replay" },
   { value: "team", label: "Team" },
   { value: "api", label: "API & MCP" },
   { value: "alerts", label: "Alerts" },
@@ -51,16 +54,18 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 space-y-6">
-        {tab === "general" && <GeneralSettings key={site.id} site={site} />}
+      {/* Forms start with a website's values: with another website they start anew, or they'd save the first one's there. */}
+      <div key={site.id} className="min-w-0 space-y-6">
+        {tab === "general" && <GeneralSettings site={site} />}
         {tab === "tracking" && <TrackingSettings site={site} />}
         {tab === "revenue" && <RevenueSettings site={site} />}
         {tab === "exclusions" && <ExclusionSettings site={site} />}
+        {tab === "replay" && <ReplaySettings site={site} />}
         {tab === "team" && <TeamSettings site={site} />}
         {tab === "api" && <ApiSettings site={site} />}
         {tab === "alerts" && <AlertSettings site={site} />}
         {tab === "report" && <SellerReportSettings site={site} />}
-        {tab === "data" && <DataSettings key={site.id} site={site} />}
+        {tab === "data" && <DataSettings site={site} />}
       </div>
     </div>
   );
@@ -470,6 +475,7 @@ openrev("consent", false);`}
         </Section>
       )}
       <MobileAppsSettings site={site} />
+      <InstallSettings site={site} />
       <Section title="Script options">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -1265,6 +1271,7 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
+  health: "New problem (Site Health)",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
@@ -1280,7 +1287,7 @@ function AlertSettings({ site }: { site: Site }) {
     <>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes and daily digests."
+        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert

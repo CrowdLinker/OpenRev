@@ -41,6 +41,7 @@ export interface SiteSettings {
   cookieless?: boolean;
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
+  siteCheck?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
   /** The set-up checklist was closed. */
@@ -99,6 +100,10 @@ export interface RangeInfo {
   toDate: string;
   interval: "hour" | "day" | "week" | "month";
   timezone: string;
+  /** Visitors are an estimate, counted from daily totals. */
+  estimated?: boolean;
+  /** The report only covers visits from this date on: of the days before, only daily totals are kept. */
+  limitedFrom?: string;
 }
 
 export interface Metrics {
@@ -216,6 +221,8 @@ export interface SiteMeta {
   searchConsole?: boolean;
   /** The website's server has reported crawler requests. */
   crawlers?: boolean;
+  /** Members only: an app has reported installs. */
+  installs?: boolean;
   /** There are costs this viewer may see. */
   showCosts?: boolean;
   /** Posts on X or Hacker News were found. */

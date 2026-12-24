@@ -1,15 +1,16 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getClientIpInfo, publicUrl, type AppEnv } from "../context";
+import { getClientIpInfo, getPeerIp, publicUrl, type AppEnv } from "../context";
 import { geoFromHeaders } from "../lib/geo";
 import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
-import { ingestEvent, type IncomingEvent } from "../services/ingest";
+import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
+import { postbackRoutes } from "./installs";
 import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
@@ -23,6 +24,24 @@ const corsHeaders = {
 };
 
 const RASTER_TYPES = new Set(["image/x-icon", "image/vnd.microsoft.icon", "image/png", "image/gif", "image/jpeg", "image/webp"]);
+
+/** Do Not Track or Global Privacy Control. */
+export const optedOut = (c: Context) => c.req.header("sec-gpc") === "1" || c.req.header("dnt") === "1";
+
+/** The visitor's address, browser and place, as exclusion rules and visit counting use them. */
+export async function requestMeta(c: Context<AppEnv>): Promise<RequestMeta> {
+  const rt = c.get("rt");
+  const { ip, proxied } = getClientIpInfo(c);
+  const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
+  const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
+  return { ip, peer: getPeerIp(c), userAgent: c.req.header("user-agent") ?? "", geo };
+}
+
+/** The visit is counted by then: what else could be measured must not make that look like a failure. */
+const noFiles = (err: unknown) => {
+  console.error("[openrev] choosing the tracker's optional files:", err);
+  return {};
+};
 
 export function publicRoutes() {
   const app = new Hono<AppEnv>();
@@ -39,12 +58,9 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const { ip, proxied } = getClientIpInfo(c);
-    const resolved = rt.geo ? await rt.geo(ip, c.req.raw, proxied) : null;
-    const geo = resolved?.country ? resolved : geoFromHeaders(c.req.raw.headers, { proxied });
-    const result = await ingestEvent(rt, body, { ip, userAgent: c.req.header("user-agent") ?? "", geo });
+    const result = await ingestEvent(rt, body, await requestMeta(c));
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
-    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent")).catch(noFiles)) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
@@ -55,6 +71,10 @@ export function publicRoutes() {
   // aliases (proxies, DataFast-style paths)
   app.options("/api/event", (c) => c.body(null, 204, corsHeaders));
   app.post("/api/event", collect);
+
+  // ---- ad postbacks from iPhones ------------------------------------------------------
+
+  app.route("/api/postbacks", postbackRoutes());
 
   // ---- payment provider webhooks ------------------------------------------------------
 

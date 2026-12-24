@@ -2,17 +2,24 @@
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
-const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", queue: "openrev:queue" };
+const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", install: "openrev:install", queue: "openrev:queue" };
+/** How long a new install's first events wait for Google Play's referrer. */
+const REFERRER_WAIT = 5000;
+/** Google Play's referrers are shorter; Meta's encrypted ones are the longest. */
+const MAX_REFERRER = 8000;
 /** Events kept while they can't be sent: the first ones. */
 const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
 /** Waits before sending again what couldn't be sent. */
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
-const CAMPAIGN_PARAMS = /^(utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+// The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
+// and could be the app's own. packages/sdk-cases/cases.json has the same names, and a test compares them with the server.
+const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+const AD_PARAMS = /^(utm_id|campaign_id|ad_group_id|ad_id)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -81,6 +88,8 @@ function queryOf(input) {
  * - host: your OpenRev address; websiteId: the website's id; appId: the iOS bundle id or Android package name, listed
  *   in Settings → Tracking code → Mobile apps.
  * - storage: { getItem, setItem } (AsyncStorage); platform: { os, osVersion, device, screenWidth, language }.
+ * - readInstall: asks the store about a new install (index.js). Gives null when this isn't one, or the facts of the
+ *   server's `install` event, with askAgain when the store had no time. Its argument is true for the first time.
  */
 export function createClient(options) {
   const { host, websiteId, appVersion = null, storage, platform = {}, debug = false } = options;
@@ -102,6 +111,9 @@ export function createClient(options) {
   let session = null; // { id, last }
   let optedOut = false;
   let screen = "/";
+  let install = null; // { id, facts, due, askAgain }: facts is null until the store was asked, due says the server has yet to be told
+  let reading = null; // the store is being asked
+  let appleToken; // for one use, within a day: not kept with the other facts
   let campaign = null; // campaign params from the link that opened the app, for the next session's first event
   let foregroundAt = now();
   let away = false; // in the background
@@ -129,15 +141,82 @@ export function createClient(options) {
       // The visitor from the website: the app continues their journey (funnels and first-touch revenue).
       visitor = { id: vid, createdAt: visitor.createdAt };
       save(KEYS.visitor, visitor);
+      if (install) tellInstall();
       session = null;
       log(`visitor id from ${from}`, vid);
     }
-    const found = Object.keys(params).filter((k) => CAMPAIGN_PARAMS.test(k));
-    if (found.length) {
+    const names = Object.keys(params);
+    if (names.some((k) => SOURCE_PARAMS.test(k))) {
+      const found = names.filter((k) => SOURCE_PARAMS.test(k) || AD_PARAMS.test(k));
       campaign = Object.fromEntries(found.map((k) => [k, params[k]]));
       // A campaign starts a new visit, as landing on a website from one does.
       session = null;
     }
+  }
+
+  function saveInstall(changes) {
+    install = { ...install, ...changes };
+    save(KEYS.install, install);
+  }
+
+  /** Something new about the install. The server counts an install's id once, whatever arrives. */
+  function tellInstall(facts) {
+    saveInstall({ due: true, ...(facts && { facts: { ...install.facts, ...facts } }) });
+    reportSoon();
+  }
+
+  /** Not at once: an app can opt out right after the start. */
+  const reportSoon = () => ready.then(() => setTimeout(reportInstall, 0));
+
+  /** Asks the store about the install, once per launch. */
+  function askStore() {
+    reading ??= (async () => {
+      let answer;
+      try {
+        answer = await options.readInstall(!install.facts);
+      } catch {
+        return; // it could be an update: the next launch asks again
+      }
+      if (!answer) {
+        // An update that brought the SDK. After the install was told, it's a later update.
+        if (install.facts) saveInstall({ askAgain: false });
+        else save(KEYS.install, (install = null));
+        return;
+      }
+      const { askAgain, appleToken: token, ...facts } = answer;
+      appleToken = token;
+      const { referrer } = facts;
+      if (referrer) facts.referrer = String(referrer).slice(0, MAX_REFERRER);
+      saveInstall({ facts: { ...facts, ...install.facts }, askAgain: !!askAgain });
+      if (referrer) await applyReferrer(referrer, facts.clickedAt);
+    })();
+    return reading;
+  }
+
+  async function reportInstall() {
+    if (!install?.due || optedOut) return;
+    await askStore();
+    // Opted out meanwhile, or told already, or nothing is known.
+    if (!install?.due || !install.facts || optedOut) return;
+    record("install", { install: { ...install.facts, id: install.id, appleToken } });
+    appleToken = undefined;
+    saveInstall({ due: false });
+    await flushSoon();
+  }
+
+  /** Google Play's referrer, from the store or from the app, whichever comes first. */
+  async function applyReferrer(referrer, clickedAt) {
+    if (await readJson(storage, KEYS.referrer)) return;
+    save(KEYS.referrer, true);
+    let text = String(referrer);
+    if (install) tellInstall({ referrer: text.slice(0, MAX_REFERRER), clickedAt });
+    try {
+      // Some installs get it encoded a second time.
+      if (!text.includes("=")) text = decodeURIComponent(text);
+    } catch {
+      /* a lone "%": use it as it is */
+    }
+    applyLink(paramsOf(text), "the install referrer");
   }
 
   const ready = (async () => {
@@ -145,11 +224,21 @@ export function createClient(options) {
     if (!visitor || !ID.test(visitor.id)) {
       visitor = { id: uuid(), createdAt: now() };
       save(KEYS.visitor, visitor);
+      if (options.readInstall) saveInstall({ id: uuid(), facts: null, due: true, askAgain: false });
+    } else if (options.readInstall) {
+      install = await readJson(storage, KEYS.install);
     }
     session = await readJson(storage, KEYS.session);
     const left = await readJson(storage, KEYS.queue);
-    if (Array.isArray(left)) queue.push(...left.filter((e) => e && ID.test(e.id)));
+    // An update of the app can move it to another website: what's left belongs to the old one.
+    if (Array.isArray(left)) queue.push(...left.filter((e) => e && ID.test(e.id) && e.websiteId === websiteId));
     optedOut = (await readJson(storage, KEYS.optOut)) === true;
+    if (!optedOut && install && (install.due || install.askAgain) && platform.os === "android") {
+      // The referrer can say who the visitor is, so the first events wait for it.
+      let timer;
+      await Promise.race([askStore(), new Promise((resolve) => (timer = setTimeout(resolve, REFERRER_WAIT)))]);
+      clearTimeout(timer);
+    }
     // The link that opened the app comes before the first screen, so that screen already carries it.
     try {
       const url = await options.initialURL;
@@ -158,6 +247,7 @@ export function createClient(options) {
       /* no initial URL */
     }
   })();
+  reportSoon();
 
   function sessionId() {
     const t = now();
@@ -210,18 +300,23 @@ export function createClient(options) {
 
   /** Sends what's in the queue, and tries again later what's left. */
   async function flush() {
-    clearTimeout(retryTimer);
-    if (!queue.length) return;
-    const lost = (await round()) === "lost";
+    const lost = queue.length > 0 && (await round()) === "lost";
     if (!queue.length) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
       failedRounds = 0;
       return;
     }
+    // Each new event is a try of its own. Without this, a few of them right after a start without a network would
+    // postpone the next one to 40 seconds.
+    if (retryTimer !== null) return;
     // An idle connection that was closed meanwhile, or a phone changing networks: worth another try right away.
     const delay = lost && failedRounds === 0 ? 1000 : RETRY_DELAYS[Math.min(failedRounds, RETRY_DELAYS.length - 1)];
     failedRounds++;
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(flushSoon, delay);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      flushSoon();
+    }, delay);
   }
 
   /** Sends what's in the queue, in order, until the server can't be reached. Gives the last result. */
@@ -278,11 +373,17 @@ export function createClient(options) {
     }
     await ready;
     if (optedOut) return;
+    record(type, fields, path);
+    await flushSoon();
+  }
+
+  function record(type, fields, path = screen) {
     const sid = sessionId();
     let query = "";
     if (type !== "engagement" && campaign) {
       query = `?${Object.keys(campaign).map((k) => `${encode(k)}=${encode(campaign[k])}`).join("&")}`;
-      campaign = null;
+      // The server ignores an install it knows already, so the next event carries the campaign too.
+      if (type !== "install") campaign = null;
     }
     const event = {
       // Lets the server count an event once when it's sent again because the answer got lost.
@@ -301,7 +402,6 @@ export function createClient(options) {
     log(type, event.href, fields.name ?? "");
     queue.push(event);
     saveQueue();
-    await flushSoon();
   }
 
   return {
@@ -339,16 +439,7 @@ export function createClient(options) {
     /** The Play Store install referrer (Android), once per install. */
     async setInstallReferrer(referrer) {
       await ready;
-      if (!referrer || (await readJson(storage, KEYS.referrer))) return;
-      save(KEYS.referrer, true);
-      let text = String(referrer);
-      try {
-        // Some installs get it encoded a second time.
-        if (!text.includes("=")) text = decodeURIComponent(text);
-      } catch {
-        /* a lone "%": use it as it is */
-      }
-      applyLink(paramsOf(text), "the install referrer");
+      if (referrer) await applyReferrer(referrer);
     },
     /** Engaged time: call when the app goes to the background and comes back (index.js does it). */
     background() {
@@ -373,9 +464,12 @@ export function createClient(options) {
       if (optedOut !== !!value) foregroundAt = now();
       optedOut = !!value;
       if (optedOut) {
+        // An install that wasn't sent yet counts if they opt in later.
+        if (install && queue.some((e) => e.type === "install")) saveInstall({ due: true });
         queue.length = 0;
         saveQueue();
       }
+      if (!optedOut && install?.due) reportSoon();
       await save(KEYS.optOut, optedOut);
     },
     /** The visitor id, to pass to your backend (Payments API, checkout metadata). */

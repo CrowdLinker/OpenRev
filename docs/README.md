@@ -4,6 +4,7 @@
 - [Quick start](../README.md#-quick-start) — one command to deploy
 - Self-hosting: [Cloudflare](self-hosting/cloudflare.md) · [Vercel](self-hosting/vercel.md) · [Docker](self-hosting/docker.md) · [Node.js](self-hosting/node.md) · [Other platforms](self-hosting/platforms.md)
 - [Configuration reference](self-hosting/configuration.md) · [Upgrading & backups](self-hosting/upgrading.md)
+- [Years of data on a busy website](self-hosting/busy-websites.md): daily totals, and an archive of old visits
 - [Serve OpenRev under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
 - [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of OpenRev sign people in
@@ -19,6 +20,7 @@
 - [Cross-domain & subdomains](tracking/cross-domain.md) · [SPA & hash routing](tracking/spa-and-hash-routing.md)
 - [Mobile apps (React Native, Expo) & web-to-app funnels](tracking/mobile-apps.md) (beta)
 - [iPhone, iPad and Mac apps (Swift)](tracking/ios-and-mac.md) (beta) · [Android apps (Kotlin)](tracking/android.md) (beta)
+- [App installs](tracking/app-installs.md): which ad or link led to them
 - [Exclude visits](tracking/exclusions.md) · [Privacy, cookies & GDPR](tracking/privacy-and-cookies.md)
 
 ## Revenue
@@ -32,9 +34,12 @@
 ## Product
 - [Using the dashboard](features/dashboard.md)
 - [MRR and churn](features/mrr.md)
+- [Session replay](features/session-replay.md) (watch what buyers did before they paid, and where others left)
+- [Heatmaps](features/heatmaps.md) (where people click and how far they scroll, buyers and others)
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)
+- [Site Health](features/site-health.md) (what's wrong with your website, and what to do)
 - [Alerts & digests](features/alerts.md)
 - [Team, access & public dashboards](features/team-and-sharing.md)
 - [Seller's report](features/seller-report.md) (a frozen link that shows a possible buyer your revenue by channel)

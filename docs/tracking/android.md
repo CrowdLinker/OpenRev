@@ -173,6 +173,16 @@ for your website.
 Once a visitor is linked, one [funnel](mobile-apps.md#web-to-app-funnels) can start on a web page and end on an app
 screen.
 
+## Installs
+
+The SDK reports each install once, with what Google Play says about it, and OpenRev shows
+[which ad or link led to it](app-installs.md). There's nothing to turn on. For the names of Meta's ads, OpenRev needs
+[a key from Meta](app-installs.md#meta-ads-on-android).
+
+- It counts when the app is first opened, once Google Play has answered. When you add the SDK to an app people already
+  have, their update isn't an install.
+- Android can't tell a reinstall for certain. A reinstall, or clearing the app's data, can count as an install.
+
 ## Revenue
 
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
@@ -212,7 +222,8 @@ customer paid; send your proceeds instead if you want revenue without Google's f
 
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's private storage. They're left
 out of backups and deleted with the app. It sends the screen, the app version, the Android version, the kind of device
-with its maker and model, and the language. It doesn't read the advertising id, the Android id, contacts or location.
+with its maker and model, and the language. After an install, it also sends when the app was installed and Google Play's
+install referrer: which link or ad led to it. It doesn't read the advertising id, the Android id, contacts or location.
 
 ```kotlin
 OpenRev.optOut()  // stops tracking on this device, and drops unsent events; optOut(false) resumes it

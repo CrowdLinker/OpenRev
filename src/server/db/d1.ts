@@ -72,6 +72,7 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
   const prep = (sql: string, params?: SqlValue[]) => d1.prepare(sql).bind(...normalizeParams(params));
   return {
     dialect: "sqlite",
+    limitedQueries: true,
     async all<T>(sql: string, params?: SqlValue[]) {
       const res = await call(readOnly(sql), () => prep(sql, params).all<T>());
       return res.results ?? [];
@@ -87,6 +88,10 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
       if (statements.length === 0) return [];
       const results = (await call(false, () => d1.batch(statements.map((s) => prep(s.sql, s.params))))) as { meta?: { changes?: number } }[];
       return results.map((r) => ({ changes: r.meta?.changes ?? 0 }));
+    },
+    async reads(statements: Statement[]) {
+      const results = await call(statements.every((s) => readOnly(s.sql)), () => d1.batch(statements.map((s) => prep(s.sql, s.params))));
+      return (results as { results?: Record<string, unknown>[] }[]).map((r) => r.results ?? []);
     },
     async size() {
       // D1 refuses SQLite's own size PRAGMAs, but says the database's size after every query.

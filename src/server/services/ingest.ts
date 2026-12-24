@@ -8,6 +8,8 @@ import { adIds } from "../lib/ad-ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
+import { unnameErased, wasErased } from "./erase";
+import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
 import { lateGoalStatements } from "./rollups";
@@ -35,6 +37,8 @@ export interface IncomingEvent {
   referrer?: string | null;
   visitorId?: string | null;
   sessionId?: string | null;
+  /** The HTTP status of the page the visitor loaded, when the browser tells it (type=pageview). */
+  status?: unknown;
   /** goal name (type=goal) */
   name?: string;
   props?: Record<string, unknown>;
@@ -59,10 +63,14 @@ export interface IncomingEvent {
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
   /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
   id?: string;
+  /** From the app SDKs, once per install (type=install). */
+  install?: IncomingInstall;
 }
 
 export interface RequestMeta {
   ip: string | null;
+  /** The nearest peer's address, for rate limits. */
+  peer?: string | null;
   userAgent: string;
   geo: GeoInfo | null;
   /** True for server-side API calls (skip bot and hostname checks). */
@@ -71,7 +79,7 @@ export interface RequestMeta {
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "speed"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -119,7 +127,8 @@ function appClient(app: IncomingEvent["app"]): UserAgentInfo {
   return { browser: "App", browserVersion: str(app?.version, 20), os, osVersion: str(app?.osVersion, 20)?.split(".")[0] ?? null, device, inApp: null };
 }
 
-function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
+/** Whether the website's exclusion rules leave a request out. */
+export function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
   const s = site.settings;
   if (meta.ip && s.excludedIps?.some((rule) => ipMatches(rule, meta.ip!))) return true;
   if (s.excludedHostnames?.some((h) => h.toLowerCase().trim().replace(/^www\./, "") === hostname)) return true;
@@ -172,6 +181,9 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
       params: [visitorId, site.id, owner, sessionId, sessionId, sessionId],
     },
     { sql: "UPDATE checkout_refs SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE heat_views SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE heat_pictures SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (
@@ -216,6 +228,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (!url && !meta.trusted) return { ok: false, reason: "invalid_url" };
   if (url && url.protocol === "file:") url = new URL("http://localhost" + url.pathname);
   const hostname = url ? url.hostname.toLowerCase().replace(/^www\./, "") : site.domain;
+  // No name is longer, and it's part of a key elsewhere.
+  if (hostname.length > 253) return { ok: false, reason: "hostname_not_allowed" };
   if (url && !meta.trusted && !(isApp ? appAllowed(site, hostname) : hostAllowed(site, hostname))) {
     return { ok: false, reason: isApp ? "app_not_allowed" : "hostname_not_allowed" };
   }
@@ -228,6 +242,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   const now = Date.now();
   const db = rt.db;
 
+  if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
   if (type === "speed") return recordSpeed(rt, site, body, now);
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
@@ -261,6 +276,17 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   const isNewVisitor = lookup?.v_first === null || lookup?.v_first === undefined;
 
   const statements: Statement[] = [];
+
+  let install: Extract<Awaited<ReturnType<typeof readInstall>>, { known: false }> | null = null;
+  if (type === "install") {
+    const read = await readInstall(rt, site, body.install, { visitorId, isNewVisitor, appId: hostname, os: appClient(body.app).os, now });
+    if ("reason" in read) return { ok: false, reason: read.reason };
+    if (read.known) {
+      if (read.move.length) await db.batch(read.move);
+      return { ok: true, visitorId, sessionId };
+    }
+    install = read;
+  }
 
   // Engagement pings only extend an existing session.
   if (type === "engagement") {
@@ -317,7 +343,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         isPageview ? 1 : 0,
         isGoal ? 1 : 0,
         isNewVisitor ? 1 : 0,
-        isPageview || !meta.trusted ? path : null,
+        // An app can report its install before its first screen.
+        isPageview || (!meta.trusted && type !== "install") ? path : null,
         isPageview ? path : null,
         hostname,
         attr.referrer,
@@ -367,7 +394,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, isApp ? null : pageStatus(body.status)));
       break;
     }
     case "goal": {
@@ -377,6 +404,12 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId));
       const sid = sessionId;
       afterCommit = async () => rt.waitUntil(notifyGoal(rt, site, name, visitorId, sid).catch(() => {}));
+      break;
+    }
+    case "install": {
+      const { insert, id, appleToken } = install!;
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "install", null, path, hostname, null, eventId), insert(sessionId));
+      if (appleToken) afterCommit = async () => rt.waitUntil(askAboutInstall(rt, site, { id, appleToken, ts: now }, meta.peer ?? meta.ip));
       break;
     }
     case "outbound": {
@@ -389,11 +422,14 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const userId = clampString(body.userId, 200);
       if (!userId && !body.email) return { ok: false, reason: "missing_user_id" };
       const email = isEmail(body.email) ? body.email.toLowerCase() : isEmail(userId) ? userId!.toLowerCase() : null;
+      // The visit counts, the name stays away.
+      if (await wasErased(db, site.id, { visitorId, email, userId })) break;
       const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [
         site.id,
         visitorId,
       ]);
       let mergedProps: Record<string, string> | null = null;
+      const name = clampString(body.props?.name ?? (body as { name?: string }).name, 200);
       const custom = sanitizeProps(
         Object.fromEntries(
           Object.entries(body.props ?? {}).filter(([k]) => !["user_id", "name", "image", "email"].includes(k)),
@@ -407,7 +443,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
                 image = COALESCE(?, image), props = ? WHERE site_id = ? AND id = ?`,
         params: [
           userId,
-          clampString(body.props?.name ?? (body as { name?: string }).name, 200),
+          name,
           email,
           imageUrl(body.image ?? body.props?.image),
           mergedProps ? JSON.stringify(mergedProps) : null,
@@ -415,7 +451,13 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           visitorId,
         ],
       });
-      if (email) afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+      afterCommit = async () => {
+        try {
+          if (email) await attachVisitorToPayments(rt, site, { visitorId, sessionId, email });
+        } finally {
+          await unnameErased(db, site.id, { visitorId, email, userId, name });
+        }
+      };
       break;
     }
     case "payment": {
@@ -423,6 +465,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const ref = clampString(body.ref, 200);
       const email = isEmail(body.email) ? body.email.toLowerCase() : null;
       if (!ref && !email) return { ok: false, reason: "missing_ref" };
+      if (await wasErased(db, site.id, { visitorId, email })) break;
       if (ref) {
         statements.push({
           sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)
@@ -436,15 +479,29 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
           params: [email, site.id, visitorId],
         });
       }
-      afterCommit = () => attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+      afterCommit = async () => {
+        try {
+          await attachVisitorToPayments(rt, site, { visitorId, sessionId, ref, email });
+        } finally {
+          if (email) await unnameErased(db, site.id, { visitorId, email });
+        }
+      };
       break;
     }
   }
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (err) {
+    // The same install twice at once: the other one was first, and this one changed nothing.
+    if (install && (await isRecorded(db, site.id, install.id))) return { ok: true, visitorId, sessionId };
+    throw err;
+  }
   if (afterCommit) await afterCommit();
   return { ok: true, visitorId, sessionId };
 }
+
+const pageStatus = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 100 && v < 600 ? v : null);
 
 function eventInsert(
   siteId: string,
@@ -457,10 +514,11 @@ function eventInsert(
   hostname: string,
   props: Record<string, string> | null,
   id: string | null = null,
+  status: number | null = null,
 ): Statement {
   return {
-    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null],
+    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status],
   };
 }
 
@@ -477,6 +535,7 @@ export async function identifyVisitor(
   const now = Date.now();
   const email = isEmail(input.email) ? input.email.toLowerCase() : isEmail(input.userId) ? input.userId!.toLowerCase() : null;
   const existing = await db.first<{ props: string | null }>("SELECT props FROM visitors WHERE site_id = ? AND id = ?", [site.id, input.visitorId]);
+  if (await wasErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200) })) return;
   const custom = sanitizeProps(input.props);
   const merged = custom || existing?.props ? { ...(existing?.props ? JSON.parse(existing.props) : {}), ...(custom ?? {}) } : null;
   await db.batch([
@@ -499,7 +558,11 @@ export async function identifyVisitor(
       ],
     },
   ]);
-  if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  try {
+    if (email) await attachVisitorToPayments(rt, site, { visitorId: input.visitorId, email, trusted: true });
+  } finally {
+    await unnameErased(db, site.id, { visitorId: input.visitorId, email, userId: clampString(input.userId, 200), name: clampString(input.name, 200) });
+  }
 }
 
 /** Records a goal on behalf of a visitor from the server (API, payment providers). */
@@ -521,7 +584,7 @@ export async function recordServerGoal(
   const props = sanitizeProps(goal.props);
   const late =
     rt.config.rawMaxGb || site.rolled_until
-      ? lateGoalStatements(site.id, { started: Number(last.started_at), visitorId: goal.visitorId, name, ts })
+      ? lateGoalStatements(site, { sessionId: last.id, started: Number(last.started_at), visitorId: goal.visitorId, name, ts, props })
       : { before: [], after: [] };
   await rt.db.batch([
     ...late.before,

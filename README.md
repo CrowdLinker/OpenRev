@@ -12,7 +12,7 @@ See which channels, pages and campaigns actually make you money, on infrastructu
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![npm: create-openrev](https://img.shields.io/npm/v/create-openrev?label=npm%20create%20openrev&color=cb3837)](https://www.npmjs.com/package/create-openrev)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 4.3 kB gzipped](https://img.shields.io/badge/tracker-4.3%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -40,7 +40,7 @@ It is a free, MIT-licensed alternative to [DataFast](https://datafa.st) and [Dat
       Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
-      <h4>🪶 A 4.3 kB script</h4>
+      <h4>🪶 A 4.5 kB script</h4>
       No third-party trackers. Cookie or cookieless mode, SPA and hash routing, outbound links, scroll goals and bot filtering.
     </td>
     <td width="33%" valign="top">
@@ -203,7 +203,8 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 - **Page speed**: how fast your pages load for real visitors (Core Web Vitals), whether slow visits buy less, and which page to fix first ([docs](docs/tracking/page-speed.md)).
 - **Team and sharing**: unlimited websites and members (owner, admin, viewer), a "Can see revenue" permission per member, invitation links, and public read-only dashboards that hide personal data, and revenue too if you choose.
 - **Live badge**: show "3 online · 1,297 visitors today" on your site, linking to your public dashboard ([docs](docs/features/live-badge.md)).
-- **Alerts**: new sales and refunds with source, country and journey, goal completions, traffic spikes, and daily or weekly digests to Slack, Discord, Telegram, email or webhooks.
+- **Site Health**: what's wrong with your website and what to do about it, worst first: broken pages and the links to them, tracking that stopped, payments without a source ([docs](docs/features/site-health.md)).
+- **Alerts**: new sales and refunds with source, country and journey, goal completions, traffic spikes, new problems, and daily or weekly digests to Slack, Discord, Telegram, email or webhooks.
 - **Tracking options**: subdomains and cross-domain tracking, a first-party proxy to get past ad blockers, and exclusions by IP, path, country, hostname or your own browser.
 - **Imports and exports**: bring your history from Plausible or Google Analytics 4 (beta) ([guide](docs/guides/import-history.md)), CSV export of all raw data, chart notes, and date ranges from hourly to monthly with period-over-period comparison.
 
@@ -214,7 +215,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 | [Stripe](docs/revenue/stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ |
 | [Lemon Squeezy](docs/revenue/lemonsqueezy.md) | Orders, subscription renewals, refunds | ✅ |
 | [Polar](docs/revenue/polar.md) | Orders, renewals, refunds | ✅ (beta) |
-| [Paddle Billing](docs/revenue/paddle.md) | Transactions, renewals, refunds and chargebacks | ✅ (beta) |
+| [Paddle Billing](docs/revenue/paddle.md) | Transactions, renewals, refunds and chargebacks | ✅ |
 | [Shopify](docs/revenue/shopify.md) | Paid orders, refunds | |
 | [Dodo Payments](docs/revenue/dodo.md) | Payments, renewals, refunds | ✅ (beta) |
 | [Creem](docs/revenue/creem.md) | Checkouts, subscription payments, refunds | |
@@ -321,7 +322,7 @@ Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Movi
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.3 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
     S --> UI["React dashboard"]

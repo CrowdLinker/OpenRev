@@ -3,7 +3,8 @@
   "name": "openrev",
   "main": "src/runtime/cloudflare.ts",
   "compatibility_date": "2026-10-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // The second: requests to a host in the Worker's own zone go through its front door (firewall, Access), not past it.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
   // The dashboard (SPA) and the tracking script are served as static assets. Everything but the asset folders runs
   // the Worker first: the API, the MCP server, and the dashboard's HTML, which gets the <base href> for the path
@@ -21,10 +22,14 @@
       "database_name": "openrev"
     }
   ],
+  // Optional: a bucket for session recordings, docs/features/session-replay.md. Create it first with
+  // `npx wrangler r2 bucket create openrev-recordings`.
+  // "r2_buckets": [{ "binding": "REPLAY", "bucket_name": "openrev-recordings" }],
   // Alerts, digests, FX rates and cleanup.
   "triggers": { "crons": ["*/10 * * * *"] },
   // Email: RESEND_API_KEY (secret), or SMTP_HOST, SMTP_PORT (587 or 465: port 25 is blocked on Workers), SMTP_USER
   // and SMTP_PASSWORD (secret), with OPENREV_EMAIL_FROM. See docs/self-hosting/configuration.md#email.
+  // SITE_CHECKS "off": this Worker never opens the websites themselves (Site Health's daily look).
   "vars": {
     "DISABLE_SIGNUP": "false"
   }

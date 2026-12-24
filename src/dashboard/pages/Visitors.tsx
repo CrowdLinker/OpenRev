@@ -1,13 +1,16 @@
-import { ArrowLeft, DollarSign, ExternalLink, Eye, Search, Target } from "lucide-react";
+import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { ErasePerson } from "../components/ErasePerson";
+import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
 import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { countryName, dateTime, duration, money, num, timeAgo, visitorName } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
-import type { Row } from "../lib/types";
+import type { RangeInfo, Row } from "../lib/types";
 
 export function VisitorsPage() {
   const { statsBase, meta, canSeeRevenue } = useSite();
@@ -19,7 +22,7 @@ export function VisitorsPage() {
   const [goal, setGoal] = useState("");
   const [page, setPage] = useState(0);
   const path = `${statsBase}/visitors?${toSearch(q, { search: search || undefined, customers: customers ? "1" : undefined, goal: goal || undefined, offset: String(page * 50) })}`;
-  const { data, loading, error } = useApi<{ visitors: Row[]; currency: string }>(path);
+  const { data, loading, error } = useApi<{ range?: RangeInfo; visitors: Row[]; currency: string }>(path);
   const currency = data?.currency ?? meta?.site.currency ?? "USD";
 
   return (
@@ -54,6 +57,7 @@ export function VisitorsPage() {
           {loading && <Spinner />}
         </div>
         <ErrorBox error={error} />
+        <RangeNote range={data?.range} what="The list" />
         {data && data.visitors.length === 0 ? (
           <Empty title="No visitors match">Try a longer date range or remove filters.</Empty>
         ) : (
@@ -127,11 +131,18 @@ interface Profile {
   /** Left out for viewers who can't see revenue. */
   payments?: Row[];
   revenue?: number;
+  /** Some of the visits before this date are gone. */
+  limitedFrom?: string;
 }
 
 export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
   const { statsBase, meta } = useSite();
+  const [, navigate] = useLocation();
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
+  const { site } = useSite();
+  const { on, watch } = useReplay();
+  // As many as the journey has visits.
+  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
@@ -183,6 +194,9 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
               <Info label="First seen" value={dateTime(Number(v.first_seen), meta?.site.timezone)} />
               <Info label="Last seen" value={timeAgo(Number(v.last_seen))} />
             </dl>
+            <div className="mt-3 -ml-2.5">
+              <ErasePerson who={{ visitor_id: String(v.id) }} name={name} onDone={() => navigate("/visitors")} />
+            </div>
           </Card>
           {first && (
             <Card className="p-5 text-sm">
@@ -221,9 +235,11 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
 
         <Card className="p-5">
           <h3 className="mb-4 font-semibold">Journey</h3>
+          <RangeNote range={data} what="The journey" />
           <div className="space-y-6">
             {data.sessions.map((s) => {
               const events = [...(eventsBySession.get(String(s.id)) ?? [])].reverse();
+              const recording = recorded.data?.recordings.find((r) => r.session_id === s.id);
               const sessionPayments = payments.filter((p) => p.last_session_id === s.id || p.touch_session_id === s.id);
               return (
                 <div key={String(s.id)} className="relative border-l-2 border-zinc-200 pl-5 dark:border-zinc-800">
@@ -238,6 +254,11 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                     <span className="text-xs text-zinc-400">
                       <Flag country={s.country} /> {s.city || countryName(s.country)} · {s.browser} · {duration(Number(s.duration) / 1000)}
                     </span>
+                    {site && recording && (
+                      <a href={recordingLink(site.id, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
+                        <Play className="h-3 w-3" /> Watch
+                      </a>
+                    )}
                   </div>
                   <div className="mt-2 space-y-1">
                     {events.map((e) => (
@@ -246,6 +267,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                           <Target className="h-3.5 w-3.5 text-brand-500" />
                         ) : e.type === "outbound" ? (
                           <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                        ) : e.type === "install" ? (
+                          <Download className="h-3.5 w-3.5 text-brand-500" />
                         ) : (
                           <Eye className="h-3.5 w-3.5 text-zinc-400" />
                         )}
@@ -259,6 +282,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                           </span>
                         ) : e.type === "outbound" ? (
                           <span className="truncate text-zinc-500">Left to {String(e.name)}</span>
+                        ) : e.type === "install" ? (
+                          <span>Installed the app</span>
                         ) : (
                           <span className="truncate font-mono text-xs">{e.path}</span>
                         )}

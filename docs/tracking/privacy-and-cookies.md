@@ -16,6 +16,8 @@ For each visit, OpenRev records:
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |
 | Activity | Pageviews, engaged time (added to the session duration), outbound link clicks, goals and their properties. |
 | Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
+| Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
+| Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week (two at most, if the server falls behind; less with a shorter `RETENTION_DAYS`), then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
 | Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
 | Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
 
@@ -81,7 +83,10 @@ If you show a cookie banner, use the consent build, `/js/script.consent.js`. It 
 - **Before consent:** no cookies and no visitor id in the browser. The server counts the visitor with the daily hash, like in cookieless mode, and the session id lives in the tab's `sessionStorage`.
 - **When the visitor accepts:** the script sets the visitor and session cookies, plus `openrev_consent=1` (1 year), and tells the server. The server moves the current visit (its pageviews, goals and payments, and what `identify` recorded) from the anonymous hash to the new visitor id, even if the visit began before midnight UTC, when the daily hash changes. The script sends it once its earlier request has landed, so the visit exists on the server, and retries twice if it fails. The visit isn't counted twice, and a payment keeps the source that brought the visitor in. Only the current visit moves; earlier visits stay anonymous.
 - **On later visits:** the `openrev_consent` cookie tells the script that the visitor accepted, so it uses cookies from the first pageview.
-- **When the visitor withdraws consent:** the script deletes its three cookies and goes back to cookieless, in a new session.
+- **When the visitor withdraws consent:** the script deletes its three cookies and goes back to cookieless, in a new session. What was measured or recorded on the page and not sent yet is dropped, and the visitor id is taken out of links that were already tagged with it. What was sent before stays: [erase the visitor](#gdpr-notes) to delete it. An id that's already in a Shopify cart stays there until the cart is gone.
+- **Other tabs that are open** follow when the visitor comes back to them, or with the next event they send. Until then, one can go on recording for up to half a minute, but what it recorded after the withdrawal isn't sent. A tab the visitor duplicated before they accepted doesn't hear of a later withdrawal until it's reloaded: it goes on without cookies, but with the same visit id.
+- **When the visitor refuses without having accepted before:** the visit goes on being counted without cookies. Recording and heatmaps stop, also if you turned them on for visitors tracked without cookies. The script doesn't store the answer, so tell it on every page. Most consent tools do.
+- **When consent is given again:** everything starts anew with the next page the visitor opens, in the new session.
 
 Leave **Settings → General → Cookieless mode** off: with it on, the server ignores visitor ids, consent included.
 
@@ -152,10 +157,35 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 - **Where data lives:** on your OpenRev server and database. For the tracking data OpenRev collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.
 - **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention OpenRev in your privacy policy and have a legal basis for it.
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
-- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)).
+- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
 - **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
-- **Deletion:** **Settings → Data** can reset or delete a whole website's data. There's no per-visitor delete button yet; handle individual erasure requests in the database (rows with that visitor id in `visitors` (column `id`), and with that `visitor_id` in `sessions`, `events`, `payments`, `customers`, `checkout_refs` and `test_payments`).
+- **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+
+### Erasing a person from the archive
+
+This is only for you if you set [`RAW_MAX_GB`](../self-hosting/busy-websites.md) and keep an archive of the visits it
+deletes. [Erasing a person](../features/dashboard.md#erasing-a-person) takes them out of the database, but not out of
+the archive. That has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came.
+
+1. **Write down their visitor ids first.** Once they're erased, you can't look them up any more. Search for the person
+   under **Visitors**, by name, email or user id, and open each profile: its address ends with the id. One person can
+   have several, one for each browser.
+2. Erase them in OpenRev.
+3. Take them out of the archive:
+
+   ```bash
+   node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
+   ```
+
+   For an R2 bucket, copy it to a folder first and back afterwards, for example with
+   [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
+
+Keep this order: a day that is archived before you erase them still has their visits.
+
+**Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. Days that still have
+all their visits are added up again without the person. Older ones stay as they are. If you put personal data in paths or
+goal properties, look for it in the table `rollup_stats` (columns `value` and `meta`).
 
 ## Choosing a mode
 

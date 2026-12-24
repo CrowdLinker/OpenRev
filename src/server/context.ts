@@ -8,9 +8,11 @@ import type { ProxyAuthConfig } from "./lib/proxy-auth";
 import type { SmtpConnect } from "./lib/smtp";
 import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
+import type { ArchiveStore } from "./services/archive";
+import type { ReplayStorage } from "./services/replay";
 import type { Site } from "./services/sites";
 
-export const VERSION = "0.2.3";
+export const VERSION = "0.3.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
@@ -53,10 +55,13 @@ export interface AppConfig extends BasePathConfig {
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
   /**
-   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts).
+   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts and
+   * services/raw-rows.ts).
    * 0 / unset = every visit is kept for ever.
    */
   rawMaxGb?: number;
+  /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
+  siteChecksOff?: boolean;
   /**
    * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
    * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
@@ -87,6 +92,18 @@ export interface AppConfig extends BasePathConfig {
   proxyAuth?: ProxyAuthConfig;
 }
 
+/** The answer to a GET request to a website's own page (Site Health). Header names are lowercase. */
+export interface PublicResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  /** The body was longer than was read. */
+  truncated: boolean;
+  /** When the website's certificate ends (Node and Vercel). */
+  certificateEnds: number | null;
+  certificateStarts?: number | null;
+}
+
 export interface Runtime {
   platform: "cloudflare" | "node" | "vercel";
   db: Database;
@@ -110,12 +127,25 @@ export interface Runtime {
    */
   getPublic?: (url: URL, headers: Record<string, string>, maxBytes: number) => Promise<{ status: number; body: string }>;
   /**
+   * GETs a page without following redirects, connecting only to public addresses (Node). Without it, Site Health
+   * uses plain fetch on Cloudflare, where private networks can't be reached, and opens nothing elsewhere.
+   */
+  openPage?: (url: URL, headers: Record<string, string>, opts: { timeoutMs: number; maxBytes: number }) => Promise<PublicResponse>;
+  /**
    * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
    * settings are ignored.
    */
   smtpConnect?: SmtpConnect;
   /** Short-lived cache of whole responses (the Workers Cache API on Cloudflare), used for public share links. */
   responseCache?: ResponseCache;
+  /** How many queries this run may still send, where the database limits them (db/query-budget.ts). */
+  queriesLeft?: () => number;
+  /** On Cloudflare's Free plan, which also lets a run compute for 10 ms only. */
+  freePlan?: boolean;
+  /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
+  archive?: ArchiveStore;
+  /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */
+  replay?: ReplayStorage;
 }
 
 export type AppEnv = {

@@ -35,11 +35,12 @@ export function LogoMark({ className = "h-7 w-7" }: { className?: string }) {
   );
 }
 
-export function Logo({ className = "" }: { className?: string }) {
+/** `compact`: only the mark on phones, where the website's name needs the room. */
+export function Logo({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   return (
     <span className={`inline-flex items-center gap-2 font-semibold tracking-tight ${className}`}>
       <LogoMark />
-      <span>
+      <span className={compact ? "sr-only sm:not-sr-only" : ""}>
         Open<span className="text-brand-600 dark:text-brand-400">Rev</span>
       </span>
     </span>
@@ -63,20 +64,27 @@ export function useTheme(): [boolean, () => void] {
   ];
 }
 
-function SiteSwitcher() {
-  const [location, navigate] = useLocation();
+/** The website whose pages are open. */
+function useOpenSite(): string | null {
+  const [location] = useLocation();
   const match = location.match(/^\/sites\/([a-z0-9]+)/);
-  const siteId = match && match[1] !== "new" ? match[1] : null;
+  return match && match[1] !== "new" ? match[1] : null;
+}
+
+function SiteSwitcher() {
+  const [, navigate] = useLocation();
+  const siteId = useOpenSite();
   const { data } = useApi<{ sites: SiteSummary[] }>(siteId ? "/api/sites" : null);
   if (!siteId) return null;
   const current = data?.sites.find((s) => s.id === siteId);
   return (
     <Dropdown
+      className="max-w-[min(20rem,calc(100vw-6rem))]"
       button={() => (
-        <button className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button className="flex max-w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800">
           <Favicon domain={current?.domain} />
           <span className="max-w-[180px] truncate">{current?.name ?? "…"}</span>
-          <ChevronDown className="h-4 w-4 text-zinc-400" />
+          <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" />
         </button>
       )}
     >
@@ -115,15 +123,19 @@ export function Shell({ children }: { children: ReactNode }) {
   const proxy = instance?.proxyAuth;
   const [dark, toggleTheme] = useTheme();
   const [, navigate] = useLocation();
+  const siteOpen = useOpenSite() !== null;
   return (
     <div className="min-h-screen">
       <header className="print:hidden sticky top-0 z-30 border-b border-zinc-200 bg-white/80 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/80">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
           <Link href="/" className="shrink-0">
-            <Logo />
+            <Logo compact={siteOpen} />
           </Link>
           <span className="text-zinc-300 dark:text-zinc-700">/</span>
-          <SiteSwitcher />
+          {/* The only part that gives way when the row is too long: the name is cut then. */}
+          <div className="min-w-0">
+            <SiteSwitcher />
+          </div>
           <div className="flex-1" />
           <a href="https://github.com/CrowdLinker/OpenRev/tree/main/docs" target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 sm:flex dark:hover:bg-zinc-800 dark:hover:text-zinc-100">
             <BookOpen className="h-4 w-4" /> Docs

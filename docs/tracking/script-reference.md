@@ -52,6 +52,8 @@ The hash and cookieless variants are the same as `script.js` with `data-hash="tr
 | File | When it's loaded |
 | --- | --- |
 | `/js/script.speed.js` | [Page speed](page-speed.md) is on for the website, and this visit is measured |
+| `/js/script.replay.js` | [Session replay](../features/session-replay.md) is on for the website, and this visit is recorded, or the page needs a new picture for its [heatmap](../features/heatmaps.md) |
+| `/js/script.heatmap.js` | [Heatmaps](../features/heatmaps.md) are on for the website, and this page view is measured |
 
 You don't add these yourself. The answer to a pageview names the ones a visit needs (`{"ok":true,"load":["speed"]}`), and the script loads `script.<name>.js` from its own folder once the page has loaded. `openrev.send`, `openrev.pages`, `openrev.api` and the `openrev` event on `window` (a new page, a goal, a change of consent) are for these files; they can change at any time.
 
@@ -170,6 +172,7 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 | `href` | all | Full page URL |
 | `referrer` | all | `document.referrer` |
 | `visitorId`, `sessionId` | all | Ids from the cookies. In cookieless mode `visitorId` is `null` and `sessionId` comes from `sessionStorage` |
+| `status` | `pageview` | The HTTP status of the page that was loaded, when the browser tells it. For [Site Health](../features/site-health.md) |
 | `screenWidth`, `language` | all | Used for device type and language |
 | `hash` | all | `true` in hash-routing mode |
 | `name`, `props` | `goal` | Goal name and properties |

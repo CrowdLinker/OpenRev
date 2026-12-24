@@ -1,8 +1,10 @@
 import type { Runtime } from "../context";
-import { unlimitedReads, type Database } from "../db/types";
+import { unlimitedReads, type Database, type Statement } from "../db/types";
+import { queriesLeft } from "../db/query-budget";
 import { intervalMs, isBillingUnit } from "../lib/billing";
 import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
+import { isErasedToken } from "./erase";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -51,6 +53,8 @@ export const MATCH_REASONS = [
   "no_visit",
   /** The visit was there, and old visits have been deleted since. */
   "visit_deleted",
+  /** The buyer was erased (services/erase.ts). */
+  "erased",
   /** Several visitors have the buyer's email. */
   "shared_email",
   /** The provider says it was sold elsewhere: an invoice, a point of sale, an order made by hand. */
@@ -71,7 +75,7 @@ export type MatchReason = (typeof MATCH_REASONS)[number];
 export type PaymentOrigin = "checkout" | "no_checkout" | "invoice" | "pos" | "admin";
 const OUTSIDE = new Set<string>(["invoice", "pos", "admin"]);
 /** Reasons that a renewal or refund shares with the sale it goes back to. */
-const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing"]);
+const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing", "erased"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -120,6 +124,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
  */
 export async function explainUntraced(rt: Runtime, site: Site, p: Explained, relatedTransactionId?: string | null): Promise<MatchReason | null> {
   const db = rt.db;
+  if (isErasedToken(p.customer_id)) return "erased";
   if (p.type === "new" && p.origin && OUTSIDE.has(p.origin)) return "outside_website";
 
   const ts = Number(p.ts);
@@ -216,6 +221,24 @@ const OLD_UNTRACED = 100;
 /** D1 allows 100 parameters per statement. */
 const IDS = 90;
 
+const AT_ONCE = 10;
+
+/**
+ * The first payments that don't depend on each other, and the others. A renewal takes over what's found for the payment
+ * before it, so of one customer or subscription there's only the first.
+ */
+function apart(payments: PaymentRow[], most: number): [PaymentRow[], PaymentRow[]] {
+  const seen = new Set<string>();
+  const now: PaymentRow[] = [];
+  const later: PaymentRow[] = [];
+  for (const p of payments) {
+    const keys = [p.customer_id && `c ${p.site_id} ${p.customer_id}`, p.subscription_id && `s ${p.site_id} ${p.subscription_id}`].filter((k) => !!k) as string[];
+    (now.length < most && !keys.some((k) => seen.has(k)) ? now : later).push(p);
+    for (const k of keys) seen.add(k);
+  }
+  return [now, later];
+}
+
 /**
  * Fills in payments that have neither a reason nor a visit and method: imported ones, and those stored before these
  * were kept. Oldest first, since a renewal's reason depends on the first sale. Every payment it looks at gets one or the other, so each run
@@ -226,26 +249,42 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
     "SELECT * FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id LIMIT ?",
     [limits.payments],
   );
+  const before = queriesLeft(rt);
   const traced = rows.filter((p) => p.last_session_id).map((p) => p.id);
+  const methods: Statement[] = [];
   for (let i = 0; i < traced.length; i += IDS) {
     const ids = traced.slice(i, i + IDS);
     // The success page's report is still there for 60 days; what else led to the visitor wasn't kept.
-    await rt.db.run(
-      `UPDATE payments SET match_method = CASE WHEN EXISTS (
+    methods.push({
+      sql: `UPDATE payments SET match_method = CASE WHEN EXISTS (
           SELECT 1 FROM checkout_refs c WHERE c.site_id = payments.site_id AND c.ref = payments.ref AND c.visitor_id = payments.visitor_id)
         THEN 'success_page' ELSE 'unknown' END
         WHERE match_method IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
-      ids,
-    );
+      params: ids,
+    });
   }
-  const sites = new Map<string, Site | null>();
+  if (methods.length) await rt.db.batch(methods);
+  const sites = new Map<string, Promise<Site | null>>();
+  const siteOf = (id: string) => sites.get(id) ?? (sites.set(id, getSite(rt.db, id)), sites.get(id)!);
   const untraced = rows.filter((p) => !p.last_session_id).slice(0, limits.untraced);
-  for (const p of untraced) {
-    if (!sites.has(p.site_id)) sites.set(p.site_id, await getSite(rt.db, p.site_id));
-    const site = sites.get(p.site_id);
-    if (await linkLikeCustomer(rt.db, p.site_id, p)) continue;
-    const reason = (site && (await explainUntraced(rt, site, p))) || "unknown";
-    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_reason IS NULL", [reason, p.id]);
+  let rest = untraced;
+  // What a few can take. The next run goes on with the others, on the Free plan sooner, for the 10 ms a run may compute for.
+  while (rest.length && queriesLeft(rt) >= 12 && !(rt.freePlan && before - queriesLeft(rt) >= 8)) {
+    // On D1 what several ask at once is one query. Each may then still write by itself.
+    const [now, later] = apart(rest, rt.db.limitedQueries ? Math.min(AT_ONCE, queriesLeft(rt) - 10) : 1);
+    const done = await Promise.allSettled(
+      now.map(async (p): Promise<Statement[]> => {
+        const site = await siteOf(p.site_id);
+        if (await linkLikeCustomer(rt.db, p.site_id, p)) return [];
+        const reason = (site && (await explainUntraced(rt, site, p))) || "unknown";
+        return [{ sql: "UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_reason IS NULL", params: [reason, p.id] }];
+      }),
+    );
+    const reasons = done.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    if (reasons.length) await rt.db.batch(reasons);
+    const failed = done.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+    rest = later;
   }
   return traced.length + untraced.length;
 }

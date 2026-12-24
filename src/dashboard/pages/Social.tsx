@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { PeriodPicker } from "../components/Filters";
 import { HnLogo, XLogo } from "../components/Social";
+import { RangeNote } from "../components/RangeNote";
 import { Avatar, Card, Empty, ErrorBox, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -41,7 +42,7 @@ interface PlatformSummary {
 
 interface SocialResponse {
   currency: string;
-  range: { from: number; to: number };
+  range: { from: number; to: number; limitedFrom?: string };
   summary: { mentions: number; x?: PlatformSummary; hn?: PlatformSummary };
   posts: SocialPostRow[];
   profiles: SocialPostRow[];
@@ -165,7 +166,9 @@ export function SocialPage() {
             {!hideRevenue && <Tile label="Revenue from posts" value={money(creditedRevenue, cur)} sub={`from ${num(credited, false)} matched visits`} tone="money" />}
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <RangeNote range={d.range} what="The count of visits and revenue" />
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
             <Card className="p-4">
               <h3 className="mb-3 text-sm font-semibold">Posts</h3>
               {!d.posts.length ? (

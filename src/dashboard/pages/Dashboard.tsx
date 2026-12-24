@@ -1,11 +1,14 @@
 import { History, StickyNote, Star, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
+import { HeatmapLink, WatchLink } from "../components/RecordingsLink";
 import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
+import { InstallsCard } from "../components/Installs";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
@@ -13,7 +16,7 @@ import { api, useApi, useLocalStorage } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { change, money, num, pct } from "../lib/format";
 import { addFilter, toSearch, useDashQuery } from "../lib/query";
-import type { BreakdownRow, FunnelResult, Metrics, Note, Overview, Timeseries } from "../lib/types";
+import type { BreakdownRow, FunnelResult, Metrics, Note, Overview, RangeInfo, Timeseries } from "../lib/types";
 
 function Kpi({
   label,
@@ -77,7 +80,7 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
   if (!c) return <div className="h-[88px]" />;
   return (
     <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7">
-      <Kpi label="Visitors" value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
+      <Kpi label={overview?.range?.estimated ? "Visitors (about)" : "Visitors"} value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
       {showRevenue ? (
         <>
           <Kpi
@@ -233,6 +236,7 @@ function GoalModal({ goal, onClose, onFilter, onSetKpi, isKpi, canEdit: editable
             <Star className="h-4 w-4" /> {isKpi ? "Remove as #1 KPI" : "Set as #1 KPI"}
           </Button>
         )}
+        <WatchLink find={{ goal: goal.value }} label="Watch these visits" className="mr-auto text-sm" />
         <Button variant="primary" onClick={onFilter}>
           Filter dashboard
         </Button>
@@ -250,7 +254,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function FunnelBars({ results, currency, showRevenue }: { results: FunnelResult[]; currency: string; showRevenue: boolean }) {
+export function FunnelBars({ results, currency, showRevenue, funnelId }: { results: FunnelResult[]; currency: string; showRevenue: boolean; funnelId?: string }) {
   const max = Math.max(1, results[0]?.visitors ?? 1);
   return (
     <div className="space-y-2.5">
@@ -264,12 +268,13 @@ export function FunnelBars({ results, currency, showRevenue }: { results: Funnel
             <span className="shrink-0 text-xs text-zinc-500 tabular">
               {num(r.visitors, false)} · {pct(r.conversion_rate)}
               {showRevenue && r.revenue > 0 && <span className="ml-1 text-money-600"> · {money(r.revenue, currency, { compact: true })}</span>}
+              {funnelId && r.visitors > 0 && <WatchLink find={{ funnel: funnelId, step: String(i) }} className="ml-2" />}
             </span>
           </div>
           <div className="h-6 overflow-hidden rounded-md bg-zinc-100 dark:bg-zinc-800">
             <div className="h-full rounded-md bg-gradient-to-r from-brand-500 to-brand-400" style={{ width: `${(r.visitors / max) * 100}%` }} />
           </div>
-          {i > 0 && r.dropoff > 0 && <div className="mt-0.5 text-[11px] text-red-500">−{num(r.dropoff, false)} dropped ({pct(1 - r.step_conversion_rate)})</div>}
+          {i > 0 && r.dropoff > 0 && <div className="mt-0.5 text-[11px] text-red-500">−{num(r.dropoff, false)} dropped ({pct(1 - r.step_conversion_rate)}){funnelId && <WatchLink find={{ funnel: funnelId, step: String(i - 1), left: "1" }} label="Watch them" className="ml-2" />}</div>}
         </div>
       ))}
     </div>
@@ -289,7 +294,7 @@ function FunnelPanel() {
   const funnels = meta?.funnels ?? [];
   const [funnelId, setFunnelId] = useLocalStorage<string | null>(`openrev_funnel_${meta?.site.id}`, null);
   const current = funnels.find((f) => f.id === funnelId) ?? funnels[0];
-  const { data, loading } = useApi<{ results: FunnelResult[] }>(current ? `${statsBase}/funnels/${current.id}?${toSearch(q)}` : null);
+  const { data, loading } = useApi<{ range?: RangeInfo; results: FunnelResult[] }>(current ? `${statsBase}/funnels/${current.id}?${toSearch(q)}` : null);
   return (
     <div className="card flex flex-col p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -317,6 +322,7 @@ function FunnelPanel() {
         <>
           <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} />
           <PaymentStepsHidden steps={current.steps} />
+          <RangeNote range={data.range} what="The funnel" />
         </>
       ) : null}
     </div>
@@ -391,13 +397,18 @@ export function DashboardPage() {
   const notes = useApi<{ notes: Note[] }>(`${statsBase}/notes?${search}`);
   const realtime = useApi<{ visitors: number }>(`${statsBase}/live`, { poll: 15000 });
   const currency = overview.data?.currency ?? meta?.site.currency ?? "USD";
+  const page = q.filters.find((f) => f.dim === "page" && f.op === "is");
   const effectiveMetric = !showRevenue && (metric === "conversion_rate" || metric === "revenue_per_visitor") ? "visitors" : metric === "conversions" && !overview.data?.current.kpi ? "visitors" : metric;
 
   return (
     <div className="space-y-4">
       <SetupChecklist />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <FilterBar />
+        <div className="flex flex-wrap items-center gap-3">
+          <FilterBar />
+          {q.filters.length > 0 && <WatchLink find={{}} label="Watch these visits" />}
+          {page && <HeatmapLink path={page.values[0]} />}
+        </div>
         <div className="flex items-center gap-2">
           {!isPublic && canEdit(role) && (
             <Button size="sm" variant="ghost" onClick={() => setNoteOpen(true)} title="Add a note to the chart">
@@ -443,6 +454,7 @@ export function DashboardPage() {
             </div>
           )}
           <ImportedNote range={overview.data?.range} filtered={q.filters.length > 0} />
+          <RangeNote range={overview.data?.range} what="With filters, this" />
         </div>
       </Card>
 
@@ -492,6 +504,7 @@ export function DashboardPage() {
         />
         <GoalsPanel />
         <FunnelPanel />
+        <InstallsCard />
       </div>
       {site && <NoteModal open={noteOpen} onClose={() => setNoteOpen(false)} siteId={site.id} onSaved={notes.reload} />}
     </div>

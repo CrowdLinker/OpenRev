@@ -1,5 +1,5 @@
 import { parseInterval } from "../lib/billing";
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import type { ImportPage, PaymentProvider, ProviderConfig, ProviderResult, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
@@ -120,6 +120,7 @@ export function parsePolarEvent(event: Obj, products: Set<string> | null = null)
   const data: Obj = event.data ?? {};
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
   // A refund is the order's own event (order.refunded carries the order), so it follows the order's product.
   const skip =
     type === "order.paid" || type === "order.refunded"
@@ -157,7 +158,12 @@ export function parsePolarEvent(event: Obj, products: Set<string> | null = null)
       break;
     }
     case "subscription.created": {
-      if (data.status === "trialing") goals.push(subGoal("trial_started"));
+      if (data.status === "trialing") {
+        goals.push(subGoal("trial_started"));
+        const started = toMs(data.trial_start) ?? toMs(data.created_at) ?? toMs(event.timestamp);
+        // What it's charged first is then a new customer's payment. Nothing was paid before the trial, so its start will do.
+        if (data.id && started) links.push({ transactionId: `trial_${data.id}`, subscriptionId: String(data.id), trialEndedAt: started });
+      }
       break;
     }
     case "subscription.canceled": {
@@ -171,7 +177,7 @@ export function parsePolarEvent(event: Obj, products: Set<string> | null = null)
     default:
       return { payments, ignored: `unhandled event ${type}` };
   }
-  return { payments, goals };
+  return { payments, goals, links };
 }
 
 export const polar: PaymentProvider = {

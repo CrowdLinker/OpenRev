@@ -2,7 +2,7 @@
 // crypto.getRandomValues for the visitor and session ids: React Native has no secure random source of its own.
 import "react-native-get-random-values";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AppState, Dimensions, Linking, Platform } from "react-native";
+import { AppState, Dimensions, Linking, NativeModules, Platform } from "react-native";
 import { createClient, VERSION } from "./core.js";
 
 export { VERSION };
@@ -33,10 +33,19 @@ function platformInfo() {
   };
 }
 
+/** The native part of this package. Missing in Expo Go, on the web, and in an app that wasn't built again since 0.2. */
+function installReader({ appleAds = false, applePostbacks = false }) {
+  const native = NativeModules.OpenRevInstall;
+  if (!native?.read) return undefined;
+  // Later, the app may have set a conversion value of its own.
+  return (first) => native.read({ appleAds: !!appleAds, applePostbacks: !!applePostbacks && first });
+}
+
 const OpenRev = {
   /**
    * Starts tracking. Options: host, websiteId, appId (bundle id or package name), appVersion, debug,
-   * deepLinks (default true: reads the link that opened the app, and later ones), storage (default AsyncStorage).
+   * deepLinks (default true: reads the link that opened the app, and later ones), storage (default AsyncStorage),
+   * appleAds and applePostbacks (default false: see docs/tracking/app-installs.md).
    */
   init(options) {
     if (client) return client;
@@ -44,6 +53,7 @@ const OpenRev = {
     client = createClient({
       storage: AsyncStorage,
       platform: platformInfo(),
+      readInstall: installReader(options),
       initialURL: deepLinks ? Linking.getInitialURL().catch(() => null) : null,
       ...options,
     });
