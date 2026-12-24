@@ -88,6 +88,7 @@ Set variables in `wrangler.jsonc` → `vars`, and secrets with `npx wrangler sec
 | `OPENREV_EMAIL_FROM` | var | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | var | `true`: email alerts only go to people who can see the website ([email](configuration.md#email)). |
 | `RETENTION_DAYS` | var | Delete raw events/sessions older than N days. |
+| `D1_QUERIES_PER_RUN` | var | How many D1 queries one run of the background jobs may use. Default `50`, which is the Free plan's limit. On Workers Paid, set `1000` ([more](#background-jobs)). |
 | `GOOGLE_CLIENT_ID` | var | Google OAuth client for **Connect with Google** (GA4 imports, Search Console). See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | secret | That client's secret. |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID`, `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | var, var, secret | Instead of a Google client: an [OAuth proxy](google-oauth.md#sharing-one-google-client-between-instances) that holds it. |
@@ -108,6 +109,17 @@ If you used the Deploy button, pull upstream changes into your copy of the repos
 - D1 databases can grow to 10 GB on the Workers Paid plan. On the free plan each database is limited to 500 MB, and 5 GB is the total D1 storage for the account. Use `RETENTION_DAYS` to cap raw data.
 - The free Workers plan allows 100k requests/day. Sites with more traffic should use the Workers Paid plan ($5/month for 10M requests).
 - Queries run directly on D1; dashboards stay fast up to several million events per month. For very large sites, consider [PostgreSQL on Node/Docker](docker.md).
+
+### Background jobs
+
+Every 10 minutes, OpenRev checks alerts, syncs connected services, cleans up and so on. Cloudflare lets one such run send
+50 queries to D1 on the Free plan and 1,000 on Workers Paid. OpenRev counts them and stops in time. What's left is done
+in the next runs, and what waited longest goes first. So with many websites on the Free plan, things can come a bit
+later: a daily summary, for example, some minutes after its hour, or a sync every 20 to 40 minutes instead of every 10.
+
+On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000` so that more is done in each run. With `RAW_MAX_GB`, which needs the
+Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
+the jobs that need them fail.
 
 ### Busy database
 

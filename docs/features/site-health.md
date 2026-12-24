@@ -17,7 +17,8 @@ It works from what OpenRev already has. It asks nothing of your website, and the
 A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits
 and 10 slow ones are listed at a time.
 
-Each website is checked every 6 hours. With more than about 36 websites on Cloudflare, or 280 elsewhere, each has its
+Each website is checked every 6 hours. With more than about 18 websites on
+Cloudflare's Free plan, 36 on Workers Paid, or 280 elsewhere, each has its
 turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
 when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
 after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
