@@ -1,0 +1,69 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * With RAW_MAX_GB, visits and events of old days are deleted and only their daily totals stay (services/raw-rows.ts).
+ * What stays of the rows: everything of people who paid, and a few visits of people who are identified.
+ *
+ * So everything that reads `sessions` or `events` has to be on this list, with what it does about that:
+ *
+ * - totals: reads those days from their totals.
+ * - from: only covers the days whose visits are there, and says from which date (`limitedFrom`, `visits_from`).
+ * - paid: only reads visits that payments are credited to. They stay.
+ * - recent: only reads the last days, never more than 35, or what is happening now.
+ * - job: makes the totals, or deletes rows.
+ *
+ * Beware of comparing buyers with all visitors over old days: the buyers' visits are there, and the others' aren't.
+ */
+const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
+  "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
+  "routes/stats.ts": [["recent"], "visitors online"],
+  "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
+  "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
+  "services/archive.ts": [["job"], "copies a day before it's deleted"],
+  "services/badge.ts": [["recent"], "visitors today and online"],
+  "services/by-hand.ts": [["paid"], "sources set by hand, kept with their payment"],
+  "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
+  "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
+  "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/health.ts": [["recent", "paid"], "Site Health: visits of the last 30 days at most, and which pages the buyers of those days had seen before"],
+  "services/imports.ts": [["totals"], "the first day OpenRev counted itself"],
+  "services/ingest.ts": [["recent", "job"], "stores visits; a late goal is added to its day's totals"],
+  "services/installs.ts": [["recent"], "which visit led to an install, once, when the app is first opened: what is left; the report reads installs and payments only"],
+  "services/match.ts": [["totals", "paid"], "why a payment has no source: the first day comes from the totals too"],
+  "services/mrr.ts": [["paid"], "the visits of subscribers"],
+  "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
+  "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
+  "services/raw-rows.ts": [["job"], "deletes a day's rows"],
+  "services/replay.ts": [["recent"], "the visit that is being recorded; recordings keep what they need of it, and go after their own number of days"],
+  "services/retention.ts": [["job"], "RETENTION_DAYS"],
+  "services/rollup-reports.ts": [["totals"], "the reports from totals, and raw rows for the days after them"],
+  "services/rollups.ts": [["job"], "makes the totals"],
+  "services/search-console.ts": [["paid"], "revenue per landing page"],
+  "services/seller-report.ts": [["paid", "totals"], "sales by source; its traffic comes from the reports in stats.ts"],
+  "services/setup.ts": [["totals"], "whether there ever was a visit: also takes a day with totals"],
+  "services/social.ts": [["from"], "visits per post"],
+  "services/speed-report.ts": [["from"], "fast and slow visits; the speeds have their own counters"],
+  "services/speed.ts": [["recent"], "the visit that is being measured, and today's pageviews"],
+  "services/stats.ts": [["totals", "from", "paid", "recent"], "the dashboard: totals without filters; from a date with filters, funnels, journeys and visitors"],
+  "services/suggest.ts": [["paid", "recent"], "visits around a payment without a source: what is left"],
+  "services/test-checkout.ts": [["recent"], "the visit of a test payment"],
+  "services/test-payments.ts": [["recent"], "the visit of a test payment"],
+  "services/traced.ts": [["paid"], "how much revenue has a source"],
+  "services/usage.ts": [["totals"], "pageviews per month"],
+};
+
+const ROOT = join(__dirname, "../src/server");
+const SQL = /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:sessions|events)\b|"sessions", "started_at"|"events", "ts"/;
+
+describe("reading visits that may have been deleted", () => {
+  it("is on the list for every file that reads sessions or events", () => {
+    const files = (readdirSync(ROOT, { recursive: true }) as string[])
+      .map((f) => f.replaceAll("\\", "/"))
+      .filter((f) => f.endsWith(".ts") && f !== "db/migrations.ts" && SQL.test(readFileSync(join(ROOT, f), "utf8")));
+    expect(files.length).toBeGreaterThan(20);
+    // A new file here? Old visits may be gone while their totals stay: see above for what it can do, and add it.
+    expect(files.sort()).toEqual(Object.keys(READS).sort());
+  });
+});

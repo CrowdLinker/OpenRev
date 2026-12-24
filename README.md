@@ -215,7 +215,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 | [Stripe](docs/revenue/stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ |
 | [Lemon Squeezy](docs/revenue/lemonsqueezy.md) | Orders, subscription renewals, refunds | ✅ |
 | [Polar](docs/revenue/polar.md) | Orders, renewals, refunds | ✅ (beta) |
-| [Paddle Billing](docs/revenue/paddle.md) | Transactions, renewals, refunds and chargebacks | ✅ (beta) |
+| [Paddle Billing](docs/revenue/paddle.md) | Transactions, renewals, refunds and chargebacks | ✅ |
 | [Shopify](docs/revenue/shopify.md) | Paid orders, refunds | |
 | [Dodo Payments](docs/revenue/dodo.md) | Payments, renewals, refunds | ✅ (beta) |
 | [Creem](docs/revenue/creem.md) | Checkouts, subscription payments, refunds | |

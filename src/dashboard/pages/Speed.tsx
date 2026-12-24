@@ -1,6 +1,7 @@
 import { Gauge, Info } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PeriodPicker } from "../components/Filters";
+import { RangeNote } from "../components/RangeNote";
 import { Button, Card, cx, DeviceIcon, Empty, ErrorBox, Flag, Spinner, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
@@ -38,7 +39,7 @@ type ValueRow = Stats & { value: string };
 
 interface SpeedResponse {
   currency: string;
-  range: { from: number; to: number; interval: string };
+  range: { from: number; to: number; interval: string; estimated?: boolean };
   enabled: boolean;
   sample_rate: number;
   interval: string;
@@ -48,6 +49,8 @@ interface SpeedResponse {
   converted_by: "purchase" | "goal" | null;
   goal: string | null;
   visits: FastSlow | null;
+  /** The date from which `visits` counts, when older visits were deleted. */
+  visits_from: string | null;
   pages: PageRow[];
   devices: ValueRow[];
   countries: ValueRow[];
@@ -254,6 +257,7 @@ function FastSlowCard({ d }: { d: SpeedResponse }) {
       <h3 className="mb-2 text-sm font-semibold">Do slow pages cost you conversions?</h3>
       {body}
       <p className="mt-3 text-xs text-zinc-500">A visit is fast when its main content showed within 2.5 seconds, on average over its measured pages.</p>
+      {d.visits_from && <RangeNote range={{ limitedFrom: d.visits_from }} what="This comparison" />}
     </Card>
   );
 }
@@ -340,7 +344,7 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
                     {m.short}
                   </th>
                 ))}
-                {table === "pages" ? <th className="pb-2 text-right font-medium">Visitors</th> : <th className="pb-2 text-right font-medium">Measured</th>}
+                {table === "pages" ? <th className="pb-2 text-right font-medium">{d.range.estimated ? "Visitors (about)" : "Visitors"}</th> : <th className="pb-2 text-right font-medium">Measured</th>}
                 {revenue && <th className="pb-2 text-right font-medium">Revenue</th>}
                 {table === "pages" && d.converted_by && (
                   <th className="hidden pb-2 text-right font-medium md:table-cell" title="Conversion rate of visits where the page was fast, and where it was slow">

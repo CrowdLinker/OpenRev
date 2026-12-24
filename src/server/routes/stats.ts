@@ -8,7 +8,7 @@ import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
-import { profitGroup, profitReport } from "../services/profit";
+import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { hasSocialPosts, socialReport } from "../services/social";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
@@ -117,7 +117,7 @@ export function statsRoutes() {
   app.get("/goals/:goal/properties", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
-    return c.json({ properties: await stats.goalProperties(c.get("rt").db, q, c.req.param("goal")) });
+    return c.json({ range: rangeInfo(q), properties: await stats.goalProperties(c.get("rt").db, q, c.req.param("goal")) });
   });
 
   /** Lightweight "visitors online" counter for the dashboard header. */
@@ -157,7 +157,7 @@ export function statsRoutes() {
       limit: Number(c.req.query("limit") || 50),
       offset: Number(c.req.query("offset") || 0),
     });
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, visitors: rows });
+    return send(c, { range: rangeInfo(q, c.req.query("customers") === "1" ? "payments" : "visits"), currency: q.site.currency, visitors: rows });
   });
 
   app.get("/visitors/:visitorId", async (c) => {
@@ -178,7 +178,7 @@ export function statsRoutes() {
       offset: Number(c.req.query("offset") || 0),
     });
     if (c.get("isPublic")) rows = rows.map((r) => scrub(r));
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, payments: rows });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, payments: rows });
   });
 
   app.get("/ltv", async (c) => {
@@ -186,7 +186,7 @@ export function statsRoutes() {
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = (c.req.query("group") ?? "source") as "source" | "channel" | "country" | "utm_campaign";
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, rows: await stats.customerLtv(c.get("rt").db, q, group) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, rows: await stats.customerLtv(c.get("rt").db, q, group) });
   });
 
   app.get("/mrr", async (c) => {
@@ -194,7 +194,7 @@ export function statsRoutes() {
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const report = await mrrReport(c.get("rt").db, q);
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, interval: q.range.interval, ...report });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, interval: q.range.interval, ...report });
   });
 
   /** "Revenue traced". Members only: it's about how the checkout is set up. */
@@ -202,28 +202,28 @@ export function statsRoutes() {
     if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...(await tracedRevenue(c.get("rt").db, q)) });
   });
 
   /** App installs by source. Members only. */
   app.get("/installs", async (c) => {
     if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
     const q = await statsQuery(c, c.get("site"));
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...(await installReport(c.get("rt").db, q, installGroup(c.req.query("group")))) });
+    return send(c, { range: rangeInfo(q, "payments"), currency: q.site.currency, ...(await installReport(c.get("rt").db, q, installGroup(c.req.query("group")))) });
   });
 
   app.get("/crawlers", async (c) => {
     shared(c, "crawlers");
     const q = await statsQuery(c, c.get("site"));
     const report = await crawlerReport(c.get("rt").db, q, { timezone: c.get("site").timezone, category: c.req.query("category") });
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
+    return send(c, { range: rangeInfo({ ...q, filters: [] }), currency: q.site.currency, ...report });
   });
 
   app.get("/social", async (c) => {
     shared(c, "social");
     const q = await statsQuery(c, c.get("site"));
     const report = await socialReport(c.get("rt").db, q, { platform: c.req.query("platform"), limit: Number(c.req.query("limit")) || undefined });
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
+    return send(c, { range: rangeInfo(q, "visits"), currency: q.site.currency, ...report });
   });
 
   // For members only: how slow a website is isn't something a share link was made to show.
@@ -248,7 +248,7 @@ export function statsRoutes() {
       limit: Number(c.req.query("limit") || 10),
       sort: sort === "revenue" || sort === "impressions" ? sort : "clicks",
     });
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
+    return send(c, { range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
 
   app.get("/profit", async (c) => {
@@ -257,7 +257,7 @@ export function statsRoutes() {
     if (!showsCosts(c)) fail(403, "This public dashboard doesn't share this.");
     const q = await statsQuery(c, c.get("site"));
     const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, ...report });
+    return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 
   app.get("/mrr/breakdown", async (c) => {
@@ -265,7 +265,7 @@ export function statsRoutes() {
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = mrrGroup(c.req.query("group"));
-    return c.json({ range: rangeInfo(q), currency: q.site.currency, group, rows: await mrrBreakdown(c.get("rt").db, q, group) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, group, rows: await mrrBreakdown(c.get("rt").db, q, group) });
   });
 
   // The Dashboard shows a funnel too.
@@ -281,14 +281,14 @@ export function statsRoutes() {
     if (!row) fail(404, "Funnel not found");
     const q = await statsQuery(c, site);
     const steps = JSON.parse(row.steps) as stats.FunnelStep[];
-    return send(c, { range: rangeInfo(q), currency: site.currency, funnel: { id: row.id, name: row.name, steps }, results: await stats.funnelResults(c.get("rt").db, q, steps) });
+    return send(c, { range: rangeInfo(q, "visits"), currency: site.currency, funnel: { id: row.id, name: row.name, steps }, results: await stats.funnelResults(c.get("rt").db, q, steps) });
   });
 
   app.post("/funnels/preview", async (c) => {
     shared(c, "funnels");
     const body = await readJson<{ steps?: stats.FunnelStep[] }>(c);
     const q = await statsQuery(c, c.get("site"));
-    return send(c, { results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
+    return send(c, { range: rangeInfo(q, "visits"), results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
   });
 
   app.get("/notes", async (c) => {
@@ -304,10 +304,7 @@ export function statsRoutes() {
     const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
     const [funnels, goals, imports, searchConsole, crawlers, social, installs, costs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
-      db.all<{ name: string }>(
-        "SELECT DISTINCT name FROM events WHERE site_id = ? AND type = 'goal' AND ts > ? ORDER BY name LIMIT 200",
-        [site.id, Date.now() - 365 * 24 * 60 * 60 * 1000],
-      ),
+      stats.goalNames(db, site),
       db.all<{ source: string; date_from: string; date_to: string }>(
         "SELECT source, date_from, date_to FROM imports WHERE site_id = ? AND status = 'done' ORDER BY date_from",
         [site.id],
@@ -333,7 +330,7 @@ export function statsRoutes() {
       canSeeRevenue: c.get("canSeeRevenue"),
       // Funnels and goal names (with the #1 KPI above) only go to share links that show them (the Dashboard, the Funnels tab, the visitor filter).
       funnels: has("dashboard", "funnels") ? funnels.map((f) => ({ id: f.id, name: f.name, steps: JSON.parse(f.steps) })) : [],
-      goals: has("dashboard", "visitors") ? goals.map((g) => g.name) : [],
+      goals: has("dashboard", "visitors") ? goals : [],
       /** Completed history imports: the dashboard says when a chart includes them, or leaves them out under filters. */
       imports,
       /** Whether Google Search Console is connected, so the dashboard shows search keywords. */

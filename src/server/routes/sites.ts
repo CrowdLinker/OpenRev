@@ -13,6 +13,7 @@ import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
 import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
@@ -327,14 +328,14 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "owner");
-    await c.get("rt").db.batch(deleteSiteStatements(site.id, true));
+    await c.get("rt").db.batch([...deleteSiteStatements(site.id, true), ...(c.get("rt").archive ? [archiveDeleteStatement(site.id)] : [])]);
     invalidateSite(site.id);
     return c.json({ ok: true });
   });
 
   app.post("/sites/:siteId/reset", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "owner");
-    await c.get("rt").db.batch(deleteSiteStatements(site.id, false));
+    await c.get("rt").db.batch([...deleteSiteStatements(site.id, false), ...(c.get("rt").archive ? [archiveDeleteStatement(site.id)] : [])]);
     return c.json({ ok: true });
   });
 
@@ -347,7 +348,9 @@ export function siteRoutes() {
       [site.id],
     );
     const count = await db.first<{ c: number }>("SELECT COUNT(*) AS c FROM events WHERE site_id = ?", [site.id]);
-    return c.json({ installed: !!last, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
+    // The events may all have been deleted since, and only their days' totals are left.
+    const before = last ? null : await db.first("SELECT 1 AS found FROM rollup_days WHERE site_id = ? AND visits > 0 LIMIT 1", [site.id]);
+    return c.json({ installed: !!last || !!before, lastEvent: last ? { ...last, ts: Number(last.ts) } : null, events: Number(count?.c ?? 0) });
   });
 
   app.post("/sites/:siteId/share", async (c) => {
@@ -1128,7 +1131,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     deleteSiteRecordings(siteId),
     ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     ...deleteDrafts(siteId),
-    { sql: "DELETE FROM instance WHERE key = ?", params: [`rollup-problem:${siteId}`] },
+    { sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [`rollup-problem:${siteId}`, `delete-problem:${siteId}`] },
     { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
     deleteRefusal(siteId),
   ];

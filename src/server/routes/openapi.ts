@@ -33,9 +33,28 @@ export function openApiSpec(base: string) {
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
       schemas: {
+        Range: {
+          type: "object",
+          description: "What a report covers.",
+          properties: {
+            period: { type: "string" },
+            from: { type: "integer", description: "Epoch milliseconds." },
+            to: { type: "integer", description: "Epoch milliseconds, exclusive." },
+            fromDate: { type: "string", format: "date" },
+            toDate: { type: "string", format: "date" },
+            interval: { type: "string", enum: ["hour", "day", "week", "month"] },
+            timezone: { type: "string" },
+            estimated: { type: "boolean", description: "`true`: visitors are an estimate, counted from daily totals. Other numbers are exact. Left out otherwise." },
+            limitedFrom: {
+              type: "string",
+              format: "date",
+              description: "The report only covers visits from this date on: of the days before, only daily totals are kept, and this report (or its filters) needs the visits. Left out when it covers the whole range.",
+            },
+          },
+        },
         Envelope: {
           type: "object",
-          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
+          properties: { status: { type: "string", enum: ["success", "error"] }, data: {}, range: { $ref: "#/components/schemas/Range" }, error: { type: "object", properties: { code: { type: "integer" }, message: { type: "string" } } } },
         },
         PaymentInput: {
           type: "object",

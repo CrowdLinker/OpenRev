@@ -29,6 +29,7 @@ import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
+import { folderArchive } from "./archive-node";
 import { folderStore } from "./folder-store";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
@@ -178,6 +179,7 @@ async function main() {
       ...basePathConfigFromEnv(env),
       proxyAuth: proxyAuthConfigFromEnv(env),
     },
+    archive: env.ARCHIVE_DIR ? folderArchive(env.ARCHIVE_DIR) : undefined,
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,
     // With SQLite the disk is kept, so recordings can go next to the database. With PostgreSQL it may not be: many hosts

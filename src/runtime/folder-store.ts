@@ -15,7 +15,7 @@ export function folderStore(dir: string): ObjectStore {
       const path = file(key);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const disk = await statfs(dirname(path));
-      if (disk.bavail * disk.bsize < Math.min(KEEP_FREE, (disk.blocks * disk.bsize) / 10)) throw new Error("The disk is almost full: recordings aren't stored");
+      if (disk.bavail * disk.bsize < Math.min(KEEP_FREE, (disk.blocks * disk.bsize) / 10)) throw new Error("The disk is almost full: nothing was stored");
       // Under its own name only once it's whole.
       const draft = `${path}.${randomUUID()}.tmp`;
       // The folder may go between the two, when the last file in it is deleted.

@@ -55,8 +55,9 @@ export async function noteRefusal(db: Database, siteId: unknown, reason: string 
   await db.run(
     `INSERT INTO instance (key, value)
      SELECT ?, ? FROM sites WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE site_id = ?)
+       AND NOT EXISTS (SELECT 1 FROM rollup_days WHERE site_id = ? AND visits > 0)
      ON CONFLICT (key) DO ${bot ? "NOTHING" : "UPDATE SET value = excluded.value"}`,
-    [refusalKey(siteId), JSON.stringify({ reason, hostname }), siteId, siteId],
+    [refusalKey(siteId), JSON.stringify({ reason, hostname }), siteId, siteId, siteId],
   );
 }
 
@@ -135,7 +136,8 @@ const SETTLED_MS = 30 * 86_400_000;
  */
 export async function setupSteps(rt: Runtime, site: Site): Promise<{ steps: SetupStep[]; shown: boolean }> {
   const [seen, refused, rows] = await Promise.all([
-    rt.db.first("SELECT id FROM sessions WHERE site_id = ? LIMIT 1", [site.id]),
+    // Or a day with visits: they may all have been deleted since.
+    rt.db.first("SELECT id FROM sessions WHERE site_id = ? UNION ALL SELECT site_id FROM rollup_days WHERE site_id = ? AND visits > 0 LIMIT 1", [site.id, site.id]),
     rt.db.first<{ value: string }>("SELECT value FROM instance WHERE key = ?", [refusalKey(site.id)]),
     rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
   ]);

@@ -662,6 +662,17 @@ CREATE TABLE IF NOT EXISTS rollup_stats (
 `,
   },
   {
+    id: 18,
+    name: "deleting raw rows",
+    // cleared_at: when a day's raw rows were deleted, after sites.raw_from moved past it (services/raw-rows.ts).
+    // erased: a person's rows were taken out of the day, so adding it up again may give fewer (eraseStatements). The index finds out whether a visitor is a customer.
+    sql: `
+ALTER TABLE rollup_days ADD COLUMN cleared_at BIGINT;
+ALTER TABLE rollup_days ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS customers_visitor ON customers (site_id, visitor_id);
+`,
+  },
+  {
     id: 19,
     name: "why a payment has no source",
     // match_method: how a payment found its visitor. match_reason: why it isn't credited to a visit. origin: where the
@@ -1166,6 +1177,20 @@ CREATE TABLE IF NOT EXISTS erased (
   PRIMARY KEY (site_id, hash)
 );
 CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
+`,
+  },
+  {
+    id: 38,
+    name: "plan changes on payment links",
+    // How much more or less a subscription costs per month since the payment, tax included, in the payment's minor units:
+    // for providers whose invoice of a mid-cycle change lists only what changed. billed_at: when a bill came to nothing (a
+    // downgrade, or credit paid for all of it). There's no payment then, but MRR needs it.
+    // paid_until: when the period that the bill belongs to ends.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN plan_change BIGINT;
+ALTER TABLE payment_links ADD COLUMN billed_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN paid_until BIGINT;
+CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, billed_at) WHERE billed_at IS NOT NULL;
 `,
   },
 ];

@@ -286,7 +286,9 @@ function rangeQuery(v) {
 
 function rangeLabel(range) {
   if (!range) return "";
-  return range.fromDate === range.toDate ? range.fromDate : `${range.fromDate} → ${range.toDate}`;
+  const days = range.fromDate === range.toDate ? range.fromDate : `${range.fromDate} → ${range.toDate}`;
+  // Older days of a big website may only have daily totals left.
+  return days + (range.limitedFrom ? ` · only visits from ${range.limitedFrom} on` : range.estimated ? " · visitors are estimates" : "");
 }
 
 async function resolveSite(ctx) {
