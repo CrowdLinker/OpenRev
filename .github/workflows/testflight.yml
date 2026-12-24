@@ -1,0 +1,92 @@
+name: TestFlight
+
+# Signs the iPhone and iPad app and uploads it to App Store Connect. It starts by hand from main, or with a push to ios-app
+# that changes apps/ios/AppStore/upload, and only with the secrets of the "app-store" environment:
+# apps/ios/AppStore/testflight.md says how to set that up for your own account.
+on:
+  push:
+    branches: [ios-app]
+    paths: [apps/ios/AppStore/upload]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit of main to upload (empty for the newest)
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/ios-app')
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: app-store
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ -n "$COMMIT" ]; then
+            if ! [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then echo "::error::That isn't a commit's id."; exit 1; fi
+            if ! git merge-base --is-ancestor "$COMMIT" HEAD; then echo "::error::That commit isn't in main."; exit 1; fi
+            git checkout --quiet --detach "$COMMIT"
+          fi
+
+      - name: Say what is uploaded
+        env:
+          PUSHED: ${{ github.event_name == 'push' && github.sha || '' }}
+        run: |
+          if [ -n "$PUSHED" ] && [ "$(git rev-parse HEAD)" != "$PUSHED" ]; then echo "::error::This isn't the commit that was pushed."; exit 1; fi
+          if [ -n "$PUSHED" ] && [ ! -s apps/ios/AppStore/upload ]; then echo "::error::apps/ios/AppStore/upload is gone or empty, so nothing is uploaded."; exit 1; fi
+          git log -1 --format="%h %s" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -f apps/ios/AppStore/upload ]; then cat apps/ios/AppStore/upload | tee -a "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Get the certificate and profiles ready
+        env:
+          CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
+          CERTIFICATE_KEY: ${{ secrets.DISTRIBUTION_KEY }}
+          APP_PROFILE: ${{ secrets.APP_PROFILE }}
+          WIDGETS_PROFILE: ${{ secrets.WIDGETS_PROFILE }}
+        run: apps/ios/scripts/signing.sh prepare
+
+      - name: Archive
+        run: apps/ios/scripts/signing.sh archive
+
+      # The key that can upload exists only from here on, after everything that runs code of this repository.
+      - name: Upload
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          for name in KEY KEY_ID ISSUER_ID; do
+            if [ -z "${!name}" ]; then echo "::error::A secret of the app-store environment is missing: APP_STORE_CONNECT_$name"; exit 1; fi
+          done
+          umask 077
+          file="$RUNNER_TEMP/signing/AuthKey_$KEY_ID.p8"
+          printf '%s\n' "$KEY" > "$file"
+          # It waits until Apple has processed the build, so that what Apple refuses shows here too.
+          xcrun altool --upload-package "$(ls "$RUNNER_TEMP/export"/*.ipa)" --api-key "$KEY_ID" --api-issuer "$ISSUER_ID" --p8-file-path "$file" --wait
+          echo "Uploaded build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT, and App Store Connect has processed it." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the keys
+        if: always()
+        run: apps/ios/scripts/signing.sh clean

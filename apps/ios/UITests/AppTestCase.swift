@@ -1,0 +1,124 @@
+import XCTest
+
+/// Starts the app the way a test needs it, against the server of scripts/test-server.mjs.
+@MainActor
+class AppTestCase: XCTestCase {
+    nonisolated static let environment = ProcessInfo.processInfo.environment
+    var app: XCUIApplication!
+    var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    var server: String { Self.environment["OPENREV_URL"] ?? "http://localhost:4100" }
+
+    func key(_ name: String) throws -> String {
+        try XCTUnwrap(Self.environment[name].flatMap { $0.isEmpty ? nil : $0 }, "Start scripts/test-server.mjs and set TEST_RUNNER_\(name)")
+    }
+
+    static let websites = """
+        [{"id":"demo-lumen","domain":"lumen.example","name":"Lumen","timezone":"America/New_York","currency":"USD"},
+        {"id":"demo-fable","domain":"fableandclay.example","name":"Fable & Clay","timezone":"Europe/Paris","currency":"EUR"},
+        {"id":"test-empty","domain":"test-empty.example","name":"Blank Slate","timezone":"Asia/Tokyo","currency":"USD"},
+        {"id":"test-huge","domain":"test-huge.example","name":"Colossal Conglomerate International","timezone":"Asia/Tokyo","currency":"JPY"}]
+        """
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-ui-testing"]
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+    }
+
+    /// What the screen showed when a test failed.
+    override func tearDown() async throws {
+        guard let testRun, testRun.totalFailureCount > 0 else { return }
+        shot("failed-" + name.filter { $0.isLetter || $0 == " " }.replacingOccurrences(of: " ", with: "-"))
+    }
+
+    /// Opens the app, already connected to `token`'s websites.
+    func open(as token: String? = nil, path: String = "", website: String = "demo-lumen", arguments: [String] = [], environment: [String: String] = [:]) throws {
+        app.launchArguments += arguments
+        if let token {
+            app.launchEnvironment["SERVER_URL"] = server + path
+            app.launchEnvironment["SERVER_TOKEN"] = token
+            // The website to show comes first.
+            let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(Self.websites.utf8)) as? [[String: String]])
+            let sorted = all.filter { $0["id"] == website } + (token.hasPrefix("or_") ? [] : all.filter { $0["id"] != website })
+            app.launchEnvironment["SERVER_SITES"] = String(decoding: try JSONSerialization.data(withJSONObject: sorted), as: UTF8.self)
+        }
+        for (name, value) in environment { app.launchEnvironment[name] = value }
+        app.launch()
+    }
+
+    func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+
+    @discardableResult
+    func wait(_ element: XCUIElement, _ seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        XCTAssertTrue(element.waitForExistence(timeout: seconds), "\(element) didn't show up", file: file, line: line)
+        return element
+    }
+
+    func text(containing text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch }
+
+    func go(to section: String) {
+        if isPad, !app.tabBars.firstMatch.exists {
+            let row = element("section-\(section)")
+            // In portrait and narrow windows the sidebar hides.
+            if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
+            wait(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            wait(app.tabBars.buttons[section.capitalized]).tap()
+        }
+    }
+
+    /// Scrolls until it can be touched: down, and back up when a swipe or a report that just arrived took it past the top.
+    @discardableResult
+    func scroll(to element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<14 {
+            if element.waitForExistence(timeout: 1.5), element.isHittable { return element }
+            if element.exists, !element.frame.isEmpty, element.frame.midY < app.frame.height * 0.3 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+        }
+        XCTFail("\(element) didn't show up", file: file, line: line)
+        return element
+    }
+
+    /// The first payment that says where it came from: that one has a visitor. The newest can all be renewals nobody knows
+    /// the source of.
+    var tracedSale: XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS 'from '")).firstMatch }
+
+    /// Waits until something stopped moving, so a tap lands on it.
+    @discardableResult
+    func settled(_ element: XCUIElement) -> XCUIElement {
+        var last = element.frame
+        for _ in 0..<15 {
+            Thread.sleep(forTimeInterval: 0.7)
+            let now = element.frame
+            if now == last { break }
+            last = now
+        }
+        return element
+    }
+
+    /// Chooses a figure for the chart. On a busy machine a tap can get lost while the page still fills in.
+    func choose(metric: String) {
+        let tile = scroll(to: element("metric-\(metric)"))
+        for _ in 0..<3 {
+            settled(tile).tap()
+            let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: tile)
+            if XCTWaiter().wait(for: [chosen], timeout: 8) == .completed { return }
+        }
+        XCTFail("\(metric) can't be chosen")
+    }
+
+    func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }
+
+    /// Saves a picture where the job picks it up, and in the test's results.
+    func shot(_ name: String) {
+        // Let charts and pushes settle.
+        Thread.sleep(forTimeInterval: 1.2)
+        let picture = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: picture)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let folder = Self.environment["SCREENSHOTS"] { try? picture.pngRepresentation.write(to: URL(fileURLWithPath: "\(folder)/\(name).png")) }
+    }
+}
