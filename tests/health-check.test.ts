@@ -1006,17 +1006,19 @@ describe.each([
     t.web["https://other.test/"] = good(other, "/");
     await visits(db, other, "/", 5, { host: "other.test" });
     // Cloudflare stops a run without a word: nothing is written after that.
-    let asked = 0;
-    let dead = false;
     const gone = () => new Promise<never>(() => {});
     const stopped = (now: number) => {
-      [asked, dead] = [0, false];
+      let asked = 0;
+      let dead = false;
+      let stop = () => {};
+      const end = new Promise<void>((done) => (stop = done));
       const guard = <F extends (...a: never[]) => Promise<unknown>>(f: F) => ((...a: never[]) => (dead ? gone() : f(...a))) as F;
       const rt = { ...t.rt, db: { ...db, all: guard(db.all), first: guard(db.first), run: guard(db.run), batch: guard(db.batch) } as Database, openPage: (async (u: URL, ...rest: unknown[]) => {
-        if (dead || (u.hostname === "shop.test" && ++asked > 7)) return ((dead = true), gone());
+        if (dead || (u.hostname === "shop.test" && ++asked > 7)) return ((dead = true), stop(), gone());
         return (t.rt.openPage as unknown as (...a: unknown[]) => Promise<unknown>)(u, ...rest);
       }) as unknown as Runtime["openPage"] };
-      return Promise.race([runSiteChecks(rt, now, { pauseMs: 0 }), new Promise((r) => setTimeout(r, 60))]);
+      // Over when it returns or is stopped, however long that takes.
+      return Promise.race([runSiteChecks(rt, now, { pauseMs: 0 }), end]);
     };
     for (let d = 0; d < 2; d++) {
       t.asked.length = 0;
@@ -1069,15 +1071,18 @@ describe.each([
     t.web["https://shop.test/"] = good(a, "/");
     for (const s of [a, b]) await visits(db, s, "/", 5);
     let stopped = false;
+    let stop = () => {};
+    const end = new Promise<void>((done) => (stop = done));
     const on = { ...db, batch: async (list: Statement[]) => {
       if (stopped) return new Promise<never>(() => {});
       const res = await db.batch(list);
       if (!list.some((x) => /SET ran_at = \?, result/.test(x.sql))) return res;
       stopped = true;
+      stop();
       return new Promise<never>(() => {});
     } } as Database;
     void runSiteChecks({ ...t.rt, db: on }, NOW, { pauseMs: 0 });
-    await vi.waitFor(() => expect(stopped).toBe(true));
+    await end;
     const asked = t.asked.length;
     await t.look(NOW + 20 * MINUTE);
     expect(t.asked).toHaveLength(asked);
@@ -1114,8 +1119,11 @@ describe.each([
     const s = await site(db);
     t.web["https://shop.test/"] = good(s, "/");
     const never = new Promise<never>(() => {});
-    void runSiteChecks({ ...t.rt, openPage: () => never }, NOW, { pauseMs: 0 });
-    await vi.waitFor(async () => expect(await db.all("SELECT site_id FROM health_runs WHERE kind = 'check'")).toHaveLength(1));
+    let stop = () => {};
+    const end = new Promise<void>((done) => (stop = done));
+    void runSiteChecks({ ...t.rt, openPage: () => (stop(), never) }, NOW, { pauseMs: 0 });
+    await end;
+    expect(await db.all("SELECT site_id FROM health_runs WHERE kind = 'check'")).toHaveLength(1);
     await t.look(NOW + 10 * MINUTE);
     expect(t.asked).toEqual([]);
     await t.look(NOW + 20 * MINUTE);
