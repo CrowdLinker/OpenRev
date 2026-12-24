@@ -52,7 +52,7 @@ Owners and admins can see heatmaps. Viewers can if you allow it in the settings.
   count as one place. Only that they were clicked is sent, not where. Mark keypads for PINs and codes that way: which
   keys were clicked would tell the digits.
 - Who gets measured follows the same rules as recordings: nobody with Do Not Track or Global Privacy Control, nobody
-  after `openrev.consent(false)`, and nobody tracked without cookies unless you turn that on.
+  after `openrev("consent", false)`, and nobody tracked without cookies unless you turn that on.
 - What a page view did is kept with its visitor for 7 days, to see who buys. Then it's added to the page's totals for
   the day, which hold no visitor, and deleted. If the server can't keep up, it's deleted after 14 days without being
   added. A shorter `RETENTION_DAYS` applies to both. Totals can't be taken apart, so they stay when you [erase a
