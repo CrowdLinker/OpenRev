@@ -59,7 +59,7 @@ Choose the demo and look around. It works without an account and without a conne
 
 OpenRev is open source: github.com/CrowdLinker/OpenRev
 
-The app needs OpenRev 0.2.0 or later. Older versions connect with an address and a token instead of a code.
+The app needs OpenRev 0.2.0 or later. Signing in with a code needs 0.3.0; before that, enter the address and a token.
 ```
 
 ## Keywords [100]

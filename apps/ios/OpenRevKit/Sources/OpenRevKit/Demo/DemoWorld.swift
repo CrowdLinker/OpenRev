@@ -125,7 +125,7 @@ struct DemoWorld: Sendable {
         let entryPick = DemoWeights(catalog.pages.map(\.entry))
         let nextPick = DemoWeights(catalog.pages.map(\.next))
         let planPick = DemoWeights(catalog.plans.map(\.weight))
-        let siteSeed = catalog.id.utf8.reduce(UInt64(17)) { $0 &* 31 &+ UInt64($1) }
+        let siteSeed = catalog.id.utf8.reduce(UInt64(17) &+ catalog.variant) { $0 &* 31 &+ UInt64($1) }
 
         struct Comeback {
             let visitor: Int32

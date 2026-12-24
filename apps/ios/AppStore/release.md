@@ -27,7 +27,7 @@ Try on real devices what a simulator can't show: scanning the code with the came
 ## App Store
 
 1. Check that the policy at https://openrev.si/privacy/app is online, and enter its address under App Privacy. [privacy.md](privacy.md) has the answers to the questions there.
-2. Fill in the version page from [listing.md](listing.md), and upload the pictures in `screenshots/` (made by `UITests/StoreUITests.swift`): the iPhone ones under 6.9", the iPad ones under 13". Apple scales them for smaller devices.
+2. Fill in the version page from [listing.md](listing.md), and upload the pictures in `screenshots/` (made by `UITests/StoreUITests.swift`): the iPhone ones under 6.9", the iPad ones under 13". Apple scales them for smaller devices. Take them from a run on a weekday: on a Saturday the demo has fewer visitors than the day before, as most websites do.
 3. Paste [review-notes.md](review-notes.md), and enter a name, phone number and email for the reviewer.
 4. Age rating, price (free) and countries.
 5. Choose the build, then Add for Review, Submit. Choose "Manually release this version" to pick the moment yourself.

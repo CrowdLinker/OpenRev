@@ -55,10 +55,11 @@ import Testing
 /// The App Store's pictures show a day like this.
 @Suite struct GoodDayTests {
     @Test func areLate() {
-        for hour in 0..<24 {
-            let now = Date(timeIntervalSince1970: 1_797_897_600 + Double(hour) * 3600), days = DemoCatalog.lumen.lateDays(now)
-            #expect(Set(days.map(\.timeZone)).count == 21)
-            #expect(days.allSatisfy { (15...21).contains(Calendar.gregorian($0.timeZone).component(.hour, from: now)) })
+        for minute in stride(from: 0, to: 1440, by: 37) {
+            let now = Date(timeIntervalSince1970: 1_797_897_600 + Double(minute) * 60), days = DemoCatalog.lumen.lateDays(now)
+            #expect(Set(days.map(\.variant)).count == 21)
+            let time = Calendar.gregorian(days[0].timeZone).dateComponents([.hour, .minute], from: now)
+            #expect(time.hour == 18 && time.minute == 38)
         }
     }
 

@@ -86,6 +86,8 @@ struct DemoCatalog: Sendable {
     let funnels: [Funnel]
     /// Days before today when something made visits jump, and the source it came from.
     let spikes: [(daysAgo: Int, size: Double, source: Int)]
+    /// Another one makes up other days.
+    var variant: UInt64 = 0
 
     static let all = [lumen, fable]
 
@@ -105,17 +107,16 @@ struct DemoCatalog: Sendable {
     }()
 
     #if DEBUG
-    /// The same business where it's late in the day, and the day is going well: for the App Store's pictures, whenever they're made.
-    /// Another time zone cuts the made-up days elsewhere, which makes them other days.
+    /// The same business just before 18:41, which the status bar shows, with other made-up days: for the App Store's pictures,
+    /// whenever they're made.
     func lateDays(_ now: Date) -> [DemoCatalog] {
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = .gmt
-        let hour = utc.component(.hour, from: now)
-        // Every 20 minutes from 15 to 22 o'clock.
-        return (0..<21).map { third in
+        let minute = Int(now.timeIntervalSince1970 / 60) % 1440
+        // Between UTC-12 and UTC+12.
+        let offset = (18 * 60 + 38 - minute + 1440 + 720) % 1440 - 720
+        return (0..<21).map { variant in
             var other = self
-            // Between UTC-11 and UTC+13.
-            other.timeZone = TimeZone(secondsFromGMT: ((15 + third / 3 - hour + 35) % 24 - 11) * 3600 + third % 3 * 1200) ?? .gmt
+            other.timeZone = TimeZone(secondsFromGMT: offset * 60) ?? .gmt
+            other.variant = UInt64(variant)
             return other
         }
     }

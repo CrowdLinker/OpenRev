@@ -102,8 +102,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/screens"
-          # A full battery and signal, as in Apple's own pictures.
-          xcrun simctl status_bar "$SIMULATOR" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          # A full battery and signal, as in Apple's own pictures, and the time it is in the App Store's: see DemoCatalog.lateDays.
+          xcrun simctl status_bar "$SIMULATOR" override --time 18:41 --dataNetwork wifi --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
           key() { python3 -c "import json; print(json.load(open('apps/ios/.test-server/server.json'))['$1'])"; }
           export TEST_RUNNER_OPENREV_URL=$(key url) TEST_RUNNER_OWNER_TOKEN=$(key ownerToken) TEST_RUNNER_VIEWER_TOKEN=$(key viewerToken) TEST_RUNNER_FORMER_TOKEN=$(key formerToken)
           export TEST_RUNNER_SCREENSHOTS="$RUNNER_TEMP/screens"
