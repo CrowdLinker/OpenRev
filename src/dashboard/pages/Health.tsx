@@ -1,7 +1,7 @@
 import { CheckCircle2, HeartPulse, Info } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
-import { Button, Card, cx, Empty, ErrorBox, Spinner } from "../components/ui";
+import { Button, Card, cx, Empty, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { money, num, pct, timeAgo } from "../lib/format";
@@ -16,7 +16,7 @@ interface From {
 interface Problem {
   kind: string;
   target: string;
-  level: "high" | "medium";
+  level: "high" | "medium" | "low";
   visits: number;
   revenue?: number;
   detail: { from?: From[] };
@@ -35,6 +35,7 @@ interface HealthResponse {
   pageviews: number;
   enough: boolean;
   status_share: number | null;
+  site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | "slow" | null; pages: number };
   problems: Problem[];
   ignored: Problem[];
   ended: Problem[];
@@ -43,6 +44,7 @@ interface HealthResponse {
 const LEVELS = {
   high: { label: "Fix now", dot: "bg-red-500", text: "text-red-600 dark:text-red-400" },
   medium: { label: "Worth fixing", dot: "bg-amber-400", text: "text-amber-600 dark:text-amber-400" },
+  low: { label: "Nice to have", dot: "bg-zinc-400", text: "text-zinc-600 dark:text-zinc-400" },
 };
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -128,6 +130,50 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
   );
 }
 
+/** The daily look at the website itself: off until an admin turns it on. */
+function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; onChange: () => void }) {
+  const { site, role, reloadSite } = useSite();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const said = !check.on
+    ? null
+    : !check.checked_at
+      ? "The first look is usually within 10 minutes. It can take a day when it was on before, or many websites wait."
+      : {
+          ok: `Last looked ${timeAgo(check.checked_at)}, at ${check.pages} ${check.pages === 1 ? "page" : "pages"}.`,
+          refused: `Your website turned OpenRev away (${timeAgo(check.checked_at)}), so this can't tell much. If you use a firewall or bot protection, allow "OpenRevBot".`,
+          not_allowed: `Your robots.txt asks OpenRevBot to stay away (${timeAgo(check.checked_at)}), so OpenRev doesn't look.`,
+          no_visits: "OpenRev looks once visits to your website came in, so that it only opens websites with your tracking code.",
+          slow: `OpenRev ran out of time ${timeAgo(check.checked_at)}: your website answers slowly, or this server's network has a problem. It tries again later.`,
+          no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again soon.`,
+        }[check.outcome ?? "ok"];
+  return (
+    <Card className="space-y-2 p-4">
+      <Toggle
+        checked={check.on}
+        disabled={busy || !canEdit(role)}
+        label="Look at the website itself every day"
+        help="OpenRev opens up to 8 pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
+        onChange={async (siteCheck) => {
+          setBusy(true);
+          setError(null);
+          try {
+            await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { siteCheck } } });
+            reloadSite();
+            onChange();
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      {said && <p className="text-xs text-zinc-500">{said}</p>}
+      <ErrorBox error={error} />
+    </Card>
+  );
+}
+
 export function HealthPage() {
   const { site, statsBase, role } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
@@ -165,6 +211,8 @@ export function HealthPage() {
       ) : (
         d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
       )}
+
+      <SiteCheck check={d.site_check} onChange={reload} />
 
       {!!d.ignored.length && (
         <details>

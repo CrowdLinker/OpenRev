@@ -304,7 +304,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue") }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {

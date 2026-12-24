@@ -41,6 +41,7 @@ export interface SiteSettings {
   cookieless?: boolean;
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
+  siteCheck?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
   /** The set-up checklist was closed. */

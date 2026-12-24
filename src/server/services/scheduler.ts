@@ -6,6 +6,7 @@ import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { forgetSealed, settleInstalls } from "./installs";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
+import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom } from "./raw-rows";
@@ -165,6 +166,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
+
+  // Waits for other people's servers, up to half a minute.
+  job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
 
   const ran: string[] = [];
   for (const { name, everyMs, needs, fn } of await waiting(rt, jobs, now)) {

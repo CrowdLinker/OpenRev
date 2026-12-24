@@ -86,13 +86,19 @@ export function networkOf(address: string | null): string {
  * Hostnames that resolve to private addresses are caught at send time by `Runtime.checkHost` (Node).
  */
 export function publicHttpsUrl(raw: unknown): URL | null {
+  const url = publicUrl(raw);
+  return url?.protocol === "https:" ? url : null;
+}
+
+/** The same for http and https. */
+export function publicUrl(raw: unknown): URL | null {
   let url: URL;
   try {
     url = new URL(String(raw ?? ""));
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.username || url.password) return null;
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
   if (!host || host === "localhost" || BLOCKED_SUFFIXES.some((s) => host.endsWith(s))) return null;
   if (ipv4Parts(host) || host.startsWith("[")) return isPublicIp(host) ? url : null;
