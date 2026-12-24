@@ -177,7 +177,13 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   }
 
   if (email && Number(facts?.same_email) > 1) return "shared_email";
-  if (p.visitor_id) return "unknown_visitor_id";
+  if (p.visitor_id) {
+    // RAW_MAX_GB also forgets visitors who never paid and didn't come back (raw-rows.ts). RETENTION_DAYS keeps them.
+    // The day more is for a visit that ran past midnight.
+    const forgotten =
+      site.raw_from && ts < site.raw_from + DAY && (await db.first("SELECT 1 AS yes FROM rollup_days WHERE site_id = ? AND ts < ? AND cleared_at IS NOT NULL LIMIT 1", [site.id, site.raw_from]));
+    return forgotten ? "unknown" : "unknown_visitor_id";
+  }
   if (site.settings.cookieless) return "cookieless";
   if (p.origin === "no_checkout") return "no_checkout";
   const recent = await db.all<{ match_method: MatchMethod | null }>(
