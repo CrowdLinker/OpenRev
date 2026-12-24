@@ -306,8 +306,8 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count, match_method, origin, received_via)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin, received_via, refund_of)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.first_session_id END),
@@ -324,6 +324,7 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
               match_method = COALESCE(payments.match_method, CASE WHEN payments.match_set_by IS NULL THEN excluded.match_method END),
               match_reason = CASE WHEN payments.match_set_by IS NOT NULL OR COALESCE(payments.last_session_id, excluded.last_session_id) IS NULL THEN payments.match_reason END,
               origin = CASE WHEN excluded.origin = 'checkout' THEN excluded.origin ELSE COALESCE(payments.origin, excluded.origin) END,
+              refund_of = COALESCE(payments.refund_of, excluded.refund_of),
               received_via = ${KEEP_STRONGEST}`,
       params: [
         id,
@@ -353,6 +354,7 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
         newVisitor ? null : method,
         input.origin ?? null,
         input.receivedVia ?? null,
+        input.type === "refund" ? (input.relatedTransactionId?.slice(0, 200) ?? null) : null,
       ],
     },
   ];

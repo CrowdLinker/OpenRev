@@ -5,8 +5,11 @@ import XCTest
 
 /// An app with the SDK, on a device whose clock, network and server the test controls.
 final class FakeApp: @unchecked Sendable {
-    static let info = AppInfo(
-        websiteId: "site1234", appId: "com.example.app", version: "2.3.1", os: "ios", osVersion: "17.4", device: "phone", language: "en-CA")
+    static let info = info(websiteId: "site1234")
+    static func info(websiteId: String) -> AppInfo {
+        AppInfo(
+            websiteId: websiteId, appId: "com.example.app", version: "2.3.1", os: "ios", osVersion: "17.4", device: "phone", language: "en-CA")
+    }
 
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openrev-tests-" + UUID().uuidString)
     let server = FakeServer()
@@ -14,9 +17,9 @@ final class FakeApp: @unchecked Sendable {
     private(set) var client: Client!
 
     /// Starts the app. With `hold`, it's still waiting for the link that opened it.
-    func launch(url: String? = nil, hold: Double = 0, inFront: Bool = true) {
-        client = Client(info: Self.info, store: Store(folder: folder), transport: server, clock: time.clock)
-        client.start(hold: hold)
+    func launch(url: String? = nil, hold: Double = 0, inFront: Bool = true, install: InstallSource? = nil, installedAt: Date? = Date(timeIntervalSince1970: 1_749_999_940), info: AppInfo = FakeApp.info) {
+        client = Client(info: info, store: Store(folder: folder), transport: server, clock: time.clock)
+        client.start(hold: hold, install: install, installedAt: { install == nil ? nil : installedAt })
         if inFront { client.foreground() }
         if let url { client.handleURL(url) }
         settle()
