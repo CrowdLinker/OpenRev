@@ -300,18 +300,23 @@ export function createClient(options) {
 
   /** Sends what's in the queue, and tries again later what's left. */
   async function flush() {
-    clearTimeout(retryTimer);
-    if (!queue.length) return;
-    const lost = (await round()) === "lost";
+    const lost = queue.length > 0 && (await round()) === "lost";
     if (!queue.length) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
       failedRounds = 0;
       return;
     }
+    // Each new event is a try of its own. Without this, a few of them right after a start without a network would
+    // postpone the next one to 40 seconds.
+    if (retryTimer !== null) return;
     // An idle connection that was closed meanwhile, or a phone changing networks: worth another try right away.
     const delay = lost && failedRounds === 0 ? 1000 : RETRY_DELAYS[Math.min(failedRounds, RETRY_DELAYS.length - 1)];
     failedRounds++;
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(flushSoon, delay);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      flushSoon();
+    }, delay);
   }
 
   /** Sends what's in the queue, in order, until the server can't be reached. Gives the last result. */
