@@ -154,39 +154,33 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
 - **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
 - **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
-- **Deletion:** **Settings → Data** can reset or delete a whole website's data. There's no per-visitor delete button yet: see [Deleting one person](#deleting-one-person).
+- **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
 
-### Deleting one person
+### Erasing a person from the archive
 
-Find their visitor id in **Visitors**, by name, email or user id. One person can have several, one for each browser.
-Then, for each id, on the database:
+This is only for you if you set [`RAW_MAX_GB`](../self-hosting/busy-websites.md) and keep an archive of the visits it
+deletes. [Erasing a person](../features/dashboard.md#erasing-a-person) takes them out of the database, but not out of
+the archive. That has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came.
 
-```sql
-DELETE FROM events WHERE visitor_id = '<visitor id>';
-DELETE FROM sessions WHERE visitor_id = '<visitor id>';
-DELETE FROM payments WHERE visitor_id = '<visitor id>';
-DELETE FROM customers WHERE visitor_id = '<visitor id>';
-DELETE FROM checkout_refs WHERE visitor_id = '<visitor id>';
-DELETE FROM test_payments WHERE visitor_id = '<visitor id>';
-DELETE FROM visitors WHERE id = '<visitor id>';
-```
+1. **Write down their visitor ids first.** Once they're erased, you can't look them up any more. Search for the person
+   under **Visitors**, by name, email or user id, and open each profile: its address ends with the id. One person can
+   have several, one for each browser.
+2. Erase them in OpenRev.
+3. Take them out of the archive:
 
-With [`RAW_MAX_GB`](../self-hosting/busy-websites.md), there are two more places:
+   ```bash
+   node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
+   ```
 
-- **Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. They stay as they
-  are. If you put personal data in paths or goal properties, look for it in `rollup_stats` (columns `value` and `meta`).
-- **The archive** has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came. If you keep one, take the person out of it as well:
+   For an R2 bucket, copy it to a folder first and back afterwards, for example with
+   [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
 
-  ```bash
-  node scripts/forget-visitor.mjs /data/archive <visitor id>
-  ```
+Keep this order: a day that is archived before you erase them still has their visits.
 
-  For an R2 bucket, copy it to a folder first and back afterwards, for example with
-  [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
-
-Do the archive last: a day that is archived before you delete the rows still has them. Backups keep them until you
-delete the backup.
+**Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. Days that still have
+all their visits are added up again without the person. Older ones stay as they are. If you put personal data in paths or
+goal properties, look for it in the table `rollup_stats` (columns `value` and `meta`).
 
 ## Choosing a mode
 

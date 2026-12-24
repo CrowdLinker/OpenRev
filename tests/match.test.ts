@@ -179,19 +179,7 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
       expect((await pay("bare refund", { type: "refund" })).match_reason).toBe("unknown");
     });
 
-    it("knows visits were there when only their daily totals are left", async () => {
-    await visit("recent-visitor", DAY);
-    const day = now - 60 * DAY;
-    await rt.db.run(
-      `INSERT INTO rollup_days (site_id, ts, ts_end, visitors, new_visitors, visits, pageviews, bounces, duration, views, goals, outbounds, created_at)
-       VALUES (?, ?, ?, 1, 1, 1, 1, 1, 0, 1, 0, 0, ?)`,
-      [site.id, day, day + DAY, now],
-    );
-    expect((await pay("while its visits are gone", { timestamp: now - 50 * DAY })).match_reason).toBe("no_visitor_id");
-    expect((await pay("before all of them", { timestamp: now - 70 * DAY })).match_reason).toBe("before_script");
-  });
-
-  it("visits that RETENTION_DAYS deleted", async () => {
+    it("visits that RETENTION_DAYS deleted", async () => {
       await visit("visitor-mmmm", 3 * DAY);
       await visit("visitor-nnnn", HOUR);
       await rt.db.run("DELETE FROM sessions WHERE site_id = ? AND visitor_id = 'visitor-mmmm'", [site.id]);
@@ -293,6 +281,25 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     expect((await rows(`/api/sites/${id}`)).traced).toEqual(["checkout", "visit_deleted", "checkout"]);
     const { share_token } = await call(`/api/sites/${id}/share`, { enabled: true });
     for (const values of Object.values(await rows(`/api/share/${share_token}`))) expect(values).toEqual([null, null, null]);
+  });
+
+  it.each([undefined, 20])("knows from the totals that there were visits which are deleted by now (RETENTION_DAYS %s)", async (days) => {
+    rt.config.retentionDays = days;
+    await visit("visitor-back", 2 * DAY);
+    for (const [ago, visits] of [[60, 0], [50, 3]])
+      await rt.db.run("INSERT INTO rollup_hours (site_id, ts, visits) VALUES (?, ?, ?)", [site.id, now - ago * DAY, visits]);
+    // As long as every visit is kept, the first one says it to the minute.
+    if (!days) expect((await pay("all kept", { timestamp: now - 40 * DAY })).match_reason).toBe("before_script");
+    await rt.db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [now - 20 * DAY, site.id]);
+    invalidateSite(site.id);
+    site = (await getSite(rt.db, site.id))!;
+    // With RETENTION_DAYS, days may also have gone without totals.
+    expect((await pay("before the first visits", { timestamp: now - 50 * DAY - 2 * HOUR })).match_reason).toBe(days ? "unknown" : "before_script");
+    expect((await pay("no id", { timestamp: now - 40 * DAY })).match_reason).toBe("no_visitor_id");
+    expect((await pay("not a visitor", { timestamp: now - 40 * DAY, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
+    // Their visit before the sale may be deleted; without old visits deleted there was none.
+    expect((await pay("came back", { timestamp: now - 40 * DAY, visitorId: "visitor-back" })).match_reason).toBe("unknown");
+    expect((await pay("came later", { timestamp: now - 10 * DAY, visitorId: "visitor-back" })).match_reason).toBe("no_visit");
   });
 });
 

@@ -9,6 +9,7 @@ What gets deployed to **your** Cloudflare account:
 | Worker `openrev` | API, event collection, webhooks, MCP server, and the dashboard's page, so it can work under a [path](sub-path.md) |
 | Workers Static Assets | The dashboard's scripts and styles, and the tracking script (`/js/script.js`) |
 | D1 database `openrev` | All analytics, payments and settings (created automatically) |
+| R2 bucket (optional) | [Session recordings](../features/session-replay.md#cloudflare), if you use session replay |
 | Cron Trigger (every 10 min) | Alerts, traffic-spike checks, daily/weekly digests, FX rates, cleanup |
 
 Visitor geolocation comes for free from Cloudflare (`request.cf`), including city and coordinates for the realtime globe.
@@ -136,6 +137,8 @@ npx wrangler d1 export openrev --remote --output openrev-backup.sql
 ```
 
 D1 also has built-in point-in-time recovery ([Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)) for the last 30 days on the Workers Paid plan (7 days on the free plan).
+
+The export doesn't contain [session recordings](../features/session-replay.md), which are in R2.
 
 ## Local development of the Worker
 

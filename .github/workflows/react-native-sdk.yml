@@ -57,6 +57,14 @@ jobs:
       - name: Make the app
         timeout-minutes: 10
         run: packages/react-native/e2e/create.sh ${{ matrix.version }} android "$RUNNER_TEMP/app"
+      # Maven Central refuses downloads when there are too many.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: react-native-gradle-${{ matrix.version }}-${{ hashFiles('packages/react-native/e2e/create.sh', 'packages/react-native/package.json') }}
+          restore-keys: react-native-gradle-${{ matrix.version }}-
       - name: Build it
         timeout-minutes: 25
         run: |

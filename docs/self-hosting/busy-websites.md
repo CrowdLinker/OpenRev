@@ -104,7 +104,7 @@ Every day of a website is a folder, `openrev/<website id>/<date>_<start>/`, with
 - `sessions-001.ndjson.gz` and `events-001.ndjson.gz`, and more when there are more than 5,000 rows: one row per line, as
   JSON, with the columns of the database.
 - `manifest.json`: the number of rows, and a SHA-256 of each file's content. `"incomplete": true` means that some of the
-  day's visits were gone already when it was archived, such as those of a person you deleted.
+  day's visits were gone already when it was archived, such as those of a person you erased.
 
 The archive has no names or emails from profiles. But paths and goal properties are stored as they came, so they hold
 whatever your website put there.
@@ -139,6 +139,8 @@ that was being deleted when the backup was made keeps its totals and its archive
 On SQLite, the file itself doesn't get smaller: the space is used again for new visits. To give it back to the
 disk, stop OpenRev and run `sqlite3 data/openrev.db "VACUUM"`, which needs as much free space as the database.
 
-## Deleting what you have about a person
+## Erasing a person
 
-See [privacy](../tracking/privacy-and-cookies.md#deleting-one-person).
+[Erasing a person](../features/dashboard.md#erasing-a-person) also takes them out of the daily totals of days that
+still have all their visits. It doesn't cover the archive: see
+[how to take them out of it](../tracking/privacy-and-cookies.md#erasing-a-person-from-the-archive).

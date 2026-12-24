@@ -27,6 +27,12 @@ function words(reason: string | null | undefined, provider: string): TraceReason
   const { name, imports } = checkoutFor(provider);
   const guide = { text: `${name === "your payment provider" ? "Custom provider" : name} guide`, href: checkoutGuide(provider) };
   switch (reason) {
+    case "erased":
+      return {
+        label: "Erased person",
+        why: "You erased this customer. The amount still counts, without their name or visits.",
+        fix: "Nothing to fix.",
+      };
     case "before_script":
       return {
         label: "Before OpenRev",

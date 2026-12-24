@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { folderArchive } from "../src/runtime/archive-node";
-import { r2Archive, type R2BucketBinding } from "../src/runtime/cloudflare";
+import { r2Archive, type ArchiveBucket } from "../src/runtime/cloudflare";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { archiveDay, archiveDeleteStatement, deleteOldArchives, type ArchiveStore } from "../src/server/services/archive";
+import { installReport } from "../src/server/services/installs";
 import { clearDay, makeRoom, MIN_WINDOW } from "../src/server/services/raw-rows";
 import { deleteOldRows, passDays, type DeleteBudget } from "../src/server/services/retention";
 import { runScheduled } from "../src/server/services/scheduler";
@@ -104,6 +105,27 @@ describe.each([
     expect(site.raw_from! + DAY).toBeGreaterThan(NOW - MIN_WINDOW);
     expect(await count(db, "events")).toBeLessThan(events * 0.85);
     expect(await reports(db)).toEqual(before);
+    await db.close?.();
+  });
+
+  it("leaves the report of app installs as it is, and still counts what someone pays after their visits are gone", async () => {
+    const { db, rt } = await full();
+    // Everybody in the first days installed the app, some with another id than they had on the website.
+    const people = (await db.all<{ visitor_id: string }>("SELECT DISTINCT visitor_id FROM sessions WHERE started_at < ? ORDER BY visitor_id", [FROM + 3 * DAY])).map((r) => r.visitor_id);
+    for (const [i, id] of people.entries())
+      await db.run("INSERT INTO installs (site_id, id, visitor_id, app_visitor_id, ts, app_id, kind, basis, source) VALUES (?, ?, ?, ?, ?, 'app', 'install', 'website', ?)", [SITE, `install-${i}`, id, i % 2 ? `app-visitor-${i}` : null, FROM + i, `source-${i % 3}`]);
+    const site = (await getSite(db, SITE))!;
+    const range = { from: FROM, to: NOW, interval: "day", timezone: "UTC" };
+    const report = () => installReport(db, { site, range, filters: [], revenue: true } as unknown as stats.StatsQuery, "campaign");
+    const before = await report();
+    expect(before.installs).toBe(people.length);
+    await until(rt);
+    expect(await report()).toEqual(before);
+    const gone = (await db.all<{ visitor_id: string }>("SELECT visitor_id FROM installs i WHERE NOT EXISTS (SELECT 1 FROM visitors v WHERE v.site_id = i.site_id AND v.id = i.visitor_id) ORDER BY id")).map((r) => r.visitor_id);
+    expect(gone.length).toBeGreaterThan(0);
+    await recordPayment(rt, site, { provider: "stripe", transactionId: "after-all", type: "new", amount: 700, currency: site.currency, visitorId: gone[0], timestamp: NOW - DAY });
+    const after = await report();
+    expect([after.revenue - before.revenue, after.customers - before.customers]).toEqual([700, 1]);
     await db.close?.();
   });
 
@@ -690,14 +712,14 @@ it("keeps the archive in a folder", async () => {
   await store.put("openrev/ab/day/y.gz", new Uint8Array([3]));
   expect([...(await store.get("openrev/a/day/x.gz"))!]).toEqual([1, 2]);
   expect(await store.list("openrev/a/")).toEqual(["openrev/a/day/x.gz"]);
-  await expect(store.put("../out", new Uint8Array())).rejects.toThrow(/Not a key/);
+  await expect(store.put("../out", new Uint8Array())).rejects.toThrow(/Not a storage key/);
   await store.delete(["openrev/a/day/x.gz"]);
   expect(await readdir(join(dir, "openrev/a"))).toEqual([]);
   await rm(dir, { recursive: true });
 });
 
 it("lists every page of an R2 bucket", async () => {
-  const bucket: R2BucketBinding = {
+  const bucket: ArchiveBucket = {
     put: async () => ({}),
     get: async () => null,
     list: async ({ cursor }) => (cursor ? { objects: [{ key: "b" }], truncated: false } : { objects: [{ key: "a" }], truncated: true, cursor: "next" }),

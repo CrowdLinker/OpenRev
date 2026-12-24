@@ -9,6 +9,7 @@ import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
+import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
 import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
@@ -16,6 +17,7 @@ import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import type { ArchiveStore } from "../server/services/archive";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 
@@ -34,9 +36,11 @@ export interface Env {
   SMTP_PASSWORD?: string;
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
+  /** Optional R2 bucket for session recordings, or REPLAY_S3_* variables: see docs/features/session-replay.md. */
+  REPLAY?: R2BucketBinding;
   RAW_MAX_GB?: string | number;
   /** Optional R2 bucket for raw rows before RAW_MAX_GB deletes them. */
-  ARCHIVE?: R2BucketBinding;
+  ARCHIVE?: ArchiveBucket;
   DEMO_MODE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
@@ -74,23 +78,14 @@ export interface Env {
   PROXY_ACCOUNT_URL?: string;
 }
 
-/** The parts of an R2 bucket the archive uses. */
-export interface R2BucketBinding {
-  put(key: string, value: Uint8Array): Promise<unknown>;
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+/** The archive also has to find its files. */
+export interface ArchiveBucket extends R2BucketBinding {
   list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
-  delete(keys: string[]): Promise<void>;
 }
 
-export function r2Archive(bucket: R2BucketBinding): ArchiveStore {
+export function r2Archive(bucket: ArchiveBucket): ArchiveStore {
   return {
-    async put(key, data) {
-      await bucket.put(key, data);
-    },
-    async get(key) {
-      const object = await bucket.get(key);
-      return object ? new Uint8Array(await object.arrayBuffer()) : null;
-    },
+    ...r2Store(bucket),
     async list(prefix) {
       const keys: string[] = [];
       for (let cursor: string | undefined; ; ) {
@@ -100,7 +95,6 @@ export function r2Archive(bucket: R2BucketBinding): ArchiveStore {
         cursor = page.cursor;
       }
     },
-    delete: (keys) => bucket.delete(keys),
   };
 }
 
@@ -163,6 +157,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
     waitUntil: (p) => ctx.waitUntil(p),
     archive: env.ARCHIVE ? r2Archive(env.ARCHIVE) : undefined,
     responseCache: workersCache(),
+    replay: replayStorage(env as unknown as Record<string, unknown>, env.REPLAY ? { store: r2Store(env.REPLAY), kind: "r2" } : null),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };

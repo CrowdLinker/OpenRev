@@ -980,6 +980,126 @@ CREATE TABLE IF NOT EXISTS payment_refs (
 `,
   },
   {
+    id: 32,
+    name: "session recordings",
+    // One row per recorded visit; the recording itself is in object storage, in `parts` files (services/replay.ts).
+    // `goals`, `checkout` and `paid` are kept up to date by a scheduled job. A row with `deleted_at` is hidden, and goes
+    // a day after its files. replay_days counts the recordings started per day (UTC), for the limits: `matters` those
+    // of visits that had reached a goal or a checkout, `ordinary` the others, and `removed` those that no longer count
+    // towards the month. `bytes` is what was uploaded that day.
+    sql: `
+CREATE TABLE IF NOT EXISTS replay_recordings (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  last_at BIGINT NOT NULL,
+  entry_page TEXT,
+  parts INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  rage INTEGER NOT NULL DEFAULT 0,
+  dead INTEGER NOT NULL DEFAULT 0,
+  goals INTEGER NOT NULL DEFAULT 0,
+  checkout INTEGER NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  deleted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS replay_recordings_session ON replay_recordings (site_id, session_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_started ON replay_recordings (site_id, started_at);
+CREATE INDEX IF NOT EXISTS replay_recordings_visitor ON replay_recordings (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS replay_recordings_deleted ON replay_recordings (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS replay_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ordinary INTEGER NOT NULL DEFAULT 0,
+  matters INTEGER NOT NULL DEFAULT 0,
+  removed INTEGER NOT NULL DEFAULT 0,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
+  {
+    id: 34,
+    name: "app_installs",
+    // installs: one row per install of an app, and what is known about where it came from (services/installs.ts).
+    // kind: 'install' or 'reinstall'. basis: what the source rests on: 'play' (Google Play's referrer), 'meta' (the
+    // part of it that Meta encrypts), 'meta_sealed' (the same, without a key that opens it), 'apple_ads' (Apple's
+    // answer), 'website' (the visit whose link carried the visitor into the app) or 'none'. interaction: 'click' or
+    // 'view' of the ad. clicked_at: when. apple_token: asked about until Apple answers, then deleted. sealed: Meta's
+    // encrypted part, kept until a key opens it. try_at: when to try either again. app_visitor_id: the app's own visitor
+    // id, from before a link said who the visitor is; what they paid until then stays under it.
+    // payments.refund_of: for a refund, the provider's id of the payment it's for, which can arrive after it.
+    // install_settings: config holds Meta's decryption keys, encrypted; hints their last characters; app_store_ids the
+    // apps whose postbacks count.
+    sql: `
+CREATE TABLE IF NOT EXISTS installs (
+  site_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  app_visitor_id TEXT,
+  session_id TEXT,
+  ts BIGINT NOT NULL,
+  app_id TEXT NOT NULL,
+  os TEXT,
+  kind TEXT NOT NULL,
+  basis TEXT NOT NULL,
+  source TEXT,
+  ad_platform TEXT,
+  campaign_id TEXT,
+  campaign TEXT,
+  ad_group_id TEXT,
+  ad_group TEXT,
+  ad_id TEXT,
+  ad TEXT,
+  interaction TEXT,
+  clicked_at BIGINT,
+  apple_token TEXT,
+  sealed TEXT,
+  try_at BIGINT,
+  PRIMARY KEY (site_id, id)
+);
+CREATE INDEX IF NOT EXISTS installs_site_ts ON installs (site_id, ts);
+CREATE INDEX IF NOT EXISTS installs_visitor ON installs (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS installs_try ON installs (try_at) WHERE try_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS install_settings (
+  site_id TEXT PRIMARY KEY,
+  config TEXT,
+  hints TEXT NOT NULL DEFAULT '[]',
+  app_store_ids TEXT NOT NULL DEFAULT '[]',
+  updated_at BIGINT NOT NULL
+);
+ALTER TABLE payments ADD COLUMN refund_of TEXT;
+`,
+  },
+  {
+    id: 35,
+    name: "ad_postbacks",
+    // What Apple's devices report about ads (lib/apple-postbacks.ts), each once. They name no person, so they are never
+    // added to installs. sequence: 0 for the install itself, 1 and 2 for later updates of the same one. conversion:
+    // 'download', 'redownload' or 're-engagement'.
+    sql: `
+CREATE TABLE IF NOT EXISTS ad_postbacks (
+  site_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  ts BIGINT NOT NULL,
+  kind TEXT NOT NULL,
+  app_store_id TEXT NOT NULL,
+  network TEXT NOT NULL,
+  source_identifier TEXT,
+  conversion TEXT NOT NULL,
+  interaction TEXT,
+  PRIMARY KEY (site_id, id, sequence)
+);
+CREATE INDEX IF NOT EXISTS ad_postbacks_site_ts ON ad_postbacks (site_id, ts);
+`,
+  },
+  {
     id: 36,
     name: "seller reports",
     // Reports for someone who may buy the business (services/seller-report.ts). `data` is the frozen report, kept as
@@ -1009,6 +1129,37 @@ CREATE TABLE IF NOT EXISTS seller_reports (
 CREATE INDEX IF NOT EXISTS seller_reports_site ON seller_reports (site_id, created_at);
 ALTER TABLE payments ADD COLUMN checked_at BIGINT;
 ALTER TABLE payments ADD COLUMN checked_as TEXT;
+`,
+  },
+  {
+    id: 37,
+    name: "erased people",
+    // Who was erased, so that a later webhook, import or identify call can't bring them back (services/erase.ts).
+    // `hash` is a scrambled visitor id, email, user id, customer, payment or subscription. `token` stands in for the
+    // person's customer id on their payments.
+    sql: `
+CREATE TABLE IF NOT EXISTS erased (
+  site_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  token TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, hash)
+);
+CREATE INDEX IF NOT EXISTS erased_created ON erased (site_id, created_at);
+`,
+  },
+  {
+    id: 38,
+    name: "plan changes on payment links",
+    // How much more or less a subscription costs per month since the payment, tax included, in the payment's minor units:
+    // for providers whose invoice of a mid-cycle change lists only what changed. billed_at: when a bill came to nothing (a
+    // downgrade, or credit paid for all of it). There's no payment then, but MRR needs it.
+    // paid_until: when the period that the bill belongs to ends.
+    sql: `
+ALTER TABLE payment_links ADD COLUMN plan_change BIGINT;
+ALTER TABLE payment_links ADD COLUMN billed_at BIGINT;
+ALTER TABLE payment_links ADD COLUMN paid_until BIGINT;
+CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, billed_at) WHERE billed_at IS NOT NULL;
 `,
   },
 ];

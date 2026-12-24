@@ -3,7 +3,9 @@ import type { Database, Statement } from "../../src/server/db/types";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { SESSION, VISITOR } from "./_helpers";
+import { installReport } from "../../src/server/services/installs";
 import { settleTrials } from "../../src/server/services/payments";
+import { getSiteCached } from "../../src/server/services/sites";
 import managed from "./fixtures/stripe-managed-payments.json";
 import realEvents from "./fixtures/stripe-subscriptions.json";
 import { replay } from "./replay";
@@ -224,6 +226,25 @@ describe.each(DATABASES)("Stripe subscription, webhooks to MRR (%s)", (_name, ma
     }
     const refunds = (await r.payments()).filter((p) => p.type === "refund");
     expect(refunds.map((p) => [p.amount, p.visitor_id, p.source])).toEqual([[-500, "visitor-gus", source]]);
+  });
+
+  const refund = managed.find((e) => e.type === "charge.refunded")!;
+  const early = managed.flatMap((e) => (e === refund ? [] : e === managed.find((x) => x.type === "invoice_payment.paid") ? [refund, e] : [e]));
+  it.each([
+    ["is taken off an app install from before the sale", managed, -600, 2 * 2260 - 500],
+    ["is taken off too when it comes before the id it names", early, -600, 2 * 2260 - 500],
+    ["isn't taken off an install from after the sale", managed, 120, 2260],
+  ])("a subscription's refund %s", async (_label, events, installed, revenue) => {
+    const at = managed[0].created;
+    const r = await replay("stripe", makeDb, { start: (at - 3600) * 1000 });
+    await r.visit((at - 600) * 1000, "visitor-gus", "session-gus", "newsletter");
+    const ts = (at + installed) * 1000;
+    await r.rt.db.run("INSERT INTO installs (site_id, id, visitor_id, ts, app_id, kind, basis) VALUES (?, 'install-gus', 'visitor-gus', ?, 'com.example', 'install', 'none')", [r.siteId, ts]);
+    let now = at;
+    for (const e of events) await r.deliver((now = Math.max(now + 1, e.created)) * 1000, { ...e, livemode: true });
+    const site = (await getSiteCached(r.rt.db, r.siteId))!;
+    const range = { from: ts - 1, to: ts + 1 } as Parameters<typeof installReport>[1]["range"];
+    expect(await installReport(r.rt.db, { site, range, filters: [], revenue: true }, "campaign")).toMatchObject({ installs: 1, revenue, customers: 1 });
   });
 
   // Events a Stripe test account really sent (API version 2026-12-16.endive), with ids and links replaced. The
