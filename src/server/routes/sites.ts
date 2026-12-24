@@ -52,6 +52,7 @@ import {
 } from "../services/sites";
 import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
+import { ignoreProblem } from "../services/health";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
@@ -868,6 +869,16 @@ export function siteRoutes() {
     return c.json({ ok: true });
   });
 
+  // ---- Site Health -------------------------------------------------------------------------
+
+  app.post("/sites/:siteId/health/ignore", async (c) => {
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const body = await readJson(c);
+    if (typeof body.kind !== "string" || typeof body.target !== "string") fail(400, "kind and target are required");
+    if (!(await ignoreProblem(c.get("rt").db, site.id, { kind: body.kind, target: body.target, ignored: body.ignored !== false, revenue: canSeeRevenue }))) fail(404, "That problem is over, or doesn't exist");
+    return c.json({ ok: true });
+  });
+
   // ---- alerts ----------------------------------------------------------------------------
 
   // Destination URLs and bot tokens are write-only: every admin of the website sees the alerts, and anyone who has a
@@ -1104,7 +1115,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
   // A reset keeps the list of erased people: they stay out when payments are imported again.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings"];
-  analytics.push("speed_stats");
+  analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
     // First, so a day that's being added up right now isn't used (rollups.ts).

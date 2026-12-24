@@ -18,6 +18,7 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
@@ -299,6 +300,11 @@ export function v1Routes() {
     const q = await query(c, s);
     const report = await speedReport(c.get("rt").db, q, { timezone: s.timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return ok(c, report, { currency: s.currency, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/health", async (c) => {
+    const s = await site(c);
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue") }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {

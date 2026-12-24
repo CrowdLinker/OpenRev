@@ -10,6 +10,7 @@ import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/s
 import { hasCosts } from "../services/costs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
@@ -231,6 +232,12 @@ export function statsRoutes() {
     const q = await statsQuery(c, c.get("site"));
     const report = await speedReport(c.get("rt").db, q, { timezone: c.get("site").timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
+  });
+
+  app.get("/health", async (c) => {
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    const site = c.get("site");
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue") })) });
   });
 
   app.get("/search-keywords", async (c) => {
