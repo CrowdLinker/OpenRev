@@ -37,6 +37,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
   "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
   "services/raw-rows.ts": [["job"], "deletes a day's rows"],
+  "services/recordings.ts": [["recent", "paid"], "the visits behind recordings: what is left. One kept for more than 35 days still plays, but can be without its pages, goals and source, as the guide says"],
   "services/replay.ts": [["recent"], "the visit that is being recorded; recordings keep what they need of it, and go after their own number of days"],
   "services/retention.ts": [["job"], "RETENTION_DAYS"],
   "services/rollup-reports.ts": [["totals"], "the reports from totals, and raw rows for the days after them"],

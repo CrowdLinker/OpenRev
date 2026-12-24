@@ -25,6 +25,9 @@ const corsHeaders = {
 
 const RASTER_TYPES = new Set(["image/x-icon", "image/vnd.microsoft.icon", "image/png", "image/gif", "image/jpeg", "image/webp"]);
 
+/** Do Not Track or Global Privacy Control. */
+export const optedOut = (c: Context) => c.req.header("sec-gpc") === "1" || c.req.header("dnt") === "1";
+
 /** The visitor's address, browser and place, as exclusion rules and visit counting use them. */
 export async function requestMeta(c: Context<AppEnv>): Promise<RequestMeta> {
   const rt = c.get("rt");
@@ -51,7 +54,7 @@ export function publicRoutes() {
     }
     const result = await ingestEvent(rt, body, await requestMeta(c));
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
-    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt.db, body)) } : result, 202, corsHeaders);
+    return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c))) } : result, 202, corsHeaders);
   };
 
   const eventLimit = bodyLimit({ maxSize: MAX_EVENT_BYTES, onError: (c) => c.json({ ok: false, reason: "payload_too_large" }, 413, corsHeaders) });
