@@ -8,6 +8,7 @@ import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
+import { installGroup, installReport } from "../services/installs";
 import { profitGroup, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
@@ -104,6 +105,12 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } },
   },
   {
+    name: "get_app_installs",
+    description:
+      "Mobile app installs of a period by source, campaign, ad group or ad: installs (clicks and views of the ad apart), reinstalls, and the revenue from those people since. basis says what the source rests on, and none means nobody knows it. apple_totals are Apple's own anonymous totals: never add them to the installs. Filters don't apply.",
+    inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to, group_by: { type: "string", enum: ["campaign", "ad_group", "ad"] } } },
+  },
+  {
     name: "get_search_keywords",
     description:
       "Google Search Console keywords for a period (when connected): clicks, impressions, CTR, average position, the top landing page and estimated revenue (the revenue of Google organic visits to each landing page, shared between its keywords by clicks).",
@@ -146,7 +153,7 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
 ]);
 
@@ -256,6 +263,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q), ...money, ...(await tracedRevenue(rt.db, q)) };
+    case "get_app_installs":
+      return { range: rangeInfo(q), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
       return { range: rangeInfo(q), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };

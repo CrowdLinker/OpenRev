@@ -73,6 +73,11 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          # A cache of its own: the job above, which has the default one, doesn't download what the sample app needs.
+          cache-dependency-path: |
+            packages/android/**/*.gradle*
+            packages/android/gradle/**
+            .github/workflows/android-sdk.yml
       - uses: actions/setup-node@v4
         with:
           node-version: 24
