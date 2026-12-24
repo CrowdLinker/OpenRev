@@ -3,7 +3,7 @@ import { createApp } from "../../src/server/app";
 import type { Database } from "../../src/server/db/types";
 import type { PaymentRow } from "../../src/server/services/payments";
 import { testRuntime } from "../helpers";
-import { signHex } from "./_helpers";
+import { signHex, standardWebhookHeaders } from "./_helpers";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -21,6 +21,8 @@ const SIGN: Record<string, (raw: string) => Promise<Record<string, string>>> = {
     return { "paddle-signature": `ts=${t};h1=${await signHex("SHA-256", SECRET, `${t}:${raw}`)}` };
   },
   lemonsqueezy: async (raw) => ({ "x-signature": await signHex("SHA-256", SECRET, raw) }),
+  creem: async (raw) => ({ "creem-signature": await signHex("SHA-256", SECRET, raw) }),
+  polar: async (raw) => standardWebhookHeaders(raw, new TextEncoder().encode(SECRET), { id: `msg_${await signHex("SHA-256", SECRET, raw)}` }),
 };
 
 /** Replays started so far. Each comes from its own address, since the app limits signups per address. */
