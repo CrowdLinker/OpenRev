@@ -254,7 +254,10 @@ interface Payload {
         return;
       }
       const req = fetch(api, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } });
-      req.then((r) => r.json()).then((answer: { load?: string[] }) => answer.load!.forEach(loadFile)).catch(() => {});
+      req.then((r) => r.json()).then((answer: { load?: string[]; picture?: boolean }) => {
+        if (answer.picture) tell("picture", 1);
+        answer.load!.forEach(loadFile);
+      }).catch(() => {});
       // The consent build needs to know whether it got through; the others don't wait.
       if (__CONSENT__) {
         const done = req.then((r) => r.status < 500, () => false);
@@ -289,7 +292,7 @@ interface Payload {
     if (d.readyState === "complete") later();
     else w.addEventListener("load", later);
   }
-  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent", value }. */
+  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture", value }. */
   function tell(type: string, value: unknown) {
     w.dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
   }

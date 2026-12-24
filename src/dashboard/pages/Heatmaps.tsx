@@ -165,7 +165,7 @@ export function HeatmapsPage() {
                 </>
               ) : (
                 <Empty title={views ? "No picture of this page yet" : "Nothing measured here"} icon={<Flame className="h-6 w-6" />}>
-                  {views ? "One is made when somebody opens this page directly or reloads it. The numbers are in the list." : "Try another device or a longer time."}
+                  {views ? "The next visit to this page makes one. The numbers are in the list." : "Try another device or a longer time."}
                 </Empty>
               )}
             </div>

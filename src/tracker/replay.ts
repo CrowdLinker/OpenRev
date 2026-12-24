@@ -27,7 +27,7 @@ interface OptionalApi {
 
 /** `picture`: the page's heatmap needs a picture of it (services/heat-pictures.ts), also when the visit isn't recorded. */
 type Rules = { excludedPaths: string[] } & MaskRules;
-type Answer = ({ ok: true; id: string; picture?: string } & Rules) | ({ ok: false; reason?: string; picture: string } & Rules) | { ok: false; reason?: string; picture?: undefined };
+type Answer = ({ ok: true; id: string; reason?: undefined; picture?: string } & Rules) | ({ ok: false; reason?: string; picture: string } & Rules) | { ok: false; reason?: string; picture?: undefined };
 
 const FIRST_PART_MS = 4000;
 const PART_MS = 25_000;
@@ -62,10 +62,16 @@ const SETTLE_MS = 1000;
   let busy = false;
   /** The visit that was asked about once more, as the server didn't know it yet. */
   let early = "";
+  /** The visit whose recording the server ended: it doesn't begin again on a later page. */
+  let ended = "";
+  /** What to do once that is over. */
+  let wanted: (() => Promise<void>) | undefined;
   /** An excluded page was shown since the page loaded. */
   let left = false;
   let reason = "";
   let excluded: string[] = [];
+  /** The rules in use, as text. */
+  let rules = "";
   /** What was typed on this page: a second recording of it hides that too, and so does one that begins after it. */
   const words = typedWords();
   const nodeOf = (node: number) => record.mirror.getNode(node);
@@ -81,10 +87,10 @@ const SETTLE_MS = 1000;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let requests = new AbortController();
   /** A part that didn't get through, for one more try. */
-  let again: { body: Blob; query: string } | null = null;
+  let again: { body: Blob; query: string; had: typeof counts } | null = null;
+  /** Goes up when what was kept until then may not be sent any more. */
+  let dropped = 0;
 
-  /** When a single-page app opened its last page. */
-  let viewed = 0;
   let checked = "";
   let isOut = false;
   function isExcluded() {
@@ -119,7 +125,7 @@ const SETTLE_MS = 1000;
 
   // ---- sending ------------------------------------------------------------------
 
-  function take(plain = false): { text: string; query: string } | null {
+  function take(plain = false) {
     const until = excluded.length ? Date.now() - HOLD_MS : Infinity;
     const isReady = (e: (typeof buffer)[number]) => e.at <= until || (plain && e.plain);
     const ready = buffer.filter(isReady);
@@ -131,8 +137,14 @@ const SETTLE_MS = 1000;
       .join("&");
     buffer = buffer.filter((e) => !isReady(e));
     size = buffer.reduce((n, e) => n + e.json.length, 0);
+    const had = counts;
     counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
-    return { text, query };
+    return { text, query, had };
+  }
+
+  /** A part isn't sent, but the recording goes on: the next part tells of its pages and clicks. */
+  function giveBack(had: typeof counts) {
+    for (const name of Object.keys(had) as (keyof typeof counts)[]) counts[name] += had[name];
   }
 
   async function send(body: Blob, query: string, last: boolean) {
@@ -140,7 +152,10 @@ const SETTLE_MS = 1000;
     try {
       const res = await fetch(`${url}/${to}?${query}`, { method: "POST", body, signal: requests.signal, keepalive: last && body.size < LAST_SIZE, headers: { "Content-Type": "text/plain" } });
       const answer = (await res.json()) as { ok?: boolean; stop?: boolean };
-      if (answer.stop && to === id) stop();
+      if (answer.stop && to === id) {
+        ended = visit;
+        stop();
+      }
       if (answer.ok || answer.stop) return true;
     } catch {
       /* offline, or the server is */
@@ -163,10 +178,13 @@ const SETTLE_MS = 1000;
     if (next) await pack(next, false);
   }
 
-  async function pack({ text, query }: { text: string; query: string }, last: boolean) {
+  async function pack({ text, query, had }: NonNullable<ReturnType<typeof take>>, last: boolean) {
     const to = id;
+    const mine = dropped;
     const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
-    if (to === id && !(await send(body, query, last)) && to === id) again = { body, query };
+    if ((mine === dropped && (await send(body, query, last))) || to !== id) return;
+    if (mine === dropped) again = { body, query, had };
+    else giveBack(had);
   }
 
   /**
@@ -222,6 +240,15 @@ const SETTLE_MS = 1000;
     buffer = buffer.filter((e) => e.at < before);
   }
 
+  /** Nothing that was kept and not sent yet is sent any more. */
+  function drop() {
+    dropped++;
+    if (id && again) giveBack(again.had);
+    buffer = [];
+    size = 0;
+    again = null;
+  }
+
   function resume() {
     if (isExcluded()) left = true;
     if (stopRecording || left) return;
@@ -236,9 +263,8 @@ const SETTLE_MS = 1000;
           if (event.type === 3 && (event.data.source === 0 || event.data.source === 3 || event.data.source === 5)) effects++;
           keep(event as unknown as RecordedEvent);
         } catch {
-          // Something about this page breaks the masking, so nothing of it is sent.
           alive = false;
-          stop();
+          fail();
         }
       },
     });
@@ -272,28 +298,41 @@ const SETTLE_MS = 1000;
   function takePicture(to: string, path: string) {
     if (left || isExcluded() || paths()[0] !== path) return;
     const events: string[] = [];
+    let broken = false;
     try {
       masker.sawAll(d);
       record({
         ...options(),
         emit(event) {
           if (event.type !== 4 && event.type !== 2) return;
-          const kept = masker.maskEvent(event as unknown as RecordedEvent);
-          if (kept) events.push(JSON.stringify(kept));
+          try {
+            const kept = masker.maskEvent(event as unknown as RecordedEvent);
+            if (kept) events.push(JSON.stringify(kept));
+          } catch {
+            broken = true;
+          }
         },
       })?.();
     } catch {
-      return;
+      broken = true;
     }
-    const mine = run;
+    if (broken) return fail();
+    // A recording that begins meanwhile doesn't end this. One that ends, newer rules and a change of consent do.
+    const mine = dropped;
+    const { signal } = requests;
     const views = tracker!.pages.length;
+    const isOff = () => {
+      tracker!.check?.();
+      return mine !== dropped || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path;
+    };
     // Some apps draw a page a moment before the address changes.
     setTimeout(async () => {
-      if (mine !== run || views !== tracker!.pages.length || left || isExcluded() || paths()[0] !== path) return;
+      if (isOff()) return;
       const text = `{"v":1,"page":"${page}","n":0,"events":[${events.join(",")}]}`;
       if (events.length < 2 || text.length > PAGE_SIZE) return;
       const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
-      if (mine === run) fetch(new URL(`heat/${to}`, tracker!.api).href, { method: "POST", body, signal: requests.signal, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+      if (isOff()) return;
+      fetch(new URL(`heat/${to}`, tracker!.api).href, { method: "POST", body, signal, headers: { "Content-Type": "text/plain" } }).catch(() => {});
     }, HOLD_MS);
   }
 
@@ -307,40 +346,161 @@ const SETTLE_MS = 1000;
   function stop() {
     run++;
     busy = false;
+    wanted = undefined;
     reason = "";
     pause();
     clearTimeout(timer);
     clearTimeout(waiting);
     id = "";
     counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
-    buffer = [];
-    size = 0;
-    again = null;
+    drop();
+  }
+
+  /** Something about this page or the rules breaks the masking: nothing of it is sent, and it isn't tried again. */
+  function fail(err?: unknown) {
+    if (err instanceof BadSelector) console.warn(`[OpenRev] Session replay is off: "${err.message}" can't be used as a selector`);
+    stop();
+    // The masker stopped halfway: the next recording gets a new one.
+    rules = "";
+    reason = "failed";
+  }
+
+  /** Asks the server what to do on this page. */
+  async function ask(path: string): Promise<Answer> {
+    const res = await fetch(url, {
+      method: "POST",
+      signal: requests.signal,
+      body: JSON.stringify({ sessionId: visit, href: location.origin + path, hash: path.indexOf("#") > 0 }),
+      headers: { "Content-Type": "text/plain" },
+    });
+    return res.json();
+  }
+
+  const textOf = ({ maskText, mask, block, unmask, excludedPaths }: Rules) => JSON.stringify([maskText, mask, block, unmask, excludedPaths]);
+
+  /**
+   * The rules of an answer, for everything from now on. What waits to be sent was kept under the ones before. Not while
+   * recording: the copy of the page a recording begins with has to follow them too.
+   */
+  function follow(answer: Rules) {
+    if (textOf(answer) !== rules) {
+      // First: with a selector the browser can't use, this throws, and they aren't the rules in use.
+      masker = createMasker(answer, nodeOf, words);
+      rules = textOf(answer);
+      drop();
+      excluded = answer.excludedPaths;
+      // The address may have been checked before there were any rules.
+      checked = "";
+    }
+    lookBack();
+  }
+
+  /** What an excluded page showed can still be there. */
+  function lookBack() {
+    if (isExcluded() || wasOutside()) exclude();
+  }
+
+  /** A good moment to copy the page: that takes a slow phone some tenths of a second. */
+  async function calm(picture: unknown) {
+    await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
+    // In a single-page app the last page can still be on the screen.
+    const { pages } = tracker!;
+    const wait = picture && pages.length > 1 ? pages[pages.length - 1][1] + SETTLE_MS - performance.now() : 0;
+    if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+  }
+
+  /**
+   * Nothing may begin: not on this page, not for this visitor. After a no that was taken back, it's for the next page
+   * viewed: the last one's visit is the one before.
+   */
+  function mayNot() {
+    tracker!.check?.();
+    return left || optedOut() || tracker!.denied || tracker!.dropped === tracker!.pages.length;
+  }
+
+  /** Ready for the next: what was wanted meanwhile gets its turn. */
+  function free() {
+    busy = false;
+    const next = wanted;
+    wanted = undefined;
+    void next?.();
+  }
+
+  /** A single-page app opened a page that has no picture yet. */
+  async function pictureNow() {
+    if (busy) return void (wanted ||= pictureNow);
+    // Something about this page breaks the masking.
+    if (reason === "failed" || mayNot()) return;
+    busy = true;
+    const mine = run;
+    const { pages } = tracker!;
+    const views = pages.length;
+    let paused = false;
+    try {
+      // Asked only when the page is still there after that: the server asks nobody else for a while.
+      await calm(true);
+      if (mine !== run) return;
+      if (views === pages.length && !mayNot()) {
+        // Without a recording: it may begin one too.
+        if (!id) wanted = start;
+        else {
+          const [path] = paths();
+          const answer = await ask(path);
+          if (mine !== run) return;
+          const picture = views === pages.length && answer.picture;
+          if (answer.reason === "excluded") {
+            // The page was recorded until now, as the rules in use didn't say so.
+            drop();
+            exclude();
+          } else if (picture || ((answer.ok || answer.picture) && textOf(answer) !== rules)) {
+            // Two copies can't be made at once.
+            paused = !!stopRecording;
+            pause();
+            follow(answer as Rules);
+            if (picture) takePicture(picture, path);
+            // The masking failed.
+            if (mine !== run) return;
+            if (paused) {
+              resume();
+              // Not another page.
+              if (stopRecording) counts.p--;
+            }
+          }
+        }
+      }
+    } catch (err) {
+      // Without the new rules it can't go on.
+      if (mine === run && (err instanceof BadSelector || (paused && !stopRecording))) fail(err);
+    }
+    if (mine === run) free();
   }
 
   async function start() {
-    // Consent was withdrawn. Given again, it's for the next page viewed: the last one's visit is the one before.
-    if (tracker!.denied || tracker!.dropped === tracker!.pages.length) return;
-    if (busy || id || left || optedOut()) return;
+    if (id) return;
+    if (busy) return void (wanted = start);
+    if (mayNot()) return;
     busy = true;
     const mine = ++run;
     visit = session();
-    const { pages } = tracker!;
-    const views = pages.length;
+    // A new visit began meanwhile.
+    const isOver = () => {
+      if (session() === visit) return false;
+      busy = false;
+      // It's this one, or the start that the new visit's page view wants.
+      if (wanted === start) wanted = undefined;
+      void start();
+      return true;
+    };
     try {
+      const { pages } = tracker!;
+      const views = pages.length;
       const [path] = paths();
-      const res = await fetch(url, {
-        method: "POST",
-        signal: requests.signal,
-        body: JSON.stringify({ sessionId: visit, href: location.origin + path, hash: path.indexOf("#") > 0 }),
-        headers: { "Content-Type": "text/plain" },
-      });
-      const answer = (await res.json()) as Answer;
-      if (mine !== run) return;
-      if (session() !== visit) {
-        // A new visit began meanwhile.
-        busy = false;
-        return void start();
+      const answer = await ask(path).catch(() => undefined);
+      if (mine !== run || isOver()) return;
+      // No answer: a later page of the app may ask again.
+      if (!answer) {
+        if (reason === "failed") reason = "";
+        return free();
       }
       reason = answer.ok ? "" : answer.reason || "";
       left ||= reason === "excluded";
@@ -351,32 +511,28 @@ const SETTLE_MS = 1000;
         waiting = setTimeout(start, 2000);
       }
       if (answer.ok || answer.picture) {
-        masker = createMasker(answer, nodeOf, words);
-        excluded = answer.excludedPaths;
-        // The address may have been checked before there were any rules.
-        checked = "";
-        if (answer.ok) id = answer.id;
-        // What an excluded page showed can still be there.
-        left ||= wasOutside();
-        // Copying a big page takes a slow phone some tenths of a second: not while it's busy.
-        await new Promise<void>((done) => (w.requestIdleCallback ? w.requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 200)));
-        // In a single-page app the last page can still be on the screen.
-        const wait = answer.picture ? viewed + SETTLE_MS - Date.now() : 0;
-        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+        follow(answer);
+        await calm(answer.picture);
         // Unless consent was withdrawn meanwhile.
+        if (mine !== run || isOver()) return;
+        lookBack();
+        // Not when another page was opened meanwhile. Also when it's this address again: the other one can still be on the
+        // screen.
+        if (answer.picture && views === pages.length) {
+          takePicture(answer.picture, path);
+          // The page view's answer wants the same one.
+          if (wanted === pictureNow) wanted = undefined;
+        }
         if (mine !== run) return;
-        // Another page was opened meanwhile. Also when it's this address again: the other one can still be on the screen,
-        // and the recording has gone on with that page view.
-        if (answer.picture && views === pages.length) takePicture(answer.picture, path);
-        if (answer.ok) resume();
+        if (answer.ok && ended !== visit) {
+          id = answer.id;
+          resume();
+        }
       }
     } catch (err) {
-      if (mine !== run) return;
-      if (err instanceof BadSelector) console.warn(`[OpenRev] Session replay is off: "${err.message}" can't be used as a selector`);
-      stop();
-      reason = "failed";
+      if (mine === run) fail(err);
     }
-    busy = false;
+    if (mine === run) free();
   }
 
   // ---- what happened ------------------------------------------------------------
@@ -413,12 +569,12 @@ const SETTLE_MS = 1000;
       requests.abort();
       requests = new AbortController();
       stop();
+      ended = "";
       // This visit had consent and doesn't any more. A visit without cookies gets an id of its own.
       visit = session();
       // The visit first has to move to the visitor's new id.
       if (value) waiting = setTimeout(start, 3000);
     } else if (type === "pageview") {
-      viewed = Date.now();
       if (id && session() !== visit) stop();
       // Also without a recording: a picture can be under way.
       if (isExcluded()) return exclude();
@@ -429,6 +585,8 @@ const SETTLE_MS = 1000;
       if (!stopRecording) return total < PAGE_SIZE ? resume() : undefined;
       counts.p++;
       add("page", { path: masker.hide(paths()[0]) });
+    } else if (type === "picture") {
+      void pictureNow();
     } else if (type === "goal") {
       if (id) add("goal", { name: masker.hide(String(value).slice(0, 100)) });
       // The server may record it now.

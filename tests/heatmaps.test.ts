@@ -119,7 +119,7 @@ describe.each([
     // Recording stays off.
     expect([on.settings.heatmaps, on.settings.enabled]).toEqual([true, false]);
     forgetRates();
-    expect(await open("a")).toEqual({ ok: true, load: ["heatmap", "replay"] });
+    expect(await open("a")).toEqual({ ok: true, load: ["heatmap", "replay"], picture: true });
   });
 
   it("keeps the last version of a page view, and nothing that isn't one", async () => {
@@ -517,6 +517,17 @@ describe.each([
     expect((await get("owner")).json.picture.id).toBe(pictures[0]);
   });
 
+  it("asks a visit for no more pictures once it made five", async () => {
+    for (let i = 1; i <= 6; i++) {
+      expect((await open("a", `/p${i}`)).picture).toBe(true);
+      const { json } = await post("/api/replay", { sessionId: uuid("sa"), href: `https://site.example.com/p${i}` });
+      expect(!!json.picture).toBe(i <= 5);
+    }
+    // Known by now, so its pages don't ask for nothing. Others still do.
+    expect(await open("a", "/p7")).toEqual({ ok: true, load: ["heatmap"] });
+    expect((await open("b", "/p7")).picture).toBe(true);
+  });
+
   it("asks one visit for a picture, takes it once, and shows it only as a file", async () => {
     expect((await open("a")).load).toEqual(["heatmap", "replay"]);
     const start = (id: string) => post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" });
@@ -524,7 +535,7 @@ describe.each([
     // The visit itself isn't recorded.
     expect(json).toMatchObject({ ok: false, reason: "off", maskText: "personal", excludedPaths: [] });
     expect(json.id).toBeUndefined();
-    expect((await open("b")).load).toEqual(["heatmap"]);
+    expect(await open("b")).toEqual({ ok: true, load: ["heatmap"] });
     expect((await start("b")).json).toEqual({ ok: false, reason: "off" });
     expect((await post(`/api/heat/${json.picture}`, "not zipped")).json).toEqual({ ok: false });
     expect((await post("/api/heat/11111111-0000-4000-8000-000000000000", await zipped("x"))).json).toEqual({ ok: false });

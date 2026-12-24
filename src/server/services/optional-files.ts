@@ -15,19 +15,22 @@ const log = (err: unknown) => console.error("[openrev] choosing the tracker's op
  * the snippet. Clicks counted as the page closes (goals and outbound links in the markup) are sent without waiting for
  * an answer: what they'd ask for has to come with the next event.
  */
-export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: boolean, userAgent = ""): Promise<{ load?: string[] }> {
+export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: boolean, userAgent = ""): Promise<{ load?: string[]; picture?: boolean }> {
   if (typeof body.websiteId !== "string" || String(body.href).startsWith("app://")) return {};
   const site = await getSiteCached(rt.db, body.websiteId);
   if (!site) return {};
   const load: string[] = [];
+  let wanted = false;
   // Decided per pageview: a visit is measured from its start or not at all.
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
   if (!optedOut) {
     // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
     const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch((err) => (log(err), { heat: false, picture: false }));
     if (heat) load.push("heatmap");
-    // The recorder also takes the pictures heatmaps are drawn on.
+    // The recorder also takes the pictures heatmaps are drawn on. In a single-page app it can be there already: then the
+    // tracker tells it.
+    wanted = picture;
     if ((await replayWanted(rt, site, body).catch((err) => (log(err), false))) || picture) load.push("replay");
   }
-  return load.length ? { load } : {};
+  return load.length ? { load, ...(wanted ? { picture: true } : {}) } : {};
 }

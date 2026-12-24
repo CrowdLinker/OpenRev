@@ -9,7 +9,7 @@ import { matchPath } from "../lib/validate";
 import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getInstanceValue, setInstanceValue } from "./instance";
-import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
+import { getSite, getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
 
 /**
  * Session replay: where recordings are kept, which visits are recorded, and when recordings go.
@@ -242,7 +242,8 @@ export async function eligibleVisit(rt: Runtime, input: StartInput, meta: Reques
     input.sessionId,
     now - SESSION_TIMEOUT,
   ]);
-  const site = session && (await getSiteCached(rt.db, session.site_id));
+  // Read anew: these are the rules for what the browser hides, and it must not go back to older ones.
+  const site = session && (await getSite(rt.db, session.site_id));
   if (!site) return no("no_visit");
   const settings = replaySettings(site.settings);
   if (!settings.enabled && !settings.heatmaps) return no("off");

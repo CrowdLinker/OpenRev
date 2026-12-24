@@ -92,7 +92,7 @@ export async function heatWanted(rt: Runtime, site: Site, body: IncomingEvent, d
   if ((body.type ?? "pageview") !== "pageview" || !replaySettings(site.settings).heatmaps) return no;
   const path = openPath(rt, site, body);
   if (path === null || !inSample(`${body.sessionId} heat`, await rateToday(rt.db, site, now))) return no;
-  return { heat: true, picture: await pictureWanted(rt.db, site, path, deviceOf(device()), now) };
+  return { heat: true, picture: await pictureWanted(rt.db, site, path, deviceOf(device()), now, body.sessionId) };
 }
 
 // ---- taking them in ---------------------------------------------------------------

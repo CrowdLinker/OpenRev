@@ -148,6 +148,16 @@ describe("loading an optional file", () => {
     ]);
   });
 
+  it("tells them that this page needs a picture, and sends nothing more for it", async () => {
+    const answer: { ok: boolean; load: string[]; picture?: boolean } = { ok: true, load: ["replay"] };
+    const { told, added, bodies, history } = await track(answer);
+    answer.picture = true;
+    history.pushState(null, "", "/checkout");
+    await tick();
+    expect(told.map((t) => (t as unknown[])[1])).toEqual(["pageview", "pageview", "picture"]);
+    expect([added.length, bodies.filter((b) => b.type === "pageview").length]).toEqual([1, 2]);
+  });
+
   it("tells them about consent once the visitor's ids have changed", async () => {
     const { told, g } = await track({ ok: true }, { code: consentCode });
     const openrev = g.openrev as { (name: string, value: unknown): void; visitorId: () => string | null };

@@ -111,6 +111,15 @@ describe.each([
     expect(await start("session-1")).toEqual({ ok: false, reason: "off" });
   });
 
+  it("tells the browser the newest rules, also when another server saved them", async () => {
+    await configure({});
+    expect(await optionalFiles(rt, { websiteId: siteId, sessionId: "session-1", visitorId: "visitor-session-1", href: "https://example.com/" } as never, false)).toBeDefined();
+    await visit("session-1");
+    // Nothing here says that the settings have changed.
+    await db.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ replay: { enabled: true, sample: 100, mask: [".name"] } }), siteId]);
+    expect(await start("session-1")).toMatchObject({ mask: [".name"] });
+  });
+
   it("keeps the parts in storage, gzipped, and one row in the database without the query string", async () => {
     const id = await started("session-1");
     expect(await addPart(rt, id, part("one"), { ...NONE, pages: 1, clicks: 2 }, NOW + 1000)).toBe("ok");

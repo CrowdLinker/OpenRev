@@ -38,10 +38,13 @@ export async function pictureRules({ settings }: Pick<Site, "settings">): Promis
 /** Pages that need no picture for now, and websites that get none, so that not every view asks the database. */
 const pictured = new Map<string, number>();
 const full = new Map<string, number>();
+/** Visits that made as many pictures as one may. */
+const enough = new Map<string, number>();
 const pictureKey = (siteId: string, path: string, device: string, rules: string) => `${siteId} ${rules} ${device} ${path}`;
 export const forgetPictures = () => {
   pictured.clear();
   full.clear();
+  enough.clear();
 };
 const remember = (map: Map<string, number>, key: string, until: number) => {
   if (map.size > 5000) map.clear();
@@ -51,8 +54,9 @@ const remember = (map: Map<string, number>, key: string, until: number) => {
 /** A page whose picture doesn't come (it's too big, or its rules don't allow it) is asked again after these. */
 const AGAIN_MS = [ASKED_MS, 3_600_000, DAY];
 
-/** Whether a page has no picture, or an old one, and it's time to ask for one. */
-export async function pictureWanted(db: Database, site: Site, path: string, device: Device, now = Date.now()): Promise<boolean> {
+/** Whether a page has no picture, or an old one, and it's time to ask for one, from this visit. */
+export async function pictureWanted(db: Database, site: Site, path: string, device: Device, now = Date.now(), visit?: unknown): Promise<boolean> {
+  if (Number(enough.get(String(visit))) > now) return false;
   const siteId = site.id;
   const rules = await pictureRules(site);
   const key = pictureKey(siteId, path, device, rules);
@@ -90,7 +94,7 @@ export async function askForPicture(db: Database, site: Site, visit: { id: strin
   const path = await countedPath(db, site, visit.id, at);
   if (path === null) return null;
   const device = deviceOf(visit.device);
-  if (!(await pictureWanted(db, site, path, device, now))) return null;
+  if (!(await pictureWanted(db, site, path, device, now, visit.id))) return null;
   const count = await db.first<{ today: number; pages: number; had: number; mine: number }>(
     `SELECT COALESCE(SUM(CASE WHEN asked_at > ? THEN 1 ELSE 0 END), 0) AS today,
             COUNT(DISTINCT CASE WHEN deleted_at IS NULL AND (taken_at > 0 OR asked_at > ?) THEN device || ' ' || path END) AS pages,
@@ -100,7 +104,10 @@ export async function askForPicture(db: Database, site: Site, visit: { id: strin
     [now - DAY, now - ASKED_MS, path, device, visit.id, site.id],
   );
   // One visitor can't use up the day.
-  if (Number(count?.mine) >= PICTURES_PER_VISIT) return null;
+  if (Number(count?.mine) >= PICTURES_PER_VISIT) {
+    remember(enough, visit.id, now + 3_600_000);
+    return null;
+  }
   // Until then no visit loads the recorder for nothing.
   if (Number(count?.today) >= PICTURES_PER_DAY) {
     remember(full, site.id, now + 10 * 60_000);
