@@ -245,9 +245,11 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
   }
   const sites = new Map<string, Site | null>();
   const untraced = rows.filter((p) => !p.last_session_id).slice(0, limits.untraced);
+  const before = queriesLeft(rt);
   for (const p of untraced) {
-    // What one can take. The next run goes on with the others.
-    if (queriesLeft(rt) < 12) break;
+    // What one can take. The next run goes on with the others. One by one, as a renewal takes over what's found for the
+    // payment before it: on the Free plan only a few, then, for the 10 ms that a run may compute for.
+    if (queriesLeft(rt) < 12 || (rt.freePlan && before - queriesLeft(rt) >= 8)) break;
     if (!sites.has(p.site_id)) sites.set(p.site_id, await getSite(rt.db, p.site_id));
     const site = sites.get(p.site_id);
     if (await linkLikeCustomer(rt.db, p.site_id, p)) continue;

@@ -9,6 +9,7 @@ import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helper
 import { pgliteDb } from "./pglite";
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 10, 20, 12);
 
@@ -1022,6 +1023,48 @@ describe.each([
       expect(t.asked.some((u) => u.includes("//other.test/")), `day ${d}`).toBe(true);
     }
   }, 30_000);
+
+  it("opens four pages on Cloudflare's Free plan, and the others the next day", async () => {
+    const t = await setup();
+    const s = await site(db);
+    const pages = ["/", ...Array.from({ length: 7 }, (_, i) => `/v${i}`)];
+    for (const p of pages) {
+      t.web[`https://shop.test${p}`] = good(s, p);
+      await visits(db, s, p, 5);
+    }
+    const opened = () => new Set(t.asked.filter((u) => u.startsWith("https://shop.test/") && !/robots|sitemap/.test(u))).size;
+    await runSiteChecks({ ...t.rt, freePlan: true }, NOW, { pauseMs: 0 });
+    expect(opened()).toBe(4);
+    for (let d = 1; d < 4; d++) await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
+    expect(opened()).toBe(8);
+  });
+
+  it("looks again soon when a run was stopped, and only the next day when the look failed", async () => {
+    const t = await setup();
+    const s = await site(db);
+    t.web["https://shop.test/"] = good(s, "/");
+    const never = new Promise<never>(() => {});
+    void runSiteChecks({ ...t.rt, openPage: () => never }, NOW, { pauseMs: 0 });
+    await vi.waitFor(async () => expect(await db.all("SELECT site_id FROM health_runs WHERE kind = 'check'")).toHaveLength(1));
+    await t.look(NOW + 10 * MINUTE);
+    expect(t.asked).toEqual([]);
+    await t.look(NOW + 20 * MINUTE);
+    expect(await t.report(s, NOW + 20 * MINUTE)).toMatchObject({ site_check: { outcome: "ok" } });
+    const asked = t.asked.length;
+    await t.look(NOW + 40 * MINUTE);
+    expect(t.asked).toHaveLength(asked);
+    // One that fails for good, here because the result can't be saved.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = { ...db, batch: async (list) => (list.some((x) => /SET ran_at = \?, result/.test(x.sql)) ? Promise.reject(new Error("no")) : db.batch(list)) } as Database;
+    const day = NOW + DAY + HOUR;
+    await runSiteChecks({ ...t.rt, db: failing }, day, { pauseMs: 0 });
+    error.mockRestore();
+    t.asked.length = 0;
+    await t.look(day + HOUR);
+    expect(t.asked).toEqual([]);
+    await t.look(day + DAY);
+    expect(t.asked.length).toBeGreaterThan(0);
+  });
 
   it("reads pages behind a firewall that lets it in", async () => {
     const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
