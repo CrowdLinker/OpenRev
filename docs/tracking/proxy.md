@@ -41,11 +41,12 @@ These are off until you turn them on for a website. If your proxy forwards only 
 | --- | --- |
 | [Page speed](page-speed.md) | `GET /js/script.speed.js` |
 | [Session replay](../features/session-replay.md) | `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/replay/*` with its query string |
+| [Heatmaps](../features/heatmaps.md) | `GET /js/script.heatmap.js` and `POST /api/heat`. For the pictures of your pages, with recordings on or off, also `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/heat/*` |
 
 - The files come from the same folder as `script.js` and can be cached for as long. The addresses under `/api/` come from the same place as `/api/events`, so with `data-api-url="/_or/api/events"` they're under `/_or/api/`.
 - Forward the visitor's `User-Agent` and address with them, like for events.
 - Pass the answer of `POST /api/events` back to the browser: it tells the script which files to load.
-- Recordings are compressed, although they're sent as `text/plain`. Forward the bytes as they are: code that reads the body as text, like some of the examples below do for events, breaks them (use `request.arrayBuffer()` instead of `request.text()`). Allow bodies of up to 2 MB: Nginx stops at 1 MB unless you set `client_max_body_size 2m`.
+- Recordings and pictures of pages are compressed, although they're sent as `text/plain`. Forward the bytes as they are: code that reads the body as text, like some of the examples below do for events, breaks them (use `request.arrayBuffer()` instead of `request.text()`). Allow bodies of up to 2 MB: Nginx stops at 1 MB unless you set `client_max_body_size 2m`.
 
 ## Using a different path
 
