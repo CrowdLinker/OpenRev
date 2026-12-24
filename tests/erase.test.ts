@@ -333,6 +333,22 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await count("payments", "name IS NOT NULL")).toBe(4);
   });
 
+  it("erases a visitor that only a payment without an email leads to, and offers one with another name", async () => {
+    await event("visitor-byhand");
+    await event("visitor-ann");
+    await identify("visitor-ann", { name: "Ann", email: "ann@example.com" });
+    await pay("tx-1", { customerId: "cus_jane", email: JANE, name: "Jane Doe" });
+    await pay("tx-2", { type: "renewal", customerId: "cus_jane" });
+    await pay("tx-3", { type: "renewal", customerId: "cus_jane" });
+    // As a source set by hand leaves them.
+    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand', email = NULL WHERE site_id = ? AND transaction_id = 'tx-2'", [site.id]);
+    await db.run("UPDATE payments SET visitor_id = 'visitor-ann', email = NULL WHERE site_id = ? AND transaction_id = 'tx-3'", [site.id]);
+    const counts = await erasePerson(rt, site, { email: JANE });
+    expect(counts).toMatchObject({ visitors: 1, visits: 1, payments: 3, others: { visitors: [{ id: "visitor-ann" }] } });
+    expect(await count("sessions", "visitor_id = 'visitor-byhand'")).toBe(0);
+    expect(await count("visitors", "id = 'visitor-ann' AND name = 'Ann'")).toBe(1);
+  });
+
   it("takes several calls for a very long history, and gets to the end", async () => {
     const add = (table: string, columns: string, row: (i: number) => string, n: number) =>
       Promise.all(Array.from({ length: n / 100 }, (_, k) => db.run(`INSERT INTO ${table} (${columns}) VALUES ${Array.from({ length: 100 }, (_, i) => row(k * 100 + i)).join(", ")}`)));
@@ -340,13 +356,17 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await add("payments", "id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, email, created_at", (i) => `('${site.id}-${i}', '${site.id}', 'stripe', 'tx-l${i}', 'new', 1, 'USD', 1, 'USD', 0, '${JANE}', 0)`, 1600);
     // A visitor without a name, that only one of the payments leads to.
     await event("visitor-byhand");
-    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand' WHERE site_id = ?", [site.id]);
+    await db.run("UPDATE payments SET visitor_id = 'visitor-byhand' WHERE site_id = ? AND transaction_id = 'tx-l3'", [site.id]);
+    // Each payment with a customer of its own, and a test payment for one that the first call takes.
+    await db.run("UPDATE payments SET customer_id = 'cus-' || transaction_id WHERE site_id = ?", [site.id]);
+    for (const i of [0, 800, 1599]) await db.run("INSERT INTO test_payments (site_id, provider, transaction_id, integration_id, type, ts, received_at, customer_id) VALUES (?, 'stripe', ?, 'int', 'new', 0, 0, ?)", [site.id, `test-${i}`, `cus-tx-l${i}`]);
     let calls = 0;
     for (let more = true; more && calls < 10; calls++) more = !!(await erasePerson(rt, site, { visitorId: "visitor-l7" }, { confirmMany: true }))?.more;
     expect(calls).toBeLessThan(6);
     expect(await count("visitors")).toBe(0);
     expect(await count("payments", "email IS NOT NULL")).toBe(0);
     expect(await count("sessions")).toBe(0);
+    expect(await count("test_payments")).toBe(0);
   }, 30_000);
 
   it("doesn't let a later webhook, import or identify bring them back", async () => {

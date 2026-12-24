@@ -322,9 +322,35 @@ describe.each([
     });
   });
 
+  it("doesn't pass the monthly limit when two visits that matter take the same ordinary recording", async () => {
+    await configure({ monthlyLimit: 10 });
+    for (let i = 0; i < 10; i++) await started(`session-${i}`, NOW - (12 - i) * DAY);
+    await visit("session-a", { goals: 1 });
+    await visit("session-b", { goals: 1 });
+    // Both look before either takes one.
+    const waiting: (() => void)[] = [];
+    let looked = 0;
+    const all = async (sql: string, params?: never[]) => {
+      const rows = await db.all(sql, params);
+      if (sql.includes("ORDER BY started_at LIMIT") && ++looked <= 4) {
+        if (looked % 2) await new Promise<void>((resolve) => waiting.push(resolve));
+        else waiting.splice(0).forEach((resolve) => resolve());
+      }
+      return rows;
+    };
+    const usual = rt;
+    rt = { ...rt, db: Object.assign(Object.create(db), { all }) };
+    const results = await Promise.all([start("session-a"), start("session-b")]);
+    rt = usual;
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+    expect((await replayUsage(db, (await getSite(db, siteId))!, NOW)).month).toBe(10);
+    expect(await db.first("SELECT COUNT(*) AS n FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL", [siteId])).toEqual({ n: 10 });
+  });
+
   it("gets to every website, also when a run is cut short", async () => {
     for (let i = 0; i < 3; i++) await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.org', 'x', 'UTC', 'USD', ?, 0)", [`rotate-${i}`, JSON.stringify({ replay: { enabled: true } })]);
     const reached = new Set<unknown>();
+    // Once a day, as on some hosts.
     for (let k = 0; k < 6; k++) {
       let left = 1;
       const run = (sql: string, params: unknown[] = []) => {
@@ -332,7 +358,7 @@ describe.each([
         if (sql.startsWith("UPDATE replay_recordings")) reached.add(params[1]);
         return db.run(sql, params as never[]);
       };
-      await maintainRecordings({ ...rt, db: Object.assign(Object.create(db), { run }) }, NOW + k * 600_000).catch(() => {});
+      await maintainRecordings({ ...rt, db: Object.assign(Object.create(db), { run }) }, NOW + k * DAY).catch(() => {});
     }
     for (let i = 0; i < 3; i++) expect(reached).toContain(`rotate-${i}`);
     await db.run("DELETE FROM sites WHERE id LIKE 'rotate-%'");

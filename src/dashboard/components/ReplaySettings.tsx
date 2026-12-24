@@ -77,8 +77,8 @@ function usageNote(u: Usage): string | null {
   const all = u.together;
   if (all?.monthlyLimit === 0) return "REPLAY_MONTHLY_MAX is 0 on this server, so nothing is recorded.";
   if (all?.stoppedToday) return "Today's uploads of all websites here together reached their limit, so nothing more is recorded until tomorrow (UTC).";
-  if (all?.full && !u.replacing) return "The websites here reached their shared limit for this month, and every recording left of this one matters, so nothing more is recorded until next month.";
-  if (all?.full) return "The websites here reached their shared limit for this month. Only visits that reach a goal or a checkout are still recorded, in place of this website's oldest ordinary ones.";
+  if (all?.full && !u.replacing) return "The websites here reached their shared limit for this month, and every recording left of this one matters, so nothing more is recorded until next month. Raising this website's limit doesn't change that.";
+  if (all?.full) return "The websites here reached their shared limit for this month. Only visits that reach a goal or a checkout are still recorded, in place of this website's oldest ordinary ones. Raising this website's limit doesn't change that.";
   if (u.stoppedToday) return "Today's uploads reached their limit, so nothing more is recorded until tomorrow (UTC).";
   if (u.full && !u.replacing) return "This month's limit is reached and every recording left matters, so nothing more is recorded until next month. Raise the limit, or delete recordings.";
   if (u.full) return "This month's limit is reached. Only visits that reach a goal or a checkout are still recorded, in place of the oldest ordinary ones.";
