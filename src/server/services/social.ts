@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database, SqlValue, Statement } from "../db/types";
+import { queriesLeft, SYNC_QUERIES } from "../db/query-budget";
 import { decryptString, encryptString } from "../lib/crypto";
 import { getSecret } from "./instance";
 import { rawWindow } from "./rollup-reports";
@@ -712,7 +713,7 @@ export async function syncSocial(
 export async function syncAllSocial(rt: Runtime, now = Date.now(), budget: SyncBudget = { left: RUN_BUDGET, wrote: false }) {
   const rows = await rt.db.all<SocialConfigRow>("SELECT * FROM social_config ORDER BY site_id");
   const start = rows.length ? Math.floor(now / 600_000) % rows.length : 0;
-  for (let i = 0; i < rows.length && budget.left > 0; i++) {
+  for (let i = 0; i < rows.length && budget.left > 0 && queriesLeft(rt) >= SYNC_QUERIES; i++) {
     const row = rows[(start + i) % rows.length];
     budget.left -= VISIT_COST;
     const site = await getSite(rt.db, row.site_id);

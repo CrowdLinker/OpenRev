@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
+import { queriesLeft } from "../db/query-budget";
 import { isBot } from "../lib/bots";
 import { isValidClientId, uuid } from "../lib/ids";
 import { s3ConfigFromEnv, s3Store, type ObjectStore } from "../lib/object-store";
@@ -580,9 +581,10 @@ export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise
   let sites = all;
   if (all.length > 1) {
     const start = (Number(await getInstanceValue(rt.db, TURN)) || 0) % all.length;
-    const some = rt.platform === "cloudflare" && all.length > SITES_PER_RUN;
-    await setInstanceValue(rt.db, TURN, String((start + (some ? SITES_PER_RUN : 1)) % all.length));
-    sites = [...all.slice(start), ...all.slice(0, start)].slice(0, some ? SITES_PER_RUN : all.length);
+    const room = rt.platform === "cloudflare" ? Math.max(1, Math.min(SITES_PER_RUN, Math.floor((queriesLeft(rt) - 1) / 4))) : all.length;
+    const some = room < all.length;
+    await setInstanceValue(rt.db, TURN, String((start + (some ? room : 1)) % all.length));
+    sites = [...all.slice(start), ...all.slice(0, start)].slice(0, room);
   }
   for (const row of sites) {
     const settings = replaySettings(parseSettings(row.settings));
