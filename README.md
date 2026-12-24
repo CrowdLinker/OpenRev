@@ -33,6 +33,8 @@ Most web analytics stop at traffic. OpenRev links your payments to the visits th
 
 It's free and MIT-licensed, and you run it yourself: on Cloudflare, on Vercel, in Docker or on any Node.js server. Your visitors and payments stay in your own database.
 
+Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for you.
+
 <table>
   <tr>
     <td width="33%" valign="top">
