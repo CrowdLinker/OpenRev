@@ -1249,8 +1249,8 @@ export async function migrate(db: Database): Promise<void> {
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
     if (db.limitedQueries) {
-      // One query for each, and the change and its row together or not at all. Otherwise the first request after an
-      // upgrade could reach D1's limit between the two, and every later one would fail on a change that's already there.
+      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
+      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
       try {
         // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
         await db.batch([

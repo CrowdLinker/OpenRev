@@ -5,8 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import { d1Database, type D1DatabaseBinding, type D1PreparedStatement } from "../src/server/db/d1";
 import { migrate, migrations } from "../src/server/db/migrations";
+import { limitQueries } from "../src/server/db/query-budget";
 import type { Database } from "../src/server/db/types";
-import { testDb } from "./helpers";
+import { testDb, testRuntime } from "./helpers";
 
 /** Cloudflare's Free plan refuses every D1 query after the 50th of a request. A batch counts as one. */
 const FREE = 50;
@@ -94,6 +95,14 @@ describe("migrations on local D1", () => {
     expect(upgrade.seen.n).toBe(migrations.length - V0_2_3 + 2);
     expect(await appliedIds(upgrade.db)).toEqual(all);
     expect(await schema(upgrade.db)).toEqual(await schema(first.db));
+
+    // The scheduled run may be the first after an upgrade, and counts its queries.
+    const cron = fresh();
+    await withMigrations(migrations.filter((m) => m.id <= V0_2_3), () => migrate(counted(cron).db));
+    const run = counted(cron);
+    const rt = limitQueries({ ...(await testRuntime(run.db)), platform: "cloudflare" }, FREE);
+    await migrate(rt.db);
+    expect(run.seen.n).toBe(migrations.length - V0_2_3 + 2);
   }, 60_000);
 
   it("leave neither the change nor its row when the queries run out or a statement fails, and finish later", async () => {
