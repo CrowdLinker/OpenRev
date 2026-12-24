@@ -9,12 +9,14 @@ import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
+import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
 import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { proxyAuthConfigFromEnv } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 
@@ -33,6 +35,8 @@ export interface Env {
   SMTP_PASSWORD?: string;
   SMTP_SECURE?: string;
   RETENTION_DAYS?: string;
+  /** Optional R2 bucket for session recordings, or REPLAY_S3_* variables: see docs/features/session-replay.md. */
+  REPLAY?: R2BucketBinding;
   RAW_MAX_GB?: string | number;
   DEMO_MODE?: string;
   /**
@@ -129,6 +133,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
     },
     waitUntil: (p) => ctx.waitUntil(p),
     responseCache: workersCache(),
+    replay: replayStorage(env as unknown as Record<string, unknown>, env.REPLAY ? { store: r2Store(env.REPLAY), kind: "r2" } : null),
     // TCP sockets for SMTP. "starttls" lets the client upgrade a plain connection; "on" is implicit TLS (port 465).
     smtpConnect: ({ host, port, tls }) => connect({ hostname: host, port }, { secureTransport: tls ? "on" : "starttls", allowHalfOpen: false }),
   };

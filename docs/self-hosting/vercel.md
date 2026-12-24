@@ -65,6 +65,7 @@ Set variables in **Settings → Environment Variables**, then redeploy:
 | `OPENREV_EMAIL_FROM` | Sender, e.g. `OpenRev <analytics@example.com>`. Required with SMTP. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Enable **Connect with Google** for the GA4 import and Search Console: see [google-oauth.md](google-oauth.md). Set `PUBLIC_URL` too, so the redirect URI matches the one registered with Google (preview deployments have other addresses). |
 | `RETENTION_DAYS` | Delete raw events/sessions older than N days. |
+| `REPLAY_S3_ENDPOINT`, `REPLAY_S3_BUCKET`, `REPLAY_S3_REGION`, `REPLAY_S3_ACCESS_KEY_ID`, `REPLAY_S3_SECRET_ACCESS_KEY` | Optional. An S3-compatible bucket for [session recordings](../features/session-replay.md#storage). |
 
 See [configuration.md](configuration.md) for details.
 

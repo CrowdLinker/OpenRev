@@ -104,4 +104,4 @@ If you don't want to identify users, `openrev("payment", { email })` on your tha
 
 ## Privacy
 
-Names, emails and custom properties are personal data. Only send what you need, cover it in your privacy policy, and don't identify users who haven't agreed where consent is required. Public share links hide names and emails. More in [Privacy & cookies](privacy-and-cookies.md).
+Names, emails and custom properties are personal data. Only send what you need, cover it in your privacy policy, and don't identify users who haven't agreed where consent is required. Public share links hide names and emails. When someone asks you to delete their data, [erase them](../features/dashboard.md#erasing-a-person): later `identify` calls for them are ignored. More in [Privacy & cookies](privacy-and-cookies.md).
