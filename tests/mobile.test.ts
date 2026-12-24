@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import sdkPackage from "../packages/react-native/package.json";
+import cases from "../packages/sdk-cases/cases.json";
 import { createClient, VERSION } from "../packages/react-native/core.js";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
@@ -544,5 +545,33 @@ describe.each([
     await client.optOut(true);
     await client.screen("Secret");
     expect(await rt.db.first("SELECT 1 AS found FROM events WHERE path = '/Secret'")).toBeFalsy();
+  });
+
+  it("hands the server exactly the link parameters it reads", async () => {
+    // What the shared cases say the SDKs pass on.
+    const passed = new Set(cases.flatMap((c) => (c.expect ?? []) as unknown[]).flatMap((e) => [...new URLSearchParams(String(Array.isArray(e) ? e[0] : e).split("?")[1] ?? "").keys()]));
+    const read = new Set<string>();
+    const { get, has } = URLSearchParams.prototype;
+    const spies = [
+      vi.spyOn(URLSearchParams.prototype, "get").mockImplementation(function (this: URLSearchParams, name) {
+        read.add(name);
+        return get.call(this, name);
+      }),
+      vi.spyOn(URLSearchParams.prototype, "has").mockImplementation(function (this: URLSearchParams, name) {
+        read.add(name);
+        return has.call(this, name);
+      }),
+    ];
+    try {
+      const result = await ingestEvent(
+        rt,
+        { type: "pageview", websiteId: siteId, href: "app://com.lumen.app/Home?ad_id=1", visitorId: "visitor-params-01", sessionId: "session-params-1", app: { os: "ios" } },
+        { ip: "203.0.113.9", userAgent: OKHTTP } as never,
+      );
+      expect(result).toMatchObject({ ok: true });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect([...read].sort()).toEqual([...passed].sort());
   });
 });

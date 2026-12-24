@@ -5,7 +5,11 @@ import java.io.ByteArrayOutputStream
 /** The parameters of a link, in order. A repeated one keeps its place and takes the last value. */
 internal typealias Parameters = Map<String, String>
 
-private val CAMPAIGN = Regex("utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid")
+private val SOURCES = setOf(
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "via", "source", "gclid", "gbraid", "wbraid",
+    "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid",
+)
+private val AD_IDS = setOf("utm_id", "campaign_id", "ad_group_id", "ad_id")
 
 /**
  * Reads "utm_source=x&_or_vid=…". Never fails: what can't be decoded stays as it is, as in a browser's URLSearchParams.
@@ -31,8 +35,12 @@ internal fun encodedPath(path: String): String = path.replace("%", "%25").replac
 internal fun installReferrerParameters(referrer: String): Parameters =
     queryParameters(if ('=' in referrer) referrer else decode(referrer))
 
-/** The campaign parameters OpenRev reads: utm_*, ref, via, source and the ad networks' click ids. */
-internal fun campaignOf(parameters: Parameters): Parameters = parameters.filterKeys { CAMPAIGN.matches(it) }
+/**
+ * The parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing, and
+ * could be the app's own.
+ */
+internal fun campaignOf(parameters: Parameters): Parameters =
+    if (parameters.keys.none { it in SOURCES }) emptyMap() else parameters.filterKeys { it in SOURCES || it in AD_IDS }
 
 /** "?utm_source=a%26b", or nothing without parameters. */
 internal fun queryString(parameters: Parameters): String =

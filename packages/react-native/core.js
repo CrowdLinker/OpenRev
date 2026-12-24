@@ -16,7 +16,10 @@ const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
 /** Waits before sending again what couldn't be sent. */
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
-const CAMPAIGN_PARAMS = /^(utm_[a-z]+|ref|via|source|gclid|gbraid|wbraid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+// The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
+// and could be the app's own. packages/sdk-cases/cases.json has the same names, and a test compares them with the server.
+const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+const AD_PARAMS = /^(utm_id|campaign_id|ad_group_id|ad_id)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -142,8 +145,9 @@ export function createClient(options) {
       session = null;
       log(`visitor id from ${from}`, vid);
     }
-    const found = Object.keys(params).filter((k) => CAMPAIGN_PARAMS.test(k));
-    if (found.length) {
+    const names = Object.keys(params);
+    if (names.some((k) => SOURCE_PARAMS.test(k))) {
+      const found = names.filter((k) => SOURCE_PARAMS.test(k) || AD_PARAMS.test(k));
       campaign = Object.fromEntries(found.map((k) => [k, params[k]]));
       // A campaign starts a new visit, as landing on a website from one does.
       session = null;

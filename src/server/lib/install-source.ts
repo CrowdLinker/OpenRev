@@ -2,6 +2,7 @@
  * What an app's install says about where it came from. Only what a store or an ad platform states counts: without it the
  * source stays empty, and the reports say "Unknown".
  */
+import { AD_PLATFORM_NAMES, adIds, clickPlatform } from "./ad-ids";
 import { fromHex } from "./crypto";
 import { classify } from "./referrers";
 import { clampString } from "./validate";
@@ -31,12 +32,6 @@ export const NO_SOURCE: InstallSource = {
 export const PLAY_ORGANIC = "Google Play (organic)";
 
 const adId = (v: unknown): string | null => (/^\d{1,25}$/.test(String(v ?? "")) ? String(v) : null);
-
-const CLICKS: { platform: string; source: string; params: string[] }[] = [
-  { platform: "google_ads", source: "Google Ads", params: ["gclid", "gbraid", "wbraid", "gad_campaignid"] },
-  { platform: "meta_ads", source: "Meta Ads", params: ["fbclid"] },
-  { platform: "tiktok_ads", source: "TikTok Ads", params: ["ttclid"] },
-];
 
 export interface SealedMeta {
   data: string;
@@ -81,19 +76,18 @@ export function playSource(referrer: string): { source: InstallSource; sealed: S
     return v && !/^\(not[ %]/i.test(v) ? v : null;
   };
   const campaign = value("utm_campaign");
-  const click = CLICKS.find((c) => c.params.some((p) => params.has(p)));
-  if (click) {
+  // Google's app campaigns send the click alone. The click id isn't stored: it points to one click of one person.
+  const ids = adIds(params);
+  const platform = clickPlatform(params) ?? ids.ad_platform;
+  if (platform) {
     return {
       source: {
         ...NO_SOURCE,
+        ...ids,
         basis: "play",
-        source: click.source,
-        ad_platform: click.platform,
-        // Google's app campaigns send the click alone. The click id isn't stored: it points to one click of one person.
-        campaign_id: adId(params.get("gad_campaignid")) ?? adId(params.get("campaign_id")) ?? adId(params.get("utm_id")),
+        source: AD_PLATFORM_NAMES[platform],
+        ad_platform: platform,
         campaign,
-        ad_group_id: adId(params.get("ad_group_id")),
-        ad_id: adId(params.get("ad_id")),
         interaction: "click",
       },
       sealed: null,
