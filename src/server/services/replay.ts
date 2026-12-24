@@ -6,6 +6,7 @@ import { isValidClientId, uuid } from "../lib/ids";
 import { s3ConfigFromEnv, s3Store, type ObjectStore } from "../lib/object-store";
 import { normalizeGeo } from "../lib/geo";
 import { matchPath } from "../lib/validate";
+import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
@@ -69,6 +70,8 @@ export interface ReplaySettings {
   cookieless: boolean;
   /** Whether viewers can watch, not only owners and admins. */
   viewers: boolean;
+  /** Heatmaps (services/heatmap.ts), with or without recordings. What's hidden and left out counts for them too. */
+  heatmaps: boolean;
 }
 
 export const REPLAY_DEFAULTS: ReplaySettings = {
@@ -84,6 +87,7 @@ export const REPLAY_DEFAULTS: ReplaySettings = {
   checkoutPaths: ["/checkout*"],
   cookieless: false,
   viewers: false,
+  heatmaps: false,
 };
 
 export const REPLAY_MAX = { monthlyLimit: 100_000, keepDays: 365 };
@@ -96,7 +100,7 @@ export function replaySettings(settings: SiteSettings): ReplaySettings {
 /** The settings after a change, or what's wrong with it. Keys it doesn't know are ignored. */
 export function changeReplaySettings(current: ReplaySettings, input: Record<string, unknown>): ReplaySettings | { error: string } {
   const next = { ...current };
-  for (const key of ["enabled", "cookieless", "viewers"] as const) {
+  for (const key of ["enabled", "cookieless", "viewers", "heatmaps"] as const) {
     if (input[key] === undefined) continue;
     if (typeof input[key] !== "boolean") return { error: `${key} must be true or false` };
     next[key] = input[key];
@@ -199,9 +203,18 @@ function checkoutSql(settings: ReplaySettings, site: string, session: string): {
   };
 }
 
+interface RecorderRules {
+  maskText: "personal" | "all";
+  mask: string[];
+  block: string[];
+  unmask: string[];
+  excludedPaths: string[];
+}
+
 export type StartResult =
-  | { ok: true; id: string; maskText: "personal" | "all"; mask: string[]; block: string[]; unmask: string[]; excludedPaths: string[] }
-  | { ok: false; reason: string };
+  | ({ ok: true; id: string; picture?: string } & RecorderRules)
+  | ({ ok: false; reason: string; picture: string } & RecorderRules)
+  | { ok: false; reason: string; picture?: undefined };
 
 export interface StartInput {
   sessionId?: unknown;
@@ -209,30 +222,30 @@ export interface StartInput {
   hash?: unknown;
 }
 
+export interface EligibleVisit {
+  site: Site;
+  settings: ReplaySettings;
+  session: { id: string; visitor_id: string; goals: number; device: string | null };
+  path: string;
+  excludedPaths: string[];
+}
+
 /**
- * Starts the recording of a visit, or goes on with it: every page load of a visit adds to the same one. The visit's
- * session must exist, and the page mustn't be excluded from counting either.
+ * The visit a browser says it's on, if it may be recorded or measured there. Its session must exist, and the page
+ * mustn't be excluded from counting either.
  */
-export async function startRecording(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<StartResult> {
-  const no = (reason: string): StartResult => ({ ok: false, reason });
-  /** A limit for ordinary visits is reached: nothing to ask for the next minutes. */
-  const full = (siteId: string, reason: string) => {
-    if (reached.size > 1000) reached.clear();
-    reached.set(siteId, now + 5 * 60_000);
-    return no(reason);
-  };
+export async function eligibleVisit(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<EligibleVisit | { reason: string }> {
+  const no = (reason: string) => ({ reason });
   if (!rt.replay?.store) return no("off");
   if (!isValidClientId(input.sessionId)) return no("invalid");
-  const db = rt.db;
-  const sessionId = input.sessionId;
-  const session = await db.first<{ site_id: string; visitor_id: string; goals: number }>("SELECT site_id, visitor_id, goals FROM sessions WHERE id = ? AND last_seen_at > ?", [
-    sessionId,
+  const session = await rt.db.first<EligibleVisit["session"] & { site_id: string }>("SELECT id, site_id, visitor_id, goals, device FROM sessions WHERE id = ? AND last_seen_at > ?", [
+    input.sessionId,
     now - SESSION_TIMEOUT,
   ]);
-  const site = session && (await getSiteCached(db, session.site_id));
+  const site = session && (await getSiteCached(rt.db, session.site_id));
   if (!site) return no("no_visit");
   const settings = replaySettings(site.settings);
-  if (!settings.enabled) return no("off");
+  if (!settings.enabled && !settings.heatmaps) return no("off");
   // Do Not Track or Global Privacy Control.
   if (meta.optedOut) return no("opted_out");
   if (isBot(meta.userAgent)) return no("bot");
@@ -252,21 +265,40 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   // Tracked without cookies: the setting, the cookieless script, or a visitor who hasn't consented yet.
   const withoutCookies = !!site.settings.cookieless || /^h[0-9a-f]{31}$/.test(session.visitor_id);
   if (withoutCookies && !settings.cookieless) return no("no_consent");
+  return { site, settings, session, path, excludedPaths };
+}
 
-  const answer = (id: string): StartResult => ({
-    ok: true,
-    id,
-    maskText: settings.maskText,
-    mask: settings.mask,
-    block: settings.block,
-    unmask: settings.unmask,
-    excludedPaths,
-  });
+/**
+ * Starts the recording of a visit, or goes on with it: every page load of a visit adds to the same one. The answer can
+ * also ask for a picture of the page, for its heatmap.
+ */
+export async function startRecording(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<StartResult> {
+  const visit = await eligibleVisit(rt, input, meta, now);
+  if ("reason" in visit) return { ok: false, reason: visit.reason };
+  const { site, settings, session, path, excludedPaths } = visit;
+  const id = settings.enabled ? await pickVisit(rt, visit, now) : { reason: "off" };
+  const picture = settings.heatmaps ? ((await askForPicture(rt.db, site, session, path, now)) ?? undefined) : undefined;
+  const rules = { maskText: settings.maskText, mask: settings.mask, block: settings.block, unmask: settings.unmask, excludedPaths };
+  if (typeof id === "string") return { ok: true, id, ...(picture ? { picture } : {}), ...rules };
+  return picture ? { ok: false, reason: id.reason, picture, ...rules } : { ok: false, reason: id.reason };
+}
+
+/** The id of the visit's recording, a new one or the one it has. Or why it isn't recorded. */
+async function pickVisit(rt: Runtime, { site, settings, session, path }: EligibleVisit, now: number): Promise<string | { reason: string }> {
+  const { db } = rt;
+  const sessionId = session.id;
+  const no = (reason: string) => ({ reason });
+  /** A limit for ordinary visits is reached: nothing to ask for the next minutes. */
+  const full = (siteId: string, reason: string) => {
+    if (reached.size > 1000) reached.clear();
+    reached.set(siteId, now + 5 * 60_000);
+    return no(reason);
+  };
   type Existing = { id: string; started_at: number; parts: number; bytes: number; deleted_at: number | null };
   const existing = () => db.first<Existing>("SELECT id, started_at, parts, bytes, deleted_at FROM replay_recordings WHERE site_id = ? AND session_id = ?", [site.id, sessionId]);
   const resume = (row: Existing) => {
     if (row.deleted_at !== null) return no("deleted");
-    return Number(row.parts) < MAX_PARTS && Number(row.bytes) < MAX_BYTES && now - Number(row.started_at) < MAX_DURATION ? answer(row.id) : no("too_long");
+    return Number(row.parts) < MAX_PARTS && Number(row.bytes) < MAX_BYTES && now - Number(row.started_at) < MAX_DURATION ? row.id : no("too_long");
   };
   const before = await existing();
   if (before) return resume(before);
@@ -284,7 +316,7 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
   const day = await db.first<{ n: number }>(`SELECT ${column} AS n FROM replay_days WHERE site_id = ? AND day = ?`, [site.id, today]);
   if (Number(day?.n ?? 0) >= max) return matters ? no("daily_limit") : full(site.id, "daily_limit");
   // A full month, for this website or for all together: a visit that matters takes the place of an ordinary one here.
-  const together = rt.replay.monthlyMax;
+  const together = rt.replay!.monthlyMax;
   if (together === 0) return full(site.id, "limit");
   const over = (await recordedThisMonth(db, site.id, now)) >= settings.monthlyLimit;
   if (over || (together !== undefined && (await recordedByAll(db, now)) >= together)) {
@@ -316,7 +348,7 @@ export async function startRecording(rt: Runtime, input: StartInput, meta: Reque
     await uncount();
     throw err;
   });
-  if (added.changes) return answer(id);
+  if (added.changes) return id;
   // Another tab of the same visit was first, or the visit is gone.
   await uncount();
   const other = await existing();
@@ -329,6 +361,19 @@ const reached = new Map<string, number>();
 /** Visits that aren't recorded, for a minute: most of a website's page views don't ask the database again. */
 const unwanted = new Map<string, number>();
 
+/** The page's path when this event's page may be recorded or measured, as far as the event tells. Else null. */
+export function openPath(rt: Runtime, site: Site, body: IncomingEvent): string | null {
+  if (!rt.replay?.store || !isValidClientId(body.sessionId)) return null;
+  const settings = replaySettings(site.settings);
+  if (!settings.cookieless && (site.settings.cookieless || !body.visitorId)) return null;
+  try {
+    const path = normalizePath(new URL(String(body.href)), !!body.hash);
+    return settings.excludedPaths.some((p) => matchPath(wide(p), path)) ? null : path;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether the tracker should load the recorder, asked for each event it sends. startRecording decides for good: this
  * only keeps visits that won't be recorded from loading it, so it asks the database as little as it can.
@@ -337,17 +382,10 @@ export async function replayWanted(rt: Runtime, site: Site, body: IncomingEvent,
   const type = body.type ?? "pageview";
   // Nothing reads the answer when a visitor leaves by a link. It may lead to a checkout: ask again when they're back.
   if (type === "outbound") unwanted.delete(`${site.id} ${body.sessionId}`);
-  if (!rt.replay?.store || !["pageview", "goal", "consent"].includes(type) || !isValidClientId(body.sessionId)) return false;
   const settings = replaySettings(site.settings);
-  if (!settings.enabled) return false;
-  if (!settings.cookieless && (site.settings.cookieless || !body.visitorId)) return false;
-  let path = "";
-  try {
-    path = normalizePath(new URL(String(body.href)), !!body.hash);
-  } catch {
-    return false;
-  }
-  if (settings.excludedPaths.some((p) => matchPath(wide(p), path))) return false;
+  if (!settings.enabled || !["pageview", "goal", "consent"].includes(type) || !isValidClientId(body.sessionId)) return false;
+  const path = openPath(rt, site, body);
+  if (path === null) return false;
   const key = `${site.id} ${body.sessionId}`;
   if (type === "goal" || settings.checkoutPaths.some((p) => matchPath(wide(p), path))) {
     unwanted.delete(key);
@@ -582,10 +620,11 @@ export async function replayUsage(db: Database, site: Site, now = Date.now(), mo
  */
 const DELETED = "deleted_at = ?, visitor_id = '', entry_page = NULL";
 
-export const deleteSiteRecordings = (siteId: string, now = Date.now()): Statement => ({
-  sql: `UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL`,
-  params: [now, siteId],
-});
+/** Recordings and heatmap pictures of a website: their files are deleted by the scheduled job. */
+export const deleteSiteRecordings = (siteId: string, now = Date.now()): Statement[] => [
+  { sql: `UPDATE replay_recordings SET ${DELETED} WHERE site_id = ? AND deleted_at IS NULL`, params: [now, siteId] },
+  { sql: "UPDATE heat_pictures SET deleted_at = ?, session_id = '', visitor_id = '' WHERE site_id = ? AND deleted_at IS NULL", params: [now, siteId] },
+];
 
 type Marked = { id: string; site_id: string; parts: number };
 
@@ -607,15 +646,29 @@ async function deleteWhere(rt: Runtime, where: string, params: (string | number)
   return rows.length;
 }
 
-export const deleteRecording = async (rt: Runtime, siteId: string, id: string) => (await deleteWhere(rt, "id = ? AND site_id = ?", [id, siteId])) > 0;
+/** With the pictures of pages, for heatmaps, that the same visit made. */
+export async function deleteRecording(rt: Runtime, siteId: string, id: string): Promise<boolean> {
+  await deletePictures(rt.db, "site_id = ? AND session_id IN (SELECT session_id FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL)", [siteId, id, siteId]);
+  return (await deleteWhere(rt, "id = ? AND site_id = ?", [id, siteId])) > 0;
+}
 
-export const deleteAllRecordings = (rt: Runtime, siteId: string) => deleteWhere(rt, "site_id = ?", [siteId]);
+/** With all pictures of pages and the page views that are still kept with their visitor. Heatmaps' totals stay. */
+export async function deleteAllRecordings(rt: Runtime, siteId: string): Promise<number> {
+  await deleteAllPictures(rt.db, siteId);
+  await rt.db.run("DELETE FROM heat_views WHERE site_id = ?", [siteId]);
+  return deleteWhere(rt, "site_id = ?", [siteId]);
+}
 
 /** Deletes every recording of these visitors (up to 40). Call it before their sessions are deleted. */
-export function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds: string | string[]) {
+export async function deleteVisitorRecordings(rt: Runtime, siteId: string, visitorIds: string | string[]): Promise<number> {
   const ids = [visitorIds].flat();
   const own = `visitor_id IN (${ids.map(() => "?").join(", ")})`;
-  return deleteWhere(rt, `site_id = ? AND (${own} OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND ${own}))`, [siteId, ...ids, siteId, ...ids]);
+  const theirs = `site_id = ? AND (${own} OR session_id IN (SELECT id FROM sessions WHERE site_id = ? AND ${own}))`;
+  const params = [siteId, ...ids, siteId, ...ids];
+  // What heatmaps have of them. The totals name nobody.
+  await rt.db.run(`DELETE FROM heat_views WHERE ${theirs}`, params);
+  await deletePictures(rt.db, theirs, params);
+  return deleteWhere(rt, theirs, params);
 }
 
 /** An upload that began before the row was marked has ended by then. */
@@ -684,4 +737,5 @@ export async function maintainRecordings(rt: Runtime, now = Date.now()): Promise
 /** Another server may have gone on recording for a moment after a website was deleted. Reads every row: once a day. */
 export async function deleteLeftoverRecordings(db: Database, now = Date.now()): Promise<void> {
   await db.run(`UPDATE replay_recordings SET ${DELETED} WHERE deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM sites w WHERE w.id = replay_recordings.site_id)`, [now]);
+  await deletePictures(db, "NOT EXISTS (SELECT 1 FROM sites w WHERE w.id = heat_pictures.site_id)", [], now);
 }

@@ -16,6 +16,8 @@ import { rollUp } from "./rollups";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
+import { purgePictures } from "./heat-pictures";
+import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
@@ -105,7 +107,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Before the clean-up deletes old success-page hints; the ones still waiting for this stay until it reaches them.
   job("checkout-hints", 24 * 3_600_000, 10, () => relinkCheckoutHints(rt));
 
-  job("cleanup", 24 * 3_600_000, 26, async () => {
+  job("cleanup", 24 * 3_600_000, 32, async () => {
     await forgetSealed(rt.db, now);
     await rt.db.run("DELETE FROM auth_sessions WHERE expires_at < ?", [now]);
     await rt.db.run("DELETE FROM password_resets WHERE expires_at < ?", [now]);
@@ -118,6 +120,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await deleteOldHealth(rt.db, now);
     await rt.db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await deleteLeftoverRecordings(rt.db, now);
+    await deleteOldHeat(rt, now);
     await rt.db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at < ?", [now - 2 * 86_400_000]);
   });
 
@@ -160,12 +163,15 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Session recordings: mark the visits that paid and the recordings that are too old, then delete files.
   job("replay", 10 * 60_000, 12, () => maintainRecordings(rt, now));
   if (rt.replay?.store) job("replay-delete", 60_000, 9, () => purgeRecordings(rt, now));
+  if (rt.replay?.store) job("heat-delete", 10 * 60_000, 4, () => purgePictures(rt, now));
 
   // A few websites per run, each of them every 6 hours.
   job("health", 10 * 60_000, 34, () => runHealthChecks(rt, now));
 
   // Imported payments, and those stored before OpenRev kept how they were traced: some per run until none are left.
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
+  // Page views into the heatmaps' daily totals.
+  job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
 
   // Waits for other people's servers, up to half a minute.
   job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));

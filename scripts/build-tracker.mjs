@@ -31,7 +31,7 @@ for (const v of variants) {
 }
 
 // Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
-for (const name of ["speed", "replay"]) {
+for (const name of ["speed", "replay", "heatmap"]) {
   const file = `script.${name}.js`;
   // rrweb's license asks for its notice in every copy.
   const banner = name === "replay" ? { js: "/*! Includes rrweb (https://github.com/rrweb-io/rrweb), MIT License, Copyright (c) 2018 Contributors */" } : {};

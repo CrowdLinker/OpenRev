@@ -29,6 +29,8 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
   "services/health.ts": [["recent", "paid"], "Site Health: visits of the last 30 days at most, and which pages the buyers of those days had seen before"],
+  "services/heat-pictures.ts": [["recent"], "the visit that is going on: which page it's on, for a picture of it"],
+  "services/heatmap.ts": [["recent"], "the visit that is being measured; who bought comes from payments, which stay"],
   "services/imports.ts": [["totals"], "the first day OpenRev counted itself"],
   "services/ingest.ts": [["recent", "job"], "stores visits; a late goal is added to its day's totals"],
   "services/installs.ts": [["recent"], "which visit led to an install, once, when the app is first opened: what is left; the report reads installs and payments only"],

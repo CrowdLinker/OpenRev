@@ -568,7 +568,7 @@ describe.each([
     // Right after the visit was read.
     const spy = vi.spyOn(db, "first").mockImplementation((async (sql: string, params?: never[]) => {
       const result = await first(sql, params);
-      if (sql.startsWith("SELECT site_id, visitor_id, goals FROM sessions")) await db.run("DELETE FROM sessions WHERE id = 'session-1'");
+      if (sql.startsWith("SELECT id, site_id, visitor_id, goals, device FROM sessions")) await db.run("DELETE FROM sessions WHERE id = 'session-1'");
       return result;
     }) as typeof db.first);
     expect(await start("session-1")).toEqual({ ok: false, reason: "no_visit" });
