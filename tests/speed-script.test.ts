@@ -24,7 +24,7 @@ const tick = async () => {
 
 // ---- loading ----------------------------------------------------------------------------------------------
 
-async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string; http?: boolean } = {}) {
+async function track(answer: unknown, opts: { src?: string; readyState?: string; trustedTypes?: boolean | "refuses"; webdriver?: boolean; code?: string; http?: boolean; loaded?: string; status?: number } = {}) {
   class HTMLScriptElement {
     src: unknown = "";
     nonce = "";
@@ -58,6 +58,7 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
   }
   const listeners: Record<string, () => void> = {};
   const told: unknown[] = [];
+  const bodies: { type: string; href: string; status?: number }[] = [];
   const location = new URL("https://shop.test/pricing");
   const g: Record<string, unknown> = {
     document: new Document(),
@@ -70,8 +71,8 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     crypto: opts.http ? { getRandomValues: (a: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(a) } : { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
     Uint8Array,
-    performance: { now: () => 12 },
-    fetch: async () => new Response(typeof answer === "string" ? answer : JSON.stringify(answer)),
+    performance: { now: () => 12, ...(opts.status === undefined ? {} : { getEntriesByType: () => [{ name: opts.loaded ?? "https://shop.test/pricing?x=1", responseStatus: opts.status }] }) },
+    fetch: async (_url: string, init: { body: string }) => (bodies.push(JSON.parse(init.body)), new Response(typeof answer === "string" ? answer : JSON.stringify(answer))),
     console: { log() {} },
     URL,
     Blob,
@@ -91,8 +92,24 @@ async function track(answer: unknown, opts: { src?: string; readyState?: string;
   g.window = g.parent = g;
   vm.runInNewContext(opts.code ?? trackerCode, g);
   await tick();
-  return { added, listeners, told, g, history: g.history as History };
+  return { added, bodies, listeners, told, g, history: g.history as History };
 }
+
+describe("the page's status", () => {
+  it("goes with the page that was loaded, not with those a single-page app shows after it", async () => {
+    const { bodies, history } = await track({ ok: true }, { status: 404 });
+    history.pushState(null, "", "/next");
+    await tick();
+    expect(bodies.filter((b) => b.type === "pageview").map((b) => [new URL(b.href).pathname, b.status])).toEqual([["/pricing", 404], ["/next", undefined]]);
+  });
+  it("is left out where the browser doesn't tell it, and the pageview still counts", async () => {
+    expect((await track({ ok: true })).bodies[0]).toMatchObject({ type: "pageview" });
+    // Safari, and pages from its cache.
+    expect((await track({ ok: true }, { status: 0 })).bodies[0]).not.toHaveProperty("status");
+    // An app moved on before the script ran.
+    expect((await track({ ok: true }, { status: 404, loaded: "https://shop.test/old" })).bodies[0]).not.toHaveProperty("status");
+  });
+});
 
 describe("loading an optional file", () => {
   it("loads what the answer to the pageview names, from next to the script, with its nonce", async () => {

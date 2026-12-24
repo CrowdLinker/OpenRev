@@ -14,6 +14,7 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
@@ -95,7 +96,7 @@ const TOOLS = [
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
-      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came.",
+      "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came. By utm_campaign, ad_group and ad, their rows also have app_installs: installs, cost_per_install, and the revenue from those people since, which is no part of the row's revenue, so don't add the two. When complete is false, some installs don't say which ad it was: there may be more, and each may have cost less. unmatched_installs says how many and why.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
   },
   {
@@ -137,6 +138,12 @@ const TOOLS = [
       "How fast the website's pages load for real visitors (Core Web Vitals: LCP, INP, CLS, plus FCP and TTFB, 75th percentile with Google's good / needs work / poor), per page, device, country and browser; which pages to fix first by the revenue that passes through them; and how often fast and slow visits convert. A difference between them is a link, not proof that speed caused it.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, device: { type: "string", enum: ["desktop", "mobile", "tablet"] }, limit: { type: "number" } } },
   },
+  {
+    name: "get_site_health",
+    description:
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
+    inputSchema: { type: "object", properties: { ...websiteProp } },
+  },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   { name: "get_funnel", description: "Conversion and drop-off for each step of a funnel.", inputSchema: { type: "object", required: ["funnel_id"], properties: { ...websiteProp, ...rangeProps, funnel_id: { type: "string" } } } },
   ...COST_TOOLS(websiteProp, rangeProps),
@@ -155,6 +162,7 @@ const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
   ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
+  "get_site_health",
 ]);
 
 /** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
@@ -260,7 +268,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_profit":
-      return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":
@@ -281,6 +289,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
       return { range: rangeInfo(q), ...money, ...report };
     }
+    case "get_site_health":
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));
