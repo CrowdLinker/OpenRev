@@ -575,7 +575,7 @@ export async function recordServerGoal(
   const props = sanitizeProps(goal.props);
   const late =
     rt.config.rawMaxGb || site.rolled_until
-      ? lateGoalStatements(site.id, { started: Number(last.started_at), visitorId: goal.visitorId, name, ts })
+      ? lateGoalStatements(site, { sessionId: last.id, started: Number(last.started_at), visitorId: goal.visitorId, name, ts, props })
       : { before: [], after: [] };
   await rt.db.batch([
     ...late.before,
