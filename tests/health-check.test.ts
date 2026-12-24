@@ -3,7 +3,7 @@ import { limitQueries } from "../src/server/db/query-budget";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import { createApp } from "../src/server/app";
-import type { Database } from "../src/server/db/types";
+import type { Database, Statement } from "../src/server/db/types";
 import { healthReport, runHealthChecks } from "../src/server/services/health";
 import { openWebsite, runSiteChecks, SITE_CHECK_QUERIES, stopSiteChecks } from "../src/server/services/health-check";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
@@ -1039,6 +1039,48 @@ describe.each([
     expect(opened()).toBe(4);
     for (let d = 1; d < 4; d++) await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
     expect(opened()).toBe(8);
+  });
+
+  it("still opens the visited pages with four a day, when a problem stays and the sitemap has pages without visits", async () => {
+    const t = await setup();
+    const s = await site(db);
+    await t.alert(s);
+    const noindex = (p: string) => ({ ...good(s, p), headers: { "content-type": "text/html", "x-robots-tag": "noindex" } });
+    t.web["https://shop.test/sitemap.xml"] = { body: `<urlset>${["/u1", "/u2", "/u3", "/u4"].map((p) => `<url><loc>https://shop.test${p}</loc></url>`).join("")}</urlset>` };
+    for (const p of ["/", "/top", "/top2", "/u1", "/u2", "/u3", "/u4"]) t.web[`https://shop.test${p}`] = good(s, p);
+    for (const p of ["/bad1", "/bad2", "/bad3"]) t.web[`https://shop.test${p}`] = noindex(p);
+    const counts = new Map<string, number>();
+    for (let d = 0; d < 20; d++) {
+      for (const [p, n] of [["/", 9], ["/top", 8], ["/top2", 3], ["/bad1", 5], ["/bad2", 5], ["/bad3", 5]] as const) await visits(db, s, p, n, { ts: NOW + d * DAY - HOUR });
+      if (d === 8) t.web["https://shop.test/top"] = noindex("/top");
+      t.asked.length = 0;
+      await runSiteChecks({ ...t.rt, freePlan: true }, NOW + d * DAY, { pauseMs: 0 });
+      const opened = new Set(t.asked.map((u) => new URL(u).pathname).filter((p) => !/robots|sitemap/.test(p)));
+      expect(opened.size, `day ${d}`).toBeLessThanOrEqual(4);
+      for (const p of opened) counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    for (const p of ["/top", "/top2", "/bad1", "/bad2", "/bad3", "/u1", "/u2", "/u3", "/u4"]) expect(counts.get(p) ?? 0, p).toBeGreaterThanOrEqual(2);
+    expect(await t.kinds(s, NOW + 19 * DAY)).toEqual(expect.arrayContaining(["noindex /top", "noindex /bad1", "noindex /bad2", "noindex /bad3"]));
+  });
+
+  it("keeps a domain's turn when a run is stopped right after its look was saved", async () => {
+    const t = await setup();
+    const [a, b] = [await site(db), await site(db)];
+    t.web["https://shop.test/"] = good(a, "/");
+    for (const s of [a, b]) await visits(db, s, "/", 5);
+    let stopped = false;
+    const on = { ...db, batch: async (list: Statement[]) => {
+      if (stopped) return new Promise<never>(() => {});
+      const res = await db.batch(list);
+      if (!list.some((x) => /SET ran_at = \?, result/.test(x.sql))) return res;
+      stopped = true;
+      return new Promise<never>(() => {});
+    } } as Database;
+    void runSiteChecks({ ...t.rt, db: on }, NOW, { pauseMs: 0 });
+    await vi.waitFor(() => expect(stopped).toBe(true));
+    const asked = t.asked.length;
+    await t.look(NOW + 20 * MINUTE);
+    expect(t.asked).toHaveLength(asked);
   });
 
   it("loses no alert of a look, and sends none twice, wherever a run is stopped", async () => {

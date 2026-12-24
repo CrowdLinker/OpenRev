@@ -1,6 +1,6 @@
 import { takenAway } from "./job-work";
 import { limitQueries } from "../src/server/db/query-budget";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database, Statement } from "../src/server/db/types";
@@ -176,12 +176,37 @@ describe.each([
     await db.close?.();
   });
 
+  it("keeps the alerts of one website when the database fails while they're sent", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const both = [await site(db), await site(db)];
+    for (const s of both) await write(db, steady(s, "/", NOW - 5 * DAY, NOW, 50));
+    await runHealthChecks(rt, NOW);
+    const later = NOW + 6 * HOUR;
+    for (const s of both) {
+      await alert(s);
+      await write(db, [...steady(s, "/", NOW, later, 10), ...[1, 2, 3].flatMap((h) => visit(s, later - h * HOUR, [["/gone", 404]]))]);
+    }
+    let failed = false;
+    const flaky = { ...db, run: (async (sql, params) => {
+      if (failed || !sql.startsWith("UPDATE instance")) return db.run(sql, params);
+      failed = true;
+      throw new Error("connection lost");
+    }) as Database["run"] } as Database;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await runHealthChecks({ ...rt, db: flaky }, later);
+    error.mockRestore();
+    expect(failed).toBe(true);
+    for (let i = 1; i < 3; i++) await runHealthChecks(rt, later + i * 10 * 60_000);
+    expect(sent).toHaveLength(2);
+    await db.close?.();
+  });
+
   it("loses no alert, and sends none twice, wherever a run is stopped", async () => {
+    const { db, rt } = await setup();
     for (const limited of [true, false]) {
       // Until a run gets to its end before it's stopped.
       for (let nth = 1, over = false; !over; nth++) {
         for (const after of [false, true]) {
-          const { db, rt } = await setup();
           const s = await site(db);
           await write(db, steady(s, "/", NOW - 5 * DAY, NOW, 50));
           await runHealthChecks(rt, NOW);
@@ -209,10 +234,11 @@ describe.each([
           // Only what was being sent can be missing: whether it arrived isn't known. All go at once where nothing is limited.
           expect(got.length, at).toBeGreaterThanOrEqual(over || !stored ? 3 : limited ? 2 : 0);
           if (stored && !over && !got.length) expect(await db.first("SELECT value FROM instance WHERE key = 'health-alerts-waiting'"), at).toMatchObject({ value: "" });
-          await db.close?.();
+          for (const table of ["sites WHERE id", "health_runs WHERE site_id", "alerts WHERE site_id"]) await db.run(`DELETE FROM ${table} = ?`, [s.id]);
         }
       }
     }
+    await db.close?.();
   }, 120_000);
 
   it("names slow pages once a day, and weighs problems by revenue", async () => {

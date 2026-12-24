@@ -22,7 +22,7 @@ and 10 slow ones are listed at a time.
 
 Each website is checked every 6 hours. With more than about 15 websites on
 Cloudflare's Free plan, 36 on Workers Paid ([with `D1_QUERIES_PER_RUN`](../self-hosting/cloudflare.md#background-jobs)), or 280 elsewhere, each has its
-turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
+turn less often: on the Free plan about every 10 hours with 30 websites, and once a day with 45. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
 when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
 after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
 

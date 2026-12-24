@@ -473,6 +473,16 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
 const DUE = "FROM sites s LEFT JOIN health_runs r ON r.site_id = s.id AND r.kind = 'data' WHERE (r.ran_at IS NULL OR r.ran_at <= ?)";
 export const healthDue = (now: number): Statement => ({ sql: `SELECT 1 ${DUE}`, params: [now - EVERY_MS] });
 
+/** False when some are left, also after an error: the next run sends those before it checks anything, or its own would take their place. */
+export async function sendNews(alerts: HealthNews, siteId: string): Promise<boolean> {
+  try {
+    return await alerts.send();
+  } catch (err) {
+    console.error(`[openrev] sending the health alerts of ${siteId} failed:`, err);
+    return false;
+  }
+}
+
 /** Checks the websites whose turn it is, and sends alerts about what's new. */
 export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<void> {
   if (!(await sendWaitingHealthAlerts(rt))) return;
@@ -483,14 +493,13 @@ export async function runHealthChecks(rt: Runtime, now = Date.now()): Promise<vo
   for (const { ran_at: _ranAt, ...row } of rows) {
     // Its turn is over whatever happens, so a website whose checks fail doesn't hold up the others.
     await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'data', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", [row.id, now]);
+    let alerts: HealthNews | null = null;
     try {
-      const site = parseSite(row);
-      const alerts = await checkSite(rt, site, now);
-      // The next run sends the others before it checks anything.
-      if (alerts && !(await alerts.send())) return;
+      alerts = await checkSite(rt, parseSite(row), now);
     } catch (err) {
       console.error(`[openrev] health check of ${row.id} failed:`, err);
     }
+    if (alerts && !(await sendNews(alerts, row.id))) return;
   }
 }
 

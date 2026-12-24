@@ -4,7 +4,7 @@ import type { Database, SqlValue, Statement } from "../db/types";
 import { publicUrl } from "../lib/net";
 import { headerNoindex, parseRobots, parseSitemap, readPage, robotsAllow, type PageFacts, type Robots } from "../lib/page-check";
 import { sendWaitingHealthAlerts, type HealthNews } from "./alerts";
-import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
+import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, sendNews, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
 import { normalizePath } from "./ingest";
 import { parseSite, type Site } from "./sites";
 
@@ -692,14 +692,16 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   }
   // Those that began to fail and weren't opened since, then one of the worst, the serious one that waited longest, or else
   // it would never have its turn, and a small one.
-  for (const p of pages.values()) if (p.failing && p.at < now && !tried.has(p.path) && bad.length < 3 && addressOf(http, home, p.address ?? p.path)) bad.push(byPath.get(p.path) ?? again(p));
+  for (const p of pages.values()) if (p.failing && p.at < now && !tried.has(p.path) && bad.length < (rt.freePlan ? 2 : 3) && addressOf(http, home, p.address ?? p.path)) bad.push(byPath.get(p.path) ?? again(p));
   for (const c of bad) tried.add(c.path);
   waiting.splice(0, waiting.length, ...waiting.filter((p) => !tried.has(p.path)));
   const serious = waiting.filter((p) => troubled.get(p.path)! < 2);
   const worst = [...serious].sort((a, b) => troubled.get(a.path)! - troubled.get(b.path)!)[0];
   const longest = serious.filter((p) => p !== worst);
   const small = waiting.filter((p) => !serious.includes(p));
-  for (const p of [worst, longest[0], small[0] ?? longest[1]]) if (p) bad.push(byPath.get(p.path) ?? again(p));
+  // With four pages in all, one of them in turns: a problem that stays may not take the places of the others.
+  const picked = rt.freePlan ? (bad.length ? [] : [waiting[0]]) : [worst, longest[0], small[0] ?? longest[1]];
+  for (const p of picked) if (p) bad.push(byPath.get(p.path) ?? again(p));
   const taken = new Set([...tried, ...bad.map((c) => c.path)]);
   // Two pages without visits: one where money is made, if one waited for a week, and then in turns, further down the
   // sitemap every day.
@@ -707,10 +709,11 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const opens = (c: Candidate) => !taken.has(c.path) && !!addressOf(http, home, c.address ?? c.path);
   const lastAt = (c: Candidate) => pages.get(c.path)?.at ?? 0;
   const money = rest.filter((c) => MONEY.test(c.path) && lastAt(c) < now - 7 * DAY).sort((a, b) => lastAt(a) - lastAt(b)).slice(0, 100).find(opens);
-  const unseen = money ? [money] : [];
+  const mostUnseen = rt.freePlan ? Math.max(0, 2 - bad.length) && 1 : 2;
+  const unseen = money && mostUnseen ? [money] : [];
   let place = result.places?.[which] ?? 0;
   const next = new Map<Candidate, number>();
-  for (let i = 0; i < Math.min(rest.length, 100) && unseen.length < 2; i++) {
+  for (let i = 0; i < Math.min(rest.length, 100) && unseen.length < mostUnseen; i++) {
     const c = rest[place++ % rest.length];
     if (c === money || !opens(c)) continue;
     unseen.push(c);
@@ -722,7 +725,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const others = oldest(seen.filter((c) => !taken.has(c.path) && addressOf(http, home, c.path)));
   const [sure, unknown] = [others.filter((c) => c.listed), others.filter((c) => !c.listed)];
   const mixed = Array.from({ length: Math.max(sure.length, unknown.length) }, (_, i) => [sure[i], unknown[i]]).flat().filter(Boolean);
-  const left = Math.max(0, (rt.freePlan ? MAX_PAGES_FREE : MAX_PAGES) - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
+  const left = Math.max(rt.freePlan ? 1 : 0, (rt.freePlan ? MAX_PAGES_FREE : MAX_PAGES) - new Set([...tried, ...bad.map((c) => c.path)]).size - unseen.length);
   // Visited and unvisited ones by turns, or else the last kind gets nothing when there are few requests left.
   const visitedOnes = mixed.slice(0, left);
   const turns = Array.from({ length: Math.max(left, unseen.length) }, (_, i) => [visitedOnes[i], unseen[i]]).flat().filter(Boolean);
@@ -833,7 +836,7 @@ async function weighOutage(db: Database, site: Site, before: CheckResult | null,
 }
 
 /** Looks at one website, and writes what began, changed and ended. Returns the problems that are new, whether it looked at everything, and when it ran out of time, how long to wait. */
-export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent }): Promise<{ alerts?: HealthNews | null; full: boolean; limit?: number }> {
+export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: { deadline: number; pauseMs?: number; spent: Spent; over: () => Statement[] }): Promise<{ alerts?: HealthNews | null; full: boolean; limit?: number }> {
   const db = rt.db;
   const row = await db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [site.id]);
   const before = row?.result ? (JSON.parse(row.result) as CheckResult) : null;
@@ -882,7 +885,7 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
   // Visitors' browsers may have told it already.
   const told = (f: Found) => f.kind === "broken_page" && (open.has(`not_found ${f.target}`) || open.has(`page_error ${f.target}`));
   const alerts = await tellNews(rt, site, news.filter((f) => isNews(f, before) && !told(f)), "check");
-  await db.batch([save(wait, result), ...statements, ...(alerts ? [alerts.statement] : [])]);
+  await db.batch([save(wait, result), ...statements, ...(alerts ? [alerts.statement] : []), ...opts.over()]);
   return { alerts, full: result.full === now };
 }
 
@@ -964,21 +967,25 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
       { sql: "INSERT INTO health_runs (site_id, kind, ran_at) VALUES (?, 'check', ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at", params: [rest.id, back] },
       ...(Number(soon) ? [] : [claim(back)]),
     ]);
+    // Written with what it found, or else two websites with one domain could both be looked at when a run is stopped.
+    const over = () => [spentNow(spent.n), ...(Number(soon) ? [] : [claim(now)])];
+    let alerts: HealthNews | null | undefined;
     try {
       const site = parseSite(rest);
-      const { alerts, full, limit } = await checkWebsite(rt, site, now, { deadline, ...opts, spent }).finally(() =>
+      const done = await checkWebsite(rt, site, now, { deadline, ...opts, spent, over }).finally(() =>
         rt.db.batch([
-          spentNow(spent.n),
+          ...over(),
           // Its turn is over, also when it failed.
           { sql: "UPDATE health_runs SET ran_at = ? WHERE site_id = ? AND kind = 'check' AND ran_at = ?", params: [now, rest.id, back] },
-          ...(Number(soon) ? [] : [claim(now)]),
         ]),
       );
+      const { full, limit } = done;
+      alerts = done.alerts;
       if (limit || (full && Number(soon))) await rt.db.batch([claim(limit ? now - DAY + limit : now)]);
-      if (alerts && !(await alerts.send())) return;
     } catch (err) {
       console.error(`[openrev] site check of ${rest.id} failed:`, err);
     }
+    if (alerts && !(await sendNews(alerts, rest.id))) return;
   }
 }
 
