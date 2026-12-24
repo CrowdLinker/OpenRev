@@ -141,7 +141,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
   const { site } = useSite();
   const { on, watch } = useReplay();
-  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?visitor=${encodeURIComponent(visitorId)}` : null);
+  // As many as the journey has visits.
+  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;

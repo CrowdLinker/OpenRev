@@ -84,4 +84,45 @@ describe("typed words", () => {
     words.saw({}, "ジェーン・ドウ");
     expect(words.hide("没有找到王小明的结果, 張偉さん, ジェーンさん, 王先生", "•")).toBe("没有找到•的结果, •さん, •さん, 王先生");
   });
+
+  it("of two characters stay hidden when the field is empty again", () => {
+    const words = typedWords(() => 0);
+    const field = {};
+    words.saw(field, "張偉");
+    words.saw(field, "");
+    expect(words.hide("Saved: 張偉", "•")).toBe("Saved: •");
+  });
+
+  it("are found with something attached, in capitals, and with accents written another way", () => {
+    const words = typedWords(() => 0);
+    for (const name of ["Hannah", "김민수", "José"]) words.saw({}, name);
+    expect(words.hide("Hannahさん, 김민수님, HANNAH, hannah_smith, JOSE\u0301, 김밥", "•")).toBe("•さん, •님, •, •_smith, •, 김밥");
+  });
+
+  it("stay hidden when they were pasted or filled in, however fast the typing goes on", () => {
+    let now = 0;
+    const words = typedWords(() => now);
+    const field = {};
+    words.saw(field, "Hannah");
+    now += 100;
+    words.saw(field, "Hannahx");
+    now += 60_000;
+    expect(words.hide("Saved: Hannah", "•")).toBe("Saved: •");
+  });
+
+  it("forgets none to make room: it says that it's full", () => {
+    const some = (n: number, word: (i: number) => string) => Array.from({ length: n }, (_, i) => word(i)).join(" ");
+    const after = (...texts: string[]) => {
+      const words = typedWords(() => 0);
+      for (const text of texts) words.saw({}, text);
+      return words;
+    };
+    const fits = after("Hannah", some(4990, (i) => `word${i}`));
+    expect([fits.full(), fits.hide("Hannah", "•")]).toEqual([false, "•"]);
+    expect(after("Hannah", some(5001, (i) => `word${i}`)).full()).toBe(true);
+    expect(after("x ".repeat(25_001)).full()).toBe(true);
+    const signs = (from: number) => some(16_000, (i) => String.fromCodePoint(0x4e00 + ((i + from) % 20_000), 0x4e00 + ((i * 7 + from) % 20_000)));
+    expect(after(signs(0)).full()).toBe(false);
+    expect(after(signs(0), signs(1000), signs(3000), signs(5000)).full()).toBe(true);
+  });
 });

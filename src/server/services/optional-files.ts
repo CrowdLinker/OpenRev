@@ -21,10 +21,11 @@ export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: 
   // Decided per pageview: a visit is measured from its start or not at all.
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
   if (!optedOut) {
-    const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device);
+    // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
+    const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch(() => ({ heat: false, picture: false }));
     if (heat) load.push("heatmap");
     // The recorder also takes the pictures heatmaps are drawn on.
-    if ((await replayWanted(rt, site, body)) || picture) load.push("replay");
+    if ((await replayWanted(rt, site, body).catch(() => false)) || picture) load.push("replay");
   }
   return load.length ? { load } : {};
 }

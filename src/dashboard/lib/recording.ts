@@ -114,9 +114,19 @@ const HERE = typeof location === "undefined" ? "" : location.origin.toLowerCase(
 export function safeUrl(url: string, here = HERE): boolean {
   // eslint-disable-next-line no-control-regex
   const u = url.replace(/[\u0000-\u0020\u007f-\u009f]+/g, "").toLowerCase();
-  if (/^(https?:\/\/|blob:)/.test(u)) return !here || !(u === here || u.startsWith(`${here}/`) || u.startsWith(`${here}?`) || u.startsWith(`${here}#`));
+  if (/^(https?:\/\/|blob:)/.test(u)) {
+    // Read as a browser does: "https:///here", "https://here:443" and "https://me@here" are all this dashboard.
+    try {
+      return new URL(u).origin !== here;
+    } catch {
+      return false;
+    }
+  }
   return !u || u.startsWith("#") || /^data:(image|font)\//.test(u);
 }
+
+/** String() throws for an object with a toString of its own. */
+const plain = (x: unknown) => (typeof x === "string" || typeof x === "number" ? String(x) : "");
 
 /** rrweb cuts a style element's text here, into the pieces the page had. */
 const CUT = "/* rr_split */";
@@ -128,7 +138,7 @@ export function safeCss(css: string, property = "", here = HERE): string {
   return css.split(CUT).map((piece) => cleanCss(piece, rules, property)).join(`/**/${CUT}`);
 }
 /** One of the texts in a style element. */
-const safeCssText = (x: unknown) => `${safeCss(String(x ?? ""))}/**/`;
+const safeCssText = (x: unknown) => `${safeCss(plain(x))}/**/`;
 
 /** `srcset`: addresses with commas between them, each with a size after it. All of them, or none. */
 export function safeSrcset(value: string, here = HERE): boolean {
@@ -141,7 +151,7 @@ export function safeSrcset(value: string, here = HERE): boolean {
   return true;
 }
 
-function safeAttributes(tag: string, attributes: unknown, svg = false): Obj {
+function safeAttributes(tag: string, attributes: unknown, svg = false, changed = false): Obj {
   const out: Obj = {};
   if (!isObj(attributes) || BARE.has(tag)) return out;
   for (const [name, value] of Object.entries(attributes)) {
@@ -163,7 +173,8 @@ function safeAttributes(tag: string, attributes: unknown, svg = false): Obj {
     // Drawings have styles as attributes: fill="url(…)".
     out[as] = typeof value === "string" && (key === "style" || key === "_csstext" || (svg && /[(\\]/.test(value))) ? safeCss(value) : value;
   }
-  if (tag === "link" && !/^\s*stylesheet\s*$/i.test(String(out.rel ?? "")) && typeof out._cssText !== "string") return {};
+  // A change without a rel leaves the link what it is. One that was emptied has none, so it loads nothing.
+  if (tag === "link" && !(changed && !("rel" in out)) && !/^\s*stylesheet\s*$/i.test(String(out.rel ?? "")) && typeof out._cssText !== "string") return {};
   return out;
 }
 
@@ -183,6 +194,8 @@ const CSS_TEXT = "#css";
 /** rrweb's description of a node, rebuilt from the parts that are allowed. */
 function safeNode(node: unknown, known: Known, budget: { left: number }, depth = 0, parent = ""): Obj | null {
   if (!isObj(node) || !Number.isInteger(node.id)) return null;
+  // Browsers refuse a document or a doctype anywhere else, and the player would stop.
+  if ((node.type === 0 && depth > 0) || (node.type === 1 && parent !== "#document")) return null;
   if (depth > MAX_DEPTH || --budget.left < 0 || --known.left < 0) throw new TooBig();
   known.nodes.set(node.id as number, { tag: parent === "style" ? CSS_TEXT : "", svg: false, depth });
   const base: Obj = { type: node.type, id: node.id };
@@ -191,15 +204,15 @@ function safeNode(node: unknown, known: Known, budget: { left: number }, depth =
   const children = (empty = false, tag = "") => (empty ? [] : list(node.childNodes).map((n) => safeNode(n, known, budget, depth + 1, tag)).filter(Boolean));
   switch (node.type) {
     case 0:
-      return { ...base, childNodes: children(), ...(node.compatMode === "BackCompat" ? { compatMode: "BackCompat" } : {}) };
+      return { ...base, childNodes: children(false, "#document"), ...(node.compatMode === "BackCompat" ? { compatMode: "BackCompat" } : {}) };
     case 1:
       return { ...base, name: "html", publicId: "", systemId: "" };
     case 2: {
-      const given = String(node.tagName ?? "").toLowerCase();
+      const given = plain(node.tagName).toLowerCase();
       // rrweb looks names up in a plain object: "constructor" would be found there.
-      const empty = EMPTY.has(given) || !TAG.test(given) || given in {} || String(node.tagName) in {};
+      const empty = EMPTY.has(given) || !TAG.test(given) || given in {} || plain(node.tagName) in {};
       // SVG names keep their capitals (clipPath); rrweb looks them up by the lower case ones.
-      const tagName = empty ? "div" : node.isSVG === true ? String(node.tagName) : given;
+      const tagName = empty ? "div" : node.isSVG === true ? plain(node.tagName) : given;
       const svg = node.isSVG === true;
       known.nodes.set(node.id as number, { tag: empty ? "script" : given, svg, depth });
       const attributes = empty ? { ...size(node.attributes), ...(TAG.test(given) && !(given in {}) ? { "data-was": given } : {}) } : safeAttributes(given, node.attributes, svg);
@@ -214,7 +227,7 @@ function safeNode(node: unknown, known: Known, budget: { left: number }, depth =
       };
     }
     case 3:
-      return { ...base, textContent: parent === "style" || node.isStyle === true ? safeCssText(node.textContent) : String(node.textContent ?? ""), ...(node.isStyle === true ? { isStyle: true } : {}) };
+      return { ...base, textContent: parent === "style" || node.isStyle === true ? safeCssText(node.textContent) : plain(node.textContent), ...(node.isStyle === true ? { isStyle: true } : {}) };
     // Comments and CDATA show nothing.
     case 4:
     case 5:
@@ -229,7 +242,7 @@ function size(attributes: unknown): Obj {
   const out: Obj = {};
   if (!isObj(attributes)) return out;
   for (const name of ["class", "id", "rr_width", "rr_height"]) if (typeof attributes[name] === "string") out[name] = attributes[name];
-  for (const name of ["width", "height"]) if (/^\d{1,5}(px|%)?$/.test(String(attributes[name]))) out[`rr_${name}`] = String(attributes[name]).replace(/^(\d+)$/, "$1px");
+  for (const name of ["width", "height"]) if (/^\d{1,5}(px|%)?$/.test(plain(attributes[name]))) out[`rr_${name}`] = plain(attributes[name]).replace(/^(\d+)$/, "$1px");
   return out;
 }
 
@@ -288,12 +301,12 @@ function safeChange(data: Obj, known: Known): Obj | null {
           .map((r) => ({ parentId: r.parentId, id: r.id, ...(r.isShadow === true ? { isShadow: true } : {}) })),
         texts: objects(data.texts)
           .filter((t) => Number.isInteger(t.id))
-          .map((t) => ({ id: t.id, value: t.value === null ? null : known.nodes.get(t.id as number)?.tag === CSS_TEXT ? safeCssText(t.value) : String(t.value ?? "") })),
+          .map((t) => ({ id: t.id, value: t.value === null ? null : known.nodes.get(t.id as number)?.tag === CSS_TEXT ? safeCssText(t.value) : plain(t.value) })),
         attributes: objects(data.attributes)
           .filter((a) => Number.isInteger(a.id))
           .map((a) => {
             const node = known.nodes.get(a.id as number);
-            return { id: a.id, attributes: !node || node.tag === "script" ? {} : safeAttributes(node.tag, a.attributes, node.svg) };
+            return { id: a.id, attributes: !node || node.tag === "script" ? {} : safeAttributes(node.tag, a.attributes, node.svg, true) };
           }),
       };
     // Mouse moves, touch moves and dragging.
@@ -307,7 +320,8 @@ function safeChange(data: Obj, known: Known): Obj | null {
     }
     // Clicks and the like.
     case 2:
-      if (!hasId || !Number.isInteger(data.type)) return null;
+      // rrweb knows 0 to 10, and stops at another one.
+      if (!hasId || !Number.isInteger(data.type) || Number(data.type) < 0 || Number(data.type) > 10) return null;
       return { source, type: data.type, id, x: place(data.x), y: place(data.y), ...(Number.isInteger(data.pointerType) ? { pointerType: data.pointerType } : {}) };
     case 3:
       return hasId ? { source, id, x: place(data.x), y: place(data.y) } : null;
@@ -413,6 +427,7 @@ export function toPlayable(parts: Part[]): Playable {
     if (out.clips.length) at += Math.min(GAP, Math.max(0, from - before));
     out.clips.push({ from, to, at });
     known.nodes.clear();
+    let drawn = false;
     for (const e of events) {
       const time = at + e.timestamp - from;
       if (e.type === 5) {
@@ -423,8 +438,12 @@ export function toPlayable(parts: Part[]): Playable {
         if (kind && out.marks.length < MAX_MARKS) out.marks.push({ at: time, kind, text: field ? text(payload[field]) : "" });
         continue;
       }
+      // The changes of a page that can't be drawn would go into the one before it.
+      if (e.type === 2) drawn = false;
+      if (e.type === 3 && !drawn) continue;
       try {
         const safe = safeEvent(e, known);
+        if (safe && e.type === 2) drawn = true;
         if (safe && out.events.length < MAX_EVENTS) out.events.push({ ...safe, timestamp: time });
       } catch (err) {
         if (!(err instanceof TooBig || err instanceof RangeError)) throw err;
@@ -464,16 +483,22 @@ export function placeOf(ts: number, clips: Clip[], duration: number): number {
   return duration;
 }
 
-/** Stretches without anything the visitor did, longer than `min`: the player can skip them. */
-export function idleTimes(events: PlayEvent[], duration: number, min = 5000): [number, number][] {
+/**
+ * Stretches without anything the visitor did, longer than `min`: the player can skip them. None goes over one of the
+ * `moments` it lists, or the second before it, where it starts to play when somebody picks one.
+ */
+export function idleTimes(events: PlayEvent[], duration: number, moments: number[] = [], min = 5000): [number, number][] {
   const out: [number, number][] = [];
-  let last = 0;
+  const at: { time: number; lead: number }[] = moments.map((time) => ({ time, lead: 1000 }));
   for (const e of events) {
     // Moves, clicks, scrolls, resizing, typing, touch, dragging, selections, and a new page.
     const did = e.type === 2 || (e.type === 3 && [1, 2, 3, 4, 5, 6, 12, 14].includes(Number(e.data.source)));
-    if (!did) continue;
-    if (e.timestamp - last > min) out.push([last + 1000, e.timestamp - 500]);
-    last = e.timestamp;
+    if (did) at.push({ time: e.timestamp, lead: 500 });
+  }
+  let last = 0;
+  for (const { time, lead } of at.sort((a, b) => a.time - b.time)) {
+    if (time - last > min) out.push([last + 1000, time - lead]);
+    last = time;
   }
   if (duration - last > min) out.push([last + 1000, duration]);
   // The longest ones, if there are very many.

@@ -23,6 +23,8 @@ export interface RecordingFilter {
 }
 
 export const PAGE = 30;
+/** Nobody pages further than this. */
+const LAST = 100_000;
 /** The latest visits get their marks when the list is opened, older ones in the hourly run. */
 const FRESH = 2 * 86_400_000;
 
@@ -55,8 +57,10 @@ const visible = (row: Row, revenue: boolean): Row => {
 const MAX_PARAMS = 100;
 
 /** The recordings that match, newest first. Null when the funnel doesn't have the step, "too_many" with too many filters. */
-export async function listRecordings(db: Database, q: StatsQuery, filter: RecordingFilter, opts: { revenue: boolean; offset: number }, now = Date.now()) {
+export async function listRecordings(db: Database, q: StatsQuery, filter: RecordingFilter, opts: { revenue: boolean; offset: number; limit?: number }, now = Date.now()) {
   const site = q.site;
+  const limit = opts.limit ?? PAGE;
+  if (opts.offset > LAST) return { recordings: [], more: false };
   if (!opts.offset) await markVisits(db, site.id, replaySettings(site.settings), now - FRESH, now);
   const params: SqlValue[] = [];
   let with_ = "";
@@ -94,10 +98,10 @@ export async function listRecordings(db: Database, q: StatsQuery, filter: Record
      LEFT JOIN sessions s ON s.id = r.session_id
      LEFT JOIN visitors v ON v.site_id = r.site_id AND v.id = r.visitor_id
      WHERE r.site_id = ? AND r.deleted_at IS NULL AND r.parts > 0${where}${f.sql}
-     ORDER BY r.started_at DESC, r.id LIMIT ${PAGE + 1} OFFSET ${Math.min(opts.offset, 100_000)}`,
+     ORDER BY r.started_at DESC, r.id LIMIT ${limit + 1} OFFSET ${opts.offset}`,
     [...params, ...f.params],
   );
-  return { recordings: rows.slice(0, PAGE).map((r) => visible(r, opts.revenue)), more: rows.length > PAGE };
+  return { recordings: rows.slice(0, limit).map((r) => visible(r, opts.revenue)), more: rows.length > limit && opts.offset + limit <= LAST };
 }
 
 /** One recording with what OpenRev knows of the visit: its events, its sales, and the visitor's other recordings. */

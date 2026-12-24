@@ -88,7 +88,7 @@ function usageNote(u: Usage): string | null {
 }
 
 function Form({ site, answer }: { site: Site; answer: Answer }) {
-  const { role } = useSite();
+  const { role, reloadSite } = useSite();
   const [saved, setSaved] = useState(answer.settings);
   const [usage, setUsage] = useState(answer.usage);
   const [form, setForm] = useState(answer.settings);
@@ -107,6 +107,8 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
     try {
       const next = await api<{ settings: Settings; usage: Usage }>(`/api/sites/${site.id}/replay`, { method: "PATCH", body });
       setSaved(next.settings);
+      // The menu and the "Watch" links go by the website's own settings.
+      reloadSite();
       setForm(next.settings);
       setLists(Object.fromEntries(LISTS.map((k) => [k, next.settings[k].join("\n")])) as Record<List, string>);
       setUsage(next.usage);

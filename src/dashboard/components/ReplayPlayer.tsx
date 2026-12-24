@@ -73,6 +73,7 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
     const stop = new AbortController();
     setPlayable(null);
     setLoaded(0);
+    setError("");
     loadParts(base, parts, stop.signal, () => setLoaded((n) => n + 1))
       .then(({ parts: got, failed, cut }) => {
         if (stop.signal.aborted) return;
@@ -84,6 +85,7 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
     return () => stop.abort();
   }, [base, parts]);
 
+  const moments = useMemo(() => (playable?.clips.length ? toMoments(playable, startedAt, events, payments, currency) : []), [playable, startedAt, events, payments, currency]);
   if (error) return <Empty title="The recording couldn't be loaded">{error}</Empty>;
   if (!playable) {
     return (
@@ -91,6 +93,13 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
         <Loading />
         Loading part {Math.min(loaded + 1, parts)} of {parts}
       </div>
+    );
+  }
+  if (playable.events.length < 2 && missing > 0) {
+    return (
+      <Empty title="The recording couldn't be loaded">
+        {missing} of {parts} parts didn't arrive. Reload the page to try again.
+      </Empty>
     );
   }
   if (playable.events.length < 2) return <Empty title="Nothing to play">This recording has no picture of a page in it. The visitor probably left right away.</Empty>;
@@ -102,7 +111,7 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
         </p>
       )}
       {cut && <p className="mb-3 text-sm text-amber-700 dark:text-amber-400">This recording is too big to play whole. You see the first part of it.</p>}
-      <Stage playable={playable} moments={toMoments(playable, startedAt, events, payments, currency)} />
+      <Stage playable={playable} moments={moments} />
     </>
   );
 }
@@ -134,7 +143,7 @@ function Stage({ playable, moments }: { playable: Playable; moments: Moment[] })
   const [speed, setSpeed] = useState(1);
   const [skip, setSkip] = useState(true);
   const { duration } = playable;
-  const idle = useMemo(() => idleTimes(playable.events, duration), [playable, duration]);
+  const idle = useMemo(() => idleTimes(playable.events, duration, moments.map((m) => m.at)), [playable, duration, moments]);
 
   useEffect(() => {
     // Pictures in the recording come from the website. Its server needn't learn where this dashboard is.
@@ -219,7 +228,7 @@ function Stage({ playable, moments }: { playable: Playable; moments: Moment[] })
           </div>
         </div>
         <div className="mt-3">
-          <div className="relative h-8">
+          <div className="relative h-8 rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500">
             <div className="absolute inset-x-0 top-3 h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
               <div className="absolute inset-y-0 left-0 bg-brand-500" style={{ width: left(time) }} />
               {idle.map(([from, to]) => (

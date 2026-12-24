@@ -4,6 +4,7 @@
 - [Quick start](../README.md#-quick-start) — one command to deploy
 - Self-hosting: [Cloudflare](self-hosting/cloudflare.md) · [Vercel](self-hosting/vercel.md) · [Docker](self-hosting/docker.md) · [Node.js](self-hosting/node.md) · [Other platforms](self-hosting/platforms.md)
 - [Configuration reference](self-hosting/configuration.md) · [Upgrading & backups](self-hosting/upgrading.md)
+- [Years of data on a busy website](self-hosting/busy-websites.md): daily totals, and an archive of old visits
 - [Serve OpenRev under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
 - [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of OpenRev sign people in

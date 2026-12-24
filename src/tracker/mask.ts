@@ -1,5 +1,5 @@
 import { cleanCss } from "./mask-css";
-import { typedWords } from "./typed";
+import { LONGEST, typedWords, type TypedWords } from "./typed";
 
 /**
  * What session replay hides before anything leaves the browser (docs/features/session-replay.md#what-is-hidden).
@@ -150,6 +150,8 @@ const localNameOf = getter<string>(Element.prototype, "localName");
 const slotOf = getter<Node | null>(Element.prototype, "assignedSlot");
 const textSlotOf = getter<Node | null>(Text.prototype, "assignedSlot");
 const hostOf = getter<Element>(ShadowRoot.prototype, "host");
+const isConnected = getter<boolean>(Node.prototype, "isConnected");
+const shadowOf = getter<ShadowRoot | null>(Element.prototype, "shadowRoot");
 const editable = getter<boolean>(HTMLElement.prototype, "isContentEditable");
 const editContext = getter<object | null>(HTMLElement.prototype, "editContext");
 const matches = (el: Element, selector: string) => Element.prototype.matches.call(el, selector);
@@ -207,13 +209,16 @@ export interface Masker {
   hide(text: string): string;
   /** Remembers what's in a field, to hide it wherever the page repeats it. */
   sawTyped(field: Element): void;
+  /** The same for every field and editor there is, also inside open shadow roots. Before the first picture of a page. */
+  sawAll(root: Document | ShadowRoot): void;
 }
 
 /** Typing in these isn't always in a field: some editors draw the text themselves. */
 const EDITORS =
   'textarea,[role="textbox"],[role="searchbox"],[role="combobox"],[contenteditable]:not([contenteditable="false"]),.monaco-editor,.CodeMirror,.cm-editor,.ace_editor,.xterm';
 
-export function createMasker(rules: MaskRules, getNode: (id: number) => Node | null): Masker {
+/** `words`: what was typed on this page so far, for a second recording of it. */
+export function createMasker(rules: MaskRules, getNode: (id: number) => Node | null, words: TypedWords = typedWords()): Masker {
   const masked = join(["[data-openrev-mask]", ...rules.mask]);
   const blocked = join(["[data-openrev-block]", ...FRAMES, ...rules.block]);
   // A broken unmask rule shows nothing more, so it's only ignored.
@@ -226,8 +231,8 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     }
   });
   const unmasked = shown.join(",");
-  const usual: Level = rules.maskText === "personal" ? "personal" : "text";
-  const words = typedWords();
+  /** With more typed than can be remembered, any text can be a copy of it: then all is hidden. */
+  const usual = (): Level => (rules.maskText === "personal" && !words.full() ? "personal" : "text");
   const maskText = (text: string, level: Level) =>
     level === "blocked" ? "" : level === "typed" ? typed(text.trim()) : level === "shown" ? words.hide(text, TYPED) : level === "personal" ? hidePersonal(words.hide(text, TYPED)) : hideAll(text);
   const css = (text: string, level: Level, property = "") =>
@@ -248,7 +253,7 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     if (parent === "typed" || matches(el, EDITORS) || (el instanceof HTMLElement && (editable(el) || editContext(el)))) return "typed";
     // The closest rule counts, and to mask counts more than to unmask.
     if (matches(el, masked)) return "hidden";
-    return matches(el, unmasked) ? "shown" : parent;
+    return matches(el, unmasked) && !words.full() ? "shown" : parent;
   }
   /** What's known about the page's elements while one event is handled. */
   const levels = new Map<Node, Level>();
@@ -258,7 +263,7 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     let level: Level | undefined;
     for (let n = node; n && !(level = levels.get(n)); n = parentOf(n)) path.push(n);
     const top = path[path.length - 1];
-    level ??= top && typeOf(top) === 9 ? usual : "typed";
+    level ??= top && typeOf(top) === 9 ? usual() : "typed";
     for (let i = path.length - 1; i >= 0; i--) {
       if (isElement(path[i])) level = levelOf(path[i] as Element, level);
       levels.set(path[i], level);
@@ -313,7 +318,7 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
         else if (tag === "link") keep(/stylesheet|icon/i.test(attribute(el, "rel") || "") ? cleanUrl(value, true) : "");
         else if (level === "hidden" || level === "typed" || level === "blocked") delete attributes[name];
         else keep(cleanUrl((tag === "img" && (el as HTMLImageElement).currentSrc) || value));
-      } else if (PLAIN.test(lower) || (STATE.test(lower) && /^[a-z-]{0,24}$/i.test(value))) continue;
+      } else if (PLAIN.test(lower) || (STATE.test(lower) && /^[a-z-]{0,24}$/i.test(value) && words.hide(value, "") === value)) continue;
       else if (drawing && DRAWING.test(lower)) keep(css(value, level));
       else if (/^(on.*|srcset|imagesrcset|sizes|srcdoc|nonce|integrity|ping|action|formaction|cite|selected|rr_.*)$/.test(lower)) delete attributes[name];
       else if (TEXTS.test(lower)) keep(maskText(value, level));
@@ -374,18 +379,19 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     const { type, data } = event;
     levels.clear();
     if (type === FULL_SNAPSHOT) {
-      maskNode(data.node as SerializedNode, usual, "");
+      maskNode(data.node as SerializedNode, usual(), "");
       return event;
     }
     if (type === META) {
       // The path is text like any other: /reset/<key>, /orders/4815.
-      data.href = location.origin + "/" + (usual === "text" ? "" : maskText(pathOf(cleanUrl(String(data.href))).slice(1), usual));
+      data.href = location.origin + "/" + (usual() === "text" ? "" : maskText(pathOf(cleanUrl(String(data.href))).slice(1), usual()));
       return event;
     }
     // The recorder's own.
     if (type === CUSTOM) return event;
     if (type !== CHANGE) return null;
     if (data.source === MUTATION) {
+      learn(data);
       const parent = (id: number) => ((n) => n && parentOf(n))(getNode(id));
       data.adds = (data.adds as { node: SerializedNode }[]).filter((add) => {
         const at = parent(add.node.id);
@@ -424,7 +430,7 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
       return event;
     }
     if (STYLES.includes(data.source as number)) {
-      const level = data.id && getNode(data.id as number) ? levelAt(getNode(data.id as number)) : usual;
+      const level = data.id && getNode(data.id as number) ? levelAt(getNode(data.id as number)) : usual();
       if (level === "blocked") return null;
       cleanStyles(data, level);
       return event;
@@ -447,21 +453,86 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     }
   }
 
+  const isEditor = (el: Element) => matches(el, EDITORS) || (el instanceof HTMLElement && (!!editable(el) || !!editContext(el)));
+
   function sawTyped(field: Element) {
+    if (words.full()) return;
     if (/^(input|textarea)$/.test(localName(field))) {
       const { value } = field as HTMLInputElement;
-      if (value && !/^(hidden|submit|button|reset|radio|checkbox|range|color|file|image)$/.test(inputType(field))) words.saw(field, String(value));
+      if (!/^(hidden|submit|button|reset|radio|checkbox|range|color|file|image)$/.test(inputType(field))) words.saw(field, String(value));
       return;
     }
     // Buttons, links and dialogs get the focus too, and a list to choose from isn't typed in.
     levels.clear();
-    if (levelAt(field) !== "typed" || localName(field) === "select" || (attribute(field, "role") === "combobox" && !(field instanceof HTMLElement && editable(field)))) return;
+    const level = levelAt(field);
+    // What's typed in a place that isn't recorded can be shown in one that is.
+    if (!(level === "typed" || (level === "blocked" && isEditor(field))) || localName(field) === "select" || (attribute(field, "role") === "combobox" && !(field instanceof HTMLElement && editable(field)))) return;
     // As a whole, and piece by piece: two lines have nothing between them, and a word can be half bold.
     const parts: string[] = [];
-    const texts = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode() && parts.length < 2000) parts.push((texts.currentNode as Text).data);
-    if (parts.length) words.saw(field, `${parts.join("").slice(0, 10_000)} ${parts.join(" ")}`);
+    let length = 0;
+    (function read(root: Node) {
+      const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      for (let node: Node | null = root; node && length <= LONGEST; node = nodes.nextNode()) {
+        if (typeOf(node) === 3) length += parts[parts.push((node as Text).data) - 1].length;
+        else if (isElement(node) && shadowOf(node)) read(shadowOf(node)!);
+      }
+    })(field);
+    if (parts.length) words.saw(field, `${parts.join("")} ${parts.join(" ")}`);
   }
 
-  return { blockSelector: blocked, maskEvent, sawTyped, hide: (text) => (usual === "text" ? "" : maskText(text, usual)) };
+  const fields = new Set<Element>();
+  /** Fields whose value a script changed: no event tells of that. */
+  const sawFields = () => fields.forEach((field) => (isConnected(field) ? sawTyped(field) : fields.delete(field)));
+
+  /**
+   * Before a change of the page is masked: what's new in fields and editors. Many editors change the page themselves
+   * and keep the browser from telling of an input.
+   */
+  function learn(data: Record<string, unknown>) {
+    if (words.full()) return;
+    const editors = new Set<Element>();
+    const seen = new Set<Node>();
+    const look = (id: number) => {
+      let editor: Element | undefined;
+      for (let node = getNode(id); node && !seen.has(node) && levelAt(node) === "typed"; node = parentOf(node)) {
+        seen.add(node);
+        if (isElement(node) && isEditor(node)) editor = node;
+      }
+      if (editor) editors.add(editor);
+    };
+    const visit = (node: SerializedNode) => {
+      const el = node.type === 2 && getNode(node.id);
+      if (el && isElement(el) && /^(input|textarea)$/.test(localName(el))) fields.add(el);
+      look(node.id);
+      node.childNodes?.forEach(visit);
+    };
+    (data.adds as { node: SerializedNode }[]).forEach((add) => visit(add.node));
+    for (const list of ["texts", "attributes"]) (data[list] as { id: number }[]).forEach((change) => look(change.id));
+    editors.forEach(sawTyped);
+    sawFields();
+  }
+
+  function sawAll(root: Document | ShadowRoot) {
+    const elements = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let editor: Element | undefined;
+    while (elements.nextNode() && !words.full()) {
+      const el = elements.currentNode as Element;
+      if (/^(input|textarea)$/.test(localName(el))) fields.add(el), sawTyped(el);
+      // What's inside an editor is read with it.
+      else if (!(editor && Node.prototype.contains.call(editor, el)) && isEditor(el)) sawTyped((editor = el));
+      const shadow = shadowOf(el);
+      if (shadow) sawAll(shadow);
+    }
+  }
+
+  return {
+    blockSelector: blocked,
+    maskEvent,
+    sawTyped,
+    sawAll,
+    hide(text) {
+      sawFields();
+      return usual() === "text" ? "" : maskText(text, usual());
+    },
+  };
 }

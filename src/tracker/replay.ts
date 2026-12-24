@@ -7,6 +7,7 @@
 import { record } from "@rrweb/record";
 import { matchPath } from "../server/lib/validate";
 import { optedOut, paths, watchClicks } from "./clicks";
+import { typedWords } from "./typed";
 import { BadSelector, createMasker, typed, type Masker, type MaskRules, type RecordedEvent } from "./mask";
 
 interface OptionalApi {
@@ -30,7 +31,7 @@ const PART_SIZE = 1_000_000;
 const PAGE_SIZE = 20_000_000;
 /** What may still be sent while the page closes. Browsers share 64 KB between all such requests, the visit's too. */
 const LAST_SIZE = 40_000;
-/** Some apps draw an excluded page a moment before the address changes: what's this fresh isn't sent yet. */
+/** Some apps draw an excluded page a moment before the address changes: what the page shows isn't sent this fresh. */
 const HOLD_MS = 1000;
 
 (function () {
@@ -55,9 +56,13 @@ const HOLD_MS = 1000;
   let left = false;
   let reason = "";
   let excluded: string[] = [];
-  let masker: Masker;
+  /** What was typed on this page: a second recording of it hides that too, and so does one that begins after it. */
+  const words = typedWords();
+  const nodeOf = (node: number) => record.mirror.getNode(node);
+  let masker: Masker = createMasker({ maskText: "personal", mask: [], block: [], unmask: [] }, nodeOf, words);
   let stopRecording: (() => void) | undefined;
-  let buffer: { at: number; json: string }[] = [];
+  /** `plain`: only where something happened, nothing of what the page shows. */
+  let buffer: { at: number; json: string; plain: boolean }[] = [];
   let size = 0;
   let total = 0;
   let counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
@@ -81,16 +86,17 @@ const HOLD_MS = 1000;
 
   // ---- sending ------------------------------------------------------------------
 
-  function take(all = false): { text: string; query: string } | null {
-    const until = all ? Infinity : Date.now() - HOLD_MS;
-    const ready = buffer.filter((e) => e.at <= until);
+  function take(plain = false): { text: string; query: string } | null {
+    const until = excluded.length ? Date.now() - HOLD_MS : Infinity;
+    const isReady = (e: (typeof buffer)[number]) => e.at <= until || (plain && e.plain);
+    const ready = buffer.filter(isReady);
     if (!ready.length) return null;
     const text = `{"v":1,"page":"${page}","n":${part++},"events":[${ready.map((e) => e.json).join(",")}]}`;
     const query = Object.entries(counts)
       .filter(([, n]) => n)
       .map(([name, n]) => `${name}=${n}`)
       .join("&");
-    buffer = buffer.filter((e) => e.at > until);
+    buffer = buffer.filter((e) => !isReady(e));
     size = buffer.reduce((n, e) => n + e.json.length, 0);
     counts = { p: 0, c: 0, e: 0, r: 0, d: 0 };
     return { text, query };
@@ -109,7 +115,7 @@ const HOLD_MS = 1000;
     return false;
   }
 
-  async function flush(last = false) {
+  async function flush() {
     clearTimeout(timer);
     soon = false;
     if (!id) return;
@@ -117,8 +123,8 @@ const HOLD_MS = 1000;
     const retry = again;
     again = null;
     if (retry) await send(retry.body, retry.query, false);
-    const next = take(last || !stopRecording);
-    if (next) await pack(next, last);
+    const next = take();
+    if (next) await pack(next, false);
   }
 
   async function pack({ text, query }: { text: string; query: string }, last: boolean) {
@@ -127,9 +133,16 @@ const HOLD_MS = 1000;
     if (to === id && !(await send(body, query, last)) && to === id) again = { body, query };
   }
 
-  /** When the page is hidden it may be gone in a moment. A small part goes as it is, a big one is tried. */
+  /**
+   * When the page is hidden it may be gone in a moment. A small part goes as it is, a big one is tried. On a website with
+   * excluded pages, what the page drew in its last second waits as always, and is lost if the page is gone. The clicks of
+   * that second aren't.
+   */
   function leave() {
     if (!id) return;
+    if (isExcluded()) exclude();
+    clearTimeout(timer);
+    timer = setTimeout(flush, HOLD_MS);
     const next = take(true);
     if (!next) return;
     const body = new Blob([next.text], { type: "text/plain" });
@@ -145,7 +158,9 @@ const HOLD_MS = 1000;
     const kept = masker.maskEvent(event);
     if (!kept) return;
     const json = JSON.stringify(kept);
-    buffer.push({ at: Date.now(), json });
+    const { type, data } = kept;
+    const plain = type === 3 ? [1, 2, 3, 6].includes(data.source as number) : type === 5 && /^(rage|dead)$/.test(String(data.tag));
+    buffer.push({ at: Date.now(), json, plain });
     size += json.length;
     total += json.length;
     if (total > PAGE_SIZE) {
@@ -171,7 +186,7 @@ const HOLD_MS = 1000;
   function resume() {
     if (isExcluded()) left = true;
     if (stopRecording || left) return;
-    d.querySelectorAll("input,textarea").forEach((field, i) => i < 500 && masker.sawTyped(field));
+    masker.sawAll(d);
     let alive = true;
     const end = record({
       ...options(),
@@ -215,7 +230,7 @@ const HOLD_MS = 1000;
     if (left || isExcluded() || paths()[0] !== path) return;
     const events: string[] = [];
     try {
-      d.querySelectorAll("input,textarea").forEach((field, i) => i < 500 && masker.sawTyped(field));
+      masker.sawAll(d);
       record({
         ...options(),
         emit(event) {
@@ -281,7 +296,7 @@ const HOLD_MS = 1000;
       reason = answer.ok ? "" : answer.reason || "";
       left ||= reason === "excluded";
       if (answer.ok || answer.picture) {
-        masker = createMasker(answer, (node) => record.mirror.getNode(node));
+        masker = createMasker(answer, nodeOf, words);
         excluded = answer.excludedPaths;
         if (answer.ok) id = answer.id;
         // What an excluded page showed can still be there.
@@ -353,7 +368,10 @@ const HOLD_MS = 1000;
     } else if (type === "goal") {
       if (id) add("goal", { name: masker.hide(String(value).slice(0, 100)) });
       // The server may record it now.
-      else if (reason === "not_sampled") waiting = setTimeout(start, 1500);
+      else if (reason === "not_sampled") {
+        clearTimeout(waiting);
+        waiting = setTimeout(start, 1500);
+      }
     }
   });
   // Before the page hears of it, so that nothing it shows of the text gets by.
@@ -362,7 +380,7 @@ const HOLD_MS = 1000;
       type,
       (e) => {
         const field = e.composedPath()[0];
-        if (stopRecording && field instanceof Element) masker.sawTyped(field);
+        if (field instanceof Element) masker.sawTyped(field);
       },
       true,
     );

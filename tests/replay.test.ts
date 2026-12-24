@@ -185,12 +185,27 @@ describe.each([
     expect(await wanted({ href: "https://example.com/checkout/pay" })).toBe(true);
     await db.run("UPDATE sessions SET goals = 1 WHERE id = 'session-1'");
     expect(await wanted()).toBe(true);
+    // Back from a checkout on another website, also when a minute ago the visit was still an ordinary one.
+    await visit("session-2");
+    const second = { sessionId: "session-2", visitorId: "visitor-session-2" };
+    expect(await wanted(second)).toBe(false);
+    await event("session-2", "outbound", "https://buy.stripe.com/abc", "/pricing");
+    await wanted({ ...second, type: "outbound" });
+    expect(await wanted({ ...second, href: "https://example.com/thanks" })).toBe(true);
     // Off, or without storage.
     await configure({ enabled: false });
     expect(await wanted()).toBe(false);
     await configure({});
     rt.replay = {};
     expect(await wanted()).toBe(false);
+  });
+
+  it("answers an event as always when it can't tell whether to record", async () => {
+    await configure({ sample: 0 });
+    const broken = { ...rt, db: { ...rt.db, first: () => Promise.reject(new Error("busy")) } } as never;
+    const body = { websiteId: siteId, sessionId: "session-1", visitorId: "visitor-session-1", href: "https://example.com/pricing" } as never;
+    await optionalFiles(rt, { ...(body as object), sessionId: "session-0" } as never, false);
+    expect(await optionalFiles(broken, body, false)).toEqual({});
   });
 
   it("doesn't load the recorder for ordinary visits for some minutes once a limit is reached", async () => {
