@@ -1,4 +1,5 @@
 import type { Database } from "../db/types";
+import type { ObjectStore } from "../lib/object-store";
 import { formatLocalDate } from "../lib/time";
 import type { Site } from "./sites";
 
@@ -11,12 +12,9 @@ import type { Site } from "./sites";
  */
 
 /** Object storage: an R2 bucket on Cloudflare (runtime/cloudflare.ts), a folder on Node (runtime/archive-node.ts). */
-export interface ArchiveStore {
-  put(key: string, data: Uint8Array): Promise<void>;
-  get(key: string): Promise<Uint8Array | null>;
-  /** Every key that starts with `prefix`. */
-  list(prefix: string): Promise<string[]>;
-  delete(keys: string[]): Promise<void>;
+export interface ArchiveStore extends ObjectStore {
+  /** Every key in a folder. */
+  list(folder: string): Promise<string[]>;
 }
 
 const PAGE = 5000;

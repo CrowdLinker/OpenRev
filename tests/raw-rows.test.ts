@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { folderArchive } from "../src/runtime/archive-node";
-import { r2Archive, type R2BucketBinding } from "../src/runtime/cloudflare";
+import { r2Archive, type ArchiveBucket } from "../src/runtime/cloudflare";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
@@ -690,14 +690,14 @@ it("keeps the archive in a folder", async () => {
   await store.put("openrev/ab/day/y.gz", new Uint8Array([3]));
   expect([...(await store.get("openrev/a/day/x.gz"))!]).toEqual([1, 2]);
   expect(await store.list("openrev/a/")).toEqual(["openrev/a/day/x.gz"]);
-  await expect(store.put("../out", new Uint8Array())).rejects.toThrow(/Not a key/);
+  await expect(store.put("../out", new Uint8Array())).rejects.toThrow(/Not a storage key/);
   await store.delete(["openrev/a/day/x.gz"]);
   expect(await readdir(join(dir, "openrev/a"))).toEqual([]);
   await rm(dir, { recursive: true });
 });
 
 it("lists every page of an R2 bucket", async () => {
-  const bucket: R2BucketBinding = {
+  const bucket: ArchiveBucket = {
     put: async () => ({}),
     get: async () => null,
     list: async ({ cursor }) => (cursor ? { objects: [{ key: "b" }], truncated: false } : { objects: [{ key: "a" }], truncated: true, cursor: "next" }),

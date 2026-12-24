@@ -3,6 +3,7 @@ import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
 import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
+import { isErasedToken } from "./erase";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -51,6 +52,8 @@ export const MATCH_REASONS = [
   "no_visit",
   /** The visit was there, and old visits have been deleted since. */
   "visit_deleted",
+  /** The buyer was erased (services/erase.ts). */
+  "erased",
   /** Several visitors have the buyer's email. */
   "shared_email",
   /** The provider says it was sold elsewhere: an invoice, a point of sale, an order made by hand. */
@@ -71,7 +74,7 @@ export type MatchReason = (typeof MATCH_REASONS)[number];
 export type PaymentOrigin = "checkout" | "no_checkout" | "invoice" | "pos" | "admin";
 const OUTSIDE = new Set<string>(["invoice", "pos", "admin"]);
 /** Reasons that a renewal or refund shares with the sale it goes back to. */
-const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing"]);
+const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing", "erased"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -120,6 +123,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
  */
 export async function explainUntraced(rt: Runtime, site: Site, p: Explained, relatedTransactionId?: string | null): Promise<MatchReason | null> {
   const db = rt.db;
+  if (isErasedToken(p.customer_id)) return "erased";
   if (p.type === "new" && p.origin && OUTSIDE.has(p.origin)) return "outside_website";
 
   const ts = Number(p.ts);
@@ -127,7 +131,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   const visitor = p.visitor_id ?? "";
   const facts = await db.first<{
     first_visit: number | null;
-    first_day: number | null;
+    /** The first hour with visits, from the totals (rollups.ts), which stay when visits are deleted. */
+    first_hour: number | null;
     visitor_sessions: number | null;
     visitor_visit: string | null;
     same_email: number;
@@ -135,7 +140,7 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
     // Emails are stored in lowercase, so these look-ups use the indexes on visitors.
     `SELECT
       (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS first_visit,
-      (SELECT MIN(ts) FROM rollup_days WHERE site_id = ? AND visits > 0) AS first_day,
+      (SELECT MIN(ts) FROM rollup_hours WHERE site_id = ? AND visits > 0) AS first_hour,
       (SELECT sessions FROM visitors WHERE site_id = ? AND id = ?) AS visitor_sessions,
       (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1) AS visitor_visit,
       (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND email = ?)
@@ -145,14 +150,14 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   const known = facts?.visitor_sessions != null;
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
   // The hour allows for clock differences, as when visits get credit (attributionSessions).
-  // The oldest visits may be deleted by now, but their day still has its totals (raw-rows.ts).
-  const firsts = [facts?.first_visit, facts?.first_day].filter((t) => t != null).map(Number);
-  const firstVisit = firsts.length ? Math.min(...firsts) : null;
+  const seen = [facts?.first_visit, site.raw_from ? facts?.first_hour : null].filter((t) => t != null).map(Number);
+  const firstVisit = seen.length ? Math.min(...seen) : null;
   // Visits this old may have been there and be deleted by now, unless the website was added later than the sale.
   const days = rt.config.retentionDays;
   const maybeDeleted = (at: number) => !!days && at < Date.now() - days * DAY && at + HOUR >= site.created_at;
   if (firstVisit === null || firstVisit > ts + HOUR) return maybeDeleted(ts) ? "unknown" : "before_script";
-  if (known) return "no_visit";
+  // They came back since, but the visit before the sale may be deleted by now.
+  if (known) return site.raw_from && ts < site.raw_from ? "unknown" : "no_visit";
 
   if (p.type !== "new") {
     const earlier = await earlierSale(db, site.id, p, relatedTransactionId);
