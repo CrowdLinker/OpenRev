@@ -27,6 +27,7 @@ import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyA
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { folderStore } from "./folder-store";
 import { connectNodeSocket } from "./node-socket";
@@ -166,6 +167,7 @@ async function main() {
       emailFrom: env.OPENREV_EMAIL_FROM || undefined,
       alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
       retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+      rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
       demoMode: env.DEMO_MODE === "true",
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
       ...googleOAuthConfigFromEnv(env),

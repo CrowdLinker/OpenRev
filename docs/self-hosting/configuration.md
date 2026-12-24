@@ -20,7 +20,8 @@
 | `SMTP_SECURE` | `true` on port 465, else `false` | `true`: TLS from the first byte (SMTPS). `false`: plain connection, upgraded with STARTTLS whenever the server offers it (required before logging in). |
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | `false` | `true`: email alerts and digests only go to people who can see the website in OpenRev, and other addresses are refused when an alert is saved. See [Email](#email). |
-| `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. |
+| `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. With `RAW_MAX_GB`, once daily totals have begun, a day waits until its totals are two days old, so fewer than 5 days works like 5. A day that can't be added up for three days goes without. |
+| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. For now nothing reads the totals and nothing is deleted. On PostgreSQL the size is an estimate. |
 | `REPLAY_DIR` | `$DATA_DIR/recordings` with SQLite, — with PostgreSQL | Folder for [session recordings](../features/session-replay.md#storage). It must survive a restart. |
 | `REPLAY_S3_ENDPOINT` | Amazon S3 in that region | Keeps session recordings in an S3-compatible bucket instead of a folder, for example `https://s3.eu-central-1.amazonaws.com`. See [Storage](../features/session-replay.md#storage). |
 | `REPLAY_S3_BUCKET` | — | The bucket's name. |
@@ -60,6 +61,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `RETENTION_DAYS` | var |
 | `REPLAY_S3_ENDPOINT`, `REPLAY_S3_BUCKET`, `REPLAY_S3_REGION`, `REPLAY_S3_ACCESS_KEY_ID`, `REPLAY_PREFIX` | var, optional: only when session recordings go to another S3-compatible service than an [R2 binding](../features/session-replay.md#cloudflare) |
 | `REPLAY_S3_SECRET_ACCESS_KEY` | secret, optional |
+| `RAW_MAX_GB` | var |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_ADS_CONNECT`, `META_ADS` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |

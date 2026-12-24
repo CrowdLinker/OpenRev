@@ -24,6 +24,7 @@ import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
 import { replayStorage } from "../server/services/replay";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
 import { getPublic, postPublic } from "./public-post";
@@ -95,6 +96,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           smtp: smtpConfigFromEnv(env),
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+          rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
