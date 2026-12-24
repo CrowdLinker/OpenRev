@@ -25,7 +25,9 @@ export interface TypedWords {
   saw(field: object, value: string): void;
   /** Replaces typed words. */
   hide(text: string, by: string): string;
-  /** More was typed than it can remember: what it hides isn't all any more. */
+  /** Something was typed that can't be read. */
+  missed(): void;
+  /** More was typed than it can remember, or read: what it hides isn't all any more. */
   full(): boolean;
 }
 
@@ -44,6 +46,7 @@ export function typedWords(now: () => number = Date.now): TypedWords {
     return signs.map((sign, i) => (!typed[i] ? sign : typed[i - 1] ? "" : by)).join("");
   }
   return {
+    missed: () => void (full = true),
     full: () => full,
     saw(field, value) {
       full ||= value.length > LONGEST;

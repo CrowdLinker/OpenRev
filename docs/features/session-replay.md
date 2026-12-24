@@ -64,7 +64,8 @@ What OpenRev can't know, hide yourself with `data-openrev-block`:
 - **An editor that draws its own text.** Monaco, CodeMirror, Ace and xterm are known, and so is everything the browser
   sees as editable or that has the role of a text box. Others show what's in them, except for words typed in this page.
 - **A field in a closed shadow root**, as some payment and chat widgets use. OpenRev can't look into it, so nothing in it is
-  recorded, but it can't recognise the typed words elsewhere on the page either.
+  recorded, but it can't recognise the typed words elsewhere on the page either. So once somebody types in one, all text
+  is hidden until the next page loads. Text that was in it from the start isn't noticed.
 - **An email or a typed word split over several elements**, such as `<b>jane</b>@<i>example.com</i>`, or letters that
   appear one by one.
 - **Typed words that the page changes** before it shows them: "Janes order", a translation, a postcode's town.

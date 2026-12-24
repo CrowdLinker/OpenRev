@@ -556,6 +556,67 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", () => {
     expect(leaks(text, /Hannah|Saved|Hello/)).toEqual([]);
   });
 
+  it("hides text that changes in the same moment as it becomes too much to remember", async () => {
+    await open(`<input id="i"><p id="p">Hello</p><p data-openrev-unmask id="u">Hello</p>`);
+    await page.evaluate(() => {
+      // No event tells of it. The attribute makes the recorder look at the text's place before the field.
+      (document.getElementById("i") as HTMLInputElement).value = "x ".repeat(25_001) + "Hannah";
+      for (const at of ["p", "u"]) {
+        document.getElementById(at)!.setAttribute("class", "saved");
+        document.getElementById(at)!.firstChild!.nodeValue = "Saved: Hannah";
+      }
+    });
+    const text = await leave();
+    expect(text).toContain("****** ******");
+    expect(leaks(text, /Hannah|Saved/)).toEqual([]);
+  });
+
+  it("hides all text once something was typed where it can't look", async () => {
+    const closed = (tag: string, inside: string) => `<script>customElements.define("${tag}", class extends HTMLElement { connectedCallback() { const root = this.attachShadow({ mode: "closed" }); root.innerHTML = ${JSON.stringify(inside)};
+      root.firstChild.oninput = (e) => (document.getElementById("p").textContent = "Preview: " + e.target.value); } });</script>`;
+    await open(`<x-card></x-card><p id="p">Hello</p>${closed("x-card", "<input>")}`);
+    await page.waitForTimeout(1100);
+    await page.click("x-card");
+    await page.keyboard.type("Hannah");
+    let text = await leave();
+    expect(text).toContain("Hello");
+    expect(text).toContain("********");
+    expect(leaks(text, /Hannah|Hann|Preview/)).toEqual([]);
+    await page.context().close();
+
+    // One that says it's an editor, with text in it from the start.
+    sent = [];
+    await open(`<x-editor role="textbox"></x-editor><p>Preview: Hannah</p>${closed("x-editor", "<p>Hannah</p>")}`);
+    text = await leave();
+    expect(text).toContain("********");
+    expect(leaks(text, /Hannah|Preview/)).toEqual([]);
+    await page.context().close();
+
+    // Events the page makes up itself, and choices, are nothing typed.
+    sent = [];
+    await open(`<div id="d"></div><select id="s"><option>A<option>B</select><p id="p">Hello</p>`);
+    await page.evaluate("document.getElementById('d').dispatchEvent(new Event('input', { bubbles: true, composed: true }))");
+    await page.selectOption("#s", "B");
+    await page.evaluate("document.getElementById('p').textContent = 'Welcome'");
+    expect(await leave()).toContain("Welcome");
+  }, 20_000);
+
+  it("looks at the address again before it sends what was kept back", async () => {
+    rules = { excludedPaths: ["/#/account/*"] };
+    for (const change of ["location.hash = '#/account/me'", "history.replaceState(null, '', '#/account/me')", "location.hash = '#/account/me'; setTimeout(() => (location.hash = '#/'), 200)"]) {
+      sent = [];
+      await open("<main>Home</main>");
+      await page.waitForTimeout(1100);
+      await page.evaluate("document.querySelector('main').textContent = 'secret-early'");
+      expect(await leave(50)).toContain("Home");
+      // No page view: the tracker doesn't count hashes here.
+      await page.evaluate(change);
+      await page.waitForTimeout(1500);
+      expect(leaks(sent.map((s) => s.text).join(), /secret/), change).toEqual([]);
+      await page.context().close();
+    }
+  }, 30_000);
+
   it("isn't started by leaving an excluded page the visit began on", async () => {
     answer = () => ({ ok: false, reason: "excluded" });
     await open("<main>secret-account</main>", { path: "/account/me" });

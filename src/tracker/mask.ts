@@ -208,7 +208,7 @@ export interface Masker {
   /** Text that isn't from the page itself: an error's message, a path, a goal. "" when all text is hidden. */
   hide(text: string): string;
   /** Remembers what's in a field, to hide it wherever the page repeats it. */
-  sawTyped(field: Element): void;
+  sawTyped(field: Element, byHand?: boolean): void;
   /** The same for every field and editor there is, also inside open shadow roots. Before the first picture of a page. */
   sawAll(root: Document | ShadowRoot): void;
 }
@@ -392,6 +392,8 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     if (type !== CHANGE) return null;
     if (data.source === MUTATION) {
       learn(data);
+      // It may have been too much to remember: then the levels are other ones now.
+      levels.clear();
       const parent = (id: number) => ((n) => n && parentOf(n))(getNode(id));
       data.adds = (data.adds as { node: SerializedNode }[]).filter((add) => {
         const at = parent(add.node.id);
@@ -455,8 +457,11 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
 
   const isEditor = (el: Element) => matches(el, EDITORS) || (el instanceof HTMLElement && (!!editable(el) || !!editContext(el)));
 
-  function sawTyped(field: Element) {
+  /** `byHand`: the visitor just typed in it. */
+  function sawTyped(field: Element, byHand = false) {
     if (words.full()) return;
+    // The browser names an element that can't be typed in: the field is in its closed shadow root.
+    if (byHand && !/^(input|textarea|select)$/.test(localName(field)) && !(field instanceof HTMLElement && editable(field))) return words.missed();
     if (/^(input|textarea)$/.test(localName(field))) {
       const { value } = field as HTMLInputElement;
       if (!/^(hidden|submit|button|reset|radio|checkbox|range|color|file|image)$/.test(inputType(field))) words.saw(field, String(value));
@@ -478,6 +483,8 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
       }
     })(field);
     if (parts.length) words.saw(field, `${parts.join("")} ${parts.join(" ")}`);
+    // An editor of the page's own that seems empty: its text can be in a closed shadow root.
+    else if (/-/.test(localName(field)) && matches(field, ":defined") && !shadowOf(field) && !(field instanceof HTMLElement && editable(field))) words.missed();
   }
 
   const fields = new Set<Element>();
@@ -508,7 +515,7 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     };
     (data.adds as { node: SerializedNode }[]).forEach((add) => visit(add.node));
     for (const list of ["texts", "attributes"]) (data[list] as { id: number }[]).forEach((change) => look(change.id));
-    editors.forEach(sawTyped);
+    editors.forEach((editor) => sawTyped(editor));
     sawFields();
   }
 
