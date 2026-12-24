@@ -1,4 +1,4 @@
-import { DollarSign, ExternalLink, Flame, MousePointerClick, Target } from "lucide-react";
+import { DollarSign, Download, ExternalLink, Flame, MousePointerClick, Target } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { MiniBars } from "../components/Chart";
@@ -141,6 +141,8 @@ export function RealtimePage() {
                   <Target className="h-3.5 w-3.5 shrink-0 text-brand-500" />
                 ) : e.type === "outbound" ? (
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                ) : e.type === "install" ? (
+                  <Download className="h-3.5 w-3.5 shrink-0 text-brand-500" />
                 ) : (
                   <MousePointerClick className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                 )}
@@ -152,6 +154,8 @@ export function RealtimePage() {
                     </>
                   ) : e.type === "outbound" ? (
                     <>clicked {String(e.name).replace(/^https?:\/\//, "")}</>
+                  ) : e.type === "install" ? (
+                    <>installed the app</>
                   ) : (
                     <>
                       viewed <span className="font-mono">{e.path}</span>

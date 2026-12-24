@@ -11,7 +11,7 @@ import { parseSite, type Site } from "./sites";
  * and HTML. It never runs scripts.
  *
  * Every request leaves from the server, so it's a way into the network the server is in, and anyone can add addresses
- * by sending pageviews. What keeps it safe, checked for every request and so for each redirect too:
+ * by sending pageviews, or a domain that isn't theirs. What keeps it safe, checked for every request and so for each redirect too:
  * - only the website's own domain, with or without "www.", on the default ports;
  * - names that lead to private addresses are refused when connecting (`Runtime.openPage`). Workers can't reach private
  *   networks, and anywhere else nothing is requested without it;
@@ -124,6 +124,8 @@ export interface CheckResult {
   refused?: boolean;
   /** robots.txt asks OpenRevBot to stay away. */
   notAllowed?: boolean;
+  /** Nothing was asked: it has no visits. */
+  noVisits?: boolean;
   /** robots.txt was there. */
   robots?: boolean;
   robotsBlocked?: boolean;
@@ -380,7 +382,7 @@ export async function openWebsite(rt: Runtime, site: Site, before: CheckResult |
   const done = (why: Partial<CheckResult> = {}): CheckResult => {
     const all = [...pages.values()].map((p) => (p.failing && !retry.includes(p.path) ? { ...p, failing: undefined } : p));
     const bad = withProblems({ ...result, pages: all }, now);
-    const kept = all.filter((p) => (bad.has(p.path) ? p.met > now - UNMET_MS : p.at > now - KEEP_PAGE_MS || p.failing));
+    const kept = all.filter((p) => p.path === "/" || (bad.has(p.path) ? p.met > now - UNMET_MS : p.at > now - KEEP_PAGE_MS || p.failing));
     kept.sort((a, b) => Number(bad.has(b.path)) - Number(bad.has(a.path)) || b.at - a.at);
     return { ...result, retry: retry.length ? retry : undefined, ...why, pages: kept.slice(0, MAX_KEPT) };
   };
@@ -693,7 +695,7 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
   const deadline = Date.now() + RUN_MS;
   // Workers' free plan allows 50 requests per run, for all scheduled jobs and the alerts together.
   const sites = rt.platform === "cloudflare" ? 1 : 2;
-  for (let i = 0; i < sites && (i === 0 || deadline - Date.now() > MIN_LEFT_MS); i++) {
+  for (let i = 0, looked = 0; i < 5 && looked < sites && (looked === 0 || deadline - Date.now() > MIN_LEFT_MS); i++) {
     // A domain that several websites here have is looked at once a day, in turns: nobody has to show that it's theirs.
     // When that was is kept by domain, so it outlives a website that's deleted or emptied, and a new one waits its turn.
     const row = await rt.db.first<Parameters<typeof parseSite>[0] & { ran_at: number | null; soon: number }>(
@@ -706,6 +708,14 @@ export async function runSiteChecks(rt: Runtime, now = Date.now(), opts: { pause
     );
     if (!row) return;
     const { ran_at: _ranAt, soon, ...rest } = row;
+    // Anyone can add any domain. One without the tracking code gets no requests, nor does it take the domain's turn.
+    const visited = await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND hostname = ? LIMIT 1", [rest.id, now - 30 * DAY, rest.domain]);
+    if (!visited) {
+      const nothing: CheckResult = { at: now, pages: [], noVisits: true };
+      await rt.db.run("INSERT INTO health_runs (site_id, kind, ran_at, result) VALUES (?, 'check', ?, ?) ON CONFLICT (site_id, kind) DO UPDATE SET ran_at = excluded.ran_at, result = excluded.result", [rest.id, now - DAY + 2 * HOUR, JSON.stringify(nothing)]);
+      continue;
+    }
+    looked++;
     const claim = (at: number) => ({ sql: "INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at", params: [domainJob(rest.domain), at] as SqlValue[] });
     // Its turn is over whatever happens.
     await rt.db.batch([

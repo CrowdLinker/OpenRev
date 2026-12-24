@@ -186,6 +186,16 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
 
+### `GET /analytics/installs`
+
+[App installs](../tracking/app-installs.md) of the range by where they came from. `group` is `campaign` (the default), `ad_group` or `ad`. `data` has:
+
+- `installs`, `reinstalls` (not in the installs) and `unknown` (the installs nobody said anything about).
+- `rows`: per `source` and `basis`, with `ad_platform` (`google_ads`, `meta_ads`, `apple_ads` or `tiktok_ads`), `campaign_id` and `campaign` (and the same for `ad_group` and `ad`), `installs`, of which `clicks` and `views` of an ad, `reinstalls`, and `revenue` and `customers`: what these people have paid since, to date.
+- `apple_totals`: [Apple's own totals](../tracking/app-installs.md#totals-from-apple) per `network` and `source_identifier`. Some are the same installs as in `rows`, so don't add them up.
+
+`basis` is what the source rests on: `play` (Google Play), `meta` and `meta_sealed` (Meta's part of it, read or not), `apple_ads`, `website` or `none`. Filters don't apply. Public share links don't have this report.
+
 ### `GET /analytics/search-keywords`
 
 Google search keywords in the range, when [Search Console is connected](../features/search-console.md). Each row has `query`, `clicks`, `impressions`, `ctr`, `position` (average), `page` (the landing page with the most clicks) and `revenue`: an estimate, from the revenue of Google organic visits to each landing page shared between its keywords by clicks. `sort` is `clicks` (default), `revenue` or `impressions`; `limit` defaults to 50. `meta.totals` has `clicks`, `impressions`, `revenue` (shared out) and `organic_revenue` (Google organic revenue on all landing pages). Filters don't apply.
@@ -196,7 +206,7 @@ Crawler requests in the range, as [reported by the website's server](../features
 
 ### `GET /analytics/health`
 
-What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, or a reason, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, or `no_answer`) and how many `pages` it opened. No date range or filters.
+What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, or a reason, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. No date range or filters.
 
 ### `GET /analytics/speed`
 
@@ -219,6 +229,24 @@ Visitors seen in the range, with identity, first-touch source and lifetime reven
 ### `GET /visitors/{visitorId}`
 
 Full profile: `visitor` (identity and custom properties), `sessions`, `events` (pageviews, goals, outbound clicks), `payments`, `revenue`. Visitors identified with the same `user_id` are merged (cross-device).
+
+## Erase
+
+### `POST /erase`
+
+Erases a person: visitors, visits, events, goals, app installs, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
+
+```json
+{ "email": "jane@example.com", "preview": true }
+```
+
+Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
+
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `payments`, `emails` and `user_ids` if the key can see revenue. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
+
+`others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
+
+`many: true` means that more than 20 visitors or customers, or more than 3 names, share the email or user id, so it may be a placeholder. Erasing answers `409` then, unless you send `"confirm_many": true`. Without access to revenue it's always `true`, because the difference would tell who paid. `more: true` means that one call wasn't enough: send it again until it's `false` or the answer is `404`.
 
 ## Payments
 
@@ -463,6 +491,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

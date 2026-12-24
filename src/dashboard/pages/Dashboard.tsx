@@ -6,6 +6,7 @@ import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../com
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
+import { InstallsCard } from "../components/Installs";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
@@ -492,6 +493,7 @@ export function DashboardPage() {
         />
         <GoalsPanel />
         <FunnelPanel />
+        <InstallsCard />
       </div>
       {site && <NoteModal open={noteOpen} onClose={() => setNoteOpen(false)} siteId={site.id} onSaved={notes.reload} />}
     </div>

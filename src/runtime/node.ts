@@ -26,8 +26,10 @@ import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
 import type { GeoInfo } from "../server/lib/geo";
 import { smtpConfigFromEnv, smtpProblem } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
+import { folderStore } from "./folder-store";
 import { connectNodeSocket } from "./node-socket";
 import { staticFiles } from "./node-static";
 import { openPage } from "./public-get";
@@ -178,6 +180,13 @@ async function main() {
     },
     geo: (ip) => lookupGeo(ip),
     smtpConnect: connectNodeSocket,
+    // With SQLite the disk is kept, so recordings can go next to the database. With PostgreSQL it may not be: many hosts
+    // start each deploy on an empty disk. REPLAY_S3_* wins over both.
+    replay: replayStorage(
+      env,
+      null,
+      env.REPLAY_DIR || db.dialect === "sqlite" ? () => ({ store: folderStore(env.REPLAY_DIR || join(DATA_DIR, "recordings")), kind: "folder" }) : undefined,
+    ),
     waitUntil: (p) => {
       p.catch((err) => console.error("[openrev] background task failed:", err));
     },
@@ -194,6 +203,8 @@ async function main() {
   if (prefixProblem) log(prefixProblem);
   reportProxyAuthProblems(rt.config, log);
   if (proxyAuthEnabled(rt.config)) log(`Proxy sign-in is on: the dashboard trusts signed identities in ${proxyHeaderName(rt.config.proxyAuth)}`);
+
+  if (rt.replay?.problem) log(`Session replay has no storage: ${rt.replay.problem}`);
 
   const smtp = rt.config.smtp;
   if (smtp && rt.config.resendApiKey) log("RESEND_API_KEY and SMTP_HOST are both set: emails are sent with Resend. Unset RESEND_API_KEY to use SMTP.");

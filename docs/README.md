@@ -19,6 +19,7 @@
 - [Cross-domain & subdomains](tracking/cross-domain.md) · [SPA & hash routing](tracking/spa-and-hash-routing.md)
 - [Mobile apps (React Native, Expo) & web-to-app funnels](tracking/mobile-apps.md) (beta)
 - [iPhone, iPad and Mac apps (Swift)](tracking/ios-and-mac.md) (beta) · [Android apps (Kotlin)](tracking/android.md) (beta)
+- [App installs](tracking/app-installs.md): which ad or link led to them
 - [Exclude visits](tracking/exclusions.md) · [Privacy, cookies & GDPR](tracking/privacy-and-cookies.md)
 
 ## Revenue
@@ -32,6 +33,7 @@
 ## Product
 - [Using the dashboard](features/dashboard.md)
 - [MRR and churn](features/mrr.md)
+- [Session replay](features/session-replay.md) (being built: storage, limits and deletion)
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)

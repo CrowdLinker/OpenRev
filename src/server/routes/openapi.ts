@@ -143,6 +143,15 @@ export function openApiSpec(base: string) {
           responses: ok("Revenue traced"),
         },
       },
+      "/analytics/installs": {
+        get: {
+          summary: "App installs by where they came from, and the revenue from those people since",
+          description:
+            "`rows` has one entry per source and campaign (or `group`), with `installs`, of which `clicks` and `views` of an ad, `reinstalls`, `revenue` to date and paying `customers`. `basis` says what the source rests on: `play` (Google Play's install referrer), `meta` (Meta's encrypted part of it), `meta_sealed` (the same, without a key that opens it), `apple_ads` (Apple's answer), `website` (the visit whose link carried the visitor into the app) or `none`. `apple_totals` are Apple's own anonymous totals, which can't be matched with the installs: don't add them up. Filters don't apply.",
+          parameters: [...rangeParams, { name: "group", in: "query", schema: { type: "string", enum: ["campaign", "ad_group", "ad"] } }],
+          responses: ok("App installs"),
+        },
+      },
       "/analytics/search-keywords": {
         get: {
           summary: "Google Search Console keywords: clicks, impressions, CTR, position, top landing page and estimated revenue",
@@ -213,6 +222,36 @@ export function openApiSpec(base: string) {
         },
       },
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }], responses: ok("Profile") } },
+      "/erase": {
+        post: {
+          summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  description: "One of visitor_id, email or user_id.",
+                  properties: {
+                    visitor_id: { type: "string" },
+                    email: { type: "string" },
+                    user_id: { type: "string" },
+                    related: { type: "boolean", description: "Also visitors and payments with the same email or user id (default true)." },
+                    preview: { type: "boolean", description: "Only count what would go (default false)." },
+                    also: {
+                      type: "object",
+                      description: "From the answer's `others`: what turned out to be the same person. Up to 10 of each.",
+                      properties: Object.fromEntries(["visitor_ids", "emails", "user_ids"].map((key) => [key, { type: "array", maxItems: 10, items: { type: "string" } }])),
+                    },
+                    confirm_many: { type: "boolean", description: "Erase although so many share the email or user id that it may be a placeholder (`many` in the answer; 409 otherwise)." },
+                  },
+                },
+              },
+            },
+          },
+          responses: ok("What was erased"),
+        },
+      },
       "/payments": {
         get: {
           summary: "Payments in the range with attribution",

@@ -23,6 +23,8 @@ let made = 0;
 async function site(db: Database, settings: object = { siteCheck: true }): Promise<Site> {
   const id = `check-site-${++made}`;
   await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at, share_token) VALUES (?, 'shop.test', 'Shop', 'UTC', 'USD', ?, 0, ?)", [id, JSON.stringify(settings), `checktoken${made}abcdefg`]);
+  // It has the tracking code: a visit, but too long ago for its page to be opened.
+  await visits(db, { id } as Site, "/", 1, { ts: NOW - 10 * DAY });
   invalidateSite(id);
   return (await getSite(db, id))!;
 }
@@ -313,6 +315,7 @@ describe.each([
     t.web["https://shop.test/p"] = hidden("/p");
     t.web["https://shop.test/robots.txt"] = { body: "User-agent: Googlebot\nDisallow: /" };
     await t.look();
+    await visits(db, s, "/", 1, { ts: NOW + 29 * DAY });
     const all = ["noindex /", "noindex /p", "robots_blocked"];
     expect(await t.kinds(s)).toEqual(all);
     let day = 1;
@@ -425,6 +428,21 @@ describe.each([
     expect(await t.kinds(s, NOW + DAY + 10 * MINUTE)).toEqual(["not_found /p"]);
     await t.look(NOW + 2 * DAY);
     expect(await t.report(s, NOW + 2 * DAY)).toMatchObject({ ended: [] });
+  });
+
+  it("asks nothing of a website without visits in 30 days, and nobody loses a turn to it", async () => {
+    const t = await setup();
+    const real = await site(db);
+    t.web["https://shop.test/"] = good(real, "/");
+    const bare = await site(db);
+    await db.run("DELETE FROM events WHERE site_id = ?", [bare.id]);
+    await visits(db, bare, "/", 3, { ts: NOW - 31 * DAY });
+    await visits(db, bare, "/", 3, { host: "elsewhere.test" });
+    await db.run("UPDATE sites SET created_at = -1 WHERE id = ?", [bare.id]);
+    await t.look();
+    expect(t.asked).toHaveLength(4);
+    expect(await t.report(real)).toMatchObject({ site_check: { outcome: "ok" } });
+    expect(await t.report(bare)).toMatchObject({ problems: [], site_check: { outcome: "no_visits", pages: 0 } });
   });
 
   it("keeps a domain's turn when a website is emptied, deleted or added again", async () => {
@@ -548,6 +566,7 @@ describe.each([
     for (const d of ["one.test", "two.test"]) {
       const s = await site(db);
       await db.run("UPDATE sites SET domain = ? WHERE id = ?", [d, s.id]);
+      await visits(db, s, "/", 1, { host: d });
     }
     t.asked.length = 0;
     await runSiteChecks({ ...t.rt, platform: "cloudflare" }, NOW + DAY, { pauseMs: 0 });

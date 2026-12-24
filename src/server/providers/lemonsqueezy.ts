@@ -116,7 +116,13 @@ function subscriptionLink(id: string, a: Obj, fresh: boolean, known?: BillingInt
   const order = str(a.order_id);
   if (!order) return null;
   const trial = a.status === "on_trial" || !!a.trial_ends_at;
-  return { transactionId: `order_${order}`, subscriptionId: id, interval: known ?? (fresh && !trial ? intervalFromPeriod(a.created_at, a.renews_at) : null) };
+  return {
+    transactionId: `order_${order}`,
+    subscriptionId: id,
+    interval: known ?? (fresh && !trial ? intervalFromPeriod(a.created_at, a.renews_at) : null),
+    // What a trial is charged first is a new customer's payment. Its start will do: nothing was paid before.
+    ...(a.status === "on_trial" ? { trialEndedAt: toMs(a.created_at) } : {}),
+  };
 }
 
 /**

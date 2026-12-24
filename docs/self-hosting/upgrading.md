@@ -101,6 +101,8 @@ except posts that link to your website or that visits were credited to, and does
 | PostgreSQL | `pg_dump "$DATABASE_URL" > openrev.sql` |
 | Cloudflare D1 | `npx wrangler d1 export openrev --remote --output openrev.sql` (and D1 Time Travel). |
 
+[Session recordings](../features/session-replay.md#storage) aren't in the database: back up their folder or bucket separately if you want to keep them.
+
 Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored payment-provider credentials (you can always re-enter them).
 
 ## Exporting data

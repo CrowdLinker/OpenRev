@@ -19,7 +19,7 @@ export type ByHand = { visit: string } | { source: string } | { outside: true };
  * its own: nobody visited, so it must not count as a visit.
  */
 export const handSiteId = (siteId: string) => `by-hand:${siteId}`;
-const handSessionId = (paymentId: string) => `by-hand:${paymentId}`;
+export const handSessionId = (paymentId: string) => `by-hand:${paymentId}`;
 
 /** How a payment was linked before the owner said something about it (`payments.match_before`). */
 interface Before {
@@ -30,6 +30,20 @@ interface Before {
 }
 export const linkedBefore = (p: PaymentRow): string =>
   JSON.stringify({ visitor: p.visitor_id, sessions: [p.first_session_id, p.last_session_id, p.touch_session_id], method: p.match_method, reason: p.match_reason } satisfies Before);
+
+/** For erasing visitors: how a payment was linked before no longer names them. Undoing then leaves it without a visit. */
+export function forgetBefore(siteId: string, visitors: string[]): Statement[] {
+  // `visitor` comes first in it. The ids are nearly always as long as each other.
+  const starts = new Map<number, string[]>();
+  for (const id of visitors) {
+    const start = `{"visitor":${JSON.stringify(id)}`;
+    starts.set(start.length, [...(starts.get(start.length) ?? []), start]);
+  }
+  return [...starts].map(([length, list]) => ({
+    sql: `UPDATE payments SET match_before = NULL WHERE site_id = ? AND match_set_by IS NOT NULL AND SUBSTR(match_before, 1, ${length}) IN (${list.map(() => "?").join(", ")})`,
+    params: [siteId, ...list],
+  }));
+}
 
 /** True for a payment that no visit gets credit for: it never had one, or the visit is deleted by now. */
 const untraced = (site: Site) => `NOT EXISTS (SELECT 1 FROM sessions kept WHERE kept.id = payments.${attributionColumn(site)})`;
@@ -115,7 +129,8 @@ export async function undoByHand(rt: Runtime, site: Site, paymentId: string): Pr
 async function traceAgain(rt: Runtime, site: Site, undone: PaymentRow[], by: string): Promise<void> {
   const db = rt.db;
   const ids = undone.slice(0, LOOK_AGAIN).map((r) => r.id);
-  const rows = await db.all<PaymentRow>(`SELECT * FROM payments WHERE site_id = ? AND id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL`, [site.id, ...ids]);
+  // By id alone: they're this website's payments already, and with site_id SQLite would read all payments of the website.
+  const rows = await db.all<PaymentRow>(`SELECT * FROM payments WHERE id IN (${ids.map(() => "?").join(",")}) AND last_session_id IS NULL AND match_set_by IS NULL`, ids);
   // Sales first: refunds follow them.
   rows.sort((a, b) => Number(a.type === "refund") - Number(b.type === "refund") || Number(a.ts) - Number(b.ts));
   const left: PaymentRow[] = [];

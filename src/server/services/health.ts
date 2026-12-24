@@ -633,6 +633,7 @@ export interface CheckState {
   at?: number;
   refused?: boolean;
   notAllowed?: boolean;
+  noVisits?: boolean;
   down?: unknown;
   /** When it last looked at everything. */
   full?: number;
@@ -641,7 +642,7 @@ export interface CheckState {
 
 function checkSummary(on: boolean, r: CheckState) {
   const at = r.at ?? null;
-  return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at >= (r.full ?? at)).length : 0 };
+  return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.noVisits ? ("no_visits" as const) : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at >= (r.full ?? at)).length : 0 };
 }
 
 /** What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments. */

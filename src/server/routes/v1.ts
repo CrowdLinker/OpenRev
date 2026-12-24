@@ -13,6 +13,7 @@ import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/va
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
+import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
@@ -26,6 +27,7 @@ import { proxySitesFor, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
+import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
 /** Breakdown names used by DataFast's API, mapped to OpenRev dimensions. */
@@ -320,6 +322,12 @@ export function v1Routes() {
     return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) });
   });
 
+  app.get("/analytics/installs", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await installReport(c.get("rt").db, q, installGroup(c.req.query("group"))), { currency: s.currency, range: rangeInfo(q) });
+  });
+
   app.get("/analytics/breakdowns/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));
   app.get("/analytics/:dimension", (c) => breakdownHandler(c, c.req.param("dimension")));
 
@@ -344,6 +352,12 @@ export function v1Routes() {
     const profile = await stats.visitorProfile(c.get("rt").db, s, c.req.param("visitorId"), { revenue: c.get("canSeeRevenue") });
     if (!profile) fail(404, "Visitor not found");
     return ok(c, profile, { currency: s.currency });
+  });
+
+  /** Erases a person: their visits and identity go, their payments stay as amounts. */
+  app.post("/erase", async (c) => {
+    const s = await site(c, "admin");
+    return ok(c, await eraseRoute(c, { site: s, canSeeRevenue: c.get("canSeeRevenue") }));
   });
 
   app.get("/payments", async (c) => {

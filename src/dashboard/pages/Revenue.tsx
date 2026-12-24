@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { SetByHand, type Sale } from "../components/ByHand";
+import { ErasePerson } from "../components/ErasePerson";
 import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { NoSource, TracedCard } from "../components/Traced";
@@ -175,7 +176,7 @@ export function RevenuePage() {
               </thead>
               <tbody>
                 {payments.data.payments.map((pay) => {
-                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || "Unknown";
+                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || (pay.match_reason === "erased" ? "Erased person" : "Unknown");
                   return (
                     <tr key={String(pay.id)} className="border-t border-zinc-100 dark:border-zinc-800">
                       <td className="py-2 text-zinc-500">{dateTime(Number(pay.ts), meta?.site.timezone)}</td>
@@ -187,7 +188,13 @@ export function RevenuePage() {
                         ) : (
                           who
                         )}
-                        {pay.email && !isPublic && <div className="text-xs text-zinc-500">{pay.email}</div>}
+                        {pay.email && !isPublic && (
+                          <div className="flex items-center gap-1 text-xs text-zinc-500">
+                            {pay.email}
+                            {/* A visitor is erased on their own page. */}
+                            {!pay.visitor_id && <ErasePerson compact who={{ email: String(pay.email) }} name={who} onDone={changed} />}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2">
                         {pay.source ? (

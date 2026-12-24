@@ -3,7 +3,8 @@
 The **Health** tab says what's wrong with your website and what to do about it, the worst first. There's no score: each
 problem shows how many visits met it and, if you can see revenue, what visitors who saw the page paid.
 
-Most of it works from what OpenRev already has, and there's nothing to turn on. A [daily look at the website itself](#a-daily-look-at-your-website) finds more; it's off until you turn it on.
+Most of it works from what OpenRev already has, and there's nothing to turn on. A
+[daily look at the website itself](#a-daily-look-at-your-website) finds more; it's off until you turn it on.
 
 ## From your visits
 
@@ -19,7 +20,7 @@ Most of it works from what OpenRev already has, and there's nothing to turn on. 
 A broken page that visitors reach from ads you pay for is marked **Fix now**. Up to 40 broken pages, 20 without visits
 and 10 slow ones are listed at a time.
 
-Each website is checked every 6 hours. With more than about 36 websites on Cloudflare, or 280 elsewhere, each has its
+Each website is checked every 6 hours. With more than about 24 websites on Cloudflare, or 280 elsewhere, each has its
 turn less often. A problem ends by itself and is then listed for 30 days under **No longer there**. A broken page ends
 when OpenRev sees it working, or when nobody met it broken for 30 days. A page without visits ends when they return, or
 after 30 days. Admins can **Ignore** a problem that isn't one, and it stays ignored when it comes back.
@@ -35,11 +36,11 @@ pages once a day and reads their status, headers and HTML. It finds:
 
 | Problem | When it's listed |
 |---|---|
-| Your website doesn't answer | It failed twice, half an hour apart, and no pageviews came in since, at a time when there usually are some. With few visits, after 6 hours |
+| Your website doesn't answer | It failed twice, half an hour apart, and hardly any pageviews came in since, at a time when there usually are some. With few visits, after 6 hours |
 | The certificate ends soon | Within 14 days (Node.js and Vercel; Cloudflare Workers can't see it) |
 | It also opens without https | The http address isn't redirected to https |
 | robots.txt keeps Google out | It doesn't allow Google to open the home page |
-| A page is broken | It's gone, redirects in circles, or gives a server error twice, half an hour apart. Also pages from your sitemap that nobody visited |
+| A page is broken | It's gone, redirects in circles, or gives a server error twice, half an hour apart. Only the home page, pages in your sitemap, and visited ones that worked before |
 | A page loses campaign tags | A page that ads or campaigns lead to redirects, and drops `utm_source` on the way |
 | A page is hidden from search engines | `noindex` in its HTML or headers. Not said for pages like the cart, the checkout or a sign-in |
 | A page has no tracking code | Most other pages have it in their HTML, this one doesn't, and it had no visit for a month |
@@ -50,11 +51,14 @@ pages once a day and reads their status, headers and HTML. It finds:
 
 **What it does to your website**
 
+- It only opens a website that had visits in the last 30 days. A domain without your tracking code gets no requests.
 - It asks for robots.txt, the sitemap and up to 8 pages: your home page, those with a problem, the most visited, those
-  ads lead to, and pages from the sitemap without visits. The others take their turn on later days. That's 24 requests
-  at most, redirects included, half a second apart. After an error it tries again half an hour later, then less often.
+  ads lead to, and up to 2 from your sitemap that nobody visited. The others take their turn on later days. That's 24
+  requests at most, redirects included, half a second apart. After an error it tries again half an hour later, then less
+  often.
 - A domain that several websites on one instance have is looked at once a day for all of them, in turns.
-- It calls itself `OpenRevBot` and follows robots.txt. To keep it out:
+- It calls itself `OpenRevBot` and follows robots.txt. When robots.txt gives a server error, it only
+  opens the home page. To keep it out:
 
   ```
   User-agent: OpenRevBot
@@ -70,7 +74,7 @@ pages once a day and reads their status, headers and HTML. It finds:
 - It doesn't run scripts, so it isn't counted as a visit. What a script adds to a page later, such as a title or a
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
-One instance looks at up to about 140 websites a day on Cloudflare, and 280 elsewhere; with more, each has its turn less
+One instance looks at up to about 48 websites a day on Cloudflare, and 280 elsewhere; with more, each has its turn less
 often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
@@ -92,9 +96,10 @@ often. Turning it off removes its problems from the list. Whoever runs the serve
 ## Alerts
 
 Add an alert of the type **New problem (Site Health)** under **Settings → Alerts** to hear about new problems on Slack,
-Discord, Telegram, email or a webhook. What was already wrong when OpenRev first checked a page isn't sent, and neither is a
-problem that comes back within 3 days or one marked **Nice to have**. Alerts never mention payments or revenue, and web addresses in them can't be
-clicked, since anyone's browser can send them. So payments that aren't linked to visits only show on the page.
+Discord, Telegram, email or a webhook. What was already wrong when OpenRev first saw a page isn't sent, and neither is a
+problem that comes back within 3 days or one marked **Nice to have**. Alerts never mention payments or revenue, and web addresses in
+them can't be clicked, since anyone's browser can send them. So payments that aren't linked to visits only show on the
+page.
 
 A webhook gets `"event": "health.problems"`, with `kind`, `target`, `level`, `visits`, `title`, `text` and `fix` for up
 to 5 problems in `data.problems`, and how many there are in `data.total`.

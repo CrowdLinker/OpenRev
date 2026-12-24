@@ -23,6 +23,7 @@ import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { replayStorage } from "../server/services/replay";
 import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
@@ -109,6 +110,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
         getPublic,
         openPage,
         smtpConnect: connectNodeSocket,
+        replay: replayStorage(env),
       }),
       (err) => {
         runtime = null;
