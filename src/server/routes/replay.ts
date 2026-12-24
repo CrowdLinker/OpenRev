@@ -1,0 +1,134 @@
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { AppEnv } from "../context";
+import { RateLimiter } from "../lib/rate-limit";
+import {
+  addPart,
+  changeReplaySettings,
+  deleteAllRecordings,
+  deleteRecording,
+  MAX_PART_BYTES,
+  REPLAY_DEFAULTS,
+  REPLAY_MAX,
+  replaySettings,
+  replayUsage,
+  startRecording,
+  type StartInput,
+} from "../services/replay";
+import { getSite, invalidateSite, parseSettings } from "../services/sites";
+import { fail, readJson, siteForUser } from "./helpers";
+import { requestMeta } from "./public";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Max-Age": "86400",
+};
+
+/** Do Not Track or Global Privacy Control. */
+const optedOut = (c: Context) => c.req.header("sec-gpc") === "1" || c.req.header("dnt") === "1";
+
+/** Page loads that ask to be recorded, per address and website. An office behind one address stays well under it. */
+const STARTS = 300;
+const starts = new RateLimiter(10 * 60_000);
+
+/** Where the recorder in a visitor's browser sends recordings. Public, like /api/events. */
+export function replayUploadRoutes() {
+  const app = new Hono<AppEnv>();
+  const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ ok: false, reason: "too_large" }, 413, cors) });
+
+  app.options("/api/replay", (c) => c.body(null, 204, cors));
+  app.options("/api/replay/:id", (c) => c.body(null, 204, cors));
+
+  app.post("/api/replay", limit(8 * 1024), async (c) => {
+    let body: StartInput | null = null;
+    try {
+      body = JSON.parse(await c.req.text());
+    } catch {
+      /* refused below */
+    }
+    if (!body || typeof body !== "object") return c.json({ ok: false, reason: "invalid" }, 400, cors);
+    const meta = await requestMeta(c);
+    const key = `${meta.ip ?? ""} ${String(body.websiteId).slice(0, 64)}`;
+    if (starts.limited(key, STARTS)) return c.json({ ok: false, reason: "busy" }, 429, cors);
+    starts.record(key);
+    const result = await startRecording(c.get("rt"), body, { ...meta, optedOut: optedOut(c) });
+    return c.json(result, 200, cors);
+  });
+
+  app.post("/api/replay/:id", limit(MAX_PART_BYTES), async (c) => {
+    if (optedOut(c)) return c.json({ ok: false, stop: true }, 202, cors);
+    const count = (name: string) => Math.max(0, Math.min(1000, Math.floor(Number(c.req.query(name))) || 0));
+    const result = await addPart(c.get("rt"), c.req.param("id"), new Uint8Array(await c.req.arrayBuffer()), {
+      pages: count("p"),
+      clicks: count("c"),
+      errors: count("e"),
+      rage: count("r"),
+      dead: count("d"),
+    }).catch((err) => {
+      console.error("[openrev] storing a recording:", err);
+      return "failed" as const;
+    });
+    // The part is lost, the visit isn't: the recorder goes on with the next one.
+    if (result === "failed") return c.json({ ok: false }, 503, cors);
+    if (result === "invalid") return c.json({ ok: false, stop: true }, 400, cors);
+    return c.json(result === "ok" ? { ok: true } : { ok: false, stop: true }, 202, cors);
+  });
+
+  return app;
+}
+
+/** Replay settings and deleting recordings, under /api/sites/:siteId/replay. */
+export function replayRoutes() {
+  const app = new Hono<AppEnv>();
+  const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
+
+  app.get("/", async (c) => {
+    const { site } = await siteForUser(c, siteId(c), "admin");
+    const { replay, db, platform } = c.get("rt");
+    return c.json({
+      // What a deployment without storage needs depends on where it runs.
+      storage: { ready: !!replay?.store, kind: replay?.kind ?? null, problem: replay?.problem ?? null, platform },
+      settings: replaySettings(site.settings),
+      defaults: REPLAY_DEFAULTS,
+      max: REPLAY_MAX,
+      usage: await replayUsage(db, site),
+    });
+  });
+
+  app.patch("/", async (c) => {
+    const { site } = await siteForUser(c, siteId(c), "admin");
+    const { db, replay } = c.get("rt");
+    const body = await readJson(c);
+    // Written only over the settings that were read, so that a change saved meanwhile isn't lost.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+      if (!stored) fail(404, "Website not found");
+      const current = parseSettings(stored.settings);
+      const next = changeReplaySettings(replaySettings(current), body);
+      if ("error" in next) fail(400, next.error);
+      if (body.enabled === true && !replay?.store) {
+        fail(409, replay?.problem ? `Session replay needs storage for recordings: ${replay.problem}` : "Session replay needs storage for recordings. The session replay guide says how to set it up.");
+      }
+      const saved = await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [JSON.stringify({ ...current, replay: next }), site.id, stored.settings]);
+      if (!saved.changes) continue;
+      invalidateSite(site.id);
+      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!) });
+    }
+    fail(409, "The settings changed while saving. Reload and try again.");
+  });
+
+  app.delete("/recordings", async (c) => {
+    const { site } = await siteForUser(c, siteId(c), "admin");
+    return c.json({ deleted: await deleteAllRecordings(c.get("rt"), site.id) });
+  });
+
+  app.delete("/recordings/:id", async (c) => {
+    const { site } = await siteForUser(c, siteId(c), "admin");
+    if (!(await deleteRecording(c.get("rt"), site.id, c.req.param("id")))) fail(404, "Recording not found");
+    return c.json({ ok: true });
+  });
+
+  return app;
+}

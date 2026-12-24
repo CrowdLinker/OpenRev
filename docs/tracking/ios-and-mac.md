@@ -156,6 +156,29 @@ func application(_ application: NSApplication, continue activity: NSUserActivity
 Once a visitor is linked, one [funnel](mobile-apps.md#web-to-app-funnels) can start on a web page and end on an app
 screen.
 
+## Installs
+
+On an iPhone or iPad, the SDK reports each install once, when the app is first opened. OpenRev shows them with
+[which ad or link led to them](app-installs.md), as far as Apple says. When you add the SDK to an app people already
+have, their update isn't an install. Macs don't report installs, also not for iPhone and iPad apps running on them.
+
+Two things are off until you turn them on:
+
+```swift
+OpenRev.start(host: "https://analytics.example.com", websiteId: "your-website-id",
+              appleAds: true,        // which of Apple's own ads led to the install
+              applePostbacks: true)  // Apple's totals for ads in other apps
+```
+
+- `appleAds` asks Apple for a code that OpenRev exchanges for the campaign: see [Apple Ads](app-installs.md#apple-ads).
+  It needs no tracking prompt.
+- `applePostbacks` sets the lowest conversion value on the first launch. Without a value, the iPhone reports nothing about the ad.
+  Leave it out if your app or an ad network's SDK sets conversion values, so the two don't get in each other's way. The
+  rest of the set-up is in [Totals from Apple](app-installs.md#totals-from-apple).
+
+On iOS 16 and later, Apple also says when the person first got the app, which tells a reinstall from an install. On iOS
+15, for apps from TestFlight or Xcode, and when Apple doesn't answer within ten seconds, a reinstall counts as an install.
+
 ## Revenue
 
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
@@ -193,7 +216,8 @@ your proceeds instead if you want revenue without Apple's commission.
 
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's Application Support folder.
 They're left out of backups. iOS deletes them with the app; macOS leaves them. It sends the screen, the app version, the system and its version,
-the kind of device with its model, and the language. It doesn't read the advertising id, contacts or location, and
+the kind of device with its model, and the language. After an install, it also sends that the app
+was installed, whether the person had it before, and with `appleAds` Apple's code. The dates it works this out from stay on the phone. It doesn't read the advertising id, contacts or location, and
 doesn't track people across other companies' apps, so it needs no App Tracking Transparency prompt.
 
 ```swift
@@ -214,7 +238,8 @@ Store Connect, under **App Privacy**, this is what an app with OpenRev collects,
 | Identifiers → Device ID | always: the random visitor id of the install | Analytics | yes, if you use `identify` | no |
 | Identifiers → User ID | if you pass `userId` | Analytics | yes | no |
 | Contact Info → Email Address, Name | if you pass them | Analytics | yes | no |
+| Usage Data → Advertising Data | if you turn on `appleAds` | Analytics | yes, if you use `identify` | no |
 | Purchases → Purchase History | if you record purchases | Analytics | yes | no |
 
-The manifest declares the first three as linked, the stricter answer. If you pass user data to `identify`, add those
-types to your app's own manifest. You're responsible for the answers: check them against what your app does.
+The manifest declares the first three as linked, the stricter answer. If you pass user data to `identify` or turn on
+`appleAds`, add those types to your app's own manifest. You're responsible for the answers: check them against what your app does.

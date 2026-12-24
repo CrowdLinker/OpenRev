@@ -199,7 +199,10 @@ await step("to the background and back: the time in the app counts, the time awa
   const before = await duration();
   await sleep(6_000);
   phone.leave();
-  await sleep(20_000); // a slow simulator needs up to ten of them to leave the app
+  // The app sends the time when it leaves the screen, which takes a slow simulator up to a minute. If iOS stops it before
+  // that, the time comes after the return.
+  for (let i = 0; i < 90 && (await duration()) < before + 6_000; i++) await sleep(1_000);
+  await sleep(8_000);
   phone.launch();
   await until("the app is back", async () => (await app("appState")) === "active");
   const counted = (await until("the engaged time", async () => {
