@@ -90,23 +90,28 @@ const SETTLE_MS = 1000;
   function isExcluded() {
     if (checked !== location.href) {
       checked = location.href;
-      isOut = isOutside(location);
+      isOut = isOutside(paths());
     }
     return isOut;
   }
-  const isOutside = (at: { pathname: string; hash: string }) => paths(at).some((path) => excluded.some((pattern) => matchPath(pattern, path)));
+  const isOutside = (list: string[]) => list.some((path) => excluded.some((pattern) => matchPath(pattern, path)));
 
   /**
    * Every address this page has had: not each of them is a page view, such as those after a #, and what an excluded page
-   * showed can still be there. Of those before this file loaded, the browser may know more than the tracker.
+   * showed can still be there.
    */
-  const addresses = new Set<string>([location.href]);
-  for (const entry of (w as unknown as { navigation?: { entries(): { url: string | null; sameDocument: boolean }[] } }).navigation?.entries() ?? []) {
-    if (entry.sameDocument && entry.url) addresses.add(entry.url);
+  const addresses = new Set(paths());
+  const { navigation } = w as unknown as { navigation?: EventTarget & { entries(): { url: string | null; sameDocument: boolean }[] } };
+  // Of those before this file loaded, the browser knows more than the tracker. After a reload, or on the way back from
+  // another page, it also names those from before that, which this page never showed.
+  if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "navigate") {
+    for (const { url, sameDocument } of navigation?.entries() ?? []) {
+      if (sameDocument && url) for (const path of paths(new URL(url))) addresses.add(path);
+    }
   }
-  const wasOutside = () => [...tracker.pages.map(([href]) => href), ...addresses].some((href) => isOutside(new URL(href, location.href)));
+  const wasOutside = () => isOutside([...addresses, ...tracker.pages.flatMap(([href]) => paths(new URL(href, location.href)))]);
   function moved() {
-    addresses.add(location.href);
+    for (const path of paths()) addresses.add(path);
     if (isExcluded()) exclude();
   }
 
@@ -443,13 +448,21 @@ const SETTLE_MS = 1000;
     );
   }
   for (const type of ["hashchange", "popstate"]) w.addEventListener(type, moved);
-  // Nothing else tells of these two.
-  for (const name of ["pushState", "replaceState"] as const) {
-    const change = history[name];
-    history[name] = function (...args) {
-      change.apply(this, args);
-      moved();
-    };
+  // Neither of them tells of pushState and replaceState.
+  if (navigation) navigation.addEventListener("currententrychange", moved);
+  else {
+    for (const name of ["pushState", "replaceState"] as const) {
+      const change = history[name];
+      history[name] = function (...args) {
+        const result = change.apply(this, args);
+        try {
+          moved();
+        } catch {
+          /* never the site's problem */
+        }
+        return result;
+      };
+    }
   }
   d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && leave());
   w.addEventListener("pagehide", leave);

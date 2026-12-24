@@ -66,7 +66,7 @@ async function newVisitor(browser: Browser) {
     server.close();
   };
 
-  const open = async (path = "/", wait = 500) => {
+  const open = async (path = "/", wait = 500, first?: () => Promise<unknown>) => {
     html = `<!doctype html><title>Shop</title><div id="app">first page</div>`;
     v.page = await (await browser.newContext()).newPage();
     await v.page.addInitScript(`window.visit = "session-1"; window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, visit, "visible"]] };
@@ -74,6 +74,7 @@ async function newVisitor(browser: Browser) {
       window.app = (html) => { document.getElementById("app").innerHTML = html; };
       window.go = (path, html) => { history.pushState(null, "", path); openrev.pages.push([location.href, performance.now(), visit, "visible"]); tell("pageview", location.href); if (html) app(html); };`);
     await v.page.goto(base + path);
+    await first?.();
     if (v.early) {
       await v.page.evaluate(v.early);
       await v.page.waitForTimeout(300);
@@ -147,11 +148,13 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
   });
 
   // Addresses after a # that the tracker doesn't count as page views.
-  const HASHES = (["pushState", "replaceState", "location.hash"] as const).flatMap((how) => [true, false].map((recorded) => [how, recorded] as const));
-  const to = (how: string, hash: string) => (how === "location.hash" ? `location.hash = "${hash}"` : `history.${how}(null, "", "${hash}")`);
+  const HASHES = (["pushState", "replaceState", "location.hash", "pushState, older browser", "a pushState kept from before"] as const).flatMap((how) => [true, false].map((recorded) => [how, recorded] as const));
+  const to = (how: string, hash: string) => (how === "location.hash" ? `location.hash = "${hash}"` : how.startsWith("a ") ? `kept.call(history, null, "", "${hash}")` : `history.${how.split(",")[0]}(null, "", "${hash}")`);
+  const before = (how: string) => (how.includes("older") ? "delete window.navigation; delete Window.prototype.navigation; if (window.navigation) throw new Error('still there')" : "window.kept = history.pushState");
   test.concurrent.for(HASHES)("nor of an excluded page that is no page view, while the server is asked: %s, recorded: %s", async ([how, recorded], { v }) => {
     v.answer = { ...(recorded ? ON : OFF), picture, excludedPaths: ["/#/account"] };
     v.delay = 1000;
+    v.early = before(how);
     await v.open("/#/shop", 0);
     await v.page.evaluate(`${to(how, "#/account")}; app("Balance"); setTimeout(() => { ${to(how, "#/shop")}; }, 200)`);
     await v.page.waitForTimeout(3500);
@@ -161,6 +164,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
 
   test.concurrent.for(HASHES)("nor when it was drawn before the page was copied, and its address came after: %s, recorded: %s", async ([how, recorded], { v }) => {
     v.answer = { ...(recorded ? ON : OFF), picture, excludedPaths: ["/#/account"] };
+    v.early = before(how);
     await v.open("/#/shop", 0);
     // Copied within the first moments, and sent a second later.
     await v.page.evaluate(`app("Balance"); setTimeout(() => { ${to(how, "#/account")}; }, 600); setTimeout(() => { ${to(how, "#/shop")}; app("shop"); }, 800)`);
@@ -175,6 +179,30 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder in a single-page app",
     await v.open("/#/shop");
     await v.page.waitForTimeout(2500);
     expect(await v.leave()).toBe("");
+  });
+
+  test.concurrent.for(["a reload", "another page and back"])("records after %s, though an excluded page was open before it", async (how, { v }) => {
+    v.answer = { ...ON, picture, excludedPaths: ["/#/account"] };
+    await v.open("/#/account", 0, async () => {
+      await v.page.evaluate(`history.pushState(null, "", "#/shop")`);
+      if (how === "a reload") await v.page.reload();
+      else {
+        await v.page.goto(new URL("/other", v.page.url()).href);
+        await v.page.goBack();
+      }
+      expect(await v.page.evaluate("[location.hash, performance.getEntriesByType('navigation')[0].type]")).toEqual(["#/shop", how === "a reload" ? "reload" : "back_forward"]);
+    });
+    await vi.waitFor(() => expect(v.pictures).toHaveLength(1), { timeout: 8000 });
+    await v.leave();
+    expect(v.parts.length).toBeGreaterThan(0);
+  });
+
+  test.concurrent("leaves the site's own pushState as it is", async ({ v }) => {
+    v.answer = { ...ON, excludedPaths: ["/#/account"] };
+    v.early = `delete window.navigation; delete Window.prototype.navigation; const push = history.pushState; history.pushState = function (...a) { push.apply(this, a); return "mine"; }`;
+    await v.open("/#/shop");
+    expect(await v.page.evaluate(`history.pushState(null, "", "#/account")`)).toBe("mine");
+    expect(await v.page.evaluate(`try { history.pushState(null, "", "https://elsewhere.example/"); "" } catch (err) { err.name }`)).toBe("SecurityError");
   });
 
   test.concurrent("nor of the next page, drawn just before the copy", async ({ v }) => {
