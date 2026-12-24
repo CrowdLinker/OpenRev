@@ -122,6 +122,10 @@ more than about 5 for the same hour, some come hours later, up to 12. With more 
 that day. Checks for traffic spikes can come up to 3 hours late, and with more than about 40 such alerts, each is left
 out in some hours.
 
+The Free plan also lets a run compute for 10 ms only, and stops one that often takes more. Most runs find nothing to do,
+and see that with one query. A job that was stopped begins again about 20 minutes later. After three stops in a row it
+waits its usual time, and the Worker's log names it.
+
 **On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
 OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the
 Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and

@@ -11,20 +11,21 @@ import { UPLOAD_MS } from "./replay";
  *
  * Each is a SELECT that has a row if there's work. They run 144 times a day and more, and D1 counts the rows they read:
  * only an index, or a small table, and nothing that grows with the visits. If in doubt it finds something: then the job
- * looks for itself.
+ * looks for itself. With ORDER BY where an index has that order, or PostgreSQL may read all of the table instead.
+ *
+ * Not here: `alerts`. Without any, its hour still has to be over, or one that's made later would be sent for it.
  */
 export function scheduledWork(rt: Runtime, now: number): Record<string, Statement> {
   return {
-    alerts: { sql: "SELECT 1 FROM alerts WHERE enabled = 1 AND type IN ('traffic_spike', 'digest')" },
-    installs: { sql: "SELECT 1 FROM installs WHERE try_at IS NOT NULL AND try_at <= ?", params: [now] },
+    installs: { sql: "SELECT 1 FROM installs WHERE try_at IS NOT NULL AND try_at <= ? ORDER BY try_at", params: [now] },
     "search-console": { sql: "SELECT 1 FROM search_console" },
     social: { sql: "SELECT 1 FROM social_config" },
     ads: { sql: "SELECT 1 FROM ad_accounts WHERE retry_at IS NULL OR retry_at <= ?", params: [now] },
     // The days are counted for two months after the last recording.
     replay: { sql: "SELECT 1 WHERE EXISTS (SELECT 1 FROM replay_recordings) OR EXISTS (SELECT 1 FROM replay_days)" },
-    "replay-delete": { sql: "SELECT 1 FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ?", params: [now - UPLOAD_MS] },
+    "replay-delete": { sql: "SELECT 1 FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? ORDER BY deleted_at", params: [now - UPLOAD_MS] },
     health: either(healthDue(now), waitingAlerts),
-    "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL)" },
+    "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
     "site-check": either(siteChecksDue(now), waitingAlerts),
   };
 }
@@ -49,7 +50,7 @@ export async function readJobs(rt: Runtime, jobs: { name: string; work?: Stateme
   const asked = jobs.filter((j) => j.work);
   const params: SqlValue[] = [...asked.flatMap((j) => j.work!.params ?? []), ...jobs.map((j) => j.name)];
   const rows = await rt.db.all<Record<string, string | number | null>>(
-    `SELECT jobs.name, jobs.last_run_at${asked.map((j, i) => `, CASE WHEN EXISTS (${j.work!.sql}) THEN 1 ELSE 0 END AS w${i}`).join("")}
+    `SELECT jobs.name, jobs.last_run_at${asked.map((j, i) => `, (${j.work!.sql} LIMIT 1) AS w${i}`).join("")}
      FROM (SELECT 1 AS one) o LEFT JOIN jobs ON jobs.name IN (${jobs.map(() => "?").join(", ")})`,
     params,
   );

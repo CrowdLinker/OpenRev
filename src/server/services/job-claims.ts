@@ -11,8 +11,9 @@ import type { Database, Statement } from "../db/types";
 
 /** A bit less than 20 minutes: runs that are 10 minutes apart aren't so to the second, and it should be the second one. */
 export const HOLD_MS = 19 * 60_000;
-/** A job that's still running, where runs have no end, holds its claim by renewing it this often. */
-const RENEW_MS = 5 * 60_000;
+/** Where nothing ends a run, a job may take longer than any claim: it holds a short one, and renews it this often. */
+export const SHORT_HOLD_MS = 2 * 60_000;
+const RENEW_MS = 30_000;
 /** Begun and stopped this often in a row, a job waits its usual time, so that it can't stop the others in every run. */
 export const MAX_STOPS = 3;
 
@@ -37,8 +38,9 @@ export interface Claim {
   renew(db: Database): () => Promise<void>;
 }
 
-export function claimJob(name: string, everyMs: number, now: number): Claim {
-  let until = now + HOLD_MS;
+/** `after`: how long the run that began at `now` has been going. */
+export function claimJob(name: string, everyMs: number, now: number, holdMs = HOLD_MS, after = 0): Claim {
+  let until = now + after + holdMs;
   const mine = () => [name, -(until * 10 + 9), -(until * 10)];
   return {
     take: {

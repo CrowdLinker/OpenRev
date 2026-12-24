@@ -3,9 +3,9 @@ import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Statement } from "../db/types";
 import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
-import { runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { alertsJob, runScheduledAlerts, sealAlertSecrets } from "./alerts";
 import { forgetSealed, settleInstalls } from "./installs";
-import { claimJob, dueBetween, giveUp, MAX_STOPS, readJob } from "./job-claims";
+import { claimJob, dueBetween, giveUp, HOLD_MS, MAX_STOPS, readJob, SHORT_HOLD_MS } from "./job-claims";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
@@ -72,7 +72,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Alerts (traffic spikes, digests) are evaluated a few minutes after each hour.
   const minute = new Date(now).getUTCMinutes();
   if (minute >= 2) {
-    job(`alerts:${Math.floor(now / 3_600_000)}`, 2 * 3_600_000, 41, () => runScheduledAlerts(rt, now));
+    job(alertsJob(now), 2 * 3_600_000, 39, () => runScheduledAlerts(rt, now));
   }
 
   job("fx-rates", 6 * 3_600_000, 12, async () => {
@@ -177,6 +177,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   const ran: string[] = [];
   // The end of a job is written with the claim of the next one, in one trip to the database.
   let ended: Statement[] = [];
+  const began = Date.now();
   for (const { name, everyMs, needs, fn, last, stops } of await waiting(rt, jobs, now)) {
     // It stays due, and comes before the jobs of this run in the next one.
     if (queriesLeft(rt) < needs) continue;
@@ -188,7 +189,8 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
         }
         continue;
       }
-      const claim = claimJob(name, everyMs, now);
+      const after = Math.floor((Date.now() - began) / 60_000) * 60_000;
+      const claim = claimJob(name, everyMs, now, rt.queriesLeft ? HOLD_MS : SHORT_HOLD_MS, after);
       const changes = (await rt.db.batch([...ended, claim.take])).at(-1)!.changes;
       ended = [];
       if (!changes) continue;
