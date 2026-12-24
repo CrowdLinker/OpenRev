@@ -28,6 +28,17 @@ import FoundationNetworking
         }
     }
 
+    /// OpenRev 0.3.0 says what a report covers when it no longer has every visit.
+    @Test func readsWhatAReportCovers() throws {
+        func range(_ more: String) throws -> RangeInfo {
+            try JSONDecoder().decode(RangeInfo.self, from: Data(#"{"period":"90d","from":1,"to":2,"interval":"day","timezone":"UTC"\#(more)}"#.utf8))
+        }
+        #expect(try range("").limitedFrom == nil)
+        #expect(try !range("").isEstimated)
+        #expect(try range(#","estimated":true"#).isEstimated)
+        #expect(try range(#","limitedFrom":"2026-10-01""#).limitedFrom == "2026-10-01")
+    }
+
     private func same<Value>(_ endpoint: Endpoint<Value>) async throws {
         func load(_ transport: any Transport) async throws -> Report<Value> {
             try await Client(address: DemoTransport.address, token: DemoTransport.token, transport: transport).load(endpoint).report

@@ -16,7 +16,7 @@ enum UITesting {
         if environment["KEEP"] == nil { try? FileManager.default.removeItem(at: folder) }
         let defaults = UserDefaults(suiteName: "ui-testing")!
         if environment["KEEP"] == nil { defaults.removePersistentDomain(forName: "ui-testing") }
-        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["BUSY"] != nil { Busy() } else if environment["WEEKS"] != nil { Weeks() } else { NetworkTransport() }
+        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["BUSY"] != nil { Busy() } else if environment["WEEKS"] != nil { Weeks() } else if environment["TOTALS"] != nil { Totals() } else { NetworkTransport() }
         let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: Keychain(group: AccountStore.group),
             transport: transport)
         return connected(AppModel(store: store, defaults: defaults), environment)
@@ -63,6 +63,17 @@ enum UITesting {
                 request.url = parts.url
             }
             return try await NetworkTransport().send(request)
+        }
+    }
+
+    /// A server that keeps only daily totals of older days, as OpenRev does with a limit for its raw rows.
+    nonisolated private struct Totals: Transport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let (data, response) = try await NetworkTransport().send(request)
+            guard let url = request.url, var answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any], var range = answer["range"] as? [String: Any] else { return (data, response) }
+            if url.path().hasSuffix("visitors") || url.query()?.contains("filter") == true { range["limitedFrom"] = "2026-12-01" } else { range["estimated"] = true }
+            answer["range"] = range
+            return (try JSONSerialization.data(withJSONObject: answer), response)
         }
     }
 

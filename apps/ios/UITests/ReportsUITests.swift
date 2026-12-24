@@ -151,6 +151,19 @@ final class ReportsUITests: AppTestCase {
         shot("breakdown-conversion")
     }
 
+    /// OpenRev can keep only daily totals of older days. Figures that cover less, or are an estimate, say so.
+    func testSaysWhatFiguresCover() throws {
+        try open(as: key("OWNER_TOKEN"), environment: ["TOTALS": "1"])
+        go(to: "reports")
+        wait(element("chart"), 70)
+        wait(text(containing: "Visitors are an estimate"), 70)
+        shot("estimated")
+        go(to: "visitors")
+        wait(element("map"), 70)
+        scroll(to: text(containing: "Only visits from"))
+        shot("limited")
+    }
+
     /// The server may answer in larger steps than asked for. The chart's labels and the menu say which.
     func testFollowsTheServersSteps() throws {
         try open(as: key("OWNER_TOKEN"), environment: ["WEEKS": "1"])

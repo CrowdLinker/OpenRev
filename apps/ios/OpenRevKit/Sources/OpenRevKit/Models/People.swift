@@ -224,7 +224,10 @@ public struct VisitorProfile: Decodable, Sendable {
     /// Lifetime revenue. Nil for people who can't see revenue.
     public let revenue: Double?
 
-    enum CodingKeys: String, CodingKey { case visitor, sessions, events, payments, revenue }
+    /// The day from which on their visits are there, if the server no longer has older ones.
+    public let limitedFrom: String?
+
+    enum CodingKeys: String, CodingKey { case visitor, sessions, events, payments, revenue, limitedFrom }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -233,6 +236,7 @@ public struct VisitorProfile: Decodable, Sendable {
         events = c.list(.events)
         payments = c.list(.payments)
         revenue = c.number(.revenue)
+        limitedFrom = c.text(.limitedFrom)
     }
 
     /// Whole days between the first visit and the first payment. Nil for people who haven't paid.

@@ -4,6 +4,8 @@ import SwiftUI
 /// Says when figures are old, late or missing. Nothing is shown while everything is as it should be.
 struct StatusBanner<Value: Decodable & Sendable>: View {
     let reading: Reading<Value>
+    /// Not where visitors are beside the point.
+    var saysEstimated = true
     @Environment(WindowModel.self) private var window
 
     var body: some View {
@@ -35,6 +37,30 @@ struct StatusBanner<Value: Decodable & Sendable>: View {
             .padding(12)
             .background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
         }
+        if let range = reading.loaded?.report.range { RangeNote(limitedFrom: range.limitedFrom, isEstimated: saysEstimated && range.isEstimated) }
+    }
+}
+
+/// Says that figures cover less than what was asked for, or that visitors are an estimate. A server that keeps only daily
+/// totals of older days answers like that.
+struct RangeNote: View {
+    let limitedFrom: String?
+    var isEstimated = false
+    @Environment(\.formats) private var formats
+
+    var body: some View {
+        if let limitedFrom {
+            note("Only visits from \(formats.bucket(limitedFrom, .day, long: true)) on. Your OpenRev keeps daily totals of the days before.")
+        } else if isEstimated {
+            note("Visitors are an estimate: your OpenRev keeps older days as daily totals. Visits, page views, goals and revenue are exact.")
+        }
+    }
+
+    private func note(_ text: LocalizedStringKey) -> some View {
+        Label { Text(text) } icon: { Image(systemName: "calendar").accessibilityHidden(true) }
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("range-note")
     }
 }
 

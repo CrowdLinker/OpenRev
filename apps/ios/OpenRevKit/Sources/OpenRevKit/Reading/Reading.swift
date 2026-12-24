@@ -93,6 +93,8 @@ import Observation
     public private(set) var isOutdated = false
     /// The amounts' currency.
     public private(set) var currency: String?
+    /// What the list covers.
+    public private(set) var range: RangeInfo?
     private var turn = 0
     private var owner: String?
     private var first: Endpoint<Rows<Item>>?
@@ -139,6 +141,7 @@ import Observation
             endpoint.isCurrent(saved.date, at: clock(), in: timeZone) {
             items = saved.value.items
             currency = saved.report.currency
+            range = saved.report.range
             date = saved.date
             hasLoaded = true
             isOutdated = false
@@ -161,6 +164,7 @@ import Observation
             if replacing {
                 items = page
                 currency = answer.report.currency
+                range = answer.report.range
                 date = answer.date
                 isConfirmed = true
             } else {

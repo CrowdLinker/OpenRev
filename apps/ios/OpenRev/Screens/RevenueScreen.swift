@@ -27,7 +27,7 @@ struct RevenueScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                StatusBanner(reading: overview)
+                StatusBanner(reading: overview, saysEstimated: false)
                 if let problem = overview.problem, overview.value == nil {
                     ProblemView(problem: problem).containerRelativeFrame(.vertical) { height, _ in height * 0.6 }
                 } else {

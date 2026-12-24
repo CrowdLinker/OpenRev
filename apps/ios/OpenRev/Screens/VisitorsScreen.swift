@@ -76,6 +76,7 @@ struct VisitorsScreen: View {
 
     private var everyone: some View {
         Section {
+            if let first = list.range?.limitedFrom { RangeNote(limitedFrom: first) }
             ForEach(list.items) { visitor in
                 NavigationLink(value: Route.visitor(id: visitor.id, name: visitor.displayName)) { VisitorRow(visitor: visitor) }.outdated(list.isOutdated)
             }

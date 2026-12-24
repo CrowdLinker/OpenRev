@@ -72,9 +72,14 @@ public struct RangeInfo: Decodable, Sendable, Hashable {
     public let toDate: String
     public let interval: Granularity
     public let timeZone: TimeZone
+    /// Visitors are counted from daily totals, so they're about right. Other numbers are exact.
+    public let isEstimated: Bool
+    /// The report only covers visits from this day on ("2026-10-01"), because the server keeps only daily totals of the days before.
+    public let limitedFrom: String?
 
     enum CodingKeys: String, CodingKey {
-        case period, from, to, fromDate, toDate, interval, timezone
+        case period, from, to, fromDate, toDate, interval, timezone, limitedFrom
+        case isEstimated = "estimated"
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,6 +91,8 @@ public struct RangeInfo: Decodable, Sendable, Hashable {
         toDate = c.text(.toDate) ?? ""
         interval = c.text(.interval).flatMap(Granularity.init) ?? .day
         timeZone = c.text(.timezone).flatMap(TimeZone.init(identifier:)) ?? .gmt
+        isEstimated = (try? c.decodeIfPresent(Bool.self, forKey: .isEstimated)) ?? false
+        limitedFrom = c.text(.limitedFrom)
     }
 }
 

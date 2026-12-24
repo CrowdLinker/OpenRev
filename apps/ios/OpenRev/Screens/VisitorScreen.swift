@@ -19,6 +19,7 @@ struct VisitorScreen: View {
             VStack(spacing: 16) {
                 StatusBanner(reading: reading)
                 if let profile = reading.value {
+                    RangeNote(limitedFrom: profile.limitedFrom)
                     if width == .regular {
                         HStack(alignment: .top, spacing: 16) {
                             VStack(spacing: 16) {
@@ -81,7 +82,8 @@ struct VisitorScreen: View {
 
     private func about(_ profile: VisitorProfile) -> some View {
         let visitor = profile.visitor
-        let first = profile.sessions.last?.origin
+        // The oldest visit that's left may not be their first.
+        let first = profile.limitedFrom == nil ? profile.sessions.last?.origin : nil
         let last = profile.sessions.first?.origin
         var rows: [(String, String)] = []
         func add(_ title: LocalizedStringResource, _ value: String?) { if let value, !value.isEmpty { rows.append((String(localized: title), value)) } }
