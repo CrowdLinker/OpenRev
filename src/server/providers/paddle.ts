@@ -1,5 +1,5 @@
-import { intervalFromPeriod, parseInterval } from "../lib/billing";
-import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import { intervalFromPeriod, intervalMs, monthlyFactor, parseInterval, type BillingInterval } from "../lib/billing";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -14,6 +14,9 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  * - `transaction.completed` is sent once per paid transaction: `origin` tells first purchases (`web`, `api`)
  *   from subscription charges (`subscription_recurring`, `subscription_update`, `subscription_charge`), so there is
  *   no double counting of a subscription's first payment.
+ * - A free trial starts with a completed transaction of zero, and its end is billed like any renewal.
+ * - A mid-cycle change (`subscription_update`) lists only what changed: the new items, and the old ones with a negative
+ *   quantity. `proration` is set when they are billed for part of their period.
  * - Refunds/chargebacks are adjustments; Paddle must approve most refunds, so they are counted once `status` is
  *   `approved` (via `adjustment.created` or `adjustment.updated`).
  * - History import lists completed transactions (with their customer, for emails), then approved refund and
@@ -37,6 +40,112 @@ export async function verifyPaddleSignature(rawBody: string, header: string | nu
   return verifyHmacSignature({ algorithm: "sha256", secret, data: `${ts}:${rawBody}`, signature: h1, encoding: "hex" });
 }
 
+interface Line {
+  price: string;
+  quantity: number;
+  /** The price per unit and billing cycle, in the price's own currency and with or without tax, as the seller set it. */
+  unit: number;
+  interval: BillingInterval;
+  /** The share of the billing cycle that is charged. */
+  rate: number;
+  prorated: boolean;
+  /** The days that a prorated line is for (ms). */
+  from: number | null;
+  to: number | null;
+  total: number;
+}
+
+/** The transaction's lines of recurring prices. */
+function recurringLines(t: Obj): Line[] {
+  const prices = new Map<string, Obj>((t.items ?? []).filter((i: Obj) => i?.price?.id).map((i: Obj) => [i.price.id, i.price]));
+  const lines: Line[] = [];
+  for (const l of (t.details?.line_items ?? []) as Obj[]) {
+    const price = prices.get(l.price_id);
+    const interval = parseInterval(price?.billing_cycle?.interval, price?.billing_cycle?.frequency);
+    if (!interval) continue;
+    const rate = l.proration ? (num(l.proration.rate) ?? 0) : 1;
+    lines.push({ price: l.price_id, quantity: num(l.quantity) ?? 1, unit: num(price?.unit_price?.amount) ?? 0, interval, rate, prorated: !!l.proration, from: toMs(l.proration?.billing_period?.starts_at), to: toMs(l.proration?.billing_period?.ends_at), total: num(l.totals?.total) ?? 0 });
+  }
+  return lines;
+}
+
+const mainLine = (lines: Line[]) => lines.find((l) => l.quantity > 0 && !l.prorated) ?? lines.find((l) => l.quantity > 0);
+
+/** What a line costs for a whole billing cycle, as billed: with its own tax, discount and price in the buyer's currency. */
+function fullPrice(l: Line, lines: Line[], t: Obj): number {
+  // A line of a few cents, for the last hours of a period, is too rounded to tell. The largest line's tax is used then.
+  const largest = lines.reduce((a, b) => (Math.abs(b.total) > Math.abs(a.total) ? b : a));
+  if (l !== largest && l.total && Math.abs(l.total) < 100 && largest.unit) return (l.unit * l.quantity * fullPrice(largest, lines, t)) / (largest.unit * largest.quantity);
+  let rate = l.rate;
+  if (l.quantity < 0 && l.prorated) {
+    // After a second change in one period, an old price's rate counts from the first change. The new price's rate is for
+    // the same days; without one, those days as a part of the cycle that ends with them.
+    const now = lines.find((n) => n.quantity > 0 && n.prorated && Math.abs((n.to ?? 0) - (l.to ?? 0)) < 60_000 && n.interval.unit === l.interval.unit && n.interval.count === l.interval.count);
+    if (now) rate = now.rate;
+    else if (l.from && l.to) {
+      const start = new Date(l.to);
+      const { unit, count } = l.interval;
+      // The bill's own period, unless a moved billing date made it longer or shorter than a cycle: months differ in length.
+      const [from, to] = [toMs(t.billing_period?.starts_at), toMs(t.billing_period?.ends_at)];
+      const cycle = intervalMs(l.interval);
+      if (unit === "month" || unit === "year") start.setUTCMonth(start.getUTCMonth() - count * (unit === "year" ? 12 : 1));
+      else start.setUTCDate(start.getUTCDate() - count * (unit === "week" ? 7 : 1));
+      const whole = from && to && Math.abs(to - l.to) < 60_000 && Math.abs(to - from - cycle) < cycle * 0.1 ? to - from : l.to - start.getTime();
+      rate = (l.to - l.from) / whole;
+    }
+  }
+  return rate > 0 ? l.total / rate : 0;
+}
+
+/** What MRR needs when a transaction isn't simply the plan's price for one billing period. */
+function planLink(t: Obj, paid: boolean, occurredAt?: unknown): PaymentLink | null {
+  const subscriptionId = str(t.subscription_id);
+  const lines = recurringLines(t);
+  const billedAt = toMs(t.billed_at) ?? toMs(occurredAt);
+  if (!subscriptionId || !lines.length || !billedAt || (t.status !== "completed" && t.status !== "paid")) return null;
+  const update = t.origin === "subscription_update";
+  // A new billing date bills or credits the days between the two dates. They are still to come; the plan stays the same.
+  const moved = update ? lines.filter((l) => l.from && l.from > billedAt + 60_000) : [];
+  // A changed plan lists only what changed. With no old price and nothing prorated, it's the new plan in full.
+  const change = update && !moved.length && lines.some((l) => l.quantity < 0 || l.prorated);
+  const main = moved[0] ?? mainLine(lines) ?? (change ? lines[0] : undefined);
+  if (!main) return null;
+  // On a normal bill, one-time items, changes of the last period and credit from a downgrade don't change the plan's price.
+  const plain = t.details.line_items.length === lines.length && lines.every((l) => l.quantity > 0 && !l.prorated) && !(num(t.details.totals?.credit) ?? 0);
+  // A billing date moved by whole cycles is billed like a normal period, but covers more than one.
+  const until = toMs(t.billing_period?.ends_at);
+  const longer = update && !!until && until - billedAt > intervalMs(main.interval) * 1.5;
+  // Next to the old price for the days that are left, it can be listed again to undo what moving the date had cost.
+  const undone = (l: Line) => l.quantity < 0 && !l.prorated && lines.some((o) => o.price === l.price && o.quantity < 0 && o.prorated);
+  if (paid && ((plain && !longer) || (!update && main.prorated))) return null;
+  const same = (l: Line) => l.interval.unit === main.interval.unit && l.interval.count === main.interval.count;
+  const now = moved.length ? moved : lines.filter((l) => l.quantity > 0 && (change || !l.prorated));
+  const plan = Math.round(now.filter(same).reduce((n, l) => n + Math.abs(fullPrice(l, lines, t)), 0));
+  const planChange = change ? Math.round(lines.filter((l) => !undone(l)).reduce((n, l) => n + fullPrice(l, lines, t) * monthlyFactor(l.interval), 0)) : null;
+  if (!plan && !planChange) return null;
+  return {
+    transactionId: String(t.id),
+    subscriptionId,
+    planAmount: plan,
+    partialTax: 1, // included already
+    planInterval: main.interval,
+    planChange,
+    paidUntil: until,
+    ...(paid ? {} : { interval: main.prorated ? null : main.interval, billedAt }),
+  };
+}
+
+/** The subscription of a transaction that starts a free trial. What it's charged first is then a new customer's payment. */
+function trialLink(t: Obj, occurredAt?: unknown): PaymentLink | null {
+  const subscriptionId = str(t.subscription_id);
+  const started = toMs(t.billed_at) ?? toMs(occurredAt);
+  if (!subscriptionId || !started || t.status !== "completed" || !["web", "api"].includes(String(t.origin || ""))) return null;
+  if ((num(t.details?.totals?.grand_total) ?? num(t.details?.totals?.total)) !== 0) return null;
+  if (!(t.items ?? []).some((i: Obj) => i?.price?.trial_period)) return null;
+  // The start, not the planned end: a trial can be ended early. Nothing was paid before it.
+  return { transactionId: String(t.id), subscriptionId, trialEndedAt: started };
+}
+
 function transactionPayment(t: Obj, occurredAt?: unknown): NormalizedPayment | null {
   if (t.status && t.status !== "completed" && t.status !== "paid") return null;
   const totals: Obj = t.details?.totals ?? {};
@@ -45,6 +154,12 @@ function transactionPayment(t: Obj, occurredAt?: unknown): NormalizedPayment | n
   const origin = String(t.origin || "");
   const custom = t.custom_data && typeof t.custom_data === "object" ? t.custom_data : null;
   const firstItem: Obj = t.items?.[0] ?? {};
+  const recurring = recurringLines(t);
+  const main = mainLine(recurring);
+  // Something extra billed on a subscription isn't what the subscription costs, nor is a set-up fee when the plan is free.
+  const extra =
+    (origin === "subscription_charge" && !!t.items?.length && t.items.every((i: Obj) => i?.price?.billing_cycle === null)) ||
+    (recurring.length > 0 && recurring.every((l) => l.total === 0));
   return {
     provider: "paddle",
     transactionId: String(t.id),
@@ -59,8 +174,8 @@ function transactionPayment(t: Obj, occurredAt?: unknown): NormalizedPayment | n
     email: t.customer?.email ?? null,
     name: t.customer?.name ?? null,
     ref: String(t.id),
-    subscriptionId: str(t.subscription_id),
-    interval:
+    subscriptionId: extra ? null : str(t.subscription_id),
+    interval: extra || main?.prorated ? null : main?.interval ??
       parseInterval(firstItem.price?.billing_cycle?.interval, firstItem.price?.billing_cycle?.frequency) ??
       intervalFromPeriod(t.billing_period?.starts_at, t.billing_period?.ends_at),
     description: firstItem.price?.description ?? firstItem.price?.name ?? null,
@@ -91,6 +206,7 @@ export function parsePaddleEvent(event: Obj): ProviderResult {
   const data: Obj = event.data ?? {};
   const payments: NormalizedPayment[] = [];
   const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
   const custom = data.custom_data && typeof data.custom_data === "object" ? data.custom_data : null;
 
   switch (type) {
@@ -98,8 +214,10 @@ export function parsePaddleEvent(event: Obj): ProviderResult {
     case "transaction.paid": {
       // `transaction.paid` can arrive before `transaction.completed`; both map to the same transaction id.
       const p = transactionPayment(data, event.occurred_at);
-      if (!p) return { payments, ignored: "transaction not completed or zero amount" };
-      payments.push(p);
+      const link = trialLink(data, event.occurred_at) ?? planLink(data, !!p, event.occurred_at);
+      if (!p && !link) return { payments, ignored: "transaction not completed or zero amount" };
+      if (p) payments.push(p);
+      if (link) links.push(link);
       break;
     }
     case "adjustment.created":
@@ -120,7 +238,7 @@ export function parsePaddleEvent(event: Obj): ProviderResult {
     default:
       return { payments, ignored: `unhandled event ${type}` };
   }
-  return { payments, goals };
+  return { payments, goals, links };
 }
 
 export const paddle: PaymentProvider = {
@@ -175,15 +293,18 @@ export const paddle: PaymentProvider = {
         ? await apiGet<Obj>("Paddle", `${base}/transactions?status=completed,paid&include=customer&per_page=30&order_by=id%5BASC%5D${from}`, key)
         : await apiGet<Obj>("Paddle", `${base}/adjustments?action=refund,chargeback&status=approved&per_page=50&order_by=id%5BASC%5D${from}`, key);
     const payments: NormalizedPayment[] = [];
+    const links: PaymentLink[] = [];
     for (const item of (list.data ?? []) as Obj[]) {
       const p = phase === "transactions" ? transactionPayment(item) : adjustmentRefund(item);
       if (p) payments.push(p);
+      const link = phase === "transactions" && (trialLink(item) ?? planLink(item, !!p));
+      if (link) links.push({ ...link, test });
     }
     const items = (list.data ?? []) as Obj[];
     const last = items[items.length - 1]?.id;
     let next: string | null = null;
     if (list.meta?.pagination?.has_more && last) next = `${phase}:${last}`;
     else if (phase === "transactions") next = "adjustments:";
-    return { payments: payments.map((p) => ({ ...p, test })), nextCursor: next };
+    return { payments: payments.map((p) => ({ ...p, test })), links, nextCursor: next };
   },
 };
