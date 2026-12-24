@@ -76,8 +76,8 @@ pages once a day and reads their status, headers and HTML. It finds:
 - It doesn't run scripts, so it isn't counted as a visit. What a script adds to a page later, such as a title or a
   tracking code from a tag manager, it can't see. Nor can it tell whether the tracking code is blocked in browsers.
 
-One instance looks at up to about 70 websites a day on Cloudflare's Free plan, 140 on Workers Paid, and 280 elsewhere; with more, each has its turn less
-often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
+One instance looks at about 45 websites a day on Cloudflare's Free plan, up to 140 on Workers Paid, and up to 280
+elsewhere. With more, each has its turn less often. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
 ## What it can't see
