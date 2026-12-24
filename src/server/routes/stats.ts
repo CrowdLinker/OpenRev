@@ -10,6 +10,7 @@ import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/s
 import { hasCosts } from "../services/costs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
@@ -233,6 +234,12 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
+  app.get("/health", async (c) => {
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    const site = c.get("site");
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue") })) });
+  });
+
   app.get("/search-keywords", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
@@ -249,7 +256,7 @@ export function statsRoutes() {
     requireRevenue(c);
     if (!showsCosts(c)) fail(403, "This public dashboard doesn't share this.");
     const q = await statsQuery(c, c.get("site"));
-    const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, installs: !c.get("isPublic") });
     return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 

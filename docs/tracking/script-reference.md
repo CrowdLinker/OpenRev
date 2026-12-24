@@ -171,6 +171,7 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 | `href` | all | Full page URL |
 | `referrer` | all | `document.referrer` |
 | `visitorId`, `sessionId` | all | Ids from the cookies. In cookieless mode `visitorId` is `null` and `sessionId` comes from `sessionStorage` |
+| `status` | `pageview` | The HTTP status of the page that was loaded, when the browser tells it. For [Site Health](../features/site-health.md) |
 | `screenWidth`, `language` | all | Used for device type and language |
 | `hash` | all | `true` in hash-routing mode |
 | `name`, `props` | `goal` | Goal name and properties |

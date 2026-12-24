@@ -1,4 +1,4 @@
-import { BarChart3, Bot, DollarSign, EyeOff, Gauge, Megaphone, Filter as FunnelIcon, Radio, Repeat, Settings, Users, Video } from "lucide-react";
+import { BarChart3, Bot, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import { useReplay } from "../components/RecordingsLink";
@@ -9,6 +9,7 @@ import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
 import { FunnelsPage } from "./Funnels";
+import { HealthPage } from "./Health";
 import { MrrPage } from "./Mrr";
 import { RealtimePage } from "./Realtime";
 import { RecordingPage, RecordingsPage } from "./Recordings";
@@ -54,7 +55,7 @@ export function SiteNav({
     { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
-    ...(isPublic ? [] : [{ href: "/speed", label: "Speed", icon: Gauge }]),
+    ...(isPublic ? [] : [{ href: "/speed", label: "Speed", icon: Gauge }, { href: "/health", label: "Health", icon: HeartPulse }]),
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
@@ -124,6 +125,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/crawlers" component={CrawlersPage} />
         <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>
         <Route path="/speed" component={SpeedPage} />
+        <Route path="/health" component={HealthPage} />
         <Route path="/settings/:tab?">{(p) => <SettingsPage tab={p.tab} />}</Route>
       </Switch>
     </SiteContext.Provider>

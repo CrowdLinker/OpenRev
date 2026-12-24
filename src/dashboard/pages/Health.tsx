@@ -1,0 +1,220 @@
+import { CheckCircle2, HeartPulse, Info } from "lucide-react";
+import { useState } from "react";
+import { Link } from "wouter";
+import { Button, Card, cx, Empty, ErrorBox, Spinner } from "../components/ui";
+import { api, useApi } from "../lib/api";
+import { canEdit, useSite } from "../lib/context";
+import { money, num, pct, timeAgo } from "../lib/format";
+
+interface From {
+  page?: string;
+  address?: string;
+  source?: string;
+  visits: number;
+}
+
+interface Problem {
+  kind: string;
+  target: string;
+  level: "high" | "medium";
+  visits: number;
+  revenue?: number;
+  detail: { from?: From[] };
+  title: string;
+  text: string;
+  fix: string;
+  started_at: number;
+  ended_at: number | null;
+  ignored: boolean;
+}
+
+interface HealthResponse {
+  currency: string;
+  checked_at: number | null;
+  last_pageview: number | null;
+  pageviews: number;
+  enough: boolean;
+  status_share: number | null;
+  problems: Problem[];
+  ignored: Problem[];
+  ended: Problem[];
+}
+
+const LEVELS = {
+  high: { label: "Fix now", dot: "bg-red-500", text: "text-red-600 dark:text-red-400" },
+  medium: { label: "Worth fixing", dot: "bg-amber-400", text: "text-amber-600 dark:text-amber-400" },
+};
+
+const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+function Sources({ from }: { from: From[] }) {
+  return (
+    <ul className="mt-2 space-y-1 text-xs text-zinc-500">
+      {from.map((f, i) => (
+        <li key={i} className="flex gap-2">
+          <span className="w-16 shrink-0 text-right tabular-nums">
+            {num(f.visits)} {f.visits === 1 ? "visit" : "visits"}
+          </span>
+          <span className="min-w-0 break-all">{f.page !== undefined ? <>from {f.page}, on your website</> : (f.address ?? (f.source === "Direct" ? "opened directly" : f.source))}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency: string; ignored?: boolean; onChange: () => void }) {
+  const { site, role } = useSite();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const level = LEVELS[p.level];
+  const from = p.detail.from ?? [];
+  return (
+    <Card className={cx("p-4", ignored && "opacity-70")}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <div className="min-w-0">
+          <div className={cx("flex items-center gap-1.5 text-xs font-medium", level.text)}>
+            <span className={cx("h-2 w-2 rounded-full", level.dot)} /> {level.label}
+            <span className="font-normal text-zinc-500">· since {day(p.started_at)}</span>
+          </div>
+          <h2 className="mt-1 font-semibold break-words">{p.title}</h2>
+        </div>
+        {!!p.revenue && p.revenue > 0 && (
+          <div className="text-sm">
+            <span className="font-medium">{money(p.revenue, currency)}</span> <span className="text-xs text-zinc-500">{p.kind === "payments_untraced" ? "without a source" : "from visitors who saw it, in 30 days"}</span>
+          </div>
+        )}
+      </div>
+      <p className="mt-1 text-sm break-words text-zinc-600 dark:text-zinc-400">{p.text}</p>
+      <p className="mt-2 text-sm">
+        <span className="font-medium">What to do:</span> {p.fix}
+      </p>
+      {from.length > 1 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-zinc-500">Where they came from</summary>
+          <Sources from={from} />
+        </details>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {p.kind === "slow_page" && (
+          <Link href="/speed" className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
+            Open Speed
+          </Link>
+        )}
+        {canEdit(role) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={p.kind === "slow_page" ? undefined : "-ml-2.5"}
+            loading={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await api(`/api/sites/${site!.id}/health/ignore`, { body: { kind: p.kind, target: p.target, ignored: !ignored } });
+                onChange();
+              } catch (err) {
+                setError(err);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {ignored ? "Stop ignoring" : "Ignore"}
+          </Button>
+        )}
+      </div>
+      <ErrorBox error={error} />
+    </Card>
+  );
+}
+
+export function HealthPage() {
+  const { site, statsBase, role } = useSite();
+  const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
+  if (error) return <ErrorBox error={error} />;
+  if (!d) return <Spinner />;
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-semibold">Site Health</h1>
+          <p className="text-sm text-zinc-500">What's wrong with your website, and what to do about it. The worst comes first.</p>
+        </div>
+        {d.checked_at && <p className="text-xs text-zinc-500">Checked {timeAgo(d.checked_at)}, every 6 hours</p>}
+      </div>
+
+      {!d.checked_at ? (
+        <Card className="p-4">
+          <Empty title="Not checked yet" icon={<HeartPulse className="h-6 w-6" />}>
+            OpenRev checks your website from its own visits, a few hours after the first ones come in.
+          </Empty>
+        </Card>
+      ) : !d.problems.length && !d.enough ? (
+        <Card className="p-4">
+          <Empty title="Too few visits to tell" icon={<HeartPulse className="h-6 w-6" />}>
+            {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : d.last_pageview ? `The last pageview came in on ${day(d.last_pageview)}.` : "No pageviews of your website came in yet."} OpenRev needs more to tell
+            what's normal.
+          </Empty>
+        </Card>
+      ) : !d.problems.length ? (
+        <Card className="p-4">
+          <Empty title="No problems found" icon={<CheckCircle2 className="h-6 w-6 text-money-500" />}>
+            OpenRev found nothing wrong in your visits. The last pageview came in {timeAgo(d.last_pageview!)}.
+          </Empty>
+        </Card>
+      ) : (
+        d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
+      )}
+
+      {!!d.ignored.length && (
+        <details>
+          <summary className="cursor-pointer text-sm text-zinc-500">Ignored ({d.ignored.length})</summary>
+          <div className="mt-3 space-y-3">
+            {d.ignored.map((p) => (
+              <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} ignored onChange={reload} />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {!!d.ended.length && (
+        <Card className="p-4">
+          <h2 className="font-semibold">No longer there</h2>
+          <ul className="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+            {d.ended.map((p) => (
+              <li key={`${p.kind} ${p.target} ${p.started_at}`} className="flex flex-wrap items-center gap-x-3 py-2">
+                <span className="min-w-0 flex-1 break-words">{p.title}</span>
+                {p.ignored && canEdit(role) && (
+                  <Button size="sm" variant="ghost" onClick={() => void api(`/api/sites/${site!.id}/health/ignore`, { body: { kind: p.kind, target: p.target, ignored: false } }).then(reload)}>
+                    Stop ignoring
+                  </Button>
+                )}
+                <span className="text-xs text-zinc-500">
+                  {day(p.started_at)} to {day(p.ended_at!)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <div className="flex gap-2 text-xs text-zinc-500">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <p>
+          {d.status_share !== null && (
+            <>Not every browser tells whether a page exists: OpenRev knows it for {pct(d.status_share)} of the last 7 days' pageviews, and finds broken pages among those. </>
+          )}
+          {canEdit(role) && (
+            <>
+              To hear about new problems, add an alert in{" "}
+              <Link href="/settings/alerts" className="underline">
+                Settings → Alerts
+              </Link>
+              .
+            </>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
