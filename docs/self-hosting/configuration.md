@@ -20,10 +20,13 @@
 | `SMTP_SECURE` | `true` on port 465, else `false` | `true`: TLS from the first byte (SMTPS). `false`: plain connection, upgraded with STARTTLS whenever the server offers it (required before logging in). |
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | `false` | `true`: email alerts and digests only go to people who can see the website in OpenRev, and other addresses are refused when an alert is saved. See [Email](#email). |
-| `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. |
+| `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. With `RAW_MAX_GB`, once daily totals have begun, a day waits until its totals are two days old, so fewer than 5 days works like 5. A day that can't be added up for three days goes without. |
+| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. For now nothing reads the totals and nothing is deleted. On PostgreSQL the size is an estimate. |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
+| `GOOGLE_ADS_CONNECT` | off | `1` offers **Connect with Google** for [Google Ads](../revenue/ad-accounts.md) too. Set it once the OAuth client's project has access to the Google Ads API. |
+| `META_ADS` | off | `1` offers [Meta Ads](../revenue/meta-ads.md) in **Settings → Data**. Each website's admin pastes a token of their own Meta app. |
 | `GOOGLE_OAUTH_PROXY_URL` | — | Base URL of an OAuth proxy that holds the Google client, for **Connect with Google** on several instances. Needs https. See [Sharing one Google client](google-oauth.md#sharing-one-google-client-between-instances). |
 | `GOOGLE_OAUTH_PROXY_CLIENT_ID`, `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | — | This instance's ID and secret at that proxy. All three are needed, and `GOOGLE_CLIENT_ID` with its secret comes first. |
 | `PROVISIONING_SECRET` | — | For an external service, such as a hosting control plane or a monitoring script. It lets the service create the first account, and stops sign-up from creating it: see [First account from a script](#first-account-from-a-script). It also lets the service read instance usage with `Authorization: Bearer <PROVISIONING_SECRET>` from [`GET /api/usage`](../api/README.md#instance-usage) (pageviews per month, per website). Use a long random value (`openssl rand -hex 32`). Without it, sign-up works as usual and only instance admins can read usage. |
@@ -50,7 +53,8 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `SMTP_PASSWORD` | secret |
 | `OPENREV_EMAIL_FROM` | var |
 | `RETENTION_DAYS` | var |
-| `GOOGLE_CLIENT_ID` | var |
+| `RAW_MAX_GB` | var |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_ADS_CONNECT`, `META_ADS` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |
 | `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | secret |

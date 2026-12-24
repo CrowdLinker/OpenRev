@@ -18,10 +18,12 @@ import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref 
 import { pagePolicy } from "../server/lib/page-policy";
 import { isReportPath, REPORT_HEADERS } from "../server/lib/seller-report";
 import type { Database } from "../server/db/types";
+import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
 import { isProxyOffPage, proxyAuthConfigFromEnv, proxyAuthEnabled } from "../server/lib/proxy-auth";
 import { smtpConfigFromEnv } from "../server/services/email";
+import { rawMaxGbFromEnv } from "../server/services/rollups";
 import { runScheduled } from "../server/services/scheduler";
 import { connectNodeSocket } from "./node-socket";
 import { getPublic, postPublic } from "./public-post";
@@ -88,10 +90,12 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           resendApiKey: env.RESEND_API_KEY || undefined,
           emailFrom: env.OPENREV_EMAIL_FROM || undefined,
           ...googleOAuthConfigFromEnv(env),
+          ...adsConfigFromEnv(env),
           provisioningSecret: env.PROVISIONING_SECRET || undefined,
           smtp: smtpConfigFromEnv(env),
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
+          rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
           demoMode: env.DEMO_MODE === "true",
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,

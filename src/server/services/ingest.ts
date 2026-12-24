@@ -4,11 +4,13 @@ import { isBot } from "../lib/bots";
 import { sha256Hex } from "../lib/crypto";
 import { normalizeGeo, type GeoInfo } from "../lib/geo";
 import { isValidClientId, randomToken, uuid } from "../lib/ids";
+import { adIds } from "../lib/ad-ids";
 import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { notifyGoal } from "./notify";
 import { attachVisitorToPayments } from "./payments";
+import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
 
@@ -288,6 +290,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       content: clampString(params?.get("utm_content"), 200),
     };
     const ref = clampString(params?.get("ref") || params?.get("via") || params?.get("source"), 200);
+    const ad = adIds(params);
     const clickIds = CLICK_ID_PARAMS.filter((p) => params?.has(p));
     const attr = meta.trusted && !body.referrer
       ? classify({ utm, ref })
@@ -296,8 +299,9 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       sql: `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, duration, pageviews, goals, is_new,
               entry_page, exit_page, hostname, referrer, referrer_domain, source, channel,
               utm_source, utm_medium, utm_campaign, utm_term, utm_content, ref,
-              country, region, city, latitude, longitude, browser, browser_version, os, os_version, device, language)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              country, region, city, latitude, longitude, browser, browser_version, os, os_version, device, language,
+              ad_platform, campaign_id, ad_group_id, ad_id)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
               last_seen_at = excluded.last_seen_at,
               pageviews = sessions.pageviews + excluded.pageviews,
@@ -337,6 +341,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
         ua.osVersion,
         ua.device,
         clampString(body.language, 20),
+        ad.ad_platform,
+        ad.campaign_id,
+        ad.ad_group_id,
+        ad.ad_id,
       ],
     });
     statements.push({
@@ -503,16 +511,23 @@ export async function recordServerGoal(
   const name = sanitizeGoalName(goal.name);
   if (!name) return { ok: false, reason: "invalid_goal_name" };
   if (!goal.visitorId) return { ok: false, reason: "missing_visitor_id" };
-  const last = await rt.db.first<{ id: string; exit_page: string | null; hostname: string | null }>(
-    "SELECT id, exit_page, hostname FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at DESC LIMIT 1",
+  const last = await rt.db.first<{ id: string; started_at: number; exit_page: string | null; hostname: string | null }>(
+    "SELECT id, started_at, exit_page, hostname FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at DESC LIMIT 1",
     [site.id, goal.visitorId],
   );
   // Goals belong to a visit: without one we'd have to invent a "Direct" session, which would distort stats.
   if (!last) return { ok: false, reason: "unknown_visitor" };
   const ts = goal.timestamp ?? Date.now();
+  const props = sanitizeProps(goal.props);
+  const late =
+    rt.config.rawMaxGb || site.rolled_until
+      ? lateGoalStatements(site.id, { started: Number(last.started_at), visitorId: goal.visitorId, name, ts })
+      : { before: [], after: [] };
   await rt.db.batch([
-    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, sanitizeProps(goal.props)),
+    ...late.before,
+    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
+    ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
 }

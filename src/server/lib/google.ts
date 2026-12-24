@@ -42,15 +42,19 @@ export class GoogleError extends Error {
     message: string,
     readonly status = 0,
     readonly code?: GoogleErrorCode,
+    /** Google's own codes for what went wrong. */
+    readonly reasons: string[] = [],
   ) {
     super(message);
   }
 }
 
-/** The one read-only scope each Google feature needs. */
+/** The one scope each Google feature needs. */
 export const GOOGLE_SCOPES = {
   ga4: "https://www.googleapis.com/auth/analytics.readonly",
   "search-console": "https://www.googleapis.com/auth/webmasters.readonly",
+  // Google has no read-only one for Ads. OpenRev only reads (services/google-ads.ts).
+  "google-ads": "https://www.googleapis.com/auth/adwords",
 } as const;
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -217,6 +221,7 @@ export async function accessToken(creds: GoogleCredentials | ServiceAccountKey, 
 export interface GoogleOAuthConfig {
   googleClientId?: string;
   googleClientSecret?: string;
+  googleAds?: boolean;
   googleOAuthProxyUrl?: string;
   googleOAuthProxyClientId?: string;
   googleOAuthProxyClientSecret?: string;
@@ -228,6 +233,7 @@ export function googleOAuthConfigFromEnv(env: Record<string, unknown>): GoogleOA
   return {
     googleClientId: read("GOOGLE_CLIENT_ID"),
     googleClientSecret: read("GOOGLE_CLIENT_SECRET"),
+    googleAds: /^(1|true|yes|on)$/i.test(read("GOOGLE_ADS_CONNECT") ?? ""),
     googleOAuthProxyUrl: read("GOOGLE_OAUTH_PROXY_URL"),
     googleOAuthProxyClientId: read("GOOGLE_OAUTH_PROXY_CLIENT_ID"),
     googleOAuthProxyClientSecret: read("GOOGLE_OAUTH_PROXY_CLIENT_SECRET"),
@@ -359,13 +365,13 @@ export async function revokeToken(refreshToken: string, client: OAuthClient | nu
  * Calls a Google JSON API and turns its errors into messages that say what to fix. `oauth` says how OpenRev signed in,
  * which decides whose Google Cloud project an API must be enabled in.
  */
-export async function googleJson<T>(url: string, token: string, body: unknown, fetchFn: FetchFn = fetch, opts: { oauth?: boolean } = {}): Promise<T> {
+export async function googleJson<T>(url: string, token: string, body: unknown, fetchFn: FetchFn = fetch, opts: { oauth?: boolean; headers?: Record<string, string> } = {}): Promise<T> {
   const res = await fetchFn(url, {
     method: body === undefined ? "GET" : "POST",
-    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    headers: { ...opts.headers, Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string; details?: { reason?: string; metadata?: Record<string, string> }[] } };
+  const data = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string; details?: { reason?: string; metadata?: Record<string, string>; errors?: { errorCode?: Record<string, string>; message?: string }[] }[] } };
   if (!res.ok) {
     const err = data.error ?? {};
     const reason = err.details?.find((d) => d.reason)?.reason;
@@ -387,7 +393,10 @@ export async function googleJson<T>(url: string, token: string, body: unknown, f
     } else if (res.status === 403) {
       code = "permission_denied";
     }
-    throw new GoogleError(message, res.status, code);
+    // Google Ads says what's wrong in a list of its own.
+    const ads = (err.details ?? []).flatMap((d) => d.errors ?? []);
+    if (!code || code === "permission_denied") message = ads.find((e) => e.message)?.message ?? message;
+    throw new GoogleError(message, res.status, code, [...(err.status ? [err.status] : []), ...(reason ? [reason] : []), ...ads.flatMap((e) => Object.values(e.errorCode ?? {}))]);
   }
   return data;
 }

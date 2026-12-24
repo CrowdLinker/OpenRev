@@ -15,7 +15,7 @@ import { getMembership, getSite, roleAtLeast } from "./sites";
  * once. Tokens never reach the browser: the callback redirects to a fixed dashboard page with a status code.
  */
 
-export const GOOGLE_PURPOSES = ["ga4", "search-console"] as const;
+export const GOOGLE_PURPOSES = ["ga4", "search-console", "google-ads"] as const;
 export type GooglePurpose = (typeof GOOGLE_PURPOSES)[number];
 export const isGooglePurpose = (v: unknown): v is GooglePurpose => (GOOGLE_PURPOSES as readonly unknown[]).includes(v);
 
@@ -33,14 +33,17 @@ export class GoogleOAuthError extends Error {}
 
 /** The dashboard page each purpose is set up on. The callback only ever redirects to these. */
 export function returnPath(siteId: string, purpose: GooglePurpose): string {
-  return `/sites/${encodeURIComponent(siteId)}/settings/${purpose === "ga4" ? "data" : "general"}`;
+  return `/sites/${encodeURIComponent(siteId)}/settings/${purpose === "search-console" ? "general" : "data"}`;
 }
 
-/** Whether `user` may connect or disconnect Google for the website: its admins and owners, as in `siteForUser`. */
-async function isSiteAdmin(db: Database, siteId: string, user: Pick<AuthUser, "id" | "is_admin">): Promise<boolean> {
+/**
+ * Whether `user` may connect or disconnect Google for the website: its admins and owners, as in `siteForUser`. An ad
+ * account is about costs, so it also takes seeing revenue.
+ */
+async function mayConnect(db: Database, siteId: string, purpose: GooglePurpose, user: Pick<AuthUser, "id" | "is_admin">): Promise<boolean> {
   if (!(await getSite(db, siteId))) return false;
-  const member = (await getMembership(db, siteId, user.id)) ?? (user.is_admin ? { role: "owner" as const } : null);
-  return !!member && roleAtLeast(member.role, "admin");
+  const member = (await getMembership(db, siteId, user.id)) ?? (user.is_admin ? { role: "owner" as const, canSeeRevenue: true } : null);
+  return !!member && roleAtLeast(member.role, "admin") && (purpose !== "google-ads" || member.canSeeRevenue);
 }
 
 /** Starts a sign-in and returns Google's consent page for it. `redirectUri` must be registered on the OAuth client. */
@@ -51,6 +54,7 @@ export async function startGoogleAuthorization(
 ): Promise<string> {
   const client = oauthClient(rt.config);
   if (!client) throw new GoogleOAuthError("Connect with Google isn't set up on this instance: its operator needs to set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.");
+  if (opts.purpose === "google-ads" && !rt.config.googleAds) throw new GoogleOAuthError("Connect with Google isn't set up for Google Ads on this instance. Use a service account key, or ask its operator to set GOOGLE_ADS_CONNECT.");
   await rt.db.run("DELETE FROM google_oauth_states WHERE expires_at < ?", [now]);
   const pending = await rt.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM google_oauth_states WHERE user_id = ?", [opts.userId]);
   if (Number(pending?.n ?? 0) >= MAX_PENDING) throw new GoogleOAuthError("Too many Google sign-ins under way. Finish one, or try again in 10 minutes.");
@@ -113,7 +117,7 @@ export async function completeGoogleAuthorization(
   if (!row || row.user_id !== params.user.id || !isGooglePurpose(row.purpose)) return { siteId: null, purpose: null, error: "state" };
   const back = { siteId: row.site_id, purpose: row.purpose };
   if (Number(row.expires_at) < now) return { ...back, error: "expired" };
-  if (!(await isSiteAdmin(rt.db, row.site_id, params.user))) return { siteId: null, purpose: null, error: "forbidden" };
+  if (!(await mayConnect(rt.db, row.site_id, row.purpose, params.user))) return { siteId: null, purpose: null, error: "forbidden" };
   if (params.error) return { ...back, error: params.error === "access_denied" ? "denied" : "exchange" };
   if (!params.code) return { ...back, error: "exchange" };
   const client = oauthClient(rt.config);
@@ -138,13 +142,13 @@ export async function completeGoogleAuthorization(
   if (!tokens.scopes.includes(GOOGLE_SCOPES[row.purpose])) return { ...back, error: "scope" };
 
   const config: StoredConnection = { refresh_token: tokens.refreshToken, scopes: tokens.scopes };
-  // Saved only if the website still exists and the user is still its admin (as in isSiteAdmin): the exchange took time,
+  // Saved only if the website still exists and the user may still connect it (as in mayConnect): the exchange took time,
   // so both are checked again in the statement that saves it.
   const saved = await rt.db.run(
     `INSERT INTO google_connections (site_id, purpose, config, created_by, created_at)
      SELECT ?, ?, ?, ?, CAST(? AS BIGINT)
       WHERE EXISTS (SELECT 1 FROM sites WHERE id = ?)
-        AND (EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ? AND role IN ('owner', 'admin'))
+        AND (EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ? AND role IN ('owner', 'admin')${row.purpose === "google-ads" ? " AND (role = 'owner' OR can_see_revenue = 1)" : ""})
           OR (NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin = 1)))
      ON CONFLICT (site_id, purpose) DO UPDATE SET config = excluded.config, created_by = excluded.created_by, created_at = excluded.created_at`,
     [
@@ -230,7 +234,7 @@ export async function publicGoogleConnections(db: Database, siteId: string) {
     "SELECT g.purpose, g.created_at, u.email FROM google_connections g LEFT JOIN users u ON u.id = g.created_by WHERE g.site_id = ?",
     [siteId],
   );
-  const out: Record<GooglePurpose, { connected_by: string | null; created_at: number } | null> = { ga4: null, "search-console": null };
+  const out: Record<GooglePurpose, { connected_by: string | null; created_at: number } | null> = { ga4: null, "search-console": null, "google-ads": null };
   for (const r of rows) if (isGooglePurpose(r.purpose)) out[r.purpose] = { connected_by: r.email, created_at: Number(r.created_at) };
   return out;
 }

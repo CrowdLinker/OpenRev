@@ -75,6 +75,12 @@ export async function nodeSqliteDatabase(path: string): Promise<Database> {
     async exec(sql: string) {
       db.exec(sql);
     },
+    async size() {
+      const row = stmt(
+        "SELECT (p.page_count - f.freelist_count) * s.page_size AS bytes FROM pragma_page_count() p, pragma_freelist_count() f, pragma_page_size() s",
+      ).get() as { bytes: number };
+      return Number(row.bytes);
+    },
     async close() {
       db.close();
     },

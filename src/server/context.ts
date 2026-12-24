@@ -28,6 +28,10 @@ export interface AppConfig extends BasePathConfig {
    */
   googleClientId?: string;
   googleClientSecret?: string;
+  /** Offers Connect with Google for Google Ads too: its project needs access to the Google Ads API first. */
+  googleAds?: boolean;
+  /** Offers to connect Meta Ads. Accounts that are connected already keep working without it. */
+  metaAds?: boolean;
   /**
    * Or an OAuth proxy for "Connect with Google": a service with Google's authorize, token and revoke endpoints that
    * holds the Google client, and the ID and secret this instance has there. Used only without a Google client.
@@ -48,6 +52,11 @@ export interface AppConfig extends BasePathConfig {
   alertEmailsMembersOnly?: boolean;
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
+  /**
+   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts).
+   * 0 / unset = every visit is kept for ever.
+   */
+  rawMaxGb?: number;
   /**
    * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
    * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
