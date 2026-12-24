@@ -67,8 +67,8 @@ Owners and admins can see heatmaps. Viewers can if you allow it in the settings.
 ## Speed and size
 
 `script.heatmap.js` is 3 KB compressed. It loads after the page is done and sends one small message at the start and one
-when the page is left. The visit that makes the picture also loads the recorder: [what that
-costs](session-replay.md#what-visitors-notice).
+when the page is left. On a slow phone that takes about 0.1 s of work once per page. The visit that makes the picture
+also loads the recorder: [what that costs](session-replay.md#what-visitors-notice).
 
 A picture is 12–120 KB for most pages. The database keeps at most 1,000 rows a day for a week, then the totals.
 
