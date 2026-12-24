@@ -6,7 +6,7 @@
 // OPENREV_E2E_URL is the address of scripts/sdk-e2e.mjs, already running. The app asks this script what to do next, at
 // port 3998: that isn't OpenRev's address, so it also works while the app's connection to OpenRev is cut.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -20,10 +20,24 @@ mkdirSync(shots, { recursive: true });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = (...cmd) => execFileSync(cmd[0], cmd.slice(1), { stdio: ["ignore", "pipe", "inherit"], timeout: 120_000 });
+
+/**
+ * A simulator says an app is installed seconds before its home screen knows it, and refuses links to the app until then
+ * (error 115). A refused link never reaches the app, so trying again doesn't open it twice. Other errors are real.
+ */
+async function openOnSimulator(url) {
+  for (let tries = 1; ; tries++) {
+    const { status, stderr } = spawnSync("xcrun", ["simctl", "openurl", device, url], { encoding: "utf8", timeout: 120_000 });
+    if (status === 0) return;
+    if (tries === 10 || !/code=115\b/.test(stderr)) throw new Error(`the simulator didn't open the link: ${stderr}`);
+    await sleep(2000);
+  }
+}
+
 const phone =
   platform === "ios"
     ? {
-        open: (url) => run("xcrun", "simctl", "openurl", device, url),
+        open: openOnSimulator,
         launch: () => run("xcrun", "simctl", "launch", device, APP),
         leave: () => run("xcrun", "simctl", "launch", device, "com.apple.Preferences"),
         kill: () => run("xcrun", "simctl", "terminate", device, APP),
@@ -88,7 +102,7 @@ async function app(name, ...args) {
 /** Starts the app with `start`, once the last process is gone, and waits until it asks. */
 async function started(start) {
   const before = launch;
-  start();
+  await start();
   await until("the app starts", () => launch !== before && asking, 90);
 }
 
@@ -197,7 +211,7 @@ await step("a payment hint: a payment that only has an email finds the visitor",
 
 await step("a link while the app is open: a new visit from its campaign", async () => {
   const process = launch;
-  phone.open("example-library://open?utm_source=push&utm_campaign=friday");
+  await phone.open("example-library://open?utm_source=push&utm_campaign=friday");
   await until("the app is back", async () => (await app("appState")) === "active");
   await until("the new visit", async () => {
     await app("track", "from_push");

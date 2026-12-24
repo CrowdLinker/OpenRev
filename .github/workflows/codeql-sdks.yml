@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Closed too: that run does nothing but stop the others of the pull request, which keep Macs busy.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - packages/android/**
       - packages/swift/**
@@ -18,13 +20,16 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request replaces its older run. On main, a run that has started finishes, and only the newest waits.
+# By number: when a pull request is merged, its ref is main's.
 concurrency:
-  group: codeql-sdks-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-sdks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   kotlin:
     name: Scan the Android SDK
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -50,6 +55,7 @@ jobs:
 
   swift:
     name: Scan the Swift SDK
+    if: github.event.action != 'closed'
     runs-on: macos-15
     timeout-minutes: 40
     permissions:

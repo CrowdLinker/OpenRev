@@ -36,10 +36,12 @@ opens the app, or from the Google Play install referrer.
 
 It also reports each install once, with
 [which ad or link led to it](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/app-installs.md) as far as
-Google Play or Apple says. That needs its native part, so build the app again after an update from 0.2, and an OpenRev
+Google Play or Apple says. That needs its native part, so build the app again after an update from an earlier version, and an OpenRev
 newer than 0.2.3. In Expo Go, everything else works.
 
 Guide:
 [docs/tracking/mobile-apps.md](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/mobile-apps.md).
+
+What changed in each version: [CHANGELOG.md](https://github.com/CrowdLinker/OpenRev/blob/main/packages/react-native/CHANGELOG.md).
 
 MIT license.
