@@ -389,7 +389,7 @@ const HOLD_MS = 1000;
       true,
     );
   }
-  w.addEventListener("hashchange", () => id && isExcluded() && exclude());
+  w.addEventListener("hashchange", () => isExcluded() && exclude());
   d.addEventListener("visibilitychange", () => d.visibilityState === "hidden" && leave());
   w.addEventListener("pagehide", leave);
 

@@ -244,6 +244,19 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     expect(views.map((v) => [v.href.replace(base, ""), v.depth])).toEqual([["/", 9], ["/two", 1], ["/three", 1]]);
   });
 
+  it("says nothing of an excluded page that isn't a page view of its own", async () => {
+    rules = { ...RULES, excludedPaths: ["/#/account/*"] };
+    await open(`<div id="app" style="height:5000px"></div>`);
+    await page.click("#app");
+    await page.evaluate("location.hash = '#/account/me'");
+    await page.click("#app");
+    await page.evaluate(() => scrollTo(0, 4500));
+    await page.waitForTimeout(100);
+    const [view] = await leave();
+    expect(view.click.map(([, n]) => n)).toEqual([1]);
+    expect(view.depth).toBe(1);
+  });
+
   it("stops when consent is withdrawn, also on the next pages", async () => {
     await open(`<button id="a">a</button>`);
     const tell = (value: boolean) => page.evaluate((v) => (window as unknown as { tell: (t: string, v: boolean) => void }).tell("consent", v), value);

@@ -77,9 +77,11 @@ const MAX_STEPS = 25;
     }
   }
 
+  const isExcluded = () => paths().some((path) => excluded.some((pattern) => matchPath(pattern, path)));
+
   function begin(settled = false) {
     now = null;
-    if (!hide || paths().some((path) => excluded.some((pattern) => matchPath(pattern, path)))) return;
+    if (!hide || isExcluded()) return;
     const view: View = (now = {
       view: Math.random().toString(36).slice(2, 12).padEnd(6, "0"),
       session: tracker!.pages[tracker!.pages.length - 1][2],
@@ -99,7 +101,7 @@ const MAX_STEPS = 25;
   }
 
   function measure(el: Element = d.scrollingElement || d.documentElement, height = w.innerHeight) {
-    if (!now || d.visibilityState === "hidden") return;
+    if (!now || d.visibilityState === "hidden" || isExcluded()) return;
     now.shown = true;
     if (Date.now() - now.at < SETTLE_MS) return;
     now.height = el.scrollHeight;
@@ -184,7 +186,8 @@ const MAX_STEPS = 25;
   }
 
   watchClicks({
-    active: () => !!now,
+    // A change of the address after the # needn't be a page view.
+    active: () => !!now && !isExcluded(),
     effects: () => effects,
     click: (e) => {
       watch();
