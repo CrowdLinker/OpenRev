@@ -217,7 +217,7 @@ function* countsOf(data: string): Generator<[string, string, number]> {
   for (const kind of KINDS) for (const [target, n] of view[kind] ?? []) yield [kind, target, n];
 }
 
-/** Page views and rows of totals in one go. With D1's free plan all scheduled jobs together have 50 queries: this takes 13. */
+/** Page views and rows of totals in one go. On D1's Free plan all scheduled jobs together have 50 queries: this takes 7. */
 const FOLD_VIEWS = 90;
 const FOLD_ROWS = 96;
 /** Elsewhere it goes on for this long. */

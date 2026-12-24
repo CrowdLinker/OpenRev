@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
+import { queriesLeft } from "../db/query-budget";
 import type { AdPostback } from "../lib/apple-postbacks";
 import { decryptString, encryptString } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
@@ -204,8 +205,10 @@ export async function settleInstalls(rt: Runtime, now = Date.now(), limit = 100)
     );
   };
   // A few at a time: each may wait for Apple.
-  for (let i = 0; i < rows.length; i += 5) await Promise.all(rows.slice(i, i + 5).map(settle));
-  return rows.length;
+  let done = 0;
+  // Each may read its website's keys first. The next run goes on with the others.
+  for (; done < rows.length && queriesLeft(rt) >= 15; done += 5) await Promise.all(rows.slice(done, done + 5).map(settle));
+  return Math.min(done, rows.length);
 }
 
 /** Daily: what can't be used any more doesn't stay. */

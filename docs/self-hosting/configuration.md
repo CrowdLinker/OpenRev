@@ -65,6 +65,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `REPLAY_MONTHLY_MAX` | var, optional |
 | `REPLAY_S3_SECRET_ACCESS_KEY` | secret, optional |
 | `RAW_MAX_GB` | var |
+| `D1_QUERIES_PER_RUN` | var, optional: see [background jobs](cloudflare.md#background-jobs) |
 | `ARCHIVE` | R2 bucket binding, optional: where `RAW_MAX_GB` keeps copies of what it deletes |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_ADS_CONNECT`, `META_ADS` | var |
 | `GOOGLE_CLIENT_SECRET` | secret |

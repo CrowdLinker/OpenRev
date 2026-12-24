@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type Statement } from "../db/types";
+import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
@@ -676,7 +677,7 @@ function bindCustomerStatement(siteId: string, provider: string, customerId: str
  * kept an id the provider sent even when it wasn't a visitor of the website, which hid the success-page hint.
  * Runs with the daily cleanup, before old hints are deleted. Returns how many payments it linked.
  */
-export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<number> {
+export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<number | typeof UNFINISHED> {
   const db = rt.db;
   // A scheduled backfill: finding the payments to link can take a while on a big database, with no one waiting on it.
   const rows = await unlimitedReads(db).all<{ id: string; site_id: string; ts: number; provider: string; customer_id: string | null; subscription_id: string | null; old: string | null; visitor_id: string; session_id: string | null }>(
@@ -691,6 +692,7 @@ export async function relinkCheckoutHints(rt: Runtime, limit = 200): Promise<num
   );
   let linked = 0;
   for (const p of rows) {
+    if (queriesLeft(rt) < 8) return UNFINISHED;
     const s = await attributionSessions(db, p.site_id, p.visitor_id, Number(p.ts), p.session_id);
     await db.batch([
       {
