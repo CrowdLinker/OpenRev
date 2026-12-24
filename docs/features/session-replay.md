@@ -193,6 +193,9 @@ with a lot of HTML cost more.
   a day for each recording in it, at least 50 MB. Everyone who can change a website's replay settings sees how many of
   the shared recordings are used, but not by which website.
 - **A limit only stops recording.** Visits are still counted.
+- **With [`RAW_MAX_GB`](../self-hosting/configuration.md), old visits can be deleted before their recordings.** A recording
+  older than 35 days still plays then, but it can be without its pages, goals and source, and filters don't find it by
+  them. Recordings of people who paid keep everything.
 - **Uploads come from browsers, so anyone can send some.** OpenRev only takes them for visits it counted and picked, and
   only up to the limits above. Those are also the most someone could use up on purpose: 500 MB a day per website with
   the default limit, kept for as long as you keep recordings. Lower the monthly limit if that's too much for your disk.

@@ -9,9 +9,10 @@ import { erasePerson, MANY, MaybePlaceholder, previewErase, unnameErased } from 
 import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
 import { explainUntraced } from "../src/server/services/match";
 import { recordPayment, saveRef, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
-import { getSite, type Site } from "../src/server/services/sites";
+import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { fullRuntime, rollUpAll } from "./rollup-data";
 
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const DATABASES: [string, () => Promise<Database>][] = [
@@ -19,6 +20,8 @@ const DATABASES: [string, () => Promise<Database>][] = [
   ["pglite", pgliteDb],
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const JANE = "jane@example.com";
 
 describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
@@ -64,6 +67,27 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await pay("tx-1", { visitorId: "visitor-laptop", customerId: "cus_jane", email: JANE, name: "Jane Doe", description: "Plan for Jane", ref: "cs_jane", subscriptionId: "sub_1" });
     await pay("tx-bob", { visitorId: "visitor-bob", customerId: "cus_bob", email: "bob@example.com", name: "Bob" });
   };
+
+  it("takes them out of the daily totals of days that still have all visits, and leaves older days alone", async () => {
+    await people();
+    const today = Math.floor(Date.now() / DAY) * DAY;
+    const [old, recent] = [today - 60 * DAY, today - 10 * DAY];
+    // A day whose visits are gone, but for those of someone who paid, and a day that has them all.
+    await db.run("UPDATE sessions SET started_at = ?, last_seen_at = ? WHERE site_id = ?", [recent + HOUR, recent + HOUR, site.id]);
+    await db.run("UPDATE sessions SET started_at = ?, last_seen_at = ? WHERE site_id = ? AND visitor_id = 'visitor-phone'", [old + HOUR, old + HOUR, site.id]);
+    await db.run("UPDATE events SET ts = (SELECT s.started_at FROM sessions s WHERE s.id = events.session_id) WHERE site_id = ?", [site.id]);
+    const full = await fullRuntime(db);
+    const totals = async () => (await db.all<{ ts: number; visits: number }>("SELECT ts, visits FROM rollup_days WHERE site_id = ? ORDER BY ts", [site.id])).map((r) => [Number(r.ts), Number(r.visits)]);
+    await rollUpAll(full, Date.now());
+    expect(await totals()).toEqual([[old, 1], [recent, 2]]);
+    await db.run("UPDATE rollup_days SET visits = 7 WHERE site_id = ? AND ts = ?", [site.id, old]);
+    await db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [recent, site.id]);
+    invalidateSite(site.id);
+    expect(await erasePerson(rt, site, { visitorId: "visitor-laptop" })).toMatchObject({ visitors: 2, visits: 2 });
+    await rollUpAll(full, Date.now());
+    expect(await totals()).toEqual([[old, 7], [recent, 1]]);
+    expect(await count("rollup_days", "redo > 0 OR erased > 0")).toBe(0);
+  });
 
   it("deletes everything about them, keeps the amounts, and leaves others alone", async () => {
     await people();

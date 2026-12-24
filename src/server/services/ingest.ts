@@ -37,6 +37,8 @@ export interface IncomingEvent {
   referrer?: string | null;
   visitorId?: string | null;
   sessionId?: string | null;
+  /** The HTTP status of the page the visitor loaded, when the browser tells it (type=pageview). */
+  status?: unknown;
   /** goal name (type=goal) */
   name?: string;
   props?: Record<string, unknown>;
@@ -225,6 +227,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (!url && !meta.trusted) return { ok: false, reason: "invalid_url" };
   if (url && url.protocol === "file:") url = new URL("http://localhost" + url.pathname);
   const hostname = url ? url.hostname.toLowerCase().replace(/^www\./, "") : site.domain;
+  // No name is longer, and it's part of a key elsewhere.
+  if (hostname.length > 253) return { ok: false, reason: "hostname_not_allowed" };
   if (url && !meta.trusted && !(isApp ? appAllowed(site, hostname) : hostAllowed(site, hostname))) {
     return { ok: false, reason: isApp ? "app_not_allowed" : "hostname_not_allowed" };
   }
@@ -389,7 +393,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, isApp ? null : pageStatus(body.status)));
       break;
     }
     case "goal": {
@@ -496,6 +500,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   return { ok: true, visitorId, sessionId };
 }
 
+const pageStatus = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 100 && v < 600 ? v : null);
+
 function eventInsert(
   siteId: string,
   sessionId: string,
@@ -507,10 +513,11 @@ function eventInsert(
   hostname: string,
   props: Record<string, string> | null,
   id: string | null = null,
+  status: number | null = null,
 ): Statement {
   return {
-    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null],
+    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status],
   };
 }
 
@@ -576,7 +583,7 @@ export async function recordServerGoal(
   const props = sanitizeProps(goal.props);
   const late =
     rt.config.rawMaxGb || site.rolled_until
-      ? lateGoalStatements(site.id, { started: Number(last.started_at), visitorId: goal.visitorId, name, ts })
+      ? lateGoalStatements(site, { sessionId: last.id, started: Number(last.started_at), visitorId: goal.visitorId, name, ts, props })
       : { before: [], after: [] };
   await rt.db.batch([
     ...late.before,

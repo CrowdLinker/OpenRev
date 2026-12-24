@@ -38,6 +38,7 @@
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)
+- [Site Health](features/site-health.md) (what's wrong with your website, and what to do)
 - [Alerts & digests](features/alerts.md)
 - [Team, access & public dashboards](features/team-and-sharing.md)
 - [Seller's report](features/seller-report.md) (a frozen link that shows a possible buyer your revenue by channel)

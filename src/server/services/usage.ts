@@ -1,7 +1,9 @@
 import { formatLocalDate } from "../lib/time";
 import type { Database } from "../db/types";
+import { getInstanceValue } from "./instance";
+import { ROOM_STATE, type RoomState } from "./raw-rows";
 import { retentionWaiting } from "./retention";
-import { rollupProblems } from "./rollups";
+import { rollupProblems, type RollupProblem } from "./rollups";
 
 /**
  * Instance usage: pageviews per calendar month in UTC, for the whole instance and per website.
@@ -34,10 +36,12 @@ export interface UsageReport {
   /** Every website, in the order they were added, with the same months. */
   sites: { id: string; name: string; domain: string; months: UsageMonth[] }[];
   /**
-   * With RAW_MAX_GB: days that can't be added up, after a few tries. The website's later days wait for them, so the
-   * database keeps growing. Left out when there are none.
+   * With RAW_MAX_GB: days that can't be added up, or deleted, after a few tries. The website's later days wait for them,
+   * so the database keeps growing. Left out when there are none.
    */
   problems?: { site: string; day: string; since: string; differs: string[] }[];
+  /** With RAW_MAX_GB: since when the database is bigger than that with nothing left to delete. Left out when it isn't. */
+  full?: { since: string; size: number; max: number };
   /** With RAW_MAX_GB and RETENTION_DAYS: how many days are old enough to be deleted, but wait to be added up first. */
   waitingDays?: number;
 }
@@ -92,16 +96,16 @@ export function usageCountQuery(now: number, previous: number) {
   };
 }
 
-const withProblems = (problems: NonNullable<UsageReport["problems"]>) => (problems.length ? { problems } : {});
-
 /** Pageviews in the current UTC month so far and the `months` whole months before it. */
 export async function pageviewUsage(db: Database, opts: { months?: number; now?: number } = {}): Promise<UsageReport> {
   const now = opts.now ?? Date.now();
   const { starts, labels, sql, params, rolled } = usageCountQuery(now, opts.months ?? USAGE_MONTHS_DEFAULT);
-  const [sites, counts, problems, waiting] = await Promise.all([
+  const [sites, counts, adding, deleting, room, waiting] = await Promise.all([
     db.all<{ id: string; name: string; domain: string; timezone: string; raw_from: number | null }>("SELECT id, name, domain, timezone, raw_from FROM sites ORDER BY created_at ASC, id ASC"),
     db.all<{ site_id: string; m: number; n: number }>(sql, params),
     rollupProblems(db),
+    rollupProblems(db, "delete"),
+    getInstanceValue(db, ROOM_STATE),
     retentionWaiting(db, now),
   ]);
 
@@ -122,6 +126,10 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     site[m] += n;
     total[m] += n;
   }
+  const told = (p: RollupProblem | undefined, s: { id: string; timezone: string }) =>
+    p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: formatLocalDate(s.timezone, p.day), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
+  const problems = sites.flatMap((s) => [...told(adding.get(s.id), s), ...told(deleting.get(s.id), s)]);
+  const full = room ? (JSON.parse(room) as Partial<RoomState>).full : undefined;
   const series = (values: number[]) => labels.map((label, i) => ({ month: label, pageviews: values[i] }));
   return {
     timezone: "UTC",
@@ -129,10 +137,8 @@ export async function pageviewUsage(db: Database, opts: { months?: number; now?:
     to: new Date(now).toISOString(),
     months: series(total),
     sites: sites.map((s) => ({ id: s.id, name: s.name, domain: s.domain, months: series(perSite.get(s.id)!) })),
+    ...(problems.length ? { problems } : {}),
+    ...(full ? { full: { since: new Date(full.since).toISOString(), size: full.size, max: full.max } } : {}),
     ...(waiting && { waitingDays: waiting.days }),
-    ...withProblems(sites.flatMap((s) => {
-      const p = problems.get(s.id);
-      return p && p.tries >= PROBLEM_TRIES ? [{ site: s.id, day: formatLocalDate(s.timezone, p.day), since: new Date(p.since).toISOString(), differs: p.differs }] : [];
-    })),
   };
 }
