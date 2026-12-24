@@ -15,6 +15,10 @@ export interface Instance {
   passwordReset: boolean;
   /** The instance has a Google OAuth client: "Connect with Google" is offered for GA4 and Search Console. */
   googleOAuth: boolean;
+  /** The same for Google Ads, which its operator turns on apart. */
+  googleAds?: boolean;
+  /** META_ADS: Meta Ads can be connected. */
+  metaAds?: boolean;
   /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */
   demoMode?: boolean;
   /** TRACKER_URL: where the tracking script is loaded from in snippets. Null: this instance's own address. */
@@ -35,13 +39,18 @@ export interface SiteSettings {
   excludedCountries?: string[];
   excludedHostnames?: string[];
   cookieless?: boolean;
+  /** Measure how fast pages load for visitors. */
+  speed?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
+  /** The set-up checklist was closed. */
+  hideSetup?: boolean;
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;
   /** "Hide revenue on share links". Members follow their own "Can see revenue" instead. */
   hideRevenue?: boolean;
+  shareCosts?: boolean;
   /** Mobile apps (bundle ids, package names) allowed to send events with the SDK. */
   appIds?: string[];
   /** The tabs the public share link shows. Unset: all of them. */
@@ -207,6 +216,8 @@ export interface SiteMeta {
   searchConsole?: boolean;
   /** The website's server has reported crawler requests. */
   crawlers?: boolean;
+  /** There are costs this viewer may see. */
+  showCosts?: boolean;
   /** Posts on X or Hacker News were found. */
   social?: boolean;
   /** The dashboard has the Visitors tab: always for members, on share links only on a demo instance. */

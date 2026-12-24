@@ -106,7 +106,7 @@ export function replayRoutes() {
       settings: replaySettings(site.settings),
       defaults: REPLAY_DEFAULTS,
       max: REPLAY_MAX,
-      usage: await replayUsage(db, site),
+      usage: await replayUsage(db, site, undefined, replay?.monthlyMax),
     });
   });
 
@@ -129,7 +129,7 @@ export function replayRoutes() {
       if (!saved.changes) continue;
       invalidateSite(site.id);
       if (showsLess(before, next)) await deleteAllPictures(db, site.id);
-      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!) });
+      return c.json({ settings: next, usage: await replayUsage(db, (await getSite(db, site.id))!, undefined, replay?.monthlyMax) });
     }
     fail(409, "The settings changed while saving. Reload and try again.");
   });

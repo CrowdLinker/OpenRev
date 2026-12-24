@@ -22,6 +22,7 @@ export default defineConfig({
       "/api": api,
       "/js": api,
       "/mcp": api,
+      "/.well-known": api,
     },
   },
 });

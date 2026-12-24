@@ -3,10 +3,13 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { WatchLink } from "../components/RecordingsLink";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
+import { SetByHand, type Sale } from "../components/ByHand";
+import { ErasePerson } from "../components/ErasePerson";
 import { Costs } from "../components/Costs";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { NoSource, TracedCard } from "../components/Traced";
 import { Badge, Card, Delta, Empty, Favicon, Flag, Spinner, Tabs } from "../components/ui";
+import { Profit } from "../components/Profit";
 import { useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { change, dateTime, money, num, pct, visitorName } from "../lib/format";
@@ -24,7 +27,8 @@ function Tile({ label, value, delta, invert, tone }: { label: string; value: str
 }
 
 export function RevenuePage() {
-  const { statsBase, meta, site, role, isPublic } = useSite();
+  const { statsBase, meta, site, role, isPublic, reloadMeta } = useSite();
+  const [costsVersion, setCostsVersion] = useState(0);
   const [q] = useDashQuery();
   const [group, setGroup] = useState<"source" | "channel" | "country" | "utm_campaign">("source");
   const [page, setPage] = useState(0);
@@ -32,6 +36,14 @@ export function RevenuePage() {
   const overview = useApi<Overview>(`${statsBase}/overview?${search}`);
   const ltv = useApi<{ rows: Row[]; currency: string }>(`${statsBase}/ltv?${toSearch(q, { group })}`);
   const payments = useApi<{ payments: Row[]; currency: string }>(`${statsBase}/payments?${toSearch(q, { offset: String(page * 50) })}`);
+  // Raised when someone sets a sale's source by hand, so that everything about sources loads again.
+  const [version, setVersion] = useState(0);
+  const changed = () => {
+    setVersion((v) => v + 1);
+    payments.reload();
+    ltv.reload();
+  };
+  const saleOf = (pay: Row): Sale => ({ id: String(pay.id), match_set_by: (pay.match_set_by as string | null) ?? null });
   const c = overview.data?.current;
   const p = overview.data?.previous;
   const cur = overview.data?.currency ?? meta?.site.currency ?? "USD";
@@ -56,10 +68,12 @@ export function RevenuePage() {
         <Tile label="Customers" value={num(c?.customers ?? 0, false)} delta={d(c?.customers, p?.customers)} />
       </div>
 
-      <TracedCard />
+      <Profit version={costsVersion + version} />
+      <TracedCard key={`traced-${version}`} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BreakdownPanel
+          key={`sources-${version}`}
           id="revenue-sources"
           title="Revenue by source"
           tabs={[
@@ -126,7 +140,13 @@ export function RevenuePage() {
         </Card>
       </div>
 
-      <Costs key={site?.id} />
+      <Costs
+        key={site?.id}
+        onChange={() => {
+          setCostsVersion((v) => v + 1);
+          reloadMeta();
+        }}
+      />
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -157,7 +177,7 @@ export function RevenuePage() {
               </thead>
               <tbody>
                 {payments.data.payments.map((pay) => {
-                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || "Unknown";
+                  const who = pay.visitor_id ? visitorName(String(pay.visitor_id), pay.visitor_name ?? pay.name) : pay.name || pay.email || (pay.match_reason === "erased" ? "Erased person" : "Unknown");
                   return (
                     <tr key={String(pay.id)} className="border-t border-zinc-100 dark:border-zinc-800">
                       <td className="py-2 text-zinc-500">{dateTime(Number(pay.ts), meta?.site.timezone)}</td>
@@ -170,18 +190,27 @@ export function RevenuePage() {
                           who
                         )}
                         {pay.visitor_id && <WatchLink find={{ payment: String(pay.id) }} className="ml-2" />}
-                        {pay.email && !isPublic && <div className="text-xs text-zinc-500">{pay.email}</div>}
+                        {pay.email && !isPublic && (
+                          <div className="flex items-center gap-1 text-xs text-zinc-500">
+                            {pay.email}
+                            {/* A visitor is erased on their own page. */}
+                            {!pay.visitor_id && <ErasePerson compact who={{ email: String(pay.email) }} name={who} onDone={changed} />}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2">
                         {pay.source ? (
-                          <span className="flex items-center gap-1.5">
-                            <Favicon domain={pay.referrer_domain} /> {pay.source} <span className="text-xs text-zinc-400">{pay.channel}</span>
-                            {pay.country && <Flag country={pay.country} />}
-                          </span>
+                          <>
+                            <span className="flex items-center gap-1.5">
+                              <Favicon domain={pay.referrer_domain} /> {pay.source} <span className="text-xs text-zinc-400">{pay.channel}</span>
+                              {pay.country && <Flag country={pay.country} />}
+                            </span>
+                            <SetByHand sale={saleOf(pay)} onChanged={changed} />
+                          </>
                         ) : isPublic ? (
                           <span className="text-zinc-400">Unattributed</span>
                         ) : (
-                          <NoSource reason={(pay.match_reason as string | null) ?? null} provider={String(pay.provider)} />
+                          <NoSource reason={(pay.match_reason as string | null) ?? null} provider={String(pay.provider)} sale={saleOf(pay)} onChanged={changed} />
                         )}
                       </td>
                       <td className="py-2">

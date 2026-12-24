@@ -29,8 +29,12 @@ export interface Cost {
   origin: "manual" | "file" | "api" | "assistant";
   created_at: number;
   in_range: number;
+  /** The connected ad account whose own numbers count instead, on the days it has. */
+  replaced_by: string | null;
 }
+const PLATFORM: Record<string, string> = { google_ads: "Google Ads", meta_ads: "Meta Ads" };
 interface CostList {
+  connected: { ad_platform: string; account_name: string | null; cost: number }[];
   costs: Cost[];
   count: number;
   total: number;
@@ -122,13 +126,22 @@ export function Costs({ onChange }: { onChange?: () => void }) {
       <ErrorBox error={error ?? list.error} />
       {list.loading && !list.data ? (
         <Spinner />
-      ) : !costs.length ? (
+      ) : !costs.length && !list.data?.connected.length ? (
         <Empty title="No costs in this period" icon={<Wallet className="h-6 w-6" />}>
           {edit && "Add what you spend on ads, newsletters or an agency. Or let your AI assistant copy it from your ad account."}
         </Empty>
       ) : (
         <>
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {list.data?.connected.map((a) => (
+              <li key={a.ad_platform} className="flex items-center gap-3 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{PLATFORM[a.ad_platform] ?? a.ad_platform}</div>
+                  <div className="mt-0.5 text-xs text-zinc-500">Read from {a.account_name ?? "the ad account"}. By campaign under Profit.</div>
+                </div>
+                <div className="text-right font-medium tabular">{money(a.cost, cur)}</div>
+              </li>
+            ))}
             {costs.map((c) => (
               <li key={c.id} className="flex items-center gap-3 py-2.5 text-sm">
                 <div className="min-w-0 flex-1">
@@ -141,6 +154,7 @@ export function Costs({ onChange }: { onChange?: () => void }) {
                     {c.channel && target(c) !== c.channel && <span>{c.channel}</span>}
                     {c.clicks !== null && <span>{num(c.clicks)} clicks</span>}
                     <Badge>{ORIGIN[c.origin]}</Badge>
+                    {c.replaced_by && <Badge>Replaced by {PLATFORM[c.replaced_by] ?? c.replaced_by}</Badge>}
                   </div>
                 </div>
                 <div className="text-right tabular">

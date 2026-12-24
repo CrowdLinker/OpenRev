@@ -7,6 +7,7 @@ import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/bad
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
+import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
 import { openReport } from "./seller-reports";
@@ -57,6 +58,7 @@ export function publicRoutes() {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
     const result = await ingestEvent(rt, body, await requestMeta(c));
+    if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
     return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent")).catch(noFiles)) } : result, 202, corsHeaders);
   };
 

@@ -18,7 +18,7 @@ import type { Site } from "./sites";
 const DAY = 86_400_000;
 /** Page views per website and day. On busy websites a share of the visits is enough for that, spread over the day. */
 export const DAILY_VIEWS = 1000;
-/** A visitor who buys within these days after a page view counts as a buyer. */
+/** A visitor who buys within these days after a page view counts as a buyer. Fewer with a shorter RETENTION_DAYS. */
 export const WAIT_DAYS = 7;
 /** Different places per page view. Anyone can send one, so it's also kept small: these characters at most. */
 const MAX_TARGETS = { click: 30, rage: 10, dead: 10 };
@@ -28,6 +28,8 @@ export const MAX_ROWS = 5000;
 const MAX_VIEWS_PER_VISIT = 30;
 /** A page view that couldn't be added to the totals for this long is deleted: nobody is kept with what they did for longer. */
 export const GIVE_UP_DAYS = 14;
+/** RETENTION_DAYS is a promise to delete: page views are kept with their visitor for no longer than that. */
+const atMost = (days: number, retentionDays?: number) => (retentionDays && retentionDays > 0 ? Math.min(days, retentionDays) : days);
 /** Totals are deleted after a year. */
 export const KEEP_DAYS = 365;
 
@@ -189,8 +191,11 @@ interface ViewRow {
   bought: number;
 }
 
-/** Whether a page view's visitor paid, before it or up to WAIT_DAYS after. In the same query: D1 allows only so many. */
-const BOUGHT = `CASE WHEN EXISTS (SELECT 1 FROM payments p WHERE p.site_id = v.site_id AND p.visitor_id = v.visitor_id AND p.type <> 'refund' AND p.ts <= v.ts + ${WAIT_DAYS * DAY}) THEN 1 ELSE 0 END AS bought`;
+/**
+ * Whether a page view's visitor paid, before it or up to `days` after. In the same query: D1 allows only so many.
+ * Asked by visitor, not by visit: payments stay when old visits are deleted.
+ */
+const bought = (days: number) => `CASE WHEN EXISTS (SELECT 1 FROM payments p WHERE p.site_id = v.site_id AND p.visitor_id = v.visitor_id AND p.type <> 'refund' AND p.ts <= v.ts + ${Math.round(days * DAY)}) THEN 1 ELSE 0 END AS bought`;
 
 interface Total {
   kind: string;
@@ -224,14 +229,18 @@ export async function foldAll(rt: Runtime, now = Date.now()): Promise<void> {
   while ((await foldViews(rt, now)) && rt.platform !== "cloudflare" && Date.now() < until);
 }
 
-/** One go of it. True when there may be more. */
+/**
+ * One go of it. True when there may be more. Two at once would count the same views twice: the jobs table keeps another
+ * run away for 60 seconds, and a run ends after FOLD_MS.
+ */
 export async function foldViews(rt: Runtime, now = Date.now()): Promise<boolean> {
   const { db } = rt;
-  const before = now - WAIT_DAYS * DAY;
+  const wait = atMost(WAIT_DAYS, rt.config.retentionDays);
+  const before = now - wait * DAY;
   const first = await db.first<{ site_id: string; day: number }>("SELECT site_id, day FROM heat_views WHERE ts < ? ORDER BY ts LIMIT 1", [before]);
   if (!first) return false;
   const [siteId, day] = [first.site_id, Number(first.day)];
-  const rows = await db.all<ViewRow>(`SELECT v.session_id, v.view_id, v.path, v.device, v.data, ${BOUGHT} FROM heat_views v WHERE v.site_id = ? AND v.day = ? AND v.ts < ? ORDER BY v.ts LIMIT ?`, [siteId, day, before, FOLD_VIEWS]);
+  const rows = await db.all<ViewRow>(`SELECT v.session_id, v.view_id, v.path, v.device, v.data, ${bought(wait)} FROM heat_views v WHERE v.site_id = ? AND v.day = ? AND v.ts < ? ORDER BY v.ts LIMIT ?`, [siteId, day, before, FOLD_VIEWS]);
   const totals = new Map<string, (string | number)[]>();
   const done: ViewRow[] = [];
   for (const row of rows) {
@@ -294,9 +303,9 @@ async function withinLimit(db: Database, siteId: string, day: number, totals: Ma
 
 /** Once a day: what's too old. */
 export async function deleteOldHeat(rt: Runtime, now = Date.now()): Promise<void> {
-  const kept = rt.config.retentionDays && rt.config.retentionDays > 0 ? Math.min(KEEP_DAYS, rt.config.retentionDays) : KEEP_DAYS;
+  const kept = atMost(KEEP_DAYS, rt.config.retentionDays);
   await rt.db.run("DELETE FROM heat_totals WHERE day < ?", [now - kept * DAY]);
-  await rt.db.run("DELETE FROM heat_views WHERE ts < ?", [now - GIVE_UP_DAYS * DAY]);
+  await rt.db.run("DELETE FROM heat_views WHERE ts < ?", [now - atMost(GIVE_UP_DAYS, rt.config.retentionDays) * DAY]);
   await rt.db.run("DELETE FROM heat_days WHERE day < ?", [now - 30 * DAY]);
   // Asked for and never came, and pages nobody visits any more.
   await rt.db.run("DELETE FROM heat_pictures WHERE taken_at = 0 AND asked_at < ?", [now - 2 * DAY]);
@@ -324,13 +333,13 @@ const MAX_READ = 6_000_000;
 /** Places in an answer, per kind. The rest is one more row, without a place. */
 export const MAX_PLACES = 500;
 
-export async function heatmap(db: Database, site: Site, path: string, device: Device, range: HeatRange): Promise<Heatmap> {
+export async function heatmap(db: Database, site: Site, path: string, device: Device, range: HeatRange, retentionDays?: number): Promise<Heatmap> {
   const scope = "site_id = ? AND path = ? AND day >= ? AND day < ?";
   const params = [site.id, path, startOfLocalDay(site.timezone, range.from), range.to];
   const [stored, recent, devices, recentDevices, picture] = await Promise.all([
     db.all<Total>(`SELECT kind, target, SUM(buyers) AS buyers, SUM(others) AS others FROM heat_totals WHERE ${scope} AND device = ? GROUP BY kind, target ORDER BY SUM(buyers) + SUM(others) DESC LIMIT 3000`, [...params, device]),
     db.all<Pick<ViewRow, "data" | "bought">>(
-      `SELECT v.data, ${BOUGHT} FROM
+      `SELECT v.data, ${bought(atMost(WAIT_DAYS, retentionDays))} FROM
          (SELECT site_id, visitor_id, ts, data, SUM(LENGTH(data)) OVER (ORDER BY ts DESC, session_id, view_id) AS so_far FROM heat_views WHERE ${scope} AND device = ?) v
         WHERE v.so_far <= ${MAX_READ} ORDER BY v.ts DESC LIMIT ${MAX_RECENT}`,
       [...params, device],
@@ -340,16 +349,16 @@ export async function heatmap(db: Database, site: Site, path: string, device: De
     db.first<{ id: string; taken_at: number }>("SELECT id, taken_at FROM heat_pictures WHERE site_id = ? AND path = ? AND device = ? AND taken_at > 0 AND deleted_at IS NULL ORDER BY taken_at DESC LIMIT 1", [site.id, path, device]),
   ]);
   const totals = new Map<string, Total>();
-  const add = (kind: string, target: string, bought: number, others: number) => {
+  const add = (kind: string, target: string, buyers: number, others: number) => {
     const total = totals.get(`${kind} ${target}`) ?? { kind, target, buyers: 0, others: 0 };
-    total.buyers += bought;
+    total.buyers += buyers;
     total.others += others;
     totals.set(`${kind} ${target}`, total);
   };
   for (const row of stored) add(row.kind, row.target, Number(row.buyers), Number(row.others));
   for (const row of recent) {
-    const bought = !!Number(row.bought);
-    for (const [kind, target, n] of countsOf(row.data)) add(kind, target, bought ? n : 0, bought ? 0 : n);
+    const buyer = !!Number(row.bought);
+    for (const [kind, target, n] of countsOf(row.data)) add(kind, target, buyer ? n : 0, buyer ? 0 : n);
   }
   const all = [...totals.values()];
   const views = totals.get("view ");

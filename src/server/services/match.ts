@@ -1,7 +1,9 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
 import { intervalMs, isBillingUnit } from "../lib/billing";
+import { customersToJob, linkLikeCustomer } from "./link";
 import type { PaymentRow } from "./payments";
+import { isErasedToken } from "./erase";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -24,10 +26,17 @@ export const MATCH_METHODS = [
   "earlier_sale",
   /** One identified visitor has the payment's email. */
   "email",
+  /** The owner picked the visit from OpenRev's suggestions. */
+  "chosen",
+  /** The owner named the source: there's no visit. */
+  "by_hand",
   /** Traced before OpenRev kept how. */
   "unknown",
 ] as const;
 export type MatchMethod = (typeof MATCH_METHODS)[number];
+
+/** The owner said which visit or source a payment came from, itself or through the sale it follows. OpenRev didn't find it, so it isn't traced. */
+export const SET_BY_HAND = "p.match_set_by IS NOT NULL AND p.last_session_id IS NOT NULL";
 
 /** Why a payment isn't credited to a visit. */
 export const MATCH_REASONS = [
@@ -43,6 +52,8 @@ export const MATCH_REASONS = [
   "no_visit",
   /** The visit was there, and old visits have been deleted since. */
   "visit_deleted",
+  /** The buyer was erased (services/erase.ts). */
+  "erased",
   /** Several visitors have the buyer's email. */
   "shared_email",
   /** The provider says it was sold elsewhere: an invoice, a point of sale, an order made by hand. */
@@ -63,7 +74,7 @@ export type MatchReason = (typeof MATCH_REASONS)[number];
 export type PaymentOrigin = "checkout" | "no_checkout" | "invoice" | "pos" | "admin";
 const OUTSIDE = new Set<string>(["invoice", "pos", "admin"]);
 /** Reasons that a renewal or refund shares with the sale it goes back to. */
-const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing"]);
+const INHERITED = new Set<MatchReason>(["before_script", "outside_website", "earlier_sale_missing", "erased"]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -100,9 +111,9 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
   return db.first<EarlierSale>(
     `SELECT ${columns} FROM payments
       WHERE id IN (SELECT id FROM payments WHERE site_id = ? AND subscription_id = ? UNION SELECT id FROM payments WHERE site_id = ? AND customer_id = ?)
-        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ?
-      ORDER BY ts ASC LIMIT 1`,
-    [siteId, p.subscription_id ?? "", siteId, p.customer_id ?? "", p.provider, Number(p.ts), p.id],
+        AND provider = ? AND type <> 'refund' AND ts < ? AND id <> ? AND match_set_by IS NULL
+      ORDER BY CASE WHEN subscription_id = ? THEN 0 ELSE 1 END, ts LIMIT 1`,
+    [siteId, p.subscription_id ?? "", siteId, p.customer_id ?? "", p.provider, Number(p.ts), p.id, p.subscription_id ?? ""],
   );
 }
 
@@ -112,6 +123,7 @@ async function earlierSale(db: Database, siteId: string, p: Explained, relatedTr
  */
 export async function explainUntraced(rt: Runtime, site: Site, p: Explained, relatedTransactionId?: string | null): Promise<MatchReason | null> {
   const db = rt.db;
+  if (isErasedToken(p.customer_id)) return "erased";
   if (p.type === "new" && p.origin && OUTSIDE.has(p.origin)) return "outside_website";
 
   const ts = Number(p.ts);
@@ -119,6 +131,8 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
   const visitor = p.visitor_id ?? "";
   const facts = await db.first<{
     first_visit: number | null;
+    /** The first hour with visits, from the totals (rollups.ts), which stay when visits are deleted. */
+    first_hour: number | null;
     visitor_sessions: number | null;
     visitor_visit: string | null;
     same_email: number;
@@ -126,21 +140,24 @@ export async function explainUntraced(rt: Runtime, site: Site, p: Explained, rel
     // Emails are stored in lowercase, so these look-ups use the indexes on visitors.
     `SELECT
       (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS first_visit,
+      (SELECT MIN(ts) FROM rollup_hours WHERE site_id = ? AND visits > 0) AS first_hour,
       (SELECT sessions FROM visitors WHERE site_id = ? AND id = ?) AS visitor_sessions,
       (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1) AS visitor_visit,
-      (SELECT COUNT(*) FROM (SELECT id FROM visitors WHERE site_id = ? AND email = ?
-                             UNION SELECT id FROM visitors WHERE site_id = ? AND user_id = ?) e) AS same_email`,
-    [site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email],
+      (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND email = ?)
+        + (SELECT COUNT(*) FROM visitors WHERE site_id = ? AND user_id = ? AND COALESCE(email, '') <> ?) AS same_email`,
+    [site.id, site.id, site.id, visitor, site.id, visitor, site.id, email, site.id, email, email],
   );
   const known = facts?.visitor_sessions != null;
   if (known && Number(facts.visitor_sessions) > 0 && !facts.visitor_visit) return "visit_deleted";
   // The hour allows for clock differences, as when visits get credit (attributionSessions).
-  const firstVisit = facts?.first_visit == null ? null : Number(facts.first_visit);
+  const seen = [facts?.first_visit, site.raw_from ? facts?.first_hour : null].filter((t) => t != null).map(Number);
+  const firstVisit = seen.length ? Math.min(...seen) : null;
   // Visits this old may have been there and be deleted by now, unless the website was added later than the sale.
   const days = rt.config.retentionDays;
   const maybeDeleted = (at: number) => !!days && at < Date.now() - days * DAY && at + HOUR >= site.created_at;
   if (firstVisit === null || firstVisit > ts + HOUR) return maybeDeleted(ts) ? "unknown" : "before_script";
-  if (known) return "no_visit";
+  // They came back since, but the visit before the sale may be deleted by now.
+  if (known) return site.raw_from && ts < site.raw_from ? "unknown" : "no_visit";
 
   if (p.type !== "new") {
     const earlier = await earlierSale(db, site.id, p, relatedTransactionId);
@@ -178,7 +195,7 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
   try {
     const reason = await explainUntraced(rt, site, p, relatedTransactionId);
     // Unless it was traced meanwhile: the success page can report it at the same moment.
-    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL", [reason, p.id]);
+    await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_set_by IS NULL", [reason, p.id]);
     return reason;
   } catch (err) {
     console.error(`[openrev] couldn't tell why payment ${p.id} has no source:`, err);
@@ -190,10 +207,11 @@ export async function keepReason(rt: Runtime, site: Site, p: Explained, relatedT
 export async function explainAgain(db: Database, siteId: string, provider: string): Promise<void> {
   await db.run(
     `UPDATE payments SET match_reason = NULL
-      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL
+      WHERE site_id = ? AND provider = ? AND last_session_id IS NULL AND match_set_by IS NULL
         AND (match_reason IN ('earlier_sale_missing', 'earlier_sale_untraced') OR (type = 'renewal' AND match_reason = 'before_script'))`,
     [siteId, provider],
   );
+  await db.batch(customersToJob(siteId, provider));
 }
 
 /** Payments looked at per run, and how many of them may need queries of their own (D1 runs about 1,000 per invocation). */
@@ -229,6 +247,7 @@ export async function explainOldPayments(rt: Runtime, limits = { payments: OLD_P
   for (const p of untraced) {
     if (!sites.has(p.site_id)) sites.set(p.site_id, await getSite(rt.db, p.site_id));
     const site = sites.get(p.site_id);
+    if (await linkLikeCustomer(rt.db, p.site_id, p)) continue;
     const reason = (site && (await explainUntraced(rt, site, p))) || "unknown";
     await rt.db.run("UPDATE payments SET match_reason = ? WHERE id = ? AND last_session_id IS NULL AND match_reason IS NULL", [reason, p.id]);
   }

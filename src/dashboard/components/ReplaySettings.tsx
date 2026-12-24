@@ -29,6 +29,8 @@ interface Usage {
   replacing: boolean;
   fullToday: boolean;
   stoppedToday: boolean;
+  /** All websites of this OpenRev, when they share a limit. */
+  together: { month: number; monthlyLimit: number; full: boolean; stoppedToday: boolean } | null;
 }
 interface Answer {
   storage: { ready: boolean; kind: string | null; problem: string | null; platform: string };
@@ -73,6 +75,11 @@ function NoStorage({ storage }: { storage: Answer["storage"] }) {
 
 /** What a limit does right now, the most serious one only. */
 function usageNote(u: Usage): string | null {
+  const all = u.together;
+  if (all?.monthlyLimit === 0) return "REPLAY_MONTHLY_MAX is 0 on this server, so nothing is recorded.";
+  if (all?.stoppedToday) return "Today's uploads of all websites here together reached their limit, so nothing more is recorded until tomorrow (UTC).";
+  if (all?.full && !u.replacing) return "The websites here reached their shared limit for this month, and every recording left of this one matters, so nothing more is recorded until next month.";
+  if (all?.full) return "The websites here reached their shared limit for this month. Only visits that reach a goal or a checkout are still recorded, in place of this website's oldest ordinary ones.";
   if (u.stoppedToday) return "Today's uploads reached their limit, so nothing more is recorded until tomorrow (UTC).";
   if (u.full && !u.replacing) return "This month's limit is reached and every recording left matters, so nothing more is recorded until next month. Raise the limit, or delete recordings.";
   if (u.full) return "This month's limit is reached. Only visits that reach a goal or a checkout are still recorded, in place of the oldest ordinary ones.";
@@ -143,7 +150,7 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
         <div className="space-y-4 text-sm">
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
-              <b>Never recorded:</b> what people type, password and card fields, and other websites' frames.
+              <b>Never recorded:</b> what people type, password and card fields, and other websites' frames. Ticked boxes and chosen buttons are visible, unless you hide them.
             </li>
             <li>
               <b>Hidden in the page's text:</b> {form.maskText === "all" ? "everything." : "email addresses and all digits."}
@@ -197,6 +204,11 @@ function Form({ site, answer }: { site: Site; answer: Answer }) {
           <p>
             <b>{num(usage.month, false)}</b> of {num(usage.monthlyLimit, false)} this month (UTC). {num(usage.recordings, false)} kept, {size(usage.bytes)}.
           </p>
+          {usage.together && (
+            <p>
+              All websites here share {num(usage.together.monthlyLimit, false)} recordings a month, <b>{num(usage.together.month, false)}</b> used.
+            </p>
+          )}
           <div className="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
             <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.min(100, (usage.month / usage.monthlyLimit) * 100)}%` }} />
           </div>

@@ -123,6 +123,8 @@ const PLAIN =
   /^(class|style|width|height|type|rel|media|colspan|rowspan|cols|rows|size|span|dir|lang|hidden|disabled|readonly|required|multiple|open|checked|start|reversed|align|valign|bgcolor|color|face|border|cellpadding|cellspacing|role|tabindex|draggable|slot|part|loading|controls|loop|muted|popover|rr_(width|height|scrollleft|scrolltop|open_mode|media\w+))$/;
 /** These steer styles in many component libraries. Kept when the value is one short word. */
 const STATE = /^(data-(state|theme|side|align|orientation|mode|variant|size|color-mode|color-scheme|bs-theme|open|active|selected|disabled|highlighted)|aria-(hidden|expanded|selected|checked|current|disabled|pressed|modal|orientation|busy|invalid))$/;
+/** What somebody chose. Goes where text is hidden by a rule. */
+const CHOICE = /^(checked|data-(state|active|selected|highlighted)|aria-(selected|checked|current|pressed))$/;
 /** Text for people. */
 const TEXTS = /^(alt|title|label|placeholder|summary|abbr|xlink:title|aria-(label|description|valuetext|placeholder|roledescription))$/;
 /** What a drawing needs: shapes, colours and effects. */
@@ -275,6 +277,11 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     const tag = localNameOf(el)!;
     const drawing = el.namespaceURI === "http://www.w3.org/2000/svg";
     for (const name of Object.keys(attributes)) {
+      // Also when it's removed, or true: both tell the choice.
+      if ((level === "hidden" || level === "typed") && CHOICE.test(name.toLowerCase())) {
+        delete attributes[name];
+        continue;
+      }
       const value = attributes[name];
       // Removed (null), or true and numbers from rrweb itself.
       if (name === "style" && value && typeof value === "object") {
@@ -408,7 +415,12 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
     if (data.source === INPUT) {
       const el = getNode(data.id as number);
       if (!isElement(el) || isSecret(el) || inputType(el) === "hidden" || isBlocked(data.id as number)) return null;
-      data.text = /^(radio|checkbox)$/.test(inputType(el)) ? "" : typed(data.text);
+      const choice = /^(radio|checkbox)$/.test(inputType(el));
+      const hidden = /^(hidden|typed)$/.test(levelAt(el));
+      // Of a hidden choice nothing is left to tell.
+      if (choice && hidden) return null;
+      if (hidden) data.isChecked = false;
+      data.text = choice ? "" : typed(data.text);
       return event;
     }
     if (STYLES.includes(data.source as number)) {

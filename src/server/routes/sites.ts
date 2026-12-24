@@ -17,9 +17,12 @@ import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
 import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { deleteAllPictures } from "../services/heat-pictures";
+import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { lockAdAccounts, resyncAdStatements } from "../services/ads";
+import { recomputeRevenue, withoutBefore } from "../services/payments";
+import { deleteDrafts } from "../services/rollups";
 import { recomputeCosts } from "../services/costs";
-import { recomputeRevenue } from "../services/payments";
 import { resyncStatements } from "../services/search-console";
 import {
   claimInvite,
@@ -47,14 +50,17 @@ import {
   type Site,
   type SiteSettings,
 } from "../services/sites";
+import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
+import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
 import { importRoutes } from "./imports";
 import { deleteSiteRecordings } from "../services/replay";
 import { heatmapRoutes } from "./heatmaps";
+import { eraseRoute } from "./erase";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
@@ -234,11 +240,17 @@ export function siteRoutes() {
       if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
+      if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
       if (s.strictHostnames !== undefined) next.strictHostnames = !!s.strictHostnames;
       if (s.hideRevenue !== undefined) {
         // Unhiding publishes revenue on the share link: only members who can see it may do that.
         if (!s.hideRevenue && current.hideRevenue && !canSeeRevenue) fail(403, REVENUE_SHARE);
         next.hideRevenue = !!s.hideRevenue;
+      }
+      if (s.shareCosts !== undefined) {
+        // Like revenue: only members who see costs may publish them.
+        if (s.shareCosts && !current.shareCosts && !canSeeRevenue) fail(403, REVENUE_SHARE);
+        next.shareCosts = !!s.shareCosts;
       }
       if (s.shareSections !== undefined) {
         const picked = stringList(s.shareSections, 20);
@@ -260,6 +272,7 @@ export function siteRoutes() {
       return JSON.stringify(next);
     };
     const timezone = updates.timezone ?? null;
+    const currency = updates.currency ?? null;
     let applied = false;
     for (let attempt = 0; attempt < 3 && !applied && (body.settings || Object.keys(updates).length); attempt++) {
       // Without settings in the body, the update needs no condition. With them, it applies only over the settings read.
@@ -274,8 +287,15 @@ export function siteRoutes() {
         sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND timezone <> ?${stored ? " AND settings = ?" : ""})`,
         params: [site.id, timezone, ...(stored ? [stored.settings] : [])],
       };
+      // Ad costs are stored in the website's days and currency, so a change of either reads them again.
+      const changesAdCosts: Statement = {
+        sql: `EXISTS (SELECT 1 FROM sites WHERE id = ? AND (timezone <> COALESCE(?, timezone) OR currency <> COALESCE(?, currency))${stored ? " AND settings = ?" : ""})`,
+        params: [site.id, timezone, currency, ...(stored ? [stored.settings] : [])],
+      };
       const results = await rt.db.batch([
-        ...(timezone ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }, ...resyncStatements(site.id, changesTimezone)] : []),
+        ...(timezone || currency ? [{ sql: "UPDATE sites SET timezone = timezone WHERE id = ?", params: [site.id] }] : []),
+        ...(timezone ? resyncStatements(site.id, changesTimezone) : []),
+        ...(timezone || currency ? resyncAdStatements(site.id, changesAdCosts) : []),
         {
           sql: `UPDATE sites SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?${stored ? " AND settings = ?" : ""}`,
           params: [...cols.map((k) => values[k]), site.id, ...(stored ? [stored.settings] : [])],
@@ -371,7 +391,9 @@ export function siteRoutes() {
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/replay", replayRoutes());
   app.route("/sites/:siteId/heatmaps", heatmapRoutes());
+  app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
   app.route("/sites/:siteId/costs", costRoutes());
+  app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
 
   // ---- team -------------------------------------------------------------------
@@ -583,10 +605,16 @@ export function siteRoutes() {
         sql: `DELETE FROM invites WHERE site_id = ? AND created_by = ?${guard ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?)" : ""}`,
         params: [site.id, target, ...(guard ? [site.id, target] : [])],
       },
+      // Their connected assistants lose the website for good: someone added back has to allow it again.
+      {
+        sql: `DELETE FROM assistant_sites WHERE site_id = ? AND assistant_id IN (SELECT id FROM assistants WHERE user_id = ?)${proxy ? " AND NOT EXISTS (SELECT 1 FROM site_members WHERE site_id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND proxy_role IS NOT NULL)" : ""}`,
+        params: [site.id, target, ...(proxy ? [site.id, target, target] : [])],
+      },
     ];
     if (proxy) {
       // They still see the website, so their address stays in its email alerts.
-      const [removed] = await db.batch(removal);
+      // Takes the account's row first, as allowing an assistant does (services/assistants.ts).
+      const [, removed] = await db.batch([{ sql: "UPDATE users SET password_hash = password_hash WHERE id = ?", params: [target] }, ...removal]);
       if (guard && !removed.changes && (await getMemberRole(db, site.id, target))) fail(403, REVENUE_GRANT);
     } else if (!(await removeWithAlerts(db, target, memberAlertScope(target, site.id), removal))) {
       fail(409, "The website's email alerts kept changing, so they weren't removed. Try again.");
@@ -1052,7 +1080,7 @@ export function siteRoutes() {
     if (!sql) fail(404, "Unknown export");
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = rows.length ? Object.keys(rows[0]) : [];
+    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return "";
       let s = String(v);
@@ -1073,19 +1101,32 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "speed_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions"];
-  const config = ["site_members", "invites", "api_keys", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs"];
+  // A reset keeps the list of erased people: they stay out when payments are imported again.
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags"];
+  analytics.push("speed_stats");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
+    // First, so a day that's being added up right now isn't used (rollups.ts).
+    { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
+    lockAdAccounts(siteId),
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     // Their files are in object storage: the scheduled job deletes those, then the rows.
     ...deleteSiteRecordings(siteId),
+    ...["rollup_days", "rollup_hours", "rollup_stats"].map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
+    ...deleteDrafts(siteId),
+    { sql: "DELETE FROM instance WHERE key = ?", params: [`rollup-problem:${siteId}`] },
+    { sql: "DELETE FROM sessions WHERE site_id = ?", params: [handSiteId(siteId)] },
+    deleteRefusal(siteId),
   ];
   if (includeSite) out.push({ sql: "DELETE FROM sites WHERE id = ?", params: [siteId] });
   // A reset keeps the Search Console connection but syncs its history again.
   else {
     out.push({ sql: "UPDATE search_console SET oldest = NULL, newest = NULL, recent_synced_at = NULL WHERE site_id = ?", params: [siteId] });
+    // Daily totals start over with the new data.
+    out.push({ sql: "UPDATE sites SET rolled_until = NULL, raw_from = NULL WHERE id = ?", params: [siteId] });
+    out.push(...resyncAdStatements(siteId));
     // Social monitoring stays set up and looks for posts again.
     out.push({ sql: "UPDATE social_config SET x_since_id = NULL, x_checked_at = NULL, x_users_checked_at = NULL, hn_checked_at = NULL WHERE site_id = ?", params: [siteId] });
   }

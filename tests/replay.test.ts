@@ -31,6 +31,7 @@ import { pgliteDb } from "./pglite";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 const NOW = Date.UTC(2026, 11, 15, 12);
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const NONE = { pages: 0, clicks: 0, errors: 0, rage: 0, dead: 0 };
@@ -238,6 +239,103 @@ describe.each([
     await visit("session-goal", { goals: 1 });
     expect((await start("session-goal")).ok).toBe(true);
     expect(await replayUsage(db, (await getSite(db, siteId))!, NOW)).toMatchObject({ month: 6, fullToday: true, full: false });
+  });
+
+  it("keeps to the monthly limit when visits start at once, and gives the place back when one fails", async () => {
+    await configure({ monthlyLimit: 10 });
+    for (let i = 0; i < 9; i++) await started(`session-${i}`, NOW - (12 - i) * DAY);
+    for (const id of ["session-a", "session-b", "session-c"]) await visit(id);
+    const broken = { ...rt, db: Object.assign(Object.create(db), { run: (sql: string, params?: never[]) => (sql.includes("INSERT INTO replay_recordings") ? Promise.reject(new Error("away")) : db.run(sql, params)) }) };
+    await expect(startRecording(broken, { sessionId: "session-a", href: "https://example.com/" }, { ip: "", userAgent: "Mozilla/5.0 Chrome/140.0.0.0", geo: null, optedOut: false }, NOW)).rejects.toThrow("away");
+    const results = await Promise.all(["session-a", "session-b", "session-c"].map((id) => start(id)));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect((await replayUsage(db, (await getSite(db, siteId))!, NOW)).month).toBe(10);
+  });
+
+  describe("with a limit for all websites together", () => {
+    /** Another website that has recorded this much this month, and uploaded this much today. */
+    const other = async (month: number, bytes = 0) => {
+      const id = `${_name}-other${++n}`;
+      await db.run("INSERT INTO sites (id, domain, name, created_at) VALUES (?, 'example.org', 'Other', 0)", [id]);
+      await db.run("INSERT INTO replay_days (site_id, day, ordinary, bytes) VALUES (?, ?, ?, 0), (?, ?, 0, ?), (?, ?, 5000, 5000)", [id, dayOf(NOW - DAY), month, id, dayOf(NOW), bytes, id, dayOf(NOW - 45 * DAY)]);
+    };
+    const usage = async () => replayUsage(db, (await getSite(db, siteId))!, NOW, rt.replay!.monthlyMax);
+
+    it("records until it's reached, then only visits that matter, in place of this website's ordinary ones", async () => {
+      await other(8);
+      rt.replay!.monthlyMax = 10;
+      const first = await started("session-1", NOW - 2 * HOUR);
+      expect((await usage()).together).toEqual({ month: 9, monthlyLimit: 10, full: false, stoppedToday: false });
+      await started("session-2", NOW - 1.5 * HOUR);
+      await visit("session-3");
+      expect(await start("session-3")).toEqual({ ok: false, reason: "limit" });
+      expect(await usage()).toMatchObject({ month: 2, full: false, replacing: true, together: { month: 10, full: true } });
+      await visit("session-4", { goals: 1 });
+      expect((await start("session-4")).ok).toBe(true);
+      expect(await db.first("SELECT deleted_at FROM replay_recordings WHERE id = ?", [first])).not.toEqual({ deleted_at: null });
+      expect((await usage()).together).toMatchObject({ month: 10 });
+      // One more ordinary recording is left, then none. The other website's stay.
+      await visit("session-5", { goals: 1 });
+      expect((await start("session-5")).ok).toBe(true);
+      await visit("session-6", { goals: 1 });
+      expect(await start("session-6")).toEqual({ ok: false, reason: "limit" });
+      // The scheduled job marks the two as visits that matter.
+      await maintainRecordings(rt, NOW);
+      expect(await usage()).toMatchObject({ replacing: false, together: { month: 10, full: true } });
+    });
+
+    it("keeps a website's own limit within it", async () => {
+      await other(0);
+      rt.replay!.monthlyMax = 1000;
+      await configure({ monthlyLimit: 10 });
+      for (let i = 0; i < 10; i++) await started(`session-${i}`, NOW - (12 - i) * DAY);
+      await visit("session-next");
+      expect(await start("session-next")).toEqual({ ok: false, reason: "limit" });
+      expect(await usage()).toMatchObject({ full: true, together: { full: false } });
+    });
+
+    it("records nothing with 0, and takes no more parts", async () => {
+      await other(0);
+      const id = await started("session-1");
+      rt.replay!.monthlyMax = 0;
+      expect(await addPart(rt, id, part("x"), NONE, NOW)).toBe("stop");
+      await visit("session-2", { goals: 1 });
+      expect(await start("session-2")).toEqual({ ok: false, reason: "limit" });
+      expect(await usage()).toMatchObject({ replacing: false, together: { monthlyLimit: 0, full: true } });
+    });
+
+    it("limits what they upload in a day", async () => {
+      await other(0, 50 * 1024 * 1024 - 1);
+      rt.replay!.monthlyMax = 10;
+      const id = await started("session-1");
+      expect(await addPart(rt, id, part("x"), NONE, NOW)).toBe("ok");
+      expect(await addPart(rt, id, part("x"), NONE, NOW)).toBe("stop");
+      expect((await usage()).together).toMatchObject({ stoppedToday: true });
+      expect((await usage()).stoppedToday).toBe(false);
+    });
+
+    it("adds up with the table's key, not by reading every row", async () => {
+      if (_name !== "sqlite") return;
+      const sql = "SELECT SUM(ordinary + matters - removed) FROM replay_days WHERE site_id IN (SELECT id FROM sites) AND day >= ? AND day <= ?";
+      const plan = await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ["2026-01-01", "2026-01-31"]);
+      expect(plan.map((p) => p.detail).join("; ")).toMatch(/SEARCH replay_days .*site_id=\? AND day>\? AND day<\?/);
+    });
+  });
+
+  it("gets to every website, also when a run is cut short", async () => {
+    for (let i = 0; i < 3; i++) await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.org', 'x', 'UTC', 'USD', ?, 0)", [`rotate-${i}`, JSON.stringify({ replay: { enabled: true } })]);
+    const reached = new Set<unknown>();
+    for (let k = 0; k < 6; k++) {
+      let left = 1;
+      const run = (sql: string, params: unknown[] = []) => {
+        if (sql.startsWith("UPDATE replay_recordings") && left-- <= 0) throw new Error("too many queries");
+        if (sql.startsWith("UPDATE replay_recordings")) reached.add(params[1]);
+        return db.run(sql, params as never[]);
+      };
+      await maintainRecordings({ ...rt, db: Object.assign(Object.create(db), { run }) }, NOW + k * 600_000).catch(() => {});
+    }
+    for (let i = 0; i < 3; i++) expect(reached).toContain(`rotate-${i}`);
+    await db.run("DELETE FROM sites WHERE id LIKE 'rotate-%'");
   });
 
   it("at the monthly limit, replaces the oldest ordinary recording and keeps those that matter", async () => {

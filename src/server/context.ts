@@ -29,6 +29,10 @@ export interface AppConfig extends BasePathConfig {
    */
   googleClientId?: string;
   googleClientSecret?: string;
+  /** Offers Connect with Google for Google Ads too: its project needs access to the Google Ads API first. */
+  googleAds?: boolean;
+  /** Offers to connect Meta Ads. Accounts that are connected already keep working without it. */
+  metaAds?: boolean;
   /**
    * Or an OAuth proxy for "Connect with Google": a service with Google's authorize, token and revoke endpoints that
    * holds the Google client, and the ID and secret this instance has there. Used only without a Google client.
@@ -49,6 +53,11 @@ export interface AppConfig extends BasePathConfig {
   alertEmailsMembersOnly?: boolean;
   /** Delete raw events older than this many days (0 / unset = keep forever). */
   retentionDays?: number;
+  /**
+   * RAW_MAX_GB: how big the database may get before old visits are kept as daily totals only (services/rollups.ts).
+   * 0 / unset = every visit is kept for ever.
+   */
+  rawMaxGb?: number;
   /**
    * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
    * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
@@ -97,6 +106,11 @@ export interface Runtime {
    */
   postPublic?: (url: URL, body: string, headers: Record<string, string>) => Promise<{ status: number; body: string }>;
   /**
+   * GETs an https URL that someone else chose, connecting only to public addresses and following no redirects (Node).
+   * Rejects when the answer is longer than `maxBytes` or slow. Without it, plain fetch is used on Cloudflare only.
+   */
+  getPublic?: (url: URL, headers: Record<string, string>, maxBytes: number) => Promise<{ status: number; body: string }>;
+  /**
    * Opens TCP/TLS sockets for SMTP (`cloudflare:sockets` on Workers, node:net/node:tls on Node). Without it, SMTP
    * settings are ignored.
    */
@@ -134,6 +148,8 @@ export interface ApiKeyAuth {
   id: string;
   userId: string;
   siteId: string | null;
+  /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
+  connection?: { scopes: string[]; /** Website id → whether they allowed revenue there. */ sites: Map<string, boolean> };
 }
 
 export interface ClientIp {
@@ -183,13 +199,17 @@ export function getPeerIp(c: Context<AppEnv>): string | null {
   return chain[chain.length - 1] ?? socket;
 }
 
+/** http or https, as the visitor used it: what the first proxy says, if it's one of the two, or the request itself. */
+export function requestProto(c: Context<AppEnv>): string {
+  const sent = c.req.header("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
+  return sent === "http" || sent === "https" ? sent : new URL(c.req.url).protocol.replace(":", "");
+}
+
 /** The public base URL for links: PUBLIC_URL (path included), or the address of the request with its prefix. */
 export function publicUrl(c: Context<AppEnv>): string {
   const basePath = c.get("basePath") ?? "";
   const configured = configuredPublicUrl(c.get("rt").config.publicUrl, basePath);
   if (configured) return configured;
-  const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
-  const host = c.req.header("x-forwarded-host") || url.host;
-  return `${proto}://${host}${basePath}`;
+  const host = c.req.header("x-forwarded-host") || new URL(c.req.url).host;
+  return `${requestProto(c)}://${host}${basePath}`;
 }

@@ -27,7 +27,7 @@ Optional: add an **API key** (Lemon Squeezy → Settings → API) and click **Im
    | `order_refunded` | Order refunds (full and partial) |
    | `subscription_payment_success` | Subscription renewals |
    | `subscription_payment_refunded` | Refunds of renewal payments |
-   | `subscription_created` | Puts a subscription's first payment in [MRR](../features/mrr.md); also the `trial_started` goal |
+   | `subscription_created` | Puts a subscription's first payment in [MRR](../features/mrr.md); tells OpenRev about a free trial, and is the `trial_started` goal |
    | `subscription_cancelled`, `subscription_expired` | Goals: `subscription_cancel_scheduled`, `subscription_ended` (optional) |
 
 5. Save. Webhooks created in test mode only receive test-mode events — create a separate webhook (and OpenRev integration) for live mode. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
@@ -85,6 +85,7 @@ await fetch("https://api.lemonsqueezy.com/v1/checkouts", {
 
 - Amount: the order/invoice `total` (cents, including tax) in the order currency, converted to your site currency.
 - A subscription's first payment triggers both `order_created` and `subscription_payment_success` (`billing_reason: initial`). OpenRev counts the order and skips the initial invoice, so nothing is double counted. Invoices with `billing_reason` `renewal` or `updated` are **renewals**.
+- The first paid charge after a free trial counts as **new**, when OpenRev received `subscription_created` for it or imported it during the trial. Checked against Lemon Squeezy's documentation, not yet with a real sale.
 - The order doesn't say which subscription it started; `subscription_created` does. With that event selected, the first payment counts toward MRR from the day it was paid, whichever of the two webhooks arrives first. Without it, MRR starts at the first renewal.
 - How often a subscription bills comes from its first period (`created_at` to `renews_at`) in `subscription_created`, and in **Import history** from the plan's variant. So a yearly plan's first payment is spread over twelve months. When neither tells (a subscription that starts with a trial, or a variant without an interval), the first payment counts toward MRR once a renewal shows the gap between payments; until then it is revenue only.
 - Subscriptions that started before this fix are linked when you click **Import history** again: the import reads subscriptions too.

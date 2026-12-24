@@ -7,6 +7,7 @@ import { startOfLocalDay } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { forgetPictures, purgePictures } from "../src/server/services/heat-pictures";
 import { DAILY_VIEWS, deleteOldHeat, foldAll, foldViews, forgetRates, GIVE_UP_DAYS, heatmap, isTarget, MAX_PLACES, MAX_ROWS, nextRate } from "../src/server/services/heatmap";
+import { erasePerson } from "../src/server/services/erase";
 import { deleteVisitorRecordings } from "../src/server/services/replay";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -285,6 +286,49 @@ describe.each([
     expect(await count("heat_views")).toBe(2);
     await deleteOldHeat(rt, Date.now() + (GIVE_UP_DAYS - 11) * DAY);
     expect(await count("heat_views")).toBe(0);
+  });
+
+  it("keeps page views no longer than RETENTION_DAYS, and counts who bought in that time", async () => {
+    rt.config = { ...rt.config, retentionDays: 3 };
+    for (const id of ["a", "b", "c"]) await open(id);
+    for (const id of ["a", "b"]) await send(id);
+    await age(4);
+    for (const id of ["a", "b"]) await pay(id);
+    // Two days after the page view, and four.
+    await db.run("UPDATE payments SET ts = ? WHERE visitor_id = ?", [Date.now() - 2 * DAY, uuid("va")]);
+    const views = async () => (await get("owner", "?path=/&period=30d")).json.views;
+    expect(await views()).toEqual({ all: 2, buyers: 1 });
+    // Payments tell who bought, also when the old visits are gone.
+    await db.run("DELETE FROM sessions WHERE visitor_id IN (?, ?)", [uuid("va"), uuid("vb")]);
+    await foldAll(rt);
+    expect([await count("heat_views"), await views()]).toEqual([0, { all: 2, buyers: 1 }]);
+    await send("c");
+    await db.run("UPDATE heat_views SET ts = ts - ?", [3 * DAY + 1000]);
+    await deleteOldHeat(rt);
+    expect(await count("heat_views")).toBe(0);
+  });
+
+  it("deletes what heatmaps have of a person who's erased, by visitor and by email", async () => {
+    for (const id of ["a", "b"]) {
+      await open(id);
+      await send(id);
+      const { picture } = (await post("/api/replay", { sessionId: uuid(`s${id}`), href: "https://site.example.com/" })).json;
+      await post(`/api/heat/${picture}`, await zipped(id));
+      forgetPictures();
+      await db.run("UPDATE heat_pictures SET path = ? WHERE visitor_id = ?", [`/${id}`, uuid(`v${id}`)]);
+    }
+    const site = (await getSite(db, "site"))!;
+    const left = async () => [await count("heat_views"), await count("heat_pictures", "deleted_at IS NULL")];
+    expect(await left()).toEqual([2, 2]);
+    // Also when their visits are gone already.
+    await db.run("DELETE FROM events WHERE visitor_id = ?", [uuid("va")]);
+    await db.run("DELETE FROM sessions WHERE visitor_id = ?", [uuid("va")]);
+    expect(await erasePerson(rt, site, { visitorId: uuid("va") })).not.toBeNull();
+    expect(await left()).toEqual([1, 1]);
+    await pay("b");
+    await db.run("UPDATE payments SET email = 'jane@example.com'");
+    expect(await erasePerson(rt, site, { email: "jane@example.com" })).not.toBeNull();
+    expect(await left()).toEqual([0, 0]);
   });
 
   it("tells the heatmap file what to say nothing about", async () => {

@@ -39,6 +39,9 @@ earlier link. Anyone with the link can set the password, so send it privately.
 Setting a password with a link signs the account out everywhere, then signs it in in the browser that used the link.
 Changing your password or your email makes unused links stop working.
 
+A new password also disconnects your [assistants](../guides/assistants.md). API keys and account tokens keep working:
+revoke the ones that someone may have seen.
+
 ## Who sees revenue
 
 Each member has a **Can see revenue** toggle in **Settings → Team**. It's always on for owners, and it applies at once.
@@ -89,6 +92,9 @@ lifetime value, payments (in realtime too), funnel steps from the first payment 
 revenue. It's removed on the server, and the page has no revenue cards, tabs or columns. The setting only applies to
 share links: team members follow their own **Can see revenue**. The [live badge](live-badge.md) only shows visitor
 counts, so it's the same either way.
+
+[Costs and profit](../revenue/costs.md) aren't on share links unless you turn on **Show costs and profit** under **What the link
+shows**. That needs **Can see revenue**, and works only while the link shows revenue.
 
 A link that shows revenue publishes it, so only members who can see revenue can create one or turn **Hide revenue on
 share links** off. Admins without **Can see revenue** can turn it on and then create a link without revenue. Members

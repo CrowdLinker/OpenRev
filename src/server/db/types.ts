@@ -30,6 +30,8 @@ export interface Database {
    * no limit. Use `unlimitedReads(db)`.
    */
   readonly withoutReadLimit?: Database;
+  /** How many bytes the data takes. Room left by deleted rows doesn't count: new rows go there first. PostgreSQL gives an estimate. */
+  size?(): Promise<number>;
   close?(): Promise<void>;
 }
 

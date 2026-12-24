@@ -64,12 +64,12 @@ export function heatmapRoutes() {
 
   app.get("/", async (c) => {
     const { site, canSeeRevenue } = await access(c);
-    const { db } = c.get("rt");
+    const { db, config } = c.get("rt");
     const query = c.req.query();
     const { range } = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue });
     const on = replaySettings(site.settings).heatmaps;
     if (!query.path) return c.json({ on, pages: await heatPages(db, site, range) });
-    const map = await heatmap(db, site, query.path.slice(0, 2048), (DEVICES.includes(query.device) ? query.device : "desktop") as Device, range);
+    const map = await heatmap(db, site, query.path.slice(0, 2048), (DEVICES.includes(query.device) ? query.device : "desktop") as Device, range, config.retentionDays);
     // Who bought is revenue data.
     const sum = <T extends { buyers: number; others: number }>({ buyers, others, ...rest }: T) => ({ ...rest, all: buyers + others, ...(canSeeRevenue ? { buyers } : {}) });
     return c.json({ on, ...map, views: sum(map.views), depth: map.depth.map(sum), places: map.places.map(sum) });

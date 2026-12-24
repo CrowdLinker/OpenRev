@@ -151,6 +151,9 @@ describe("storage from the environment", () => {
     expect(s3ConfigFromEnv({ ...full, REPLAY_S3_ENDPOINT: "https://:password@s3.example.com" })).toHaveProperty("problem");
     expect(s3ConfigFromEnv({ ...full, REPLAY_S3_BUCKET: "a/b" })).toHaveProperty("problem");
     expect(replayStorage({ ...full, REPLAY_PREFIX: "../other" })).toEqual({ problem: "REPLAY_PREFIX can have letters, digits, - _ and / only" });
+    for (const wrong of ["-1", "1.5", "many", "1e3"]) expect(replayStorage({ ...full, REPLAY_MONTHLY_MAX: wrong })).toEqual({ problem: "REPLAY_MONTHLY_MAX must be a whole number, 0 or more" });
+    // Empty: no limit. Cloudflare hands over numbers as numbers.
+    for (const [value, limit] of [["", undefined], [undefined, undefined], [" 500 ", 500], ["0", 0], [0, 0]]) expect(replayStorage({ ...full, REPLAY_MONTHLY_MAX: value }).monthlyMax, String(value)).toBe(limit);
   });
 
   it("prefers the runtime's own storage, then S3, then the fallback", () => {
