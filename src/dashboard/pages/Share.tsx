@@ -69,14 +69,14 @@ export function SharePage({ token }: { token: string }) {
         <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
           <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
             <Favicon domain={meta.data?.site.domain} size={20} />
-            <span className="font-semibold">{meta.data?.site.name}</span>
-            <span className="text-sm text-zinc-500">{meta.data?.site.domain}</span>
+            <span className="min-w-0 truncate font-semibold">{meta.data?.site.name}</span>
+            <span className="hidden min-w-0 truncate text-sm text-zinc-500 sm:inline">{meta.data?.site.domain}</span>
             <div className="flex-1" />
-            <button onClick={toggle} className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Toggle theme">
+            <button onClick={toggle} className="shrink-0 rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Toggle theme">
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-            <a href="https://github.com/CrowdLinker/OpenRev" target="_blank" rel="noreferrer" className="text-xs text-zinc-500 hover:text-zinc-900">
-              <Logo className="text-sm" />
+            <a href="https://github.com/CrowdLinker/OpenRev" target="_blank" rel="noreferrer" className="shrink-0 text-xs text-zinc-500 hover:text-zinc-900">
+              <Logo className="text-sm" compact />
             </a>
           </div>
         </header>
