@@ -24,6 +24,23 @@ npm run dev:cf                              # optional: the Cloudflare Worker wi
 
 CI runs all of the above plus a Docker build.
 
+## Where things are
+
+```
+src/
+  tracker/        browser script, and the files for page speed, replay and heatmaps
+  server/
+    db/           D1, SQLite and Postgres adapters + migrations
+    lib/          UA parsing, bot detection, channel classification, timezone and currency math
+    services/     ingestion, stats, payments and attribution, costs, Site Health, alerts, scheduler
+    providers/    payment provider adapters (Stripe, Paddle, Polar, ...)
+    routes/       dashboard API, public REST API v1, MCP server, webhooks
+  runtime/        Cloudflare Worker, Node.js and Vercel entry points
+  dashboard/      React + Tailwind dashboard
+  shared/         code that the server and the dashboard both use
+packages/         SDKs for Swift, Android and React Native, the CLI and the installer
+```
+
 ## Ground rules
 
 - **Runtime-agnostic server code.** Shared code under `src/server` must run on Cloudflare Workers and Node.js: use Web APIs (`fetch`, `crypto.subtle`), no Node built-ins. The only Node-only code is the Node runtime in `src/runtime/` (`node.ts` and the helpers it uses: `public-post.ts` for alert webhooks, `node-socket.ts` for SMTP, `node-static.ts` for the dashboard and tracker files) and the database adapters `src/server/db/sqlite-node.ts` / `postgres.ts`. Runtime-specific capabilities reach shared code through the `Runtime` object (e.g. `postPublic`, `smtpConnect`).

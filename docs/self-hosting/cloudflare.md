@@ -1,6 +1,6 @@
 # Deploy OpenRev on Cloudflare (Workers + D1)
 
-Cloudflare is the recommended way to run OpenRev: it is serverless, global, needs no maintenance and fits comfortably in the **free tier** for most sites (100,000 Worker requests per day, D1 databases up to 500 MB). Each pageview or event is one request.
+Cloudflare is the recommended way to run OpenRev: it is serverless, global, needs no maintenance and fits comfortably in the **free tier** for small sites (100,000 Worker requests per day, D1 databases up to 500 MB). Each pageview or event is one request.
 
 What gets deployed to **your** Cloudflare account:
 

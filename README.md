@@ -7,59 +7,59 @@
 
 ### Open-source, revenue-first web analytics
 
-See which channels, pages and campaigns actually make you money, on infrastructure you own.
+See which channels, campaigns and pages make you money, and what's left after your costs. On infrastructure you own.
 
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
-[![npm: create-openrev](https://img.shields.io/npm/v/create-openrev?label=npm%20create%20openrev&color=cb3837)](https://www.npmjs.com/package/create-openrev)
+[![Latest release](https://img.shields.io/github/v/release/CrowdLinker/OpenRev?color=5b4cf5)](https://github.com/CrowdLinker/OpenRev/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
 [![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
-[![Runs on Cloudflare, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
+[![Runs on Cloudflare, Vercel, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Vercel%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
-[**Quick start**](#-quick-start) · [Website](https://openrev.si) · [Product tour](#-product-tour) · [Payment providers](#-connect-any-payment-provider) · [API & MCP](#-for-developers-and-ai-agents) · [Docs](docs/README.md)
+[**Live demo**](https://demo.openrev.si/share/433q3zchrwgapmwb31d1) · [**Quick start**](#-quick-start) · [Product tour](#-product-tour) · [Payment providers](#-connect-any-payment-provider) · [API & MCP](#-for-developers-and-ai-agents) · [Docs](docs/README.md) · [Website](https://openrev.si)
 
 <br />
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hero-dark.webp" />
-  <img src="docs/assets/screenshots/hero-light.webp" alt="The OpenRev dashboard: visitors, revenue, conversion rate and revenue per visitor, with a chart of daily visitors and revenue and a sources table where every channel shows the revenue it brought in" width="100%" />
+  <img src="docs/assets/screenshots/hero-light.webp" alt="The OpenRev dashboard: visitors, revenue, conversion rate and revenue per visitor, how much of the revenue is traced to a visit, costs and profit, a chart of daily visitors and revenue, and sources and pages with the revenue each one brought in" width="100%" />
 </picture>
 
 </div>
 
 ## Why OpenRev
 
-Most web analytics stop at traffic. OpenRev links every payment to the visit that led to it, so revenue, conversion rate and revenue per visitor sit next to every source, campaign, page, country and goal in your dashboard.
+Most web analytics stop at traffic. OpenRev links your payments to the visits that led to them, so revenue sits next to every source, campaign, page, country and goal. Add what you spend, and you see the profit too.
 
-It is a free, MIT-licensed alternative to [DataFast](https://datafa.st) and [DataBull](https://databull.app) that you host yourself: on Cloudflare's free tier, in a Docker container, or on any Node.js server. Your visitors and payments stay in your own database.
+It's free and MIT-licensed, and you run it yourself: on Cloudflare, on Vercel, in Docker or on any Node.js server. Your visitors and payments stay in your own database.
 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <h4>💸 Revenue attribution</h4>
+      <h4>💸 Revenue by source</h4>
       Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
-      <h4>🪶 A 4.5 kB script</h4>
-      No third-party trackers. Cookie or cookieless mode, SPA and hash routing, outbound links, scroll goals and bot filtering.
+      <h4>📈 Profit after costs</h4>
+      Type costs in, upload a CSV, or let OpenRev read Google Ads and Meta Ads (beta). See profit, return and payback time by campaign.
     </td>
     <td width="33%" valign="top">
-      <h4>☁️ Runs anywhere</h4>
-      Cloudflare Workers + D1, Docker or Node.js, on SQLite or PostgreSQL. One command sets it up.
+      <h4>🔍 No mystery sales</h4>
+      When a sale has no source, OpenRev says why and how to fix it. A checklist shows whether your checkout passes on who bought.
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <h4>🤖 AI-ready</h4>
-      ChatGPT, Perplexity, Claude and Gemini traffic get their own channel, and a built-in MCP server lets your AI assistant query your numbers.
+      <h4>🤖 Ask ChatGPT or Claude</h4>
+      Sign in from your assistant and ask about your numbers. It can only read. AI traffic has its own channel in your reports.
     </td>
     <td valign="top">
-      <h4>🔔 Alerts that matter</h4>
-      New sales with their source and journey, goal completions, traffic spikes and digests, sent to Slack, Discord, Telegram, email or a webhook.
+      <h4>🩺 What to fix next</h4>
+      Broken, slow and lost pages, the worst first. Page speed, session replay and heatmaps are there when you turn them on.
     </td>
     <td valign="top">
-      <h4>🔁 Drop-in for DataFast</h4>
-      Understands <code>window.datafast()</code>, <code>data-fast-goal</code> and <code>datafast_visitor_id</code>, so you can switch without touching your checkout.
+      <h4>🪶 A 4.5 kB script</h4>
+      Cookies, cookieless, or cookieless until consent. No third-party trackers. Coming from DataFast? It understands your existing calls.
     </td>
   </tr>
 </table>
@@ -74,11 +74,11 @@ curl -fsSL https://raw.githubusercontent.com/CrowdLinker/OpenRev/main/install.sh
 
 The installer downloads OpenRev and asks where to run it:
 
-| Target | What happens | Cost |
+| Target | What happens | What you need |
 |---|---|---|
-| **Cloudflare** (recommended) | Logs you in with Wrangler, creates the D1 database, deploys the Worker and stores a secret. | Free tier: 100k requests/day, 500 MB database |
-| **Docker** | Writes `.env` and starts `docker compose` with SQLite or a bundled PostgreSQL. | Any $5 VPS |
-| **Node.js** | Builds and runs the server with a SQLite file or a `postgres://` URL. | Any Node.js 22 host |
+| **Cloudflare** (recommended) | Logs you in with Wrangler, creates the D1 database, deploys the Worker and stores a secret. | A Cloudflare account. The free plan is enough for small sites: 100,000 requests a day and a 500 MB database |
+| **Docker** | Writes `.env` and starts `docker compose` with SQLite or a bundled PostgreSQL. | A small server |
+| **Node.js** | Builds and runs the server with a SQLite file or a `postgres://` URL. | Node.js 22.13 or later |
 
 Prefer npm? [`npm create openrev@latest`](https://www.npmjs.com/package/create-openrev) does the same thing. Already cloned the repo? Run `npm install && npm run setup`.
 
@@ -110,39 +110,91 @@ Open your instance, create the admin account, add your website and paste the sni
 ></script>
 ```
 
-Then connect your payment provider under **Settings → Revenue**. That's it: traffic shows up right away and every new payment is attributed. Guides for [Next.js, WordPress, Shopify, Webflow, Framer, GTM and more](docs/tracking/install.md).
+Then connect your payment provider under **Settings → Revenue**. Traffic shows up right away, and a checklist on the dashboard follows the rest: the first visit, the first payment, and [whether your checkout says who bought](docs/guides/check-your-setup.md). There are guides for [Next.js, WordPress, Shopify, Webflow, Framer, GTM and more](docs/tracking/install.md).
 
 ## 🧭 Product tour
 
-### Revenue next to every source
+The pictures show made-up data, and so does the [live demo](https://demo.openrev.si/share/433q3zchrwgapmwb31d1).
 
-Revenue, payments, customers, conversion rate and revenue per visitor for every channel, referrer, campaign, page, country, device and goal. Split new revenue from renewals and refunds, pick first-touch, last-touch or last-non-direct attribution, and mix currencies freely: everything converts to your website's currency.
+### Profit, and why a sale has no source
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/revenue-dark.webp" />
-  <img src="docs/assets/screenshots/revenue-light.webp" alt="Revenue view with net revenue, new revenue, renewals, refunds and average order value, revenue by source, and customer lifetime value by first touch" width="100%" />
-</picture>
+Put your [costs](docs/revenue/costs.md) next to the revenue they brought in: profit, return, cost per new customer and how long it takes to earn that back, by channel, source and campaign. Type costs in, upload a CSV, send them over the API, or let OpenRev read [Google Ads](docs/revenue/ad-accounts.md) and [Meta Ads](docs/revenue/meta-ads.md) every day (both beta).
 
-### Where your buyers come from
-
-Channels are classified for you (Direct, Organic and Paid Search, Organic and Paid Social, **AI**, Email, Referral, Affiliate, Display), alongside referrers, UTM parameters, `?ref=` links, pages, entry and exit pages, outbound links, countries, regions, cities, browsers and devices. Filter the whole dashboard by any of them.
+**Revenue traced** says how much of your revenue OpenRev could link to a visit, [why the rest has no source](docs/revenue/README.md#why-a-payment-has-no-source), and how to fix it. You can also set a sale's source by hand.
 
 <table>
   <tr>
-    <td width="50%">
+    <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/sources-dark.webp" />
-        <img src="docs/assets/screenshots/sources-light.webp" alt="Sources by channel with visitors and revenue, including an AI channel" />
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/profit-dark.webp" />
+        <img src="docs/assets/screenshots/profit-light.webp" alt="Profit by channel: costs, profit, return, cost per new customer and payback, with paid social losing money" />
       </picture>
     </td>
-    <td width="50%">
+    <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/locations-dark.webp" />
-        <img src="docs/assets/screenshots/locations-light.webp" alt="Locations: world map with visitors and revenue by country" />
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/traced-dark.webp" />
+        <img src="docs/assets/screenshots/traced-light.webp" alt="Revenue traced: 92% of revenue is linked to a visit, with the reasons for the rest and a link to fix each one" />
       </picture>
     </td>
   </tr>
 </table>
+
+### Revenue next to every source
+
+Revenue, payments, customers, conversion rate and revenue per visitor for every channel, referrer, campaign, page, country, device and goal. Channels are [classified for you](docs/tracking/channels.md): direct, organic and paid search, organic and paid social, **AI**, email, referral, affiliate and display. Pick first-touch, last-touch or last-non-direct attribution. Currencies are converted to your website's. Lifetime value and [MRR and churn](docs/features/mrr.md) show which channels bring customers who stay.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/sources-dark.webp" />
+        <img src="docs/assets/screenshots/sources-light.webp" alt="Sources by channel with visitors and revenue, including an AI channel and the revenue without a source" />
+      </picture>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ltv-dark.webp" />
+        <img src="docs/assets/screenshots/ltv-light.webp" alt="Customer lifetime value by first source: customers, lifetime value, average and repeat purchases" />
+      </picture>
+    </td>
+  </tr>
+</table>
+
+### What to fix next
+
+[Site Health](docs/features/site-health.md) lists what's wrong with your website and what to do about it: pages with errors, broken links, slow pages, tracking that stopped, and payments without a source. Broken pages show the revenue of the visitors who saw them. Funnels show the drop-off and the revenue at each step, from a page to a payment.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/health-dark.webp" />
+        <img src="docs/assets/screenshots/health-light.webp" alt="Site Health: a pricing page with a server error to fix now, and a slow page worth fixing, each with what to do" />
+      </picture>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/funnel-dark.webp" />
+        <img src="docs/assets/screenshots/funnel-light.webp" alt="Funnel from the homepage to pricing, signup and payment, with drop-off and revenue at each step" />
+      </picture>
+    </td>
+  </tr>
+</table>
+
+Three more are off until you turn them on:
+
+- **[Page speed](docs/tracking/page-speed.md)**: Core Web Vitals from real visitors, and whether slow visits buy less.
+- **[Session replay](docs/features/session-replay.md)**: watch what a buyer did before they paid, or where someone left the checkout. What people type never leaves their browser. In many countries you need consent for recordings.
+- **[Heatmaps](docs/features/heatmaps.md)**: where people click and how far they scroll, buyers next to everyone else. Replay and heatmaps need [storage](docs/features/session-replay.md#storage), such as a folder or an R2 bucket.
+
+### Visitor journeys
+
+Every session, page, goal and payment of a visitor in one timeline. Call `openrev("identify", { user_id, email, name })`, and visits on several devices become one person. When someone asks to be forgotten, [erase them](docs/features/dashboard.md#erasing-a-person) from their profile.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/visitor-dark.webp" />
+  <img src="docs/assets/screenshots/visitor-light.webp" alt="Visitor profile with identity, first-touch source, lifetime revenue and a timeline of sessions, goals and payments" width="100%" />
+</picture>
 
 ### Realtime
 
@@ -153,60 +205,18 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
   <img src="docs/assets/screenshots/realtime-light.webp" alt="Realtime view with a globe of live visitors, a live visitor list and an activity feed" width="100%" />
 </picture>
 
-### Goals and funnels
-
-Track goals from JavaScript, HTML attributes, scroll-into-view or your server, with custom properties, and promote one to your **#1 KPI**. Funnels chain pages, goals and payments and show the drop-off and revenue at each step.
-
-<table>
-  <tr>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/funnel-dark.webp" />
-        <img src="docs/assets/screenshots/funnel-light.webp" alt="Funnel from the homepage to pricing, signup and payment, with drop-off and revenue at each step" />
-      </picture>
-    </td>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/goals-dark.webp" />
-        <img src="docs/assets/screenshots/goals-light.webp" alt="Goals table with visitors and revenue for each goal" />
-      </picture>
-    </td>
-  </tr>
-</table>
-
-### Visitor journeys
-
-Every session, page, goal and payment of a visitor in one timeline. Call `openrev("identify", { user_id, email, name })` and visitors are merged across devices.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/visitor-dark.webp" />
-  <img src="docs/assets/screenshots/visitor-light.webp" alt="Visitor profile with identity, first-touch source, lifetime revenue and a timeline of sessions, goals and payments" width="100%" />
-</picture>
-
-### Customer lifetime value
-
-Lifetime value and repeat-purchase rate by first-touch source, so you can tell which channels bring customers who stay.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ltv-dark.webp" />
-  <img src="docs/assets/screenshots/ltv-light.webp" alt="Customer lifetime value by first-touch channel" width="100%" />
-</picture>
-
 ### And the rest
 
-- **MRR and churn**: MRR, ARR, new, expansion, contraction and churned MRR, churn rates and net revenue retention, with MRR by the channel that brought each subscriber in ([docs](docs/features/mrr.md)).
-- **Google Search Console** (beta): the searches that bring visitors, with clicks, position and an estimate of the revenue each keyword earns ([docs](docs/features/search-console.md)).
-- **Mobile apps** (beta): SDKs for [React Native and Expo](docs/tracking/mobile-apps.md) and for native [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md) and [Android](docs/tracking/android.md) apps, with screens, goals and revenue on the same dashboard, and web-to-app funnels that follow a visitor from the website into the app.
-- **CLI**: `npx openrev-cli stats`, `top pages`, `live`, `mrr` and more in your terminal, with `--json` for scripts ([guide](docs/guides/cli.md)).
-- **Social**: posts on 𝕏 (beta) and Hacker News that mention or link to you, with the visitors and revenue each one brings, link-in-bio attribution for 𝕏 profiles, and link-in-bio pages like Linktree as sources ([docs](docs/features/social.md)).
-- **AI crawlers**: which AI crawlers (GPTBot, ClaudeBot, ChatGPT-User…) read which pages, reported by a few lines of server middleware, next to the visitors and revenue that AI assistants send ([docs](docs/features/ai-crawlers.md)).
-- **Page speed**: how fast your pages load for real visitors (Core Web Vitals), whether slow visits buy less, and which page to fix first ([docs](docs/tracking/page-speed.md)).
-- **Team and sharing**: unlimited websites and members (owner, admin, viewer), a "Can see revenue" permission per member, invitation links, and public read-only dashboards that hide personal data, and revenue too if you choose.
-- **Live badge**: show "3 online · 1,297 visitors today" on your site, linking to your public dashboard ([docs](docs/features/live-badge.md)).
-- **Site Health**: what's wrong with your website and what to do about it, worst first: broken pages and the links to them, tracking that stopped, payments without a source ([docs](docs/features/site-health.md)).
-- **Alerts**: new sales and refunds with source, country and journey, goal completions, traffic spikes, new problems, and daily or weekly digests to Slack, Discord, Telegram, email or webhooks.
-- **Tracking options**: subdomains and cross-domain tracking, a first-party proxy to get past ad blockers, and exclusions by IP, path, country, hostname or your own browser.
-- **Imports and exports**: bring your history from Plausible or Google Analytics 4 (beta) ([guide](docs/guides/import-history.md)), CSV export of all raw data, chart notes, and date ranges from hourly to monthly with period-over-period comparison.
+| Area | What you get |
+|---|---|
+| **Traffic** | Goals from JavaScript, HTML attributes, scrolling or your server, with properties. UTM parameters, `?ref=` links, entry and exit pages, outbound links, cities, browsers and devices, all as filters. |
+| **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server. |
+| **Mobile apps** (beta) | SDKs for [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md), [Android](docs/tracking/android.md), and [React Native and Expo](docs/tracking/mobile-apps.md). Funnels from the website into the app, and [which ad or link led to an install](docs/tracking/app-installs.md). |
+| **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
+| **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A [live badge](docs/features/live-badge.md) for your site. |
+| **[Selling your business](docs/features/seller-report.md)** | A dated report for a buyer: revenue by month and channel, and what stands behind every number. It names no customers. |
+| **Your data** | History from [Plausible or Google Analytics 4 (beta)](docs/guides/import-history.md), and CSV export. On [busy websites](docs/self-hosting/busy-websites.md), daily totals can replace the visits of old days. |
+| **Tracking options** | Subdomains and [cross-domain](docs/tracking/cross-domain.md) tracking, a [proxy](docs/tracking/proxy.md) through your own domain, and [exclusions](docs/tracking/exclusions.md) by IP address, path, country, hostname or browser. |
 
 ## 💳 Connect any payment provider
 
@@ -226,7 +236,7 @@ Lifetime value and repeat-purchase rate by first-touch source, so you can tell w
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
 
-Connect several providers to the same website. Webhook retries are recorded once, refunds inherit the attribution of the payment they refund, and payments that can't be linked to a visit still count toward your totals as *Unattributed*.
+Connect several providers to the same website. Webhook retries are recorded once, refunds inherit the attribution of the payment they refund, and payments that can't be linked to a visit still count toward your totals, as *Unattributed*. Test payments stay out of your reports.
 
 ## 🔗 How attribution works
 
@@ -237,7 +247,8 @@ flowchart LR
     C --> D["Payment provider"]
     D -- "signed webhook" --> E["OpenRev verifies<br/>the signature"]
     E --> F["Payment linked to the<br/>visitor's sessions"]
-    F --> G["Revenue by source, campaign,<br/>page, country and goal"]
+    F --> G["Revenue and profit by source,<br/>campaign, page and goal"]
+    H["Costs: typed in, CSV, API,<br/>Google Ads, Meta Ads"] --> G
 ```
 
 Pass the visitor id when you create a checkout. With Stripe:
@@ -252,23 +263,25 @@ const session = await stripe.checkout.sessions.create({
 });
 ```
 
-No access to your checkout code? The tracker can tag Stripe Payment Links, Lemon Squeezy and Gumroad links and Shopify carts for you, detect the checkout success page, or match payments by email after `openrev("identify")`. [Read how a payment finds its visitor](docs/revenue/README.md).
+No access to your checkout code? The tracker can tag Stripe Payment Links, Lemon Squeezy and Gumroad links and Shopify carts for you, detect the checkout success page, or match payments by email after `openrev("identify")`. [Read how a payment finds its visitor](docs/revenue/README.md), and [test your checkout](docs/guides/check-your-setup.md#test-your-checkout-before-the-first-sale) before the first sale.
 
 ## 🤖 For developers and AI agents
 
-**REST API.** Query analytics and send payments, goals and identities from your backend with a website key or an account token. An [OpenAPI 3.1 spec](docs/api/README.md) is served by every instance.
+**ChatGPT, Claude and other assistants.** [Paste your instance's `/mcp` address and sign in](docs/guides/assistants.md), then ask *"Which channels brought the most revenue last month?"* or *"Show me the journey of my last 5 customers"*. You choose the websites it can read, and it can't change anything. Other MCP clients use an API key:
+
+```bash
+claude mcp add --transport http openrev https://analytics.example.com/mcp \
+  --header "Authorization: Bearer or_xxx"
+```
+
+**REST API.** Query analytics and send payments, costs, goals and identities from your backend with a website key or an account token. Every instance serves an [OpenAPI 3.1 spec](docs/api/README.md).
 
 ```bash
 curl "https://analytics.example.com/api/v1/analytics/breakdowns/source?period=30d&sort=revenue" \
   -H "Authorization: Bearer or_xxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-**MCP server.** [Connect ChatGPT or Claude](docs/guides/assistants.md) by signing in, or any MCP client with an API key, and ask *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
-
-```bash
-claude mcp add --transport http openrev https://analytics.example.com/mcp \
-  --header "Authorization: Bearer or_xxx"
-```
+**CLI.** `npx openrev-cli stats`, `top pages`, `live`, `mrr` and more in your terminal, with `--json` for scripts ([guide](docs/guides/cli.md)).
 
 **Tracker API.** Goals, properties and identity from the browser:
 
@@ -287,36 +300,45 @@ See the [API reference](docs/api/README.md), the [MCP tools](docs/api/README.md#
 
 | | Database | Best for | Guide |
 |---|---|---|---|
-| **Cloudflare Workers** | D1 | Free hosting with nothing to maintain | [cloudflare.md](docs/self-hosting/cloudflare.md) |
+| **Cloudflare Workers** | D1 | No server to maintain, and free for small sites | [cloudflare.md](docs/self-hosting/cloudflare.md) |
 | **Vercel** | PostgreSQL (Neon) | Serverless, if your sites are already on Vercel | [vercel.md](docs/self-hosting/vercel.md) |
 | **Docker** | SQLite or PostgreSQL | A VPS or your own servers | [docker.md](docs/self-hosting/docker.md) |
-| **Node.js** | SQLite or PostgreSQL | Any Node.js 22 host | [node.md](docs/self-hosting/node.md) |
+| **Node.js** | SQLite or PostgreSQL | Any host with Node.js 22.13 or later | [node.md](docs/self-hosting/node.md) |
 | **Render, Railway, Fly.io** | SQLite on a volume, or PostgreSQL | Managed containers | [platforms.md](docs/self-hosting/platforms.md) |
 
 Migrations run on start-up, and IP geolocation works out of the box (from Cloudflare, Vercel or CloudFront headers, or the free DB-IP Lite database). Everything else is in the [configuration reference](docs/self-hosting/configuration.md) and the [upgrade and backup guide](docs/self-hosting/upgrading.md).
 
 ## 🔒 Privacy and security
 
-- **Your data, your database.** No third-party scripts, no data sent anywhere you didn't configure.
-- **Cookieless mode** for sites that don't want a consent banner, or **cookieless until consent** for sites that have one. IP addresses are never stored. See [privacy, cookies and GDPR](docs/tracking/privacy-and-cookies.md).
+- **Your data, your database.** No third-party scripts, and your visitors' data goes nowhere you didn't connect. Your server fetches exchange rates, the icons of your sources (from DuckDuckGo) and, outside Cloudflare and Vercel, a location database.
+- **Three tracking modes:** cookies, cookieless, or cookieless until the visitor consents. IP addresses are never stored. See [privacy, cookies and GDPR](docs/tracking/privacy-and-cookies.md).
+- **Off until you turn it on:** session replay, heatmaps, page speed and the daily look at your pages.
 - **Hardened by default.** Provider webhooks are checked against their signing secrets, alert webhooks can't reach private networks, sign-in and password checks are rate-limited, and the proxy headers you trust are configurable with `TRUST_PROXY`.
 - Found a vulnerability? Please report it privately as described in [SECURITY.md](SECURITY.md).
 
 ## ⚖️ How it compares
 
-| | OpenRev | DataFast | DataBull |
-|---|:-:|:-:|:-:|
-| Pricing | **Free and open source (MIT)** | Subscription | One-time license |
-| Self-hosted | ✅ Cloudflare, Docker, Node.js | — | ✅ Cloudflare |
-| Where your data lives | Your D1, SQLite or PostgreSQL | DataFast's service | Your Cloudflare D1 |
-| Revenue attribution | ✅ | ✅ | ✅ |
-| Payment providers | 11 built in + custom webhook + API | Stripe, Lemon Squeezy, Polar, Paddle, Shopify and more + API | Stripe, Polar, Dodo |
-| Goals, funnels and journeys | ✅ | ✅ | ✅ |
-| Alerts | Slack, Discord, Telegram, email, webhooks | Email | Telegram |
-| API and MCP server | ✅ | ✅ | Read-only |
+[DataFast](https://datafa.st) and [DataBull](https://databull.app) also link payments to the visits behind them.
 
-<sub>Based on each product's public website in October 2026. The [full comparison](https://openrev.si/compare) covers
-Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Moving over? Follow the [DataFast migration guide](docs/guides/migrate-from-datafast.md).</sub>
+| | OpenRev | DataFast | DataBull |
+|---|---|---|---|
+| Pricing | **Free, open source (MIT)** | Subscription | One-time license, or hosted (beta) |
+| Self-hosted | Cloudflare, Vercel, Docker, Node.js | No: it's hosted for you | Cloudflare |
+| Where your data lives | Your D1, SQLite or PostgreSQL | DataFast's service | Your Cloudflare D1, or DataBull's service |
+| Payment providers | 11 built in, custom webhook, API | 7 built in, API | 4 built in, API |
+| Costs and profit | Typed in, CSV, API, Google Ads and Meta Ads (beta) | Meta Ads spend and return | Not listed |
+| Why a sale has no source | ✅ | Not listed | ✅ |
+| MRR and churn | ✅ | ✅ | Not listed |
+| Session replay | ✅ off by default | ✅ on one plan, kept for 7 days | — |
+| Heatmaps | Clicks and scrolling, off by default | — | Scroll depth |
+| Mobile app SDKs | Swift, Kotlin, React Native (beta) | React Native | Not listed |
+| App to check your numbers | — | iPhone and Android | Not listed |
+| Alerts | Slack, Discord, Telegram, email, webhooks | Email | Telegram |
+| API, CLI and MCP server | ✅ | ✅ | ✅ read-only, plus a Payments API |
+
+**Where they do more:** DataFast has phone apps, watches Reddit as well as 𝕏, and there's no server to look after. DataBull reports the hours people buy, and how long buyers read compared with everyone else.
+
+<sub>From each product's own website in December 2026. "Not listed" means we didn't find it there; it may still exist. The [full comparison](https://openrev.si/compare) covers Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Moving over? OpenRev understands <code>window.datafast()</code>, <code>data-fast-goal</code> and <code>datafast_visitor_id</code>: follow the [DataFast migration guide](docs/guides/migrate-from-datafast.md).</sub>
 
 ## 🏗️ Architecture
 
@@ -324,6 +346,7 @@ Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Movi
 flowchart LR
     T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
+    C["Google Ads, Meta Ads,<br/>Search Console"] -- "costs and keywords" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
     S --> UI["React dashboard"]
     S --> API["REST API + MCP"]
@@ -332,31 +355,15 @@ flowchart LR
 
 One TypeScript codebase built on [Hono](https://hono.dev) runs unchanged on Cloudflare Workers ([`src/runtime/cloudflare.ts`](src/runtime/cloudflare.ts)), Node.js ([`src/runtime/node.ts`](src/runtime/node.ts)) and Vercel ([`src/runtime/vercel.ts`](src/runtime/vercel.ts)), with one portable SQL schema for D1, SQLite (`node:sqlite`, no native dependencies) and PostgreSQL.
 
-```
-src/
-  tracker/        browser tracking script (no dependencies)
-  server/
-    db/           D1, SQLite and Postgres adapters + migrations
-    lib/          UA parsing, bot detection, channel classification, timezone and currency math
-    services/     ingestion, stats engine, payments and attribution, alerts, scheduler
-    providers/    payment provider adapters (Stripe, Paddle, Polar, ...)
-    routes/       dashboard API, public REST API v1, MCP server, webhooks
-  runtime/        Cloudflare Worker, Node.js and Vercel entry points
-  dashboard/      React + Tailwind dashboard
-```
-
 ## 🛠️ Development
 
 ```bash
 npm install
 npm run dev        # dashboard on http://localhost:5173, API on :3000 (SQLite in ./data)
-npm test           # vitest: SQLite + PGlite (Postgres), plus real Postgres via TEST_DATABASE_URL
-npm run typecheck
-npm run build      # dist/public (dashboard + tracker) and dist/server/node.js
-npm run dev:cf     # run the Cloudflare Worker locally with wrangler
+npm test           # SQLite and PostgreSQL (PGlite)
 ```
 
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Adding a payment provider takes a single file ([guide](docs/revenue/custom-provider.md)).
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) has the other commands, the rules and where things are. Adding a payment provider is one small adapter ([guide](docs/revenue/custom-provider.md#option-3-adding-a-built-in-adapter)).
 
 ## 🗺️ Roadmap
 
