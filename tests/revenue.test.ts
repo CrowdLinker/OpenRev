@@ -244,7 +244,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
 
     // Dashboard session
     const base = `/api/sites/${siteId}/stats`;
-    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
+    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/health"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
       const r = await call(base + path, init);
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
