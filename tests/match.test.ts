@@ -312,10 +312,12 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     await rt.db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [now - 40 * DAY, site.id]);
     invalidateSite(site.id);
     site = (await getSite(rt.db, site.id))!;
+    // Days with totals alone don't say so: RETENTION_DAYS keeps the visitors.
+    expect((await pay("nothing deleted", { timestamp: now - 58 * DAY, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
     expect(await clearDay(rt.db, site.id, start, start + DAY, now, { batches: 100, until: Infinity })).toBe(true);
     expect(await rt.db.first("SELECT id FROM visitors WHERE site_id = ? AND id = 'visitor-gone'", [site.id])).toBeNull();
     expect((await pay("imported later", { timestamp: now - 58 * DAY, visitorId: "visitor-gone" })).match_reason).toBe("unknown");
-    // Everyone who came since then is still there.
+    expect((await pay("past midnight", { timestamp: now - 40 * DAY + HOUR, visitorId: "visitor-gone" })).match_reason).toBe("unknown");
     expect((await pay("since then", { timestamp: now, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
   });
 });
