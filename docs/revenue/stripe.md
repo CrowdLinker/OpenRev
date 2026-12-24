@@ -91,6 +91,7 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 
 - Amount: `amount_total` for Checkout Sessions, `amount_paid` for invoices and `amount_received` for PaymentIntents, converted from the payment currency to your site currency.
 - A subscription's first payment arrives as both `checkout.session.completed` and `invoice.paid`; both use the invoice id as the transaction id, so it is counted once. `invoice.paid` with `billing_reason=subscription_cycle` is a **renewal**.
+- An invoice without a subscription isn't recorded. Checkout's own ones are already counted through Checkout, but one you send by hand isn't: add it with the [Payments API](../api/README.md).
 - One-time Checkout payments are keyed by the PaymentIntent id, so `payment_intent.succeeded` for the same payment is not counted twice.
 - `charge.refunded` reports the cumulative refunded amount; OpenRev updates the refund instead of adding a new one. Refunds inherit the original payment's attribution; for subscriptions on API version 2025-03-31 or later this needs `invoice_payment.paid`, received before the refund.
 - The first paid charge after a free trial counts as a **new** payment, when `customer.subscription.updated` told OpenRev that the trial ended. A trial added later to a running subscription, to move its billing date, changes nothing.
@@ -100,5 +101,5 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 
 ## Troubleshooting
 
-- **401 Invalid signature** in the integration log: the signing secret does not match the endpoint (test vs live), or a proxy modified the request body.
+- **Invalid webhook signature** on the connection in **Settings → Revenue** (Stripe sees a `401`): the signing secret does not match the endpoint (test vs live), or a proxy modified the request body.
 - **Payments without a source**: make sure the OpenRev script runs on the page that starts checkout and that you pass `openrev_visitor_id` (or use a Payment Link / `session_id` success URL).

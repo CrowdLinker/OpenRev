@@ -39,7 +39,7 @@ The same report is in the [API](../api/README.md#get-analyticsspeed) and the MCP
 
 ## How it works
 
-- **Your page comes first.** The tracking script doesn't measure anything itself. Once your page has loaded and the browser has nothing else to do, it loads a second small file, `script.speed.js` (1.6 kB compressed), from the same place. The browser remembers what happened before that. Only a reaction to an early click that took less than about 0.1 seconds is lost to it, and then the page counts as fast.
+- **Your page comes first.** The tracking script doesn't measure anything itself. Once your page has loaded and the browser has nothing else to do, it loads a second small file, `script.speed.js` (1.7 kB compressed), from the same place. The browser remembers what happened before that. Only a reaction to an early click that took less than about 0.1 seconds is lost to it, and then the page counts as fast.
 - **Only when it's on.** The answer to a pageview tells the script whether this visit is measured. When it's off, or this visit isn't picked, the file is never requested.
 - **One small request.** What was measured is sent when the visitor leaves the page or switches to another tab. What happens on that page afterwards isn't counted. A single-page app sends another one if more pages are viewed after that.
 - **One visit can't outweigh the others.** At most five loads of the same page count per visit in half an hour.

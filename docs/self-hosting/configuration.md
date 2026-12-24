@@ -132,7 +132,7 @@ the request to. On Node and Docker that hostname is the `Host` header, so **Forg
 
 ## Vercel
 
-Set variables in the project's **Settings → Environment Variables**, then redeploy. The Node.js variables above apply, except `PORT`, `HOST`, `DATA_DIR`, `TRUST_PROXY`, `GEOIP_*` and `PUBLIC_DIR`, which Vercel makes unnecessary. Also:
+Set variables in the project's **Settings → Environment Variables**, then redeploy. The Node.js variables above apply, except `PORT`, `HOST`, `DATA_DIR`, `TRUST_PROXY`, `GEOIP_*` and `PUBLIC_DIR`, which Vercel makes unnecessary, and `ARCHIVE_DIR` and `REPLAY_DIR`, since a function has no lasting disk. Also:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -162,7 +162,7 @@ goals, other events or engagement. The same numbers come from [`GET /api/usage`]
 
 ## Scheduled jobs
 
-Node runs them every minute in-process; Cloudflare uses the Cron Trigger in `wrangler.jsonc` (every 10 minutes): traffic-spike alerts and digests (hourly), exchange-rate refresh, cleanup of expired sessions and old raw data (`RETENTION_DAYS`).
+OpenRev runs jobs in the background: alerts and digests, exchange rates, the Search Console, social and ad cost syncs, Site Health, and cleanup of old data (`RETENTION_DAYS`). Node runs them every minute in-process. Cloudflare uses the Cron Trigger in `wrangler.jsonc`, every 10 minutes. On Vercel, requests and a daily Cron Job start them ([more](vercel.md#scheduled-jobs)).
 
 A Worker that can't have Cron Triggers, such as a user Worker in a Workers for Platforms dispatch namespace, can have its jobs run over HTTP instead: set the `CRON_SECRET` secret, and have something call `POST /api/cron` with `Authorization: Bearer <CRON_SECRET>` every 10 minutes (for example the dispatch Worker's own Cron Trigger). Each job records its last run, so extra calls repeat nothing. Without `CRON_SECRET` the route doesn't exist.
 

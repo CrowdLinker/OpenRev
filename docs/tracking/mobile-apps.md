@@ -32,7 +32,7 @@ page and end on an app screen, and revenue made in the app keeps the source that
    ```
 
    They have native code, so build the app again. In Expo Go, and in an app that wasn't built again after an update
-   from version 0.2, everything works except [installs](#installs).
+   from version 0.1, everything works except [installs](#installs).
 
 3. Start it once, when the app starts:
 
@@ -137,7 +137,7 @@ visitor there.
 From version 0.3, the SDK reports each install once, when the app is first opened. OpenRev shows them with
 [which ad or link led to them](app-installs.md), as far as Google Play or Apple says. OpenRev has to be newer than
 0.2.3. When you add the SDK to an app people already have, their update isn't an install. Neither are people who had
-version 0.2 of the SDK in the app.
+version 0.1 of the SDK in the app.
 
 On Android there's nothing to turn on. For the names of Meta's ads, OpenRev needs
 [a key from Meta](app-installs.md#meta-ads-on-android). On iPhone and iPad, two things are off until you turn them on:

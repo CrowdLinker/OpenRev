@@ -74,15 +74,18 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
 curl -fsSL https://raw.githubusercontent.com/CrowdLinker/OpenRev/main/install.sh | bash
 ```
 
-The installer downloads OpenRev and asks where to run it:
+The installer downloads OpenRev and asks where to run it: Cloudflare, Docker or Node.js. The other hosts start with a button or their own command:
 
-| Target | What happens | What you need |
-|---|---|---|
-| **Cloudflare** (recommended) | Logs you in with Wrangler, creates the D1 database, deploys the Worker and stores a secret. | A Cloudflare account. The free plan is enough for small sites: 100,000 requests a day and a 500 MB database |
-| **Docker** | Writes `.env` and starts `docker compose` with SQLite or a bundled PostgreSQL. | A small server |
-| **Node.js** | Builds and runs the server with a SQLite file or a `postgres://` URL. | Node.js 22.13 or later |
+| Host | How to start | What happens | What you need |
+|---|---|---|---|
+| **Cloudflare** (recommended) | The command above, or the [button](#one-click) | Logs you in with Wrangler, creates the D1 database, deploys the Worker and stores a secret. | A Cloudflare account. The free plan is enough for small sites: 100,000 requests a day and a 500 MB database |
+| **Vercel** | The [button](#one-click), or the [Vercel CLI](docs/self-hosting/vercel.md#option-2--vercel-cli) | Runs OpenRev as a Vercel Function and adds a Neon Postgres database. | A Vercel account. The free Hobby plan is for personal, non-commercial use |
+| **Docker** | The command above, or [`docker run`](#docker) | Writes `.env` and starts `docker compose` with SQLite or a bundled PostgreSQL. | A small server |
+| **Node.js** | The command above | Builds and runs the server with a SQLite file or a `postgres://` URL. | Node.js 22.13 or later |
+| **Render** | The [button](#one-click) | Builds the Docker image and keeps SQLite on a 1 GB disk. | A Render account with a paid plan, for the disk |
+| **Railway, Fly.io and others** | [Their steps](docs/self-hosting/platforms.md) | Builds the Docker image, with SQLite on a volume or PostgreSQL. | An account there |
 
-Prefer npm? [`npm create openrev@latest`](https://www.npmjs.com/package/create-openrev) does the same thing. Already cloned the repo? Run `npm install && npm run setup`.
+Prefer npm? [`npm create openrev@latest`](https://www.npmjs.com/package/create-openrev) does the same thing as the installer. Already cloned the repo? Run `npm install && npm run setup`.
 
 ### One click
 
@@ -327,7 +330,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 | Pricing | **Free, open source (MIT)** | Subscription | One-time license, or hosted (beta) |
 | Self-hosted | Cloudflare, Vercel, Docker, Node.js | No: it's hosted for you | Cloudflare |
 | Where your data lives | Your D1, SQLite or PostgreSQL | DataFast's service | Your Cloudflare D1, or DataBull's service |
-| Payment providers | 11 built in, custom webhook, API | 7 built in, API | 4 built in, API |
+| Payment providers | 11 built in, custom webhook, API | 8 built in, API | 4 built in, API |
 | Costs and profit | Typed in, CSV, API, Google Ads and Meta Ads (beta) | Meta Ads spend and return | Not listed |
 | Why a sale has no source | ✅ | Not listed | ✅ |
 | MRR and churn | ✅ | ✅ | Not listed |
@@ -338,7 +341,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 | Alerts | Slack, Discord, Telegram, email, webhooks | Email | Telegram |
 | API, CLI and MCP server | ✅ | ✅ | ✅ read-only, plus a Payments API |
 
-**Where they do more:** DataFast has phone apps, watches Reddit as well as 𝕏, and there's no server to look after. DataBull reports the hours people buy, and how long buyers read compared with everyone else.
+**Where they do more:** DataFast has phone apps, watches Reddit as well as 𝕏, and there's no server to look after. DataBull reports the hours people buy, how many days and visits they take before they buy, and how long buyers read compared with everyone else.
 
 <sub>From each product's own website in December 2026. "Not listed" means we didn't find it there; it may still exist. The [full comparison](https://openrev.si/compare) covers Plausible, Fathom, Umami, PostHog, Google Analytics and more, with sources. Moving over? OpenRev understands <code>window.datafast()</code>, <code>data-fast-goal</code> and <code>datafast_visitor_id</code>: follow the [DataFast migration guide](docs/guides/migrate-from-datafast.md).</sub>
 

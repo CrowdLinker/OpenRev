@@ -10,7 +10,7 @@ For each visit, OpenRev records:
 
 | Data | Details |
 | --- | --- |
-| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session. |
+| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` aren't stored. |
 | Referrer | Origin and path of the referring page (no query string). Referrals from your own domains are ignored. |
 | Device | Browser and version, OS and version, device type (from the user agent and screen width), browser language. The raw user agent is not stored. |
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |
@@ -28,7 +28,7 @@ OpenRev uses the IP address while it processes the request, for three things: ge
 ### Geolocation
 
 - **Node / Docker:** OpenRev looks up the IP in a local database file. By default it downloads the free [DB-IP](https://db-ip.com) Lite City database (CC BY 4.0) into its data folder when the server starts and the file is missing or more than 35 days old. You can point it to your own DB-IP or MaxMind GeoLite2 `.mmdb` file, or turn off the download; see the [configuration options](../self-hosting/configuration.md). If no database is loaded, location headers from your host (Vercel, Netlify, CloudFront, Google Cloud, Cloudflare) are used when present.
-- **Cloudflare Workers:** OpenRev uses the location Cloudflare attaches to each request.
+- **Cloudflare Workers and Vercel:** OpenRev uses the location Cloudflare or Vercel attaches to each request.
 
 Either way, no IP address is sent to a third-party geolocation API.
 
@@ -177,6 +177,8 @@ the archive. That has visitor ids, but no names or emails from profiles. Paths a
    ```bash
    node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
    ```
+
+   The Docker image doesn't have the script: run it from a copy of the repository, on the volume's folder.
 
    For an R2 bucket, copy it to a folder first and back afterwards, for example with
    [rclone](https://developers.cloudflare.com/r2/examples/rclone/).

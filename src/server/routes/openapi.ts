@@ -212,7 +212,7 @@ export function openApiSpec(base: string) {
         },
       },
       "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Site Health") } },
-      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.slice(-1), responses: ok("Realtime") } },
+      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: rangeParams.filter((p) => p.name === "websiteId"), responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
           summary: "Visitors and revenue broken down by a dimension",
