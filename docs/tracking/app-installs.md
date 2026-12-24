@@ -23,6 +23,8 @@ The SDKs report installs by themselves: [React Native and Expo](mobile-apps.md#i
 | TikTok and other ad networks | What they put on the link, if anything | Only Apple's totals |
 | Searching the store | "Google Play (organic)": Google Play named no ad or link | Unknown |
 
+- **Your own ads' links to Google Play** can name the ad: put the platform and its ids in the `referrer`, for example
+  `utm_source=facebook&campaign_id=123&ad_group_id=45&ad_id=6`. The install then stands next to that ad's costs.
 - **An install counts when the app is first opened**, not when it's downloaded.
 - **Updates aren't installs.** When you add the SDK to an app people already have, they aren't counted. Someone who
   got an update before opening the app for the first time isn't either: the two look the same.

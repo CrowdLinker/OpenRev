@@ -69,6 +69,11 @@ describe("the source Google Play gives", () => {
     expect(read("utm_source=newsletter&utm_campaign=june")).toMatchObject({ basis: "play", source: "Newsletter", campaign: "june", ad_platform: null, interaction: null });
     expect(read("utm_source=google-play&utm_medium=organic")).toMatchObject({ basis: "play", source: "Google Play (organic)", ad_platform: null });
     for (const r of ["", "utm_source=(not%20set)&utm_medium=(not%20set)", "_or_vid=visitor-web-0001", "%%%"]) expect(read(r)).toMatchObject({ basis: "none", source: null });
+    // A link tagged by hand names its ad as well as a click id does, so the install stands next to the ad's costs.
+    expect(read("utm_source=facebook&utm_campaign=spring&campaign_id=12&ad_group_id=5&ad_id=6"))
+      .toMatchObject({ source: "Meta Ads", ad_platform: "meta_ads", campaign_id: "12", campaign: "spring", ad_group_id: "5", ad_id: "6", interaction: "click" });
+    expect(read("utm_source=facebook&utm_campaign=spring")).toMatchObject({ source: "Facebook", ad_platform: null });
+    expect(read("utm_source=newsletter&campaign_id=12")).toMatchObject({ source: "Newsletter", ad_platform: null, campaign_id: null });
     // An id that isn't one doesn't become one.
     expect(read("gclid=abc&campaign_id={campaignid}")).toMatchObject({ campaign_id: null });
   });
