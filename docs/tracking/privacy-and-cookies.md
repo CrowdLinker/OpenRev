@@ -178,7 +178,8 @@ the archive. That has visitor ids, but no names or emails from profiles. Paths a
    node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
    ```
 
-   The Docker image doesn't have the script: run it from a copy of the repository, on the volume's folder.
+   In Docker, run it in the container: `docker exec openrev node scripts/forget-visitor.mjs /data/archive <visitor id>`,
+   or with Compose `docker compose exec openrev node scripts/forget-visitor.mjs /data/archive <visitor id>`.
 
    For an R2 bucket, copy it to a folder first and back afterwards, for example with
    [rclone](https://developers.cloudflare.com/r2/examples/rclone/).

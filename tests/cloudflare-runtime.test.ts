@@ -42,7 +42,7 @@ const ctx = () => {
   const pending: Promise<unknown>[] = [];
   return { waitUntil: (p: Promise<unknown>) => void pending.push(p.catch(() => {})), settle: () => Promise.all(pending) };
 };
-const cronRequest = (init: RequestInit = {}) => new Request("https://t-a1.openrev.si/api/cron", { method: "POST", ...init });
+const cronRequest = (init: RequestInit = {}) => new Request("https://analytics.example.com/api/cron", { method: "POST", ...init });
 
 describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () => {
   it("doesn't exist unless CRON_SECRET is set", async () => {
@@ -56,7 +56,7 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
   it("runs the scheduled jobs for a caller with the secret, and refuses everyone else", async () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", CRON_SECRET: "cron-secret-for-tests" };
     const c = ctx();
-    expect((await worker.fetch(new Request("https://t-a1.openrev.si/api/cron"), env, c)).status).toBe(405);
+    expect((await worker.fetch(new Request("https://analytics.example.com/api/cron"), env, c)).status).toBe(405);
     expect((await worker.fetch(cronRequest(), env, c)).status).toBe(401);
     expect((await worker.fetch(cronRequest({ headers: { Authorization: "Bearer wrong" } }), env, c)).status).toBe(401);
 
@@ -76,7 +76,7 @@ describe("Cloudflare runtime: /api/cron for Workers without Cron Triggers", () =
     };
     expect(again.ran).not.toContain("fx-rates");
     // The rest of the app is unaffected.
-    const health = await worker.fetch(new Request("https://t-a1.openrev.si/api/health"), env, c);
+    const health = await worker.fetch(new Request("https://analytics.example.com/api/health"), env, c);
     expect(await health.json()).toMatchObject({ ok: true, platform: "cloudflare" });
     await c.settle();
   });
@@ -89,9 +89,9 @@ describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
   it("without it, there's no set-up route and the first sign-up works as before", async () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret" };
     const c = ctx();
-    const setup = await worker.fetch(json("https://t-a1.openrev.si/api/setup/owner", { email: "owner@example.com" }, { Authorization: "Bearer anything" }), env, c);
+    const setup = await worker.fetch(json("https://analytics.example.com/api/setup/owner", { email: "owner@example.com" }, { Authorization: "Bearer anything" }), env, c);
     expect(setup.status).toBe(404);
-    const signup = await worker.fetch(json("https://t-a1.openrev.si/api/auth/signup", { email: "first@example.com", password: "supersecret" }), env, c);
+    const signup = await worker.fetch(json("https://analytics.example.com/api/auth/signup", { email: "first@example.com", password: "supersecret" }), env, c);
     expect(signup.status).toBe(200);
     await c.settle();
   });
@@ -99,16 +99,16 @@ describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
   it("with it, sign-up can't take the fresh instance, and the caller holding it sets up the owner", async () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", PROVISIONING_SECRET: "provisioning-secret-for-tests" };
     const c = ctx();
-    const signup = await worker.fetch(json("https://t-a1.openrev.si/api/auth/signup", { email: "squatter@example.com", password: "supersecret" }), env, c);
+    const signup = await worker.fetch(json("https://analytics.example.com/api/auth/signup", { email: "squatter@example.com", password: "supersecret" }), env, c);
     expect(signup.status).toBe(403);
-    const url = "https://t-a1.openrev.si/api/setup/owner";
+    const url = "https://analytics.example.com/api/setup/owner";
     expect((await worker.fetch(new Request(url), env, c)).status).toBe(405);
     expect((await worker.fetch(json(url, { email: "owner@example.com" }, { Authorization: "Bearer wrong" }), env, c)).status).toBe(401);
     const setup = await worker.fetch(json(url, { email: "owner@example.com" }, { Authorization: "Bearer provisioning-secret-for-tests" }), env, c);
     expect(setup.status).toBe(200);
     const body = (await setup.json()) as { user: { email: string; is_admin: number }; setPasswordUrl: string };
     expect(body.user).toMatchObject({ email: "owner@example.com", is_admin: 1 });
-    expect(body.setPasswordUrl).toMatch(/^https:\/\/t-a1\.openrev\.si\/reset-password#[a-f0-9]{64}$/);
+    expect(body.setPasswordUrl).toMatch(/^https:\/\/analytics\.example\.com\/reset-password#[a-f0-9]{64}$/);
     const again = await worker.fetch(json(url, { email: "other@example.com" }, { Authorization: "Bearer provisioning-secret-for-tests" }), env, c);
     expect(again.status).toBe(409);
     await c.settle();
@@ -118,7 +118,7 @@ describe("Cloudflare runtime: PROVISIONING_SECRET", () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", PROVISIONING_SECRET: "provisioning-secret-for-tests" };
     const c = ctx();
     const usage = (authorization?: string) =>
-      worker.fetch(new Request("https://t-a1.openrev.si/api/usage", authorization ? { headers: { Authorization: authorization } } : {}), env, c);
+      worker.fetch(new Request("https://analytics.example.com/api/usage", authorization ? { headers: { Authorization: authorization } } : {}), env, c);
     expect((await usage()).status).toBe(401);
     expect((await usage("Bearer wrong")).status).toBe(401);
     const res = await usage("Bearer provisioning-secret-for-tests");
@@ -142,7 +142,7 @@ describe("Cloudflare runtime: share links use the Cache API", () => {
 
   async function withSharedSite(env: { DB: D1DatabaseBinding }, c: ReturnType<typeof ctx>) {
     // The first request runs the migrations.
-    await worker.fetch(new Request("https://t-a1.openrev.si/api/health"), env as never, c);
+    await worker.fetch(new Request("https://analytics.example.com/api/health"), env as never, c);
     await env.DB.prepare("INSERT INTO sites (id, domain, name, timezone, currency, settings, share_token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .bind("site_cf", "example.com", "Example", "UTC", "USD", "{}", "cfsharetoken123456", Date.now())
       .run();
@@ -154,7 +154,7 @@ describe("Cloudflare runtime: share links use the Cache API", () => {
       const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", SHARE_CACHE_SECONDS: "30" };
       const c = ctx();
       await withSharedSite(env, c);
-      const url = "https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d";
+      const url = "https://analytics.example.com/api/share/cfsharetoken123456/stats/overview?period=7d";
       const first = await worker.fetch(new Request(url), env, c);
       expect(first.status).toBe(200);
       expect(first.headers.get("X-OpenRev-Cache")).toBe("MISS");
@@ -177,7 +177,7 @@ describe("Cloudflare runtime: share links use the Cache API", () => {
         const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret", SHARE_CACHE_SECONDS: off };
         const c = ctx();
         await withSharedSite(env, c);
-        const res = await worker.fetch(new Request("https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
+        const res = await worker.fetch(new Request("https://analytics.example.com/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
         expect(res.status).toBe(200);
         expect(res.headers.get("X-OpenRev-Cache")).toBeNull();
         await c.settle();
@@ -192,7 +192,7 @@ describe("Cloudflare runtime: share links use the Cache API", () => {
     const env = { DB: fakeD1(), OPENREV_SECRET: "test-secret" };
     const c = ctx();
     await withSharedSite(env, c);
-    const res = await worker.fetch(new Request("https://t-a1.openrev.si/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
+    const res = await worker.fetch(new Request("https://analytics.example.com/api/share/cfsharetoken123456/stats/overview?period=7d"), env, c);
     expect(res.status).toBe(200);
     expect(res.headers.get("X-OpenRev-Cache")).toBeNull();
     await c.settle();

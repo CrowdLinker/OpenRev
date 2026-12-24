@@ -399,14 +399,14 @@ describe.each(DATABASES)("password reset (%s)", (name, makeDb) => {
       rt.config.publicUrl = undefined;
       rt.platform = "cloudflare";
       stubEmail();
-      const r = await app.request("https://t-a1.openrev.si/api/auth/password-reset", {
+      const r = await app.request("https://analytics.example.com/api/auth/password-reset", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "10.9.9.9", "X-Forwarded-Host": "attacker.example" },
         body: JSON.stringify({ email }),
       });
       expect(r.status).toBe(200);
       await settle();
-      expect(sent[0].text).toContain("https://t-a1.openrev.si/reset-password#");
+      expect(sent[0].text).toContain("https://analytics.example.com/reset-password#");
       expect(sent[0].text).not.toContain("attacker");
     } finally {
       Object.assign(rt.config, config);
