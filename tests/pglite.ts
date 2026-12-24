@@ -1,15 +1,38 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { migrate } from "../src/server/db/migrations";
+import { inject, onTestFinished } from "vitest";
 import { postgresSize, toPostgresPlaceholders } from "../src/server/db/postgres";
 import { normalizeParams, type Database, type SqlValue, type Statement } from "../src/server/db/types";
 
+/** What pglite-setup.ts prepared, read once per test file. */
+const prepared = new Map<string, Promise<Blob>>();
+function copyOf(file: string): Promise<Blob> {
+  let blob = prepared.get(file);
+  if (!blob) prepared.set(file, (blob = readFile(file).then((bytes) => new Blob([bytes]))));
+  return blob;
+}
+
 /**
- * In-process PostgreSQL (WASM) used to check that every query also runs on Postgres.
- * Mirrors the production adapter in src/server/db/postgres.ts (BIGINT/NUMERIC returned as numbers).
- * `migrate: false` leaves it empty, for upgrade tests that apply older migrations first.
+ * In-process PostgreSQL (WASM) used to check that every query also runs on Postgres. Every call gives a database of its
+ * own, with the full schema. `migrate: false` leaves it empty, for upgrade tests that apply older migrations first.
  */
 export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Database> {
+  const files = inject("pglite");
+  const { pg, db } = openPglite(await copyOf(opts.migrate === false ? files.empty : files.migrated));
+  await pg.waitReady;
+  // A copy holds about 200 MB until it's closed. One made for a whole file (in beforeAll) is closed by its file, or stays.
+  try {
+    onTestFinished(() => db.close!());
+  } catch {
+    // Not in a test.
+  }
+  return db;
+}
+
+/** Mirrors the production adapter in src/server/db/postgres.ts (BIGINT/NUMERIC returned as numbers). */
+export function openPglite(loadDataDir?: Blob): { pg: PGlite; db: Database } {
   const pg = new PGlite({
+    loadDataDir,
     parsers: {
       20: (v: string) => Number(v),
       1700: (v: string) => Number(v),
@@ -65,9 +88,8 @@ export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Databa
       return postgresSize(this);
     },
     async close() {
-      await pg.close();
+      if (!pg.closed) await pg.close();
     },
   };
-  if (opts.migrate !== false) await migrate(db);
-  return db;
+  return { pg, db };
 }

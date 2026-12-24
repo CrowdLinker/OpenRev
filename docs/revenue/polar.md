@@ -21,7 +21,7 @@ OpenRev records Polar orders — one-time purchases, subscription first payments
    | --- | --- |
    | `order.paid` | Every paid order (purchases, subscription creation and renewals) |
    | `order.refunded` | Full and partial refunds |
-   | `subscription.created`, `subscription.canceled`, `subscription.revoked` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional) |
+   | `subscription.created`, `subscription.canceled`, `subscription.revoked` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional). `subscription.created` also tells OpenRev about a free trial |
 
 4. Copy the endpoint **secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration). Paste it exactly as shown; both Polar signing schemes (secrets created before and after 8 September 2026) are supported.
 
@@ -114,7 +114,7 @@ it: add the new id and keep the old one for older orders.
 ## How payments are counted
 
 - Amount: `total_amount` (cents, after discounts, including tax) in the order currency, converted to your site currency.
-- `billing_reason` `purchase` / `subscription_create` → **new**; `subscription_cycle`, `subscription_update`, `subscription_meter_cycle` → **renewal**. Polar sends one `order.paid` per order, so nothing is counted twice.
+- `billing_reason` `purchase` / `subscription_create` → **new**; `subscription_cycle`, `subscription_update`, `subscription_meter_cycle` → **renewal**. The first paid order after a free trial counts as **new** when OpenRev received the trial's `subscription.created`. Polar sends one `order.paid` per order, so nothing is counted twice.
 - `ref` is the order's `checkout_id`, matched with the `checkout_id` the tracker sees on your success page.
 - `order.refunded` carries the cumulative `refunded_amount` + `refunded_tax_amount`; the refund is updated, not duplicated, when more is refunded later.
 - Zero-amount subscription orders (free trials) record a `free_trial` goal instead of a payment.
