@@ -265,7 +265,7 @@ export function v1Routes() {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, installs: true });
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
   });
 
