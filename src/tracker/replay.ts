@@ -206,6 +206,7 @@ const SETTLE_MS = 1000;
     if (stopRecording || left) return;
     masker.sawAll(d);
     let alive = true;
+    const mine = run;
     const end = record({
       ...options(),
       emit(event) {
@@ -215,10 +216,13 @@ const SETTLE_MS = 1000;
           keep(event as unknown as RecordedEvent);
         } catch {
           // Something about this page breaks the masking, so nothing of it is sent.
+          alive = false;
           stop();
         }
       },
     });
+    // That can be over before it's all there: the copy of the page comes first.
+    if (mine !== run) return end?.();
     stopRecording = () => {
       alive = false;
       end?.();
@@ -298,6 +302,8 @@ const SETTLE_MS = 1000;
     busy = true;
     const mine = ++run;
     visit = session();
+    const { pages } = tracker!;
+    const views = pages.length;
     try {
       const [path] = paths();
       const res = await fetch(url, {
@@ -336,7 +342,9 @@ const SETTLE_MS = 1000;
         if (wait > 0) await new Promise((done) => setTimeout(done, wait));
         // Unless consent was withdrawn meanwhile.
         if (mine !== run) return;
-        if (answer.picture) takePicture(answer.picture, path);
+        // Another page was opened meanwhile. Also when it's this address again: the other one can still be on the screen,
+        // and the recording has gone on with that page view.
+        if (answer.picture && views === pages.length) takePicture(answer.picture, path);
         if (answer.ok) resume();
       }
     } catch (err) {
@@ -389,11 +397,12 @@ const SETTLE_MS = 1000;
     } else if (type === "pageview") {
       viewed = Date.now();
       if (id && session() !== visit) stop();
+      // Also without a recording: a picture can be under way.
+      if (isExcluded()) return exclude();
       if (!id) {
         if (session() !== visit) void start();
         return;
       }
-      if (isExcluded()) return exclude();
       if (!stopRecording) return total < PAGE_SIZE ? resume() : undefined;
       counts.p++;
       add("page", { path: masker.hide(paths()[0]) });
