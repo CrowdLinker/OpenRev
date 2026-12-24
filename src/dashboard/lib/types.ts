@@ -220,6 +220,8 @@ export interface SiteMeta {
   searchConsole?: boolean;
   /** The website's server has reported crawler requests. */
   crawlers?: boolean;
+  /** Members only: an app has reported installs. */
+  installs?: boolean;
   /** There are costs this viewer may see. */
   showCosts?: boolean;
   /** Posts on X or Hacker News were found. */
