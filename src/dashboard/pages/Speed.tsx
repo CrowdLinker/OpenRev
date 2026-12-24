@@ -334,7 +334,8 @@ function SpeedTable({ d }: { d: SpeedResponse }) {
       {!rows.length ? (
         <Empty title="Nothing measured in this period" />
       ) : (
-        <div className="overflow-x-auto">
+        // relative: or the hidden words of the ratings stick out of the box, and widen the page.
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm [&_td+td]:pl-4 [&_th+th]:pl-4">
             <thead className="text-xs whitespace-nowrap text-zinc-500">
               <tr>
