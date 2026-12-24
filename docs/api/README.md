@@ -186,6 +186,16 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
 
+### `GET /analytics/installs`
+
+[App installs](../tracking/app-installs.md) of the range by where they came from. `group` is `campaign` (the default), `ad_group` or `ad`. `data` has:
+
+- `installs`, `reinstalls` (not in the installs) and `unknown` (the installs nobody said anything about).
+- `rows`: per `source` and `basis`, with `ad_platform` (`google_ads`, `meta_ads`, `apple_ads` or `tiktok_ads`), `campaign_id` and `campaign` (and the same for `ad_group` and `ad`), `installs`, of which `clicks` and `views` of an ad, `reinstalls`, and `revenue` and `customers`: what these people have paid since, to date.
+- `apple_totals`: [Apple's own totals](../tracking/app-installs.md#totals-from-apple) per `network` and `source_identifier`. Some are the same installs as in `rows`, so don't add them up.
+
+`basis` is what the source rests on: `play` (Google Play), `meta` and `meta_sealed` (Meta's part of it, read or not), `apple_ads`, `website` or `none`. Filters don't apply. Public share links don't have this report.
+
 ### `GET /analytics/search-keywords`
 
 Google search keywords in the range, when [Search Console is connected](../features/search-console.md). Each row has `query`, `clicks`, `impressions`, `ctr`, `position` (average), `page` (the landing page with the most clicks) and `revenue`: an estimate, from the revenue of Google organic visits to each landing page shared between its keywords by clicks. `sort` is `clicks` (default), `revenue` or `impressions`; `limit` defaults to 50. `meta.totals` has `clicks`, `impressions`, `revenue` (shared out) and `organic_revenue` (Google organic revenue on all landing pages). Filters don't apply.
@@ -220,7 +230,7 @@ Full profile: `visitor` (identity and custom properties), `sessions`, `events` (
 
 ### `POST /erase`
 
-Erases a person: visitors, visits, events, goals, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
+Erases a person: visitors, visits, events, goals, app installs, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
 
 ```json
 { "email": "jane@example.com", "preview": true }
@@ -477,6 +487,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.
