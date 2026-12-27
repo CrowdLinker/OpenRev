@@ -20,6 +20,9 @@ const LONG = 92 * DAY;
 /** The last days never have totals yet (SETTLE in rollups.ts), and today isn't over. */
 const LATEST = 4 * DAY;
 
+/** Whether a month of the website's visits is too much for D1, so that its reports go one at a time (routes/stats.ts). */
+export const isBusy = (site: Site): boolean => (site.raw_days ?? Infinity) * DAY < LONG;
+
 export interface Split {
   from: number;
   to: number;

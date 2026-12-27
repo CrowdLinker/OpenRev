@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { d1Database, isD1Overloaded, type D1DatabaseBinding, type D1PreparedStatement } from "../src/server/db/d1";
 import { DatabaseBusyError, type Database } from "../src/server/db/types";
-import { paced } from "../src/server/db/while-busy";
+import { inBackground } from "../src/server/db/while-busy";
 import { testRuntime } from "./helpers";
 
 // When a D1 database uses too much CPU within 10 seconds, D1 refuses its queries for a moment. Reads are tried again
@@ -68,6 +68,17 @@ describe("D1 adapter: overloaded database", () => {
     expect(err.retryAfter).toBeGreaterThan(0);
     expect(String(err.cause)).toContain("overloaded");
     expect(calls).toHaveLength(3);
+  });
+
+  it("doesn't send a slow read again", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["Date"] });
+    const { db, calls, waits } = adapter(1);
+    const read = db.all("SELECT everything");
+    vi.setSystemTime(1500);
+    await expect(read).rejects.toBeInstanceOf(DatabaseBusyError);
+    vi.useRealTimers();
+    expect(calls).toHaveLength(1);
+    expect(waits).toEqual([]);
   });
 
   it("never repeats a write, but still reports it as busy", async () => {
@@ -148,6 +159,34 @@ describe("API: a busy database answers 503 with Retry-After", () => {
     expect(await v1.json()).toMatchObject({ status: "error", error: { code: 503 } });
   });
 
+  it("sends a busy website's reports one query at a time, and says how long they took", async () => {
+    const rt = await testRuntime();
+    const { db } = rt;
+    await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, share_token, created_at) VALUES ('s', 'example.com', 'Example', 'UTC', 'USD', '{}', 'busysharetoken5678', ?)", [Date.now()]);
+    let running = 0;
+    let most = 0;
+    const slow = <A extends unknown[], R>(query: (...args: A) => Promise<R>) => async (...args: A) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return query(...args).finally(() => running--);
+    };
+    rt.db = { ...db, limitedQueries: true, all: slow(db.all) as Database["all"], first: slow(db.first) as Database["first"] };
+    const app = createApp(() => rt);
+    const report = () => app.request("http://openrev.test/api/share/busysharetoken5678/stats/overview?period=30d");
+
+    const quiet = await report();
+    expect(quiet.status).toBe(200);
+    expect(quiet.headers.get("Server-Timing")).toBeNull();
+    expect(most).toBeGreaterThan(1);
+
+    await db.run("UPDATE sites SET raw_days = 9");
+    most = 0;
+    const res = await report();
+    expect(await res.json()).toEqual(await quiet.json());
+    expect(res.headers.get("Server-Timing")).toMatch(/^db;dur=[1-9]\d*$/);
+    expect(most).toBe(1);
+  });
+
   it("answers /api/v1 in its own format when the migration check is busy", async () => {
     const rt = await testRuntime();
     rt.db = busyWhen(rt.db, "FROM _migrations");
@@ -202,7 +241,7 @@ describe("Background work on D1", () => {
   it("sends one query at a time and rests after each", async () => {
     vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
     const { db, log } = slowDb();
-    const slow = paced(db);
+    const slow = inBackground(db);
     const all = Promise.all([slow.first("a"), slow.all("b"), slow.batch([{ sql: "c" }, { sql: "d" }])]);
     await vi.advanceTimersByTimeAsync(2000);
     expect(await all).toEqual([null, [], [{ changes: 1 }, { changes: 1 }]]);
@@ -213,14 +252,14 @@ describe("Background work on D1", () => {
   it("tries what was refused again, and goes on after something that fails", async () => {
     vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
     const { db, log } = slowDb(1);
-    const slow = paced(db);
+    const slow = inBackground(db);
     const write = slow.run("a");
     await vi.advanceTimersByTimeAsync(5000);
     expect(await write).toEqual({ changes: 1 });
     expect(log).toHaveLength(2);
 
     db.all = async () => Promise.reject(new Error("no such table"));
-    const again = paced(db);
+    const again = inBackground(db);
     await expect(again.all("b")).rejects.toThrow("no such table");
     const next = again.first("c");
     await vi.advanceTimersByTimeAsync(1000);
@@ -229,7 +268,7 @@ describe("Background work on D1", () => {
 
   it("changes nothing on other databases", async () => {
     const { db } = await testRuntime();
-    expect(paced(db)).toBe(db);
+    expect(inBackground(db)).toBe(db);
   });
 });
 
@@ -310,7 +349,7 @@ describe("Visits while the database is busy", () => {
     let tries = 0;
     const { db, send } = await busyApp((sql) => (sql.includes("INSERT INTO events") ? (tries++, "before") : false));
     const answer = send({ type: "pageview" });
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(70_000);
     const res = await answer;
     expect(res.status).toBe(503);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");

@@ -25,6 +25,8 @@ export interface D1Options {
 }
 
 const DEFAULT_RETRY_DELAYS = [300, 1000];
+/** A read that was refused only after this long is a big one, or waited behind some. Sending it again would keep D1 busy. */
+const SLOW = 1000;
 
 /**
  * D1 refuses queries while a database is overloaded: too many queued, queued for too long, or too much CPU and memory
@@ -59,11 +61,12 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
    */
   async function call<T>(retry: boolean, fn: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
+      const started = Date.now();
       try {
         return await fn();
       } catch (err) {
         if (!isD1Overloaded(err)) throw err;
-        if (!retry || attempt >= delays.length) throw new DatabaseBusyError(err);
+        if (!retry || attempt >= delays.length || Date.now() - started > SLOW) throw new DatabaseBusyError(err);
         await sleep(Math.round(delays[attempt] * (1 + random())));
       }
     }

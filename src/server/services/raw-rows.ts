@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
-import { paced } from "../db/while-busy";
+import { inBackground } from "../db/while-busy";
 import { archiveDay, archivedDay } from "./archive";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { BACKUP_GAP, takeBatch, type DeleteBudget } from "./retention";
@@ -139,7 +139,7 @@ export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudg
   const done = { marked: 0, cleared: 0 };
   const max = (rt.config.rawMaxGb ?? 0) * GB;
   if (!max) return done;
-  const db = paced(unlimitedReads(rt.db));
+  const db = inBackground(unlimitedReads(rt.db));
 
   // The day RETENTION_DAYS is in the middle of waits until it's over: that job deletes to the minute.
   const cutoff = rt.config.retentionDays ? now - rt.config.retentionDays * DAY : 0;

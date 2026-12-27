@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
+import { paced } from "../db/while-busy";
 import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
@@ -9,6 +10,7 @@ import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
+import { isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
@@ -82,6 +84,17 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
  */
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
+
+  // On D1, one query at a time, with a rest after each. The dashboard hears how long they took, and rests too (its
+  // lib/requests.ts): together, a page's reports would use up what D1 allows, and then it refuses visits.
+  app.use("*", async (c, next) => {
+    const rt = c.get("rt");
+    if (!rt.db.limitedQueries || !isBusy(c.get("site"))) return next();
+    const db = paced(rt.db, { rest: 1, again: false });
+    c.set("rt", { ...rt, db });
+    await next();
+    c.header("Server-Timing", `db;dur=${db.worked?.() ?? 0}`);
+  });
 
   // The Revenue tab shows the overview's revenue cards and the revenue breakdowns too.
   app.get("/overview", async (c) => {

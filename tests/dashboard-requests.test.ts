@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createLimiter, isStatsRequest, retryDelayMs, sleep } from "../src/dashboard/lib/requests";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLimiter, databaseTime, isStatsRequest, retryDelayMs, sleep } from "../src/dashboard/lib/requests";
 
 // The dashboard runs its reports a few at a time, so one page load doesn't send a dozen database-heavy requests at
 // once, and waits out a 503 (database busy) before asking again.
@@ -12,6 +12,45 @@ function deferred() {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("dashboard request pacing", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it("runs heavy reports one at a time, with a rest after each", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    const limiter = createLimiter(4);
+    const started: string[] = [];
+    /** A page's reports: each takes `ms`, all of it in the database. */
+    const page = (name: string, count: number, ms: number) =>
+      Promise.all(
+        Array.from({ length: count }, (_, i) =>
+          limiter.run(async () => {
+            started.push(`${name}${i} ${Date.now()}`);
+            await sleep(ms);
+            limiter.took(ms);
+          }),
+        ),
+      );
+    // Nothing is known yet.
+    let done = page("a", 4, 10);
+    await vi.advanceTimersByTimeAsync(10);
+    await done;
+    expect(started.splice(0)).toEqual(["a0 0", "a1 0", "a2 0", "a3 0"]);
+    // From now on the first one goes alone. It's light, so the others go together.
+    done = page("b", 4, 10);
+    await vi.advanceTimersByTimeAsync(100);
+    await done;
+    expect(started.splice(0)).toEqual(["b0 10", "b1 20", "b2 20", "b3 20"]);
+    done = page("c", 3, 1000);
+    await vi.advanceTimersByTimeAsync(6000);
+    await done;
+    expect(started.splice(0)).toEqual(["c0 110", "c1 2110", "c2 4110"]);
+  });
+
+  it("reads the database time only where the server sends it", () => {
+    expect(databaseTime("db;dur=1234")).toBe(1234);
+    expect(databaseTime("cfCacheStatus;desc=DYNAMIC, db;dur=0")).toBe(0);
+    for (const other of [null, "", "app;dur=5", "mydb;dur=5"]) expect(databaseTime(other)).toBeNull();
+  });
+
   it("runs at most N requests at once, the rest in order", async () => {
     const limiter = createLimiter(2);
     const gates = Array.from({ length: 5 }, deferred);

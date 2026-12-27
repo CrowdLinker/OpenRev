@@ -1,9 +1,9 @@
 import { DatabaseBusyError, type Database } from "./types";
 
-/** Waits between tries, in milliseconds. D1 refuses queries for up to 10 seconds, and can do so twice in a row. */
-const WAITS = [1000, 2000, 4000, 6000, 8000];
-/** No new try after this long: Workers end background work 30 seconds after the visitor has left. */
-const GIVE_UP = 24_000;
+/** Waits between tries, in milliseconds. D1 refuses queries for up to 10 seconds, and can do so several times in a row. */
+const WAITS = [1000, 2000, 4000, 6000, 8000, 8000, 8000, 8000, 8000];
+/** No new try after this long. For a visitor who has left, Workers end it 30 seconds after that. */
+const GIVE_UP = 50_000;
 
 /**
  * Runs `task` again while the database refuses it as overloaded (DatabaseBusyError). For what nobody will send again,
@@ -23,18 +23,17 @@ export async function whileBusy<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-/** After each query, the database is left alone for this many times as long as the query took. */
-const REST = 2;
-
 /**
- * For background work that reads a lot, such as daily totals. D1 allows about 5 seconds of work in any 10, and refuses
- * everything after that, visits included. So there, this sends one query at a time, rests after each, and tries again
- * what is refused: D1 hasn't done it then. Other databases stay as they are.
+ * For work that reads a lot, such as daily totals or a busy website's reports. D1 allows about 5 seconds of work in any
+ * 10, and refuses everything after that, visits included. So there, this sends one query at a time, and after each it
+ * leaves the database alone for `rest` times as long as the query took. With `again`, it tries again what is refused:
+ * D1 hasn't done it then. Other databases stay as they are.
  */
-export function paced(db: Database): Database {
+export function paced(db: Database, { rest, again }: { rest: number; again: boolean }): Database & { worked?: () => number } {
   if (!db.limitedQueries) return db;
   let last: Promise<unknown> = Promise.resolve();
   let ready = 0;
+  let worked = 0;
   const inTurn =
     <A extends unknown[], R>(query: (...args: A) => Promise<R>) =>
     (...args: A): Promise<R> => {
@@ -43,9 +42,11 @@ export function paced(db: Database): Database {
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         const started = Date.now();
         try {
-          return await whileBusy(() => query.apply(db, args));
+          return await (again ? whileBusy(() => query.apply(db, args)) : query.apply(db, args));
         } finally {
-          ready = Date.now() + REST * (Date.now() - started);
+          const took = Date.now() - started;
+          worked += took;
+          ready = Date.now() + rest * took;
         }
       });
       last = mine.catch(() => {});
@@ -59,5 +60,10 @@ export function paced(db: Database): Database {
     batch: inTurn(db.batch),
     reads: db.reads && inTurn(db.reads),
     withoutReadLimit: undefined,
+    /** How long its queries took so far, in milliseconds, with the time they waited in D1's queue. */
+    worked: () => worked,
   };
 }
+
+/** For the scheduled jobs: nobody waits for them. */
+export const inBackground = (db: Database): Database => paced(db, { rest: 2, again: true });

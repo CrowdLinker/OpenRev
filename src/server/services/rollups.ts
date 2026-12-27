@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
-import { paced } from "../db/while-busy";
+import { inBackground } from "../db/while-busy";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { randomId } from "../lib/ids";
 import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
@@ -599,7 +599,7 @@ async function setRawDays(db: Database): Promise<void> {
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
 export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
   if (!rt.config.rawMaxGb || !(await haveBegun(rt))) return 0;
-  const db = paced(unlimitedReads(rt.db));
+  const db = inBackground(unlimitedReads(rt.db));
   const problems = await rollupProblems(db);
   await deleteOldDrafts(db, problems);
   let done = 0;
