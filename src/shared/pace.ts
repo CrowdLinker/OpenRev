@@ -18,7 +18,8 @@ export function createPace(free: number): Pace {
   return {
     worked(ms) {
       const now = Date.now();
-      debt = Math.max(0, debt - (now - at) / REST) + ms;
+      // Only the time in between was a rest.
+      debt = Math.max(0, debt - Math.max(0, now - at - ms) / REST) + ms;
       at = now;
     },
     rest: () => Math.max(0, Math.ceil((debt - free) * REST - (Date.now() - at))),

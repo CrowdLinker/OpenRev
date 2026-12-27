@@ -39,18 +39,18 @@ describe("dashboard request pacing", () => {
     await vi.advanceTimersByTimeAsync(100);
     await done;
     expect(started.splice(0)).toEqual(["b0 10", "b1 20", "b2 20", "b3 20"]);
-    // Two seconds are free, and what's more costs twice as long.
+    // Two seconds are free, less the 40 ms of the pages before, and what's more costs twice as long.
     done = page("c", 3, 3000);
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(25_000);
     await done;
-    expect(started.splice(0)).toEqual(["c0 110", "c1 5110", "c2 11110"]);
+    expect(started.splice(0)).toEqual(["c0 110", "c1 5190", "c2 14190"]);
     // Then a quiet website: its first page still begins with one report, and after that they go together again.
     for (const name of ["d", "e"]) {
       done = page(name, 2, 10, false);
       await vi.advanceTimersByTimeAsync(20);
       await done;
     }
-    expect(started).toEqual(["d0 20110", "d1 20120", "e0 20130", "e1 20130"]);
+    expect(started).toEqual(["d0 25110", "d1 25120", "e0 25130", "e1 25130"]);
   });
 
   it("reads the database time only where the server sends it", () => {
