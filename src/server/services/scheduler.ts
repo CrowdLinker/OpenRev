@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED, writeTogether } from "../db/query-budget";
+import { whileBusy } from "../db/while-busy";
 import type { Statement } from "../db/types";
 import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
@@ -148,8 +149,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
       // So RETENTION_DAYS doesn't wait for totals that nobody makes.
       rt = { ...rt, config: { ...rt.config, rawMaxGb: undefined } };
     } else {
-      // About 17 queries per day that's added up, and a day that changed later can come on top.
-      job("rollups", 60_000, 50, () => rollUp(rt, now, { days: Math.min(8, Math.floor((queriesLeft(rt) - 25) / 17)), until: Date.now() + 20_000 }));
+      // About 27 queries per day that's added up, and a day that changed later can come on top. On D1 it rests in between.
+      const time = rt.db.limitedQueries ? 45_000 : 20_000;
+      job("rollups", 60_000, 60, () => rollUp(rt, now, { days: Math.min(8, Math.floor((queriesLeft(rt) - 25) / 27)), until: Date.now() + time }));
       job("make-room", 60_000, ROOM_QUERIES, () => makeRoom(rt, now));
     }
   }
@@ -224,6 +226,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
       console.error(`[openrev] scheduled job ${name} failed:`, err);
     }
   }
-  if (ended.length) await rt.db.batch(ended).catch((err) => console.error("[openrev] noting that a scheduled job is done failed:", err));
+  // A busy database is worth waiting for: a job without its end counts as stopped, and begins again 20 minutes later.
+  if (ended.length) await whileBusy(() => rt.db.batch(ended)).catch((err) => console.error("[openrev] noting that a scheduled job is done failed:", err));
   return ran;
 }

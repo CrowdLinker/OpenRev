@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
+import { paced } from "../db/while-busy";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { randomId } from "../lib/ids";
 import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
@@ -437,8 +438,9 @@ async function buildDay(db: Database, site: Draft, start: number, end: number, n
     goalHours(site, start, end),
   ];
   // A few at a time: a batch is one query towards D1's limit per invocation, but holds up every other query while it runs.
-  for (let i = 0; i < inserts.length; i += 5) {
-    await db.batch(inserts.slice(i, i + 5));
+  const together = db.limitedQueries ? 2 : 5;
+  for (let i = 0; i < inserts.length; i += together) {
+    await db.batch(inserts.slice(i, i + together));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   const props = await propStats(db, site, start, end);
@@ -574,7 +576,7 @@ async function addUpOnce(db: Database, site: Site, day: { start: number; end: nu
 }
 
 export interface RollUpBudget {
-  /** Days this run may still add up. Each takes about 16 D1 queries, of the 1,000 one Worker invocation may run. */
+  /** Days this run may still add up. Each takes about 27 D1 queries, of the 1,000 one Worker invocation may run. */
   days: number;
   /** When to stop, on the clock of `Date.now()`. */
   until: number;
@@ -597,7 +599,7 @@ async function setRawDays(db: Database): Promise<void> {
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
 export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
   if (!rt.config.rawMaxGb || !(await haveBegun(rt))) return 0;
-  const db = unlimitedReads(rt.db);
+  const db = paced(unlimitedReads(rt.db));
   const problems = await rollupProblems(db);
   await deleteOldDrafts(db, problems);
   let done = 0;

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { d1Database, isD1Overloaded, type D1DatabaseBinding, type D1PreparedStatement } from "../src/server/db/d1";
 import { DatabaseBusyError, type Database } from "../src/server/db/types";
+import { paced } from "../src/server/db/while-busy";
 import { testRuntime } from "./helpers";
 
 // When a D1 database uses too much CPU within 10 seconds, D1 refuses its queries for a moment. Reads are tried again
@@ -169,6 +170,66 @@ describe("API: a busy database answers 503 with Retry-After", () => {
     expect(instance.status).toBe(503);
     expect(instance.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect(await instance.json()).toEqual({ error: "The database is busy. Try again in a few seconds." });
+  });
+});
+
+describe("Background work on D1", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  /** A database whose queries each take 100 ms. The first `refusals` of them are refused. */
+  function slowDb(refusals = 0) {
+    const log: string[] = [];
+    let running = 0;
+    const query = async (sql: string) => {
+      const at = Date.now();
+      expect(running++).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      running--;
+      log.push(`${sql} ${at}`);
+      if (refusals-- > 0) throw new DatabaseBusyError(new Error(OVERLOADED));
+    };
+    const db = {
+      dialect: "sqlite",
+      limitedQueries: true,
+      all: async (sql: string) => (await query(sql), []),
+      first: async (sql: string) => (await query(sql), null),
+      run: async (sql: string) => (await query(sql), { changes: 1 }),
+      batch: async (list: { sql: string }[]) => (await query(list.map((s) => s.sql).join("+")), list.map(() => ({ changes: 1 }))),
+    } as unknown as Database;
+    return { db, log };
+  }
+
+  it("sends one query at a time and rests after each", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    const { db, log } = slowDb();
+    const slow = paced(db);
+    const all = Promise.all([slow.first("a"), slow.all("b"), slow.batch([{ sql: "c" }, { sql: "d" }])]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await all).toEqual([null, [], [{ changes: 1 }, { changes: 1 }]]);
+    // 100 ms of work, then 200 ms of rest.
+    expect(log).toEqual(["a 0", "b 300", "c+d 600"]);
+  });
+
+  it("tries what was refused again, and goes on after something that fails", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    const { db, log } = slowDb(1);
+    const slow = paced(db);
+    const write = slow.run("a");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await write).toEqual({ changes: 1 });
+    expect(log).toHaveLength(2);
+
+    db.all = async () => Promise.reject(new Error("no such table"));
+    const again = paced(db);
+    await expect(again.all("b")).rejects.toThrow("no such table");
+    const next = again.first("c");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await next).toBeNull();
+  });
+
+  it("changes nothing on other databases", async () => {
+    const { db } = await testRuntime();
+    expect(paced(db)).toBe(db);
   });
 });
 
