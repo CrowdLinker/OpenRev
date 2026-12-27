@@ -25,7 +25,6 @@ function flakyD1(refusals: number, error = OVERLOADED) {
   const statement = (sql: string): D1PreparedStatement => ({
     bind: () => statement(sql),
     all: <T>() => attempt(sql, { results: [{ n: 1 }] as T[] }),
-    first: <T>() => attempt(sql, { n: 1 } as T),
     run: () => attempt(sql, { meta: { changes: 1 } }),
   });
   const binding: D1DatabaseBinding = {
@@ -68,6 +67,19 @@ describe("D1 adapter: overloaded database", () => {
     expect(err.retryAfter).toBeGreaterThan(0);
     expect(String(err.cause)).toContain("overloaded");
     expect(calls).toHaveLength(3);
+  });
+
+  it("counts how long D1 worked, however the query was sent", async () => {
+    const statement: D1PreparedStatement = { bind: () => statement, all: async <T>() => ({ results: [{ n: 1 }] as T[], meta: { duration: 5 } }), run: async () => ({ meta: { changes: 1, duration: 7 } }) };
+    const db = d1Database({ prepare: () => statement, batch: async (list) => list.map(() => ({ results: [], meta: { duration: 10 } })) });
+    expect(await db.first("SELECT 1 AS n")).toEqual({ n: 1 });
+    expect(db.busyMs!()).toBe(5);
+    await db.all("SELECT 1 AS n");
+    await db.run("UPDATE sites SET name = 'a'");
+    expect(db.busyMs!()).toBe(17);
+    await db.batch([{ sql: "DELETE FROM a" }, { sql: "DELETE FROM b" }]);
+    await db.reads!([{ sql: "SELECT 1" }]);
+    expect(db.busyMs!()).toBe(47);
   });
 
   it("doesn't send a slow read again", async () => {
@@ -170,7 +182,8 @@ describe("API: a busy database answers 503 with Retry-After", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       return query(...args).finally(() => running--);
     };
-    rt.db = { ...db, limitedQueries: true, all: slow(db.all) as Database["all"], first: slow(db.first) as Database["first"] };
+    let busy = 0;
+    rt.db = { ...db, limitedQueries: true, busyMs: () => (busy += 3), all: slow(db.all) as Database["all"], first: slow(db.first) as Database["first"] };
     const app = createApp(() => rt);
     const report = () => app.request("http://openrev.test/api/share/busysharetoken5678/stats/overview?period=30d");
 
@@ -219,6 +232,7 @@ describe("Background work on D1", () => {
   function slowDb(refusals = 0) {
     const log: string[] = [];
     let running = 0;
+    let busy = 0;
     const query = async (sql: string) => {
       const at = Date.now();
       expect(running++).toBe(0);
@@ -226,10 +240,12 @@ describe("Background work on D1", () => {
       running--;
       log.push(`${sql} ${at}`);
       if (refusals-- > 0) throw new DatabaseBusyError(new Error(OVERLOADED));
+      busy += 100;
     };
     const db = {
       dialect: "sqlite",
       limitedQueries: true,
+      busyMs: () => busy,
       all: async (sql: string) => (await query(sql), []),
       first: async (sql: string) => (await query(sql), null),
       run: async (sql: string) => (await query(sql), { changes: 1 }),

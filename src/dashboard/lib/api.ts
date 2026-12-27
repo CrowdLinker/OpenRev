@@ -34,7 +34,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     });
     const text = await res.text();
     const ms = databaseTime(res.headers.get("Server-Timing"));
-    if (ms !== null && isStatsRequest(method, path)) statsRequests.took(ms);
+    if (isStatsRequest(method, path) && (res.ok || ms !== null)) statsRequests.took(ms);
     return { res, text };
   };
   let res: Response;

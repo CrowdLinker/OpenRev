@@ -145,8 +145,8 @@ load can reach that limit. OpenRev handles it like this:
 - If the database is still busy, the request answers `503` with `Retry-After: 5` instead of `500`, and the dashboard
   waits and tries again (twice).
 - The dashboard runs at most four reports at a time. With `RAW_MAX_GB`, a busy website's reports read [daily
-  totals](busy-websites.md). Those that need the visits themselves, such as reports with a filter, then go one at a time
-  with a rest after each, so a long range can take a minute to load.
+  totals](busy-websites.md). Those that need the visits themselves, such as reports with a filter, go one at a time
+  once they're a lot of work, with rests in between. So a long range can take a minute to load.
 - Adding up daily totals and deleting old visits rest after each query too.
 - Public dashboard links (`/share/<token>`) are cached for `SHARE_CACHE_SECONDS` (default 60 seconds) through the
   [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/), so many visitors opening the same link

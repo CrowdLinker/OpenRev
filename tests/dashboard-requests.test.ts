@@ -19,13 +19,13 @@ describe("dashboard request pacing", () => {
     const limiter = createLimiter(4);
     const started: string[] = [];
     /** A page's reports: each takes `ms`, all of it in the database. */
-    const page = (name: string, count: number, ms: number) =>
+    const page = (name: string, count: number, ms: number, busy = true) =>
       Promise.all(
         Array.from({ length: count }, (_, i) =>
           limiter.run(async () => {
             started.push(`${name}${i} ${Date.now()}`);
             await sleep(ms);
-            limiter.took(ms);
+            limiter.took(busy ? ms : null);
           }),
         ),
       );
@@ -39,10 +39,18 @@ describe("dashboard request pacing", () => {
     await vi.advanceTimersByTimeAsync(100);
     await done;
     expect(started.splice(0)).toEqual(["b0 10", "b1 20", "b2 20", "b3 20"]);
-    done = page("c", 3, 1000);
-    await vi.advanceTimersByTimeAsync(6000);
+    // Two seconds are free, and what's more costs twice as long.
+    done = page("c", 3, 3000);
+    await vi.advanceTimersByTimeAsync(20_000);
     await done;
-    expect(started.splice(0)).toEqual(["c0 110", "c1 2110", "c2 4110"]);
+    expect(started.splice(0)).toEqual(["c0 110", "c1 5110", "c2 11110"]);
+    // Then a quiet website: its first page still begins with one report, and after that they go together again.
+    for (const name of ["d", "e"]) {
+      done = page(name, 2, 10, false);
+      await vi.advanceTimersByTimeAsync(20);
+      await done;
+    }
+    expect(started).toEqual(["d0 20110", "d1 20120", "e0 20130", "e1 20130"]);
   });
 
   it("reads the database time only where the server sends it", () => {

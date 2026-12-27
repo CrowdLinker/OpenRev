@@ -82,18 +82,20 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
  * Read-only analytics endpoints. Mounted for signed-in members (/api/sites/:siteId/stats)
  * and for public share links (/api/share/:token/stats). Expects `site` and `canSeeRevenue` to be set.
  */
+/** A report may keep D1 busy for this long before it rests, in milliseconds. */
+const FREE_WORK = 1500;
+
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
-  // On D1, one query at a time, with a rest after each. The dashboard hears how long they took, and rests too (its
-  // lib/requests.ts): together, a page's reports would use up what D1 allows, and then it refuses visits.
+  // On D1, one query at a time, with rests once they're a lot of work. The dashboard hears how much it was, and rests too
+  // (its lib/requests.ts): together, a page's reports would use up what D1 allows, and then it refuses visits.
   app.use("*", async (c, next) => {
     const rt = c.get("rt");
     if (!rt.db.limitedQueries || !isBusy(c.get("site"))) return next();
-    const db = paced(rt.db, { rest: 1, again: false });
-    c.set("rt", { ...rt, db });
+    c.set("rt", { ...rt, db: paced(rt.db, { free: FREE_WORK, again: false }) });
     await next();
-    c.header("Server-Timing", `db;dur=${db.worked?.() ?? 0}`);
+    c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}`);
   });
 
   // The Revenue tab shows the overview's revenue cards and the revenue breakdowns too.
