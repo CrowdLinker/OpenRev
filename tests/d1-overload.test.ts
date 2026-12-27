@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { d1Database, isD1Overloaded, type D1DatabaseBinding, type D1PreparedStatement } from "../src/server/db/d1";
 import { DatabaseBusyError, type Database } from "../src/server/db/types";
@@ -169,5 +169,110 @@ describe("API: a busy database answers 503 with Retry-After", () => {
     expect(instance.status).toBe(503);
     expect(instance.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect(await instance.json()).toEqual({ error: "The database is busy. Try again in a few seconds." });
+  });
+});
+
+describe("Visits while the database is busy", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const START = Date.UTC(2026, 5, 10, 12);
+
+  /** An app with one website whose database refuses writes as long as `busy(sql)` says so, before or after doing them. */
+  async function busyApp(busy: (sql: string) => false | "before" | "after") {
+    const rt = await testRuntime();
+    const { db } = rt;
+    await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [`busy-${Math.random()}`, "example.com", "Example", "UTC", "USD", "{}", START]);
+    const id = (await db.first<{ id: string }>("SELECT id FROM sites"))!.id;
+    const refuse = () => {
+      throw new DatabaseBusyError(new Error(OVERLOADED));
+    };
+    const guard = async <T>(sql: string, run: () => Promise<T>): Promise<T> => {
+      const when = busy(sql);
+      if (when === "before") refuse();
+      const result = await run();
+      if (when === "after") refuse();
+      return result;
+    };
+    rt.db = {
+      ...db,
+      all: (sql, params) => guard(sql, () => db.all(sql, params)),
+      first: (sql, params) => guard(sql, () => db.first(sql, params)),
+      batch: (statements) => guard(statements.map((s) => s.sql).join(";"), () => db.batch(statements)),
+    } as Database;
+    const background: Promise<unknown>[] = [];
+    rt.waitUntil = (p) => void background.push(p);
+    const app = createApp(() => rt);
+    vi.useFakeTimers({ now: START, toFake: ["setTimeout", "Date"] });
+    const send = (body: object) =>
+      Promise.resolve(
+        app.request("http://openrev.test/api/events", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain", "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36" },
+          body: JSON.stringify({ websiteId: id, href: "https://example.com/pricing", visitorId: "visitor-0001-abcd", sessionId: "session-0001-abcd", ...body }),
+        }),
+      );
+    return { rt, db, send, background };
+  }
+
+  it("stores a visit once the database answers again, with the time it came in", async () => {
+    let until = START + 9_000;
+    const { db, send, background } = await busyApp((sql) => (sql.includes("INSERT INTO events") && Date.now() < until ? "before" : false));
+    const answer = send({ type: "pageview" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const res = await answer;
+    // Kept going by the runtime too, for a visitor who leaves meanwhile.
+    expect(background.length).toBeGreaterThan(0);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(await db.all("SELECT ts, path FROM events")).toEqual([{ ts: START, path: "/pricing" }]);
+    expect(await db.all("SELECT started_at, pageviews FROM sessions")).toEqual([{ started_at: START, pageviews: 1 }]);
+
+    // The next one, while it's busy again, is one more pageview of the same visit.
+    until = Date.now() + 5_000;
+    const next = send({ type: "pageview", href: "https://example.com/docs" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await next).status).toBe(202);
+    expect(await db.all("SELECT pageviews FROM sessions")).toEqual([{ pageviews: 2 }]);
+  });
+
+  it("doesn't store it twice if the database had stored it after all", async () => {
+    let refusals = 1;
+    const { db, send } = await busyApp((sql) => (sql.includes("INSERT INTO events") && refusals-- > 0 ? "after" : false));
+    const answer = send({ type: "goal", name: "signup" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await answer).status).toBe(202);
+    expect(await db.all("SELECT name FROM events")).toEqual([{ name: "signup" }]);
+    expect(await db.all("SELECT goals FROM sessions")).toEqual([{ goals: 1 }]);
+  });
+
+  it("gives up after a while, with an answer the page can read", async () => {
+    let tries = 0;
+    const { db, send } = await busyApp((sql) => (sql.includes("INSERT INTO events") ? (tries++, "before") : false));
+    const answer = send({ type: "pageview" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    const res = await answer;
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(res.headers.get("Retry-After")).toBe("5");
+    expect(await res.json()).toEqual({ ok: false, reason: "busy" });
+    expect(tries).toBeGreaterThanOrEqual(5);
+    expect(await db.all("SELECT id FROM events")).toEqual([]);
+  });
+
+  it("waits for the migration check of a new isolate too", async () => {
+    const { rt, db, send } = await busyApp((sql) => (sql.includes("_migrations") && Date.now() < START + 4_000 ? "before" : false));
+    rt.dbKey = {};
+    const answer = send({ type: "pageview" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await answer).status).toBe(202);
+    expect(await db.all("SELECT path FROM events")).toEqual([{ path: "/pricing" }]);
+  });
+
+  it("doesn't try again when something else is wrong", async () => {
+    const { db, send } = await busyApp(() => false);
+    const broken = vi.spyOn(console, "error").mockImplementation(() => {});
+    await db.exec("DROP TABLE events");
+    expect((await send({ type: "pageview" })).status).toBe(500);
+    broken.mockRestore();
   });
 });

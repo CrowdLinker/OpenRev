@@ -1254,6 +1254,14 @@ ALTER TABLE payment_links ADD COLUMN paid_until BIGINT;
 CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, billed_at) WHERE billed_at IS NOT NULL;
 `,
   },
+  {
+    id: 39,
+    name: "days a report may read visits for",
+    // Set on D1 only, from how busy the website is (services/rollups.ts). NULL: no limit of its own.
+    sql: `
+ALTER TABLE sites ADD COLUMN raw_days INTEGER;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

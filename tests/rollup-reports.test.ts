@@ -189,3 +189,16 @@ it("uses the totals for long ranges even while the raw rows are there, and never
   expect(splitRange({} as Site, 0, 1002 * DAY)).toBeNull();
   expect(splitRange({ ...site, raw_from: 995 * DAY } as Site, 990 * DAY, 993 * DAY)).toEqual({ from: 990 * DAY, to: 993 * DAY, cut: 993 * DAY });
 });
+
+it("uses them sooner on a website that is too busy for D1", () => {
+  const site = { rolled_until: 1000 * DAY, raw_days: 9 } as Site;
+  expect(splitRange(site, 996 * DAY, 1003 * DAY)).toBeNull();
+  // The last days have no totals yet. That doesn't matter as long as they're few.
+  expect(splitRange(site, 993 * DAY, 1003 * DAY)).toEqual({ from: 993 * DAY, to: 1003 * DAY, cut: 1000 * DAY });
+  expect(splitRange(site, 973 * DAY, 1003 * DAY)).toEqual({ from: 973 * DAY, to: 1003 * DAY, cut: 1000 * DAY });
+  // Still adding up the older days: most of the range would have to be read anyway.
+  expect(splitRange(site, 990 * DAY, 1020 * DAY)).toBeNull();
+  // A quiet one has no limit of its own.
+  expect(splitRange({ ...site, raw_days: 3000 }, 973 * DAY, 1003 * DAY)).toBeNull();
+  expect(splitRange({ ...site, raw_days: null }, 973 * DAY, 1003 * DAY)).toBeNull();
+});

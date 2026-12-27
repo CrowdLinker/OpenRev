@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { publicUrl, VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
 import { DatabaseBusyError } from "./db/types";
+import { whileBusy } from "./db/while-busy";
 import { prefixLocation, requestBasePath } from "./lib/base-path";
 import {
   isProxyOffRoute,
@@ -106,7 +107,13 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     if (rt.config.proxyAuth) reportProxyAuthProblems(rt.config);
     const path = c.req.path;
     if (path.startsWith("/api") || path.startsWith("/mcp")) {
-      await ensureMigrated(rt.db, rt.dbKey ?? rt.db);
+      const check = () => ensureMigrated(rt.db, rt.dbKey ?? rt.db);
+      if (path === "/api/events" || path === "/api/event") {
+        // Nobody sends an event again (routes/public.ts), so it waits for a busy database here too.
+        const ready = whileBusy(check);
+        rt.waitUntil(ready.catch(() => {}));
+        await ready;
+      } else await check();
     }
     await next();
   });

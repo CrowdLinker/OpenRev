@@ -1,11 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getClientIpInfo, getPeerIp, publicUrl, type AppEnv } from "../context";
+import { DatabaseBusyError } from "../db/types";
+import { whileBusy } from "../db/while-busy";
 import { geoFromHeaders } from "../lib/geo";
+import { uuid } from "../lib/ids";
 import { cachedShareStats } from "../lib/share-cache";
 import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
-import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
+import { ingestEvent, type IncomingEvent, type IngestResult, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
@@ -58,7 +61,20 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const result = await ingestEvent(rt, body, await requestMeta(c));
+    const meta = await requestMeta(c);
+    const arrival = { id: uuid(), at: Date.now() };
+    // The page doesn't send it again, so a database that's busy for a moment must not lose the visit.
+    const storing = whileBusy(() => ingestEvent(rt, body, meta, arrival));
+    // On Workers this goes on when the visitor leaves meanwhile.
+    rt.waitUntil(storing.catch(() => {}));
+    let result: IngestResult;
+    try {
+      result = await storing;
+    } catch (err) {
+      if (!(err instanceof DatabaseBusyError)) throw err;
+      console.warn("[openrev] An event was lost:", err.message);
+      return c.json({ ok: false, reason: "busy" }, 503, { ...corsHeaders, "Retry-After": String(err.retryAfter) });
+    }
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
     return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent")).catch(noFiles)) } : result, 202, corsHeaders);
   };

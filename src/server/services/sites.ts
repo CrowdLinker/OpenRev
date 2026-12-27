@@ -68,6 +68,8 @@ export interface Site {
   rolled_until?: number;
   /** Raw visits before this may be gone: their days are known by their totals only. Absent when every visit is kept. */
   raw_from?: number;
+  /** On D1: reports over more days than this read the daily totals, since that many visits would overload the database. */
+  raw_days?: number | null;
   /** The share of visits whose page speed is measured (services/speed.ts). Null: all. */
   speed_rate?: number | null;
 }
