@@ -381,7 +381,7 @@ describe("Visits while the database is busy", () => {
     const answer = send({ type: "pageview" });
     await vi.advanceTimersByTimeAsync(20_000);
     expect((await answer).status).toBe(202);
-    expect(await db.all("SELECT path FROM events")).toEqual([{ path: "/pricing" }]);
+    expect(await db.all("SELECT ts, path FROM events")).toEqual([{ ts: START, path: "/pricing" }]);
   });
 
   it("doesn't try again when something else is wrong", async () => {

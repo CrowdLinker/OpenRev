@@ -62,7 +62,7 @@ export function publicRoutes() {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
     const meta = await requestMeta(c);
-    const arrival = { id: uuid(), at: Date.now() };
+    const arrival = { id: uuid(), at: c.get("arrivedAt") ?? Date.now() };
     // The page doesn't send it again, so a database that's busy for a moment must not lose the visit.
     const storing = whileBusy(() => ingestEvent(rt, body, meta, arrival));
     // On Workers this goes on when the visitor leaves meanwhile.

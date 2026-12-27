@@ -590,9 +590,12 @@ export async function haveBegun(rt: Runtime): Promise<boolean> {
   return !!max && ((await db.size?.()) ?? 0) >= Math.min(max / 2, rt.db.limitedQueries ? BUSY_GB : Infinity) * GB;
 }
 
-/** Sets how many days of visits a report may read (`sites.raw_days`), from the pageviews of the last 30 days with totals. */
+/**
+ * Sets how many days of visits a report may read (`sites.raw_days`), from the pageviews of the last 30 days with totals.
+ * Days without visits have no row, but count: from the first one with visits on.
+ */
 async function setRawDays(db: Database): Promise<void> {
-  const days = `(SELECT MAX(2, CAST(${RAW_PAGEVIEWS} / MAX(1.0, AVG(d.pageviews)) AS INTEGER)) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts >= sites.rolled_until - ${30 * DAY})`;
+  const days = `(SELECT MAX(2, CAST(${RAW_PAGEVIEWS} / MAX(1.0, SUM(d.pageviews) * ${DAY}.0 / MAX(${DAY}, sites.rolled_until - MIN(d.ts))) AS INTEGER)) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts >= sites.rolled_until - ${30 * DAY})`;
   await db.run(`UPDATE sites SET raw_days = ${days} WHERE rolled_until IS NOT NULL AND COALESCE(raw_days, 0) <> COALESCE(${days}, 0)`);
 }
 

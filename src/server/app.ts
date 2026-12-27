@@ -110,6 +110,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
       const check = () => ensureMigrated(rt.db, rt.dbKey ?? rt.db);
       if (path === "/api/events" || path === "/api/event") {
         // Nobody sends an event again (routes/public.ts), so it waits for a busy database here too.
+        c.set("arrivedAt", Date.now());
         const ready = whileBusy(check);
         rt.waitUntil(ready.catch(() => {}));
         await ready;

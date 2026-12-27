@@ -207,6 +207,13 @@ describe.each([
     const days = (await getSite(db, SITE))!.raw_days!;
     expect(days).toBeGreaterThanOrEqual(9);
     expect(days).toBeLessThan(14);
+
+    // With visits on the first and the last day only, the days in between count as well.
+    await db.run("DELETE FROM rollup_days WHERE ts = (SELECT MAX(ts) FROM rollup_days)");
+    await db.run("UPDATE sites SET rolled_until = (SELECT MAX(ts_end) FROM rollup_days)");
+    await db.run("DELETE FROM rollup_days WHERE ts > (SELECT MIN(ts) FROM rollup_days)");
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBe(1);
+    expect((await getSite(db, SITE))!.raw_days).toBeGreaterThan(30);
   });
 
   it("leaves days alone that ended less than two days ago, and skips empty ones", async () => {

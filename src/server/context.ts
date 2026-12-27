@@ -161,6 +161,8 @@ export type AppEnv = {
     canSeeRevenue: boolean;
     /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
     basePath: string;
+    /** When an event came in. It may wait for a busy database after that (app.ts). */
+    arrivedAt?: number;
   };
 };
 

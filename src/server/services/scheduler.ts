@@ -12,7 +12,7 @@ import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
-import { makeRoom } from "./raw-rows";
+import { makeRoom, roomBudget } from "./raw-rows";
 import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from "./replay";
 import { deleteBudget, deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
@@ -152,7 +152,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
       // About 27 queries per day that's added up, and a day that changed later can come on top. On D1 it rests in between.
       const time = rt.db.limitedQueries ? 45_000 : 20_000;
       job("rollups", 60_000, 60, () => rollUp(rt, now, { days: Math.min(8, Math.floor((queriesLeft(rt) - 25) / 27)), until: Date.now() + time }));
-      job("make-room", 60_000, ROOM_QUERIES, () => makeRoom(rt, now));
+      job("make-room", 60_000, ROOM_QUERIES, () => makeRoom(rt, now, roomBudget(time)));
     }
   }
 

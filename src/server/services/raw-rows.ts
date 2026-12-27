@@ -37,7 +37,7 @@ const VISITORS = 300;
 const EVENT_BYTES = 450;
 const SESSION_BYTES = 700;
 
-export const roomBudget = (): DeleteBudget => ({ batches: 40, until: Date.now() + 20_000 });
+export const roomBudget = (ms = 20_000): DeleteBudget => ({ batches: 40, until: Date.now() + ms });
 
 /** Whether the visitor `id` of `o` ever paid. */
 const paid = (id: string) =>
