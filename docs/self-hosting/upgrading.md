@@ -18,7 +18,7 @@ Database migrations run automatically when the new version starts (or on the fir
 
 With `RAW_MAX_GB`, daily totals now begin at 1 GB instead of half the limit, and more reports read them
 ([which ones](busy-websites.md#what-happens)). A database between those sizes adds up its past days in the background,
-eight every 10 minutes. Nothing is deleted sooner than before.
+up to eight every 10 minutes, with rests so that visits still get through. Nothing is deleted sooner than before.
 
 ### Upgrading to 0.3.0: payments
 
