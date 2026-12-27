@@ -185,6 +185,37 @@ describe.each([
     expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBeGreaterThanOrEqual(3);
   });
 
+  it("begins sooner on D1, and says from how many days on reports read the totals", async () => {
+    db = await makeDb();
+    if (db.dialect === "postgres") return;
+    await fillSite(db, { end: END, days: 6 });
+    const d1 = { ...db, dialect: db.dialect, limitedQueries: true } as Database;
+    const rt = await testRuntime(d1);
+    rt.config.rawMaxGb = 8;
+    d1.size = async () => 900_000_000;
+    expect(await rollUp(rt, NOW)).toBe(0);
+    d1.size = async () => 1_000_000_000;
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBeGreaterThanOrEqual(5);
+    // A quiet website: far more days than anyone asks for.
+    expect((await getSite(db, SITE))?.raw_days).toBeGreaterThan(92);
+
+    // The same website with 33,000 pageviews a day.
+    await db.run("UPDATE rollup_days SET pageviews = 33000");
+    await db.run("DELETE FROM rollup_days WHERE ts = (SELECT MAX(ts) FROM rollup_days)");
+    await db.run("UPDATE sites SET rolled_until = (SELECT MAX(ts_end) FROM rollup_days)");
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBe(1);
+    const days = (await getSite(db, SITE))!.raw_days!;
+    expect(days).toBeGreaterThanOrEqual(9);
+    expect(days).toBeLessThan(14);
+
+    // With visits on the first and the last day only, the days in between count as well.
+    await db.run("DELETE FROM rollup_days WHERE ts = (SELECT MAX(ts) FROM rollup_days)");
+    await db.run("UPDATE sites SET rolled_until = (SELECT MAX(ts_end) FROM rollup_days)");
+    await db.run("DELETE FROM rollup_days WHERE ts > (SELECT MIN(ts) FROM rollup_days)");
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBe(1);
+    expect((await getSite(db, SITE))!.raw_days).toBeGreaterThan(30);
+  });
+
   it("leaves days alone that ended less than two days ago, and skips empty ones", async () => {
     db = await makeDb();
     await fillSite(db, { end: END, days: 3 });

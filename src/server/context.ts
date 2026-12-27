@@ -12,7 +12,7 @@ import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
 import type { Site } from "./services/sites";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.3.2";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
@@ -161,6 +161,8 @@ export type AppEnv = {
     canSeeRevenue: boolean;
     /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
     basePath: string;
+    /** When an event came in. It may wait for a busy database after that (app.ts). */
+    arrivedAt?: number;
   };
 };
 

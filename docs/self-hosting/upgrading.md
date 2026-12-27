@@ -14,6 +14,12 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading to 0.3.2: busy websites on Cloudflare
+
+With `RAW_MAX_GB`, daily totals now begin at 1 GB instead of half the limit, and more reports read them
+([which ones](busy-websites.md#what-happens)). A database between those sizes adds up its past days in the background,
+up to eight every 10 minutes, with rests so that visits still get through. Nothing is deleted sooner than before.
+
 ### Upgrading to 0.3.0: payments
 
 - **Stripe webhooks on API version 2025-03-31 or later:** add the event `invoice_payment.paid` to your webhook in

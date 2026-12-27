@@ -10,7 +10,7 @@ import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
 import { archiveDay, archiveDeleteStatement, deleteOldArchives, type ArchiveStore } from "../src/server/services/archive";
 import { installReport } from "../src/server/services/installs";
-import { clearDay, makeRoom, MIN_WINDOW } from "../src/server/services/raw-rows";
+import { clearDay, makeRoom, MIN_WINDOW, ROOM_STATE } from "../src/server/services/raw-rows";
 import { deleteOldRows, passDays, type DeleteBudget } from "../src/server/services/retention";
 import { runScheduled } from "../src/server/services/scheduler";
 import { recordServerGoal } from "../src/server/services/ingest";
@@ -20,7 +20,8 @@ import { pageviewUsage } from "../src/server/services/usage";
 import * as stats from "../src/server/services/stats";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "./helpers";
 import { pgliteDb } from "./pglite";
-import { eraseStatements } from "../src/server/services/rollups";
+import { eraseStatements, rollUp } from "../src/server/services/rollups";
+import { setInstanceValue } from "../src/server/services/instance";
 import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
 
 vi.mock("cloudflare:sockets", () => ({ connect: () => ({}) }));
@@ -477,6 +478,24 @@ describe.each([
     rt.db.size = async () => 0;
     await makeRoom(rt, NOW, all());
     expect((await pageviewUsage(db, { now: NOW })).full).toBeUndefined();
+    await db.close?.();
+  });
+
+  it("doesn't say so while older days are still being added up", async () => {
+    const db = await makeDb();
+    await fillSite(db, { end: END, days: DAYS, perDay: 3 });
+    const rt = await fullRuntime(db);
+    rt.db.size = async () => 1e9;
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    // It was too big before RAW_MAX_GB was set: no day has totals yet, then a few do.
+    await makeRoom(rt, NOW, all());
+    await setInstanceValue(db, ROOM_STATE, JSON.stringify({ full: { since: NOW, size: 1e9, max: 1, said: NOW } }));
+    expect(await rollUp(rt, NOW, { days: 1, until: Infinity })).toBe(1);
+    await db.run("UPDATE rollup_days SET cleared_at = 1");
+    await db.run("UPDATE sites SET raw_from = rolled_until");
+    await makeRoom(rt, NOW, all());
+    expect((await pageviewUsage(db, { now: NOW })).full).toBeUndefined();
+    expect(said).not.toHaveBeenCalled();
     await db.close?.();
   });
 

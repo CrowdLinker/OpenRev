@@ -1,6 +1,7 @@
 /**
  * Pacing for the dashboard's API requests: no browser APIs beyond fetch's types, so tests run it under Node.
  */
+import { createPace } from "../../shared/pace";
 
 /** Stats requests a page runs at once. A dashboard asks for a dozen reports; together they'd all hit the database at the same moment. */
 export const MAX_STATS_REQUESTS = 4;
@@ -15,17 +16,48 @@ function abortError(signal?: AbortSignal): unknown {
   return signal?.reason ?? new DOMException("The request was aborted", "AbortError");
 }
 
-/** Runs at most `max` tasks at once; the others wait their turn, in order. A task aborted while waiting never runs. */
+/** A report that kept the server's database busy for longer than this, in milliseconds, goes alone. */
+const HEAVY = 500;
+/** A page's reports may keep it busy for this long before they rest. */
+const FREE_WORK = 2000;
+
+/** The database time that the server sends for a busy website's reports, or null. */
+export function databaseTime(serverTiming: string | null): number | null {
+  const ms = /(?:^|,)\s*db;dur=(\d+)/.exec(serverTiming ?? "")?.[1];
+  return ms === undefined ? null : Number(ms);
+}
+
+/**
+ * Runs at most `max` tasks at once; the others wait their turn, in order. A task aborted while waiting never runs.
+ *
+ * Once a task said how long it kept the server's database busy (`took`), heavy ones run one at a time, with the rests of
+ * shared/pace.ts. Whether the next page's tasks are heavy is known after its first one.
+ */
 export function createLimiter(max: number) {
   let running = 0;
+  let limit = max;
+  let careful = false;
+  const pace = createPace(FREE_WORK);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const queue: (() => void)[] = [];
+
+  function next() {
+    while (queue.length && running < limit) {
+      const wait = pace.rest();
+      if (wait > 0) {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          next();
+        }, wait);
+        return;
+      }
+      running++;
+      queue.shift()!();
+    }
+  }
 
   function acquire(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return Promise.reject(abortError(signal));
-    if (running < max) {
-      running++;
-      return Promise.resolve();
-    }
     return new Promise((resolve, reject) => {
       const start = () => {
         signal?.removeEventListener("abort", cancel);
@@ -38,14 +70,8 @@ export function createLimiter(max: number) {
       };
       queue.push(start);
       signal?.addEventListener("abort", cancel, { once: true });
+      next();
     });
-  }
-
-  function release() {
-    const next = queue.shift();
-    // The slot goes straight to the next task, so `running` stays the same.
-    if (next) next();
-    else running--;
   }
 
   return {
@@ -54,8 +80,16 @@ export function createLimiter(max: number) {
       try {
         return await task();
       } finally {
-        release();
+        running--;
+        if (careful && !running && !queue.length) limit = 1;
+        next();
       }
+    },
+    /** Called by a running task: how long it kept the database busy, in milliseconds. Null: the website isn't a busy one. */
+    took(ms: number | null) {
+      careful = ms !== null;
+      limit = ms !== null && ms > HEAVY ? 1 : max;
+      if (ms) pace.worked(ms);
     },
     get running() {
       return running;

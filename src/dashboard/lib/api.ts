@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { url } from "./base";
-import { BUSY_RETRIES, createLimiter, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
+import { BUSY_RETRIES, createLimiter, databaseTime, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
 
 export class ApiError extends Error {
   constructor(
@@ -32,7 +32,10 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
       credentials: "same-origin",
       signal: opts.signal,
     });
-    return { res, text: await res.text() };
+    const text = await res.text();
+    const ms = databaseTime(res.headers.get("Server-Timing"));
+    if (isStatsRequest(method, path) && (res.ok || ms !== null)) statsRequests.took(ms);
+    return { res, text };
   };
   let res: Response;
   let text: string;

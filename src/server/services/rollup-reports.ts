@@ -17,6 +17,11 @@ const DAY = 86_400_000;
 const HALF_DAY = DAY / 2;
 /** Longer ranges use the totals even while the raw rows are still there: reading months of visits takes too long. */
 const LONG = 92 * DAY;
+/** The last days never have totals yet (SETTLE in rollups.ts), and today isn't over. */
+const LATEST = 4 * DAY;
+
+/** Whether a month of the website's visits is too much for D1, so that its reports go one at a time (routes/stats.ts). */
+export const isBusy = (site: Site): boolean => (site.raw_days ?? Infinity) * DAY < LONG;
 
 export interface Split {
   from: number;
@@ -33,7 +38,10 @@ export function splitRange(site: Site, from: number, to: number): Split | null {
   if (day < cut && day >= (site.raw_from ?? 0)) cut = day;
   if (cut <= from) return null;
   const gone = from < (site.raw_from ?? 0);
-  return gone || (to - from > LONG && cut - from >= 0.8 * (to - from)) ? { from, to, cut } : null;
+  // On D1, a busy website's month is already too much (`raw_days`).
+  const long = Math.min(LONG, (site.raw_days ?? Infinity) * DAY);
+  const mostly = cut - from >= 0.8 * (to - from) || (long < LONG && to - cut <= LATEST);
+  return gone || (to - from > long && mostly) ? { from, to, cut } : null;
 }
 
 /** The part of the range whose raw rows are all there. Filters, funnels, journeys and lists of visitors need those. */

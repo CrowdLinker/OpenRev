@@ -4,6 +4,7 @@
  *   node scripts/bench-rollups.mjs fill bench.db --pageviews 1000000 --months 12
  *   node scripts/bench-rollups.mjs roll bench.db     gives every day its totals (RAW_MAX_GB), and times it
  *   node scripts/bench-rollups.mjs compare bench.db  times 12-month reports on raw rows and on the totals, and compares them
+ *                                                    (--days 30: reports over the last 30 days)
  *   node scripts/bench-rollups.mjs clear bench.db --max-gb 8 [--archive folder]
  *                                                    deletes raw rows until the database is that small, and compares the reports
  *   node scripts/bench-rollups.mjs live bench.db --max-gb 0.8 [--identified 30]
@@ -210,9 +211,11 @@ async function compare() {
   const { id } = await db.first("SELECT id FROM sites LIMIT 1");
   const site = await getSite(db, id);
   if (!site.rolled_until) throw new Error("Run roll first");
-  const end = new Date(site.rolled_until).toISOString().slice(0, 10);
-  const start = new Date(site.rolled_until - 364 * 86_400_000).toISOString().slice(0, 10);
-  const sources = { raw: { ...site, rolled_until: undefined, raw_from: undefined }, totals: site };
+  // The last two days have no totals yet, as on a website that is in use.
+  const last = site.rolled_until + (option("days", 0) ? DAY : 0);
+  const end = new Date(last).toISOString().slice(0, 10);
+  const start = new Date(last - (option("days", 365) - 1) * DAY).toISOString().slice(0, 10);
+  const sources = { raw: { ...site, rolled_until: undefined, raw_from: undefined }, totals: option("days", 0) ? { ...site, raw_days: 2 } : site };
   const reports = {
     overview: (q) => stats.overview(db, q, false),
     chart: (q) => stats.timeseries(db, q),

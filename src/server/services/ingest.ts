@@ -206,7 +206,13 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
   return { ok: true, visitorId, sessionId };
 }
 
-export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: RequestMeta): Promise<IngestResult> {
+/** When an event came in, and the id it's stored under. The same for each try, so that no event is stored twice. */
+export interface Arrival {
+  id: string;
+  at: number;
+}
+
+export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: RequestMeta, arrival?: Arrival): Promise<IngestResult> {
   const type = body.type ?? "pageview";
   if (!VALID_TYPES.has(type)) return { ok: false, reason: "invalid_type" };
   if (typeof body.websiteId !== "string" || body.websiteId.length > 64) return { ok: false, reason: "missing_website_id" };
@@ -239,7 +245,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   // Page speed names its pages itself, and counts only those with a pageview: the page it's sent from doesn't matter.
   if (isExcluded(site, hostname, type === "speed" ? "" : path, meta, geo.country)) return { ok: false, reason: "excluded" };
 
-  const now = Date.now();
+  const now = arrival?.at ?? Date.now();
   const db = rt.db;
 
   if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
@@ -253,7 +259,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   else visitorId = await cookielessVisitorId(rt, site, meta, now);
 
   let sessionId = isValidClientId(body.sessionId) ? body.sessionId : null;
-  const eventId = isApp && isValidClientId(body.id) ? body.id : null;
+  const eventId = isApp && isValidClientId(body.id) ? body.id : (arrival?.id ?? null);
 
   const lookup = await db.first<{ s_site: string | null; s_visitor: string | null; v_first: number | null; recent: string | null; seen: string | null }>(
     `SELECT
@@ -264,7 +270,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       (SELECT id FROM events WHERE id = ?) AS seen`,
     [sessionId ?? "", sessionId ?? "", site.id, visitorId, site.id, visitorId, now - SESSION_TIMEOUT, eventId ?? ""],
   );
-  // The app sent this event before and didn't get the answer: it's recorded already.
+  // It's recorded already: the app sent it before and didn't get the answer, or an earlier try got this far (whileBusy).
   if (eventId && lookup?.seen) return { ok: true, visitorId, sessionId: sessionId ?? lookup.recent ?? "" };
 
   if (sessionId && lookup?.s_site && (lookup.s_site !== site.id || lookup.s_visitor !== visitorId)) {

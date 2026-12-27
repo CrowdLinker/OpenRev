@@ -25,7 +25,6 @@ function counted(d1: D1DatabaseBinding, limit = FREE) {
     const w: D1PreparedStatement = {
       bind: (...v) => wrap(s.bind(...v)),
       all: async () => (count(), s.all()),
-      first: async () => (count(), s.first()),
       run: async () => (count(), s.run()),
     };
     real.set(w, s);

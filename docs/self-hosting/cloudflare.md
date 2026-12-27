@@ -138,17 +138,23 @@ D1 runs one query at a time per database and stops a database that uses too much
 error `D1 DB is overloaded`. A dashboard page sends about ten reports at once, so on a site with a lot of traffic a page
 load can reach that limit. OpenRev handles it like this:
 
-- Reads that fail with that error are tried again twice, after 0.3–0.6 and 1–2 seconds. Writes are not repeated.
+- Reads that fail with that error within a second are tried again twice, after 0.3–0.6 and 1–2 seconds. Most writes are
+  not repeated.
+- Visits, goals and everything else the tracking script sends are tried again for up to 50 seconds (30 after the
+  visitor has left). They're stored once, with the time they came in.
 - If the database is still busy, the request answers `503` with `Retry-After: 5` instead of `500`, and the dashboard
   waits and tries again (twice).
-- The dashboard runs at most four reports at a time.
+- The dashboard runs at most four reports at a time. With `RAW_MAX_GB`, a busy website's reports read [daily
+  totals](busy-websites.md). Those that need the visits themselves, such as reports with a filter, go one at a time
+  once they're a lot of work, with rests in between. So a long range can take a minute to load.
+- Adding up daily totals and deleting old visits rest after each query too.
 - Public dashboard links (`/share/<token>`) are cached for `SHARE_CACHE_SECONDS` (default 60 seconds) through the
   [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/), so many visitors opening the same link
   query D1 once a minute. The cache is per Cloudflare data center and only works on a custom domain, not on
   `*.workers.dev`. Changing the link's settings or disabling it takes effect at once.
 
 If you still see `503`s, look in the Worker's logs for which requests were busy, and consider
-[`RAW_MAX_GB`](busy-websites.md) (long ranges read daily totals), `RETENTION_DAYS` or
+[`RAW_MAX_GB`](busy-websites.md) (ranges with many visits read daily totals), `RETENTION_DAYS` or
 [PostgreSQL on Node/Docker](docker.md) for very large sites.
 
 ## Backups

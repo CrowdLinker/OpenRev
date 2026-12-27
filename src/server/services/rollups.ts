@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database, type SqlValue, type Statement } from "../db/types";
+import { inBackground } from "../db/while-busy";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { randomId } from "../lib/ids";
 import { localParts, offsetAt, offsetSegments, offsetSql, startOfLocalDay, zonedTime } from "../lib/time";
@@ -9,7 +10,7 @@ import { getSite, parseSite, type Site } from "./sites";
 /**
  * Daily totals, for websites too big to keep every visit in the database for ever (RAW_MAX_GB).
  *
- * Once the database is half as big as RAW_MAX_GB, every day that is over is added up: per hour (rollup_hours), per
+ * Once the database is half as big as RAW_MAX_GB (on D1 from 1 GB on, see BUSY_GB), every day that is over is added up: per hour (rollup_hours), per
  * source, page, country and so on (rollup_stats), and as a whole (rollup_days). A day counts only once its totals were
  * checked against the raw rows; the row in rollup_days and `sites.rolled_until` are written last, together, so a run can
  * stop anywhere and the next one does that day again. Nothing is deleted here: raw-rows.ts does that, much later.
@@ -26,6 +27,13 @@ const GB = 1_000_000_000;
 
 /** A day is added up once it's been over for this long: visits that ran past midnight have ended by then. */
 export const SETTLE = 2 * DAY;
+/**
+ * D1 runs one query at a time and refuses all of them once they use too much CPU within 10 seconds. So there, totals
+ * begin at this size already, and a report reads them as soon as its range has more pageviews than RAW_PAGEVIEWS. A
+ * dashboard over that many loads within a few seconds; at three times as many, D1 starts to refuse visits.
+ */
+const BUSY_GB = 1;
+const RAW_PAGEVIEWS = 300_000;
 /** The most values kept per dimension and day, the ones with the most visitors. The others are added up as OTHER. */
 export const MAX_VALUES = 2000;
 export const OTHER = "__other__";
@@ -430,8 +438,9 @@ async function buildDay(db: Database, site: Draft, start: number, end: number, n
     goalHours(site, start, end),
   ];
   // A few at a time: a batch is one query towards D1's limit per invocation, but holds up every other query while it runs.
-  for (let i = 0; i < inserts.length; i += 5) {
-    await db.batch(inserts.slice(i, i + 5));
+  const together = db.limitedQueries ? 2 : 5;
+  for (let i = 0; i < inserts.length; i += together) {
+    await db.batch(inserts.slice(i, i + together));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   const props = await propStats(db, site, start, end);
@@ -567,7 +576,7 @@ async function addUpOnce(db: Database, site: Site, day: { start: number; end: nu
 }
 
 export interface RollUpBudget {
-  /** Days this run may still add up. Each takes about 16 D1 queries, of the 1,000 one Worker invocation may run. */
+  /** Days this run may still add up. Each takes about 27 D1 queries, of the 1,000 one Worker invocation may run. */
   days: number;
   /** When to stop, on the clock of `Date.now()`. */
   until: number;
@@ -578,13 +587,22 @@ export async function haveBegun(rt: Runtime): Promise<boolean> {
   const db = unlimitedReads(rt.db);
   if (await db.first("SELECT 1 AS begun FROM sites WHERE rolled_until IS NOT NULL LIMIT 1")) return true;
   const max = rt.config.rawMaxGb;
-  return !!max && ((await db.size?.()) ?? 0) >= (max * GB) / 2;
+  return !!max && ((await db.size?.()) ?? 0) >= Math.min(max / 2, rt.db.limitedQueries ? BUSY_GB : Infinity) * GB;
+}
+
+/**
+ * Sets how many days of visits a report may read (`sites.raw_days`), from the pageviews of the last 30 days with totals.
+ * Days without visits have no row, but count: from the first one with visits on.
+ */
+async function setRawDays(db: Database): Promise<void> {
+  const days = `(SELECT MAX(2, CAST(${RAW_PAGEVIEWS} / MAX(1.0, SUM(d.pageviews) * ${DAY}.0 / MAX(${DAY}, sites.rolled_until - MIN(d.ts))) AS INTEGER)) FROM rollup_days d WHERE d.site_id = sites.id AND d.ts >= sites.rolled_until - ${30 * DAY})`;
+  await db.run(`UPDATE sites SET raw_days = ${days} WHERE rolled_until IS NOT NULL AND COALESCE(raw_days, 0) <> COALESCE(${days}, 0)`);
 }
 
 /** Adds up the days that are over, oldest first, all websites in turn. Returns how many days it did. */
 export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget = { days: 8, until: Date.now() + 20_000 }): Promise<number> {
   if (!rt.config.rawMaxGb || !(await haveBegun(rt))) return 0;
-  const db = unlimitedReads(rt.db);
+  const db = inBackground(unlimitedReads(rt.db));
   const problems = await rollupProblems(db);
   await deleteOldDrafts(db, problems);
   let done = 0;
@@ -645,6 +663,7 @@ export async function rollUp(rt: Runtime, now = Date.now(), budget: RollUpBudget
     }
     pending = tried >= budget.days || Date.now() >= budget.until ? [] : next;
   }
+  if (done && rt.db.limitedQueries) await setRawDays(db);
   if (failure) throw failure;
   return done;
 }

@@ -37,6 +37,7 @@ export function limitQueries(rt: Runtime, limit: number): Runtime {
       run: count(db.run),
       batch: (statements) => (statements.length ? count(db.batch)(statements) : Promise.resolve([])),
       exec: count(db.exec),
+      busyMs: db.busyMs,
       size: db.size && count(db.size),
     },
     queriesLeft: () => left,

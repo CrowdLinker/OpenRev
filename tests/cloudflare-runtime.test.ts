@@ -18,7 +18,6 @@ function fakeD1(): D1DatabaseBinding {
   const statement = (sql: string, params: unknown[] = []): D1PreparedStatement => ({
     bind: (...values) => statement(sql, values),
     all: async <T>() => ({ results: db.prepare(sql).all(...(params as never[])) as T[] }),
-    first: async <T>() => (db.prepare(sql).get(...(params as never[])) as T) ?? null,
     run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...(params as never[])).changes) } }),
   });
   return {
