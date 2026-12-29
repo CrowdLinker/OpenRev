@@ -37,7 +37,7 @@ export interface Call {
 function message(provider: string, problem: KeyProblem, permission: string): string {
   switch (problem) {
     case "key":
-      return `${provider} doesn't accept this key. Copy the whole key, and check that it wasn't deleted.`;
+      return `${provider} doesn't accept this key. Copy the whole key, and check that it wasn't deleted and hasn't expired.`;
     case "expired":
       return `This key has expired. Make a new one in ${provider}.`;
     case "permission":

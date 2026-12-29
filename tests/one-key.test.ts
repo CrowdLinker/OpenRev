@@ -435,9 +435,11 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect((await connect(undefined, { integration_id: integration.id })).status).toBe(200);
     expect(stripe.webhooks).toHaveLength(1);
     expect(await step()).toMatchObject({ state: "done" });
-    // A provider that doesn't answer says nothing new.
-    stripe.before = () => new Response("", { status: 500 });
-    expect(await step()).toMatchObject({ state: "done" });
+    // A provider that doesn't answer, or not with a list, says nothing new.
+    for (const res of [new Response("", { status: 500 }), new Response("{}", { status: 404 }), Response.json({})]) {
+      stripe.before = () => res.clone();
+      expect(await step()).toMatchObject({ state: "done" });
+    }
   });
 
   it("adds events that a new release needs, only to its own webhook, and shows them", async () => {

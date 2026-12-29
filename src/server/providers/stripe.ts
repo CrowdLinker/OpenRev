@@ -359,9 +359,11 @@ const oneKey: OneKey = {
     // Stripe allows 16. The end is for an answer that never stops.
     for (let page = 0; page < 10; page++) {
       const list = await webhookCall(config, `webhook_endpoints?limit=100${after}`);
-      const data = (list?.data ?? []) as Obj[];
+      // An address that isn't there says nothing about the webhooks, least of all that ours was deleted.
+      if (!Array.isArray(list?.data)) throw keyError("Stripe", "down");
+      const data = list.data as Obj[];
       for (const w of data) out.push({ id: String(w.id), url: String(w.url), events: w.enabled_events ?? [], enabled: w.status === "enabled", marker: str(w.metadata?.[MARKER]) });
-      if (!list?.has_more || !data.length) break;
+      if (!list.has_more || !data.length) break;
       after = `&starting_after=${encodeURIComponent(String(data[data.length - 1].id))}`;
     }
     return out;
