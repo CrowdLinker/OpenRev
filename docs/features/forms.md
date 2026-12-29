@@ -36,7 +36,7 @@ If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also
 
 This is the best moment to ask how someone found you. The form opens for a buyer when one of these is true:
 
-1. **The address says so.** OpenRev recognises the way back from Stripe (`session_id`), Polar and Creem (`checkout_id`) and Dodo Payments (`payment_id`), if your success page has it. Each provider's page says [how to set that up](../revenue/README.md).
+1. **The address says so.** OpenRev recognizes the way back from Stripe (`session_id`), Polar and Creem (`checkout_id`) and Dodo Payments (`payment_id`), if your success page has it. Each provider's page says [how to set that up](../revenue/README.md).
 2. **Your website says so,** with [`openrev("payment", …)`](../tracking/script-reference.md). The WooCommerce script does that for you.
 3. **It's a page you named** in the form, such as `/thank-you`.
 4. **OpenRev has the sale.** If someone doesn't come back after paying, they're asked when they are next on your website, for 30 days after the sale. For this, the sale has to be linked to the visitor. OpenRev looks every 5 minutes at most, so it can take that long.

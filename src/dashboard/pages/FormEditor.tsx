@@ -420,7 +420,7 @@ function When({ config, set, id }: Setter & { id: string }) {
                   {t.value === "sale" && (
                     <div className="mt-2 space-y-3">
                       {number("seconds", 0, FORM_LIMITS.seconds, "seconds after the page opens")}
-                      <PageList label="Pages that buyers see after paying (optional)" help="Such as /thank-you. OpenRev recognises the way back from many checkouts by itself. Other buyers are asked when they are next on your website, for 30 days after the sale." value={when.pages} example="/thank-you" onChange={(pages) => change({ pages })} />
+                      <PageList label="Pages that buyers see after paying (optional)" help="Such as /thank-you. OpenRev recognizes the way back from many checkouts by itself. Other buyers are asked when they are next on your website, for 30 days after the sale." value={when.pages} example="/thank-you" onChange={(pages) => change({ pages })} />
                     </div>
                   )}
                   {t.value === "seconds" && number("seconds", 0, FORM_LIMITS.seconds, "seconds on the page")}

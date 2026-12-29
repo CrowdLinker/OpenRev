@@ -53,7 +53,7 @@ const ASK_MS = 300_000;
   tracker.form = true;
   const url = new URL("forms", tracker.api).href;
   // For a page with a strict policy: the tracker gave this file its own nonce.
-  const nonce = (d.currentScript as HTMLScriptElement).nonce;
+  const nonce = (d.currentScript as HTMLScriptElement | null)?.nonce;
 
   let forms: LiveForm[] = [];
   /** The last one that was shown. */
