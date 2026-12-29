@@ -1,5 +1,7 @@
 /** What the recorder and the heatmap both need to know of a page: its path, and which clicks were in anger or in vain. */
 
+import { FORM_MARK } from "../shared/form-mark";
+
 /** A click without any effect for this long is a dead one. */
 const DEAD_MS = 2500;
 
@@ -39,7 +41,8 @@ export function watchClicks(on: ClickWatcher): void {
   document.addEventListener(
     "click",
     (e) => {
-      if (!e.isTrusted || !on.active()) return;
+      // What someone clicks in a form of ours is an answer, and nobody's business here.
+      if (!e.isTrusted || !on.active() || (e.target instanceof Element && e.target.hasAttribute(FORM_MARK))) return;
       on.click(e);
       const at = Date.now();
       const { clientX: x, clientY: y } = e;

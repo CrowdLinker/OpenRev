@@ -1,4 +1,5 @@
 import { FORM_LIMITS, OTHER_OPTION, type FormConfig, type FormGone, type Question } from "../../shared/forms";
+import { paint, type Paint } from "../../shared/form-colors";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
@@ -34,6 +35,8 @@ const MAX_SHOWN = 100_000;
 export interface PublicForm extends FormConfig {
   id: string;
   version: number;
+  /** Its colours on the light and the dark card (form-colors.ts). */
+  paint: Paint;
 }
 
 const published = new Map<string, { forms: PublicForm[]; at: number }>();
@@ -46,7 +49,7 @@ export async function publicForms(db: Database, siteId: string, now = Date.now()
   if (!site?.settings.forms?.live?.length) return [];
   const known = published.get(siteId);
   if (known && now - known.at < PUBLISHED_MS) return known.forms;
-  const forms = (await liveForms(db, siteId)).map(({ id, version, config }) => ({ id, version, ...config }));
+  const forms = (await liveForms(db, siteId)).map(({ id, version, config }) => ({ id, version, ...config, paint: paint(config.look.color) }));
   if (published.size > 1000) published.clear();
   published.set(siteId, { forms, at: now });
   return forms;

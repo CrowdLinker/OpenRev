@@ -341,6 +341,8 @@ export function matchesPage(pattern: string, path: string): boolean {
   return path.length - last.length >= at && path.slice(path.length - last.length) === last;
 }
 
-/** Whether a form may open on a page. */
-export const onPage = (form: Pick<FormConfig, "include" | "exclude">, path: string): boolean =>
-  (!form.include.length || form.include.some((p) => matchesPage(p, path))) && !form.exclude.some((p) => matchesPage(p, path));
+/** Whether a form may open on a page. A page with its address after a # has two paths: with it, and without. */
+export const onPage = (form: Pick<FormConfig, "include" | "exclude">, ...paths: string[]): boolean => {
+  const on = (patterns: string[]) => patterns.some((p) => paths.some((path) => matchesPage(p, path)));
+  return (!form.include.length || on(form.include)) && !on(form.exclude);
+};
