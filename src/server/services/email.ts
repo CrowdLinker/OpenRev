@@ -1,6 +1,6 @@
 import type { AppConfig, Runtime } from "../context";
 export { escapeHtml } from "../lib/html";
-import { parseMailbox, sendSmtp, type SmtpConfig } from "../lib/smtp";
+import { parseMailbox, sendSmtp, SmtpError, type SmtpConfig } from "../lib/smtp";
 
 /** SMTP settings from the environment. `invalid` says why they can't be used: sending then fails with that message. */
 export interface SmtpSettings extends SmtpConfig {
@@ -70,30 +70,63 @@ export function smtpProblem(config: AppConfig): string | null {
   return null;
 }
 
+export interface Email {
+  to: string | string[];
+  subject: string;
+  html: string;
+  text?: string;
+  headers?: Record<string, string>;
+}
+
+const forResend = (rt: Runtime, msg: Email) => ({
+  from: rt.config.emailFrom || "OpenRev <onboarding@resend.dev>",
+  to: Array.isArray(msg.to) ? msg.to : [msg.to],
+  subject: msg.subject,
+  html: msg.html,
+  text: msg.text,
+  ...(msg.headers ? { headers: msg.headers } : {}),
+});
+
+async function resend(rt: Runtime, path: string, body: unknown) {
+  const res = await fetch(`https://api.resend.com${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${rt.config.resendApiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+}
+
+/**
+ * Sends emails of their own to several people: with Resend in one request, over SMTP one after the other. One the mail
+ * server refuses doesn't keep the others from theirs, but when the server can't be reached, it isn't tried again for each.
+ */
+export async function sendEmails(rt: Runtime, list: Email[]) {
+  if (list.length > 1 && emailTransport(rt) === "resend") return resend(rt, "/emails/batch", list.map((m) => forResend(rt, m)));
+  let failed: unknown;
+  for (const msg of list) {
+    try {
+      await sendEmail(rt, msg);
+    } catch (err) {
+      failed ??= err;
+      if (!(err instanceof SmtpError && err.code)) break;
+    }
+  }
+  if (failed) throw failed;
+}
+
 /**
  * Sends an email with Resend (https://resend.com, plain fetch) or the operator's SMTP server (lib/smtp.ts, over the
  * runtime's sockets). Works on every runtime.
  */
-export async function sendEmail(rt: Runtime, msg: { to: string | string[]; subject: string; html: string; text?: string }) {
+export async function sendEmail(rt: Runtime, msg: Email) {
   const transport = emailTransport(rt);
   if (!transport) throw new Error("Email is not configured. Set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM.");
   const to = Array.isArray(msg.to) ? msg.to : [msg.to];
   if (transport === "smtp") {
     const problem = smtpProblem(rt.config);
     if (problem) throw new Error(problem);
-    await sendSmtp(rt.smtpConnect!, rt.config.smtp!, { from: rt.config.emailFrom!, to, subject: msg.subject, html: msg.html, text: msg.text });
+    await sendSmtp(rt.smtpConnect!, rt.config.smtp!, { from: rt.config.emailFrom!, to, subject: msg.subject, html: msg.html, text: msg.text, headers: msg.headers });
     return;
   }
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${rt.config.resendApiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: rt.config.emailFrom || "OpenRev <onboarding@resend.dev>",
-      to,
-      subject: msg.subject,
-      html: msg.html,
-      text: msg.text,
-    }),
-  });
-  if (!res.ok) throw new Error(`Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  await resend(rt, "/emails", forResend(rt, msg));
 }

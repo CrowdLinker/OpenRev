@@ -4,16 +4,17 @@ import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
-import { digestHtml, digestText, type DigestView } from "../lib/digest-email";
+import { digestHtml, digestText, footerHtml, footerText, type DigestView } from "../lib/digest-email";
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
 import { nameText, oneLine, unlinked } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
-import { emailEnabled, escapeHtml, sendEmail } from "./email";
+import { emailEnabled, escapeHtml, sendEmail, sendEmails, type Email } from "./email";
 import type { PaymentRow } from "./payments";
 import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
+import { stopLinks } from "./stop-emails";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 import { lastWeek, weekLabel, weekly, type Look } from "./weekly";
@@ -366,7 +367,30 @@ async function fetchPost(url: URL, body: string, headers: Record<string, string>
   return { status: res.status, body: res.ok ? "" : await res.text() };
 }
 
-export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertConfig, msg: Message, site: Site) {
+/** An alert as an email. `stop` is the reader's own link, `note` something to add at the end. */
+function emailOf(msg: Message, site: Site, stop?: string, note = ""): Omit<Email, "to"> {
+  const add = note && ` ${note}`;
+  if (msg.digest) {
+    const footer = { text: `Sent by OpenRev for ${site.domain}. Change it in OpenRev under Settings → Alerts.${add}`, stop };
+    return { subject: msg.subject ?? `[${site.domain}] ${msg.title}`, html: digestHtml(msg.digest, msg.url, footer), text: digestText(msg.digest, msg.url, footer) };
+  }
+  const footer = { text: `Sent by OpenRev for ${site.domain}${add}`, stop };
+  const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">
+        <h2 style="margin:0 0 12px">${escapeHtml(msg.title)}</h2>
+        ${msg.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
+        ${msg.url ? `<p><a href="${escapeHtml(msg.url)}">Open in OpenRev →</a></p>` : ""}
+        <p style="color:#888;font-size:12px;margin-top:24px">${footerHtml(footer, ' style="color:#888"')}</p></div>`;
+  return { subject: `[${site.domain}] ${msg.title}`, html, text: [msg.title, ...msg.lines, msg.url ?? "", ...(stop ? ["", footerText(footer)] : [])].join("\n") };
+}
+
+/** A digest as its reader would see it. The link in it leads nowhere. */
+export function digestPreview(msg: Message, site: Site): { subject: string; html: string } {
+  const { subject, html } = emailOf(msg, site, "#");
+  return { subject, html };
+}
+
+/** `opts.alertId`: the alert it's for, which an email then has a link to stop. */
+export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertConfig, msg: Message, site: Site, opts: { alertId?: string; note?: string } = {}) {
   switch (channel) {
     case "slack":
       if (!config.url) throw new Error("Missing Slack webhook URL");
@@ -396,16 +420,18 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
       if (!emailEnabled(rt)) throw new Error("Email is not configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)");
       const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
       if (!to.length) throw new Error("Missing recipient email");
-      if (msg.digest) {
-        const footer = `Sent by OpenRev for ${site.domain}. Change it in OpenRev under Settings → Alerts.`;
-        return sendEmail(rt, { to, subject: msg.subject ?? `[${site.domain}] ${msg.title}`, html: digestHtml(msg.digest, msg.url, escapeHtml(footer)), text: digestText(msg.digest, msg.url, footer) });
-      }
-      const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">
-        <h2 style="margin:0 0 12px">${escapeHtml(msg.title)}</h2>
-        ${msg.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
-        ${msg.url ? `<p><a href="${escapeHtml(msg.url)}">Open in OpenRev →</a></p>` : ""}
-        <p style="color:#888;font-size:12px;margin-top:24px">Sent by OpenRev for ${escapeHtml(site.domain)}</p></div>`;
-      return sendEmail(rt, { to, subject: `[${site.domain}] ${msg.title}`, html, text: [msg.title, ...msg.lines, msg.url ?? ""].join("\n") });
+      const links = opts.alertId ? await stopLinks(rt, opts.alertId, to) : null;
+      if (!links) return sendEmail(rt, { to, ...emailOf(msg, site, undefined, opts.note) });
+      // An email of their own for everyone, since the link in it is about one address.
+      return sendEmails(
+        rt,
+        to.map((address) => {
+          const stop = links.get(address)!;
+          // Mail apps show their own unsubscribe button for these. They only use the second one over https.
+          const headers = { "List-Unsubscribe": `<${stop}>`, ...(stop.startsWith("https://") ? { "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {}) };
+          return { to: address, ...emailOf(msg, site, stop, opts.note), headers };
+        }),
+      );
     }
   }
 }
@@ -498,8 +524,8 @@ async function trigger(
       // Built before any send starts, so a failure here can't leave a send running unobserved.
       const restrictedMsg = to.restricted.length && restricted ? await restricted() : null;
       const sends: Promise<unknown>[] = [];
-      if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site));
-      if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site));
+      if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site, { alertId: alert.id }));
+      if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site, { alertId: alert.id }));
       if (!sends.length) {
         if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
         return false;
@@ -638,7 +664,7 @@ export const GOAL_ALERTS_PER_HOUR = 30;
  * them one after another on that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's
  * outcome, or removes it when there was no one to send to.
  */
-async function reserveSend(rt: Runtime, alert: AlertRow, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
+async function reserveSend(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
   const id = uuid();
   await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
@@ -652,6 +678,23 @@ async function reserveSend(rt: Runtime, alert: AlertRow, now: number, title: str
   ]);
   const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
   return row ? { id, last: row.status === "pending_last" } : null;
+}
+
+/**
+ * Sends something that isn't an alert's, logged like one under `id`, unless `limit` went out in the last `windowMs`: false
+ * then. `send` returns what the log says about it.
+ */
+export async function sendLogged(rt: Runtime, id: Pick<AlertRow, "id" | "site_id">, limit: number, windowMs: number, send: () => Promise<string>): Promise<boolean> {
+  const slot = await reserveSend(rt, id, Date.now(), "Weekly digest", windowMs, limit);
+  if (!slot) return false;
+  const done = (status: string, message: string) => rt.db.run("UPDATE alert_history SET status = ?, message = ? WHERE id = ?", [status, message.slice(0, 500), slot.id]);
+  try {
+    await done("sent", await send());
+  } catch (err) {
+    await done("failed", `Weekly digest — ${err instanceof Error ? err.message : String(err)}`);
+    throw err;
+  }
+  return true;
 }
 
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
