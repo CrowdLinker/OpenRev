@@ -23,7 +23,15 @@ export interface DigestView {
 
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
-export function digestHtml(d: DigestView, url: string | undefined, footer: string): string {
+/** What an alert email ends with, and the reader's own link to stop it, if there can be one. */
+export interface EmailFooter {
+  text: string;
+  stop?: string;
+}
+export const footerHtml = (f: EmailFooter, link = "") => `${escapeHtml(f.text)}${f.stop ? `<br><a href="${escapeHtml(f.stop)}"${link}>Stop these emails</a>` : ""}`;
+export const footerText = (f: EmailFooter) => `${f.text}${f.stop ? `\nStop these emails: ${f.stop}` : ""}`;
+
+export function digestHtml(d: DigestView, url: string | undefined, footer: EmailFooter): string {
   const e = escapeHtml;
   const heading = (text: string) => `<h2 class="soft" style="margin:28px 0 8px;font-size:13px;font-weight:600;color:#52525b">${e(text)}</h2>`;
   const stat = (s: DigestStat) =>
@@ -60,14 +68,14 @@ ${heading("In numbers")}
 ${table(d.stats.map(stat).join("\n"))}
 ${d.sources.length ? heading("Top sources") + table(d.sources.map(source).join("\n")) : ""}
 ${url ? `<p style="margin:24px 0 0"><a class="link" href="${e(url)}" style="color:#4338ca;font-weight:600">Open the dashboard</a></p>` : ""}
-<p class="soft" style="margin:32px 0 0;font-size:13px;color:#52525b">${footer}</p>
+<p class="soft" style="margin:32px 0 0;font-size:13px;color:#52525b">${footerHtml(footer, ' class="soft" style="color:#52525b"')}</p>
 </div>
 </td></tr></table>
 </body>
 </html>`;
 }
 
-export function digestText(d: DigestView, url: string | undefined, footer: string): string {
+export function digestText(d: DigestView, url: string | undefined, footer: EmailFooter): string {
   const parts = [
     `${d.website} · ${d.period}`,
     d.why.join("\n"),
@@ -75,7 +83,7 @@ export function digestText(d: DigestView, url: string | undefined, footer: strin
     ["IN NUMBERS", ...d.stats.map((s) => `${s.label}: ${s.value}${s.change ? ` (${s.change})` : ""}`)].join("\n"),
     d.sources.length ? ["TOP SOURCES", ...d.sources.map((s) => `- ${s.name}: ${s.detail}`)].join("\n") : "",
     url ? `Open the dashboard: ${url}` : "",
-    footer,
+    footerText(footer),
   ];
   return parts.filter(Boolean).join("\n\n");
 }
