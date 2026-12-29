@@ -89,7 +89,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Android 8 phone, id: android-8, api: 26, image: google_apis, device: pixel_2 }
+          # Without wifi, which tests can't turn off there.
+          - { name: Android 8 phone, id: android-8, api: 26, image: google_apis, device: pixel_2, options: -feature -Wifi }
           - { name: Android 16 phone, id: android-16, api: 36, image: google_apis, device: pixel_8 }
           - { name: Android 15 tablet, id: tablet, api: 35, image: google_apis, device: pixel_tablet }
     steps:
@@ -121,7 +122,7 @@ jobs:
           "$tools/sdkmanager" emulator "$image" < /dev/null > /dev/null
           echo no | "$tools/avdmanager" create avd --name test --package "$image" --device ${{ matrix.device }}
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
-            -camera-back virtualscene > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -camera-back virtualscene ${{ matrix.options }} > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - name: Wait for the emulator and OpenRev
         timeout-minutes: 14
         run: |

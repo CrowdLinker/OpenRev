@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.device
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
@@ -65,6 +66,12 @@ abstract class DeviceTest {
         val switch = if (isOnline) "enable" else "disable"
         shell("svc wifi $switch")
         shell("svc data $switch")
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        repeat(60) {
+            if ((manager.activeNetwork != null) == isOnline) return
+            Thread.sleep(500)
+        }
+        error("The network doesn't ${if (isOnline) "come back" else "go away"}")
     }
 
     protected fun open(link: String? = null) {
@@ -125,8 +132,21 @@ abstract class DeviceTest {
         wait("address").text = server
         tap("continue")
         wait("found")
+        // Visible although the keyboard is open, whose own button goes on.
         wait("token").text = token
-        tap("continue")
+        device.pressEnter()
+    }
+
+    /** Signs in and opens the website with most in it. */
+    protected fun start(token: String = given("ownerToken")) {
+        signIn(token)
+        wait("today", 60)
+        settle()
+        if (has(tag("websites"))) tap("websites")
+        tap("website-demo-lumen")
+        wait("headline")
+        waitForText("Lumen")
+        settle()
     }
 
     /** What someone does in the dashboard, in a browser. */

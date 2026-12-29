@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -41,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /** What people do in the app, from signing in to leaving. */
 @RunWith(AndroidJUnit4::class)
@@ -78,6 +80,19 @@ class FlowTest {
         assertEquals("http://${server.address}", app.accounts.single().address.url)
         assertEquals(DemoTransport.websites, app.accounts.single().websites)
         shot("connected")
+    }
+
+    /** On a small phone the keyboard leaves little room, and what's to be typed next must be in it. */
+    @Test @Config(qualifiers = "w360dp-h330dp") fun showsTheTokenAboveTheKeyboard() = Harness(rule, hasDemo = false).show().run {
+        tap("connect")
+        rule.onNodeWithTag("address").performScrollTo().performTextInput(server.address)
+        rule.onNodeWithTag("continue").performScrollTo().performClick()
+        wait("token")
+        settle()
+        shot("connect-small")
+        rule.onNodeWithTag("token").assertIsDisplayed().assertIsFocused()
+        val field = rule.onNodeWithTag("token").fetchSemanticsNode()
+        assertEquals("All of it", field.size.height.toFloat(), field.boundsInRoot.height, 1f)
     }
 
     @Test fun refusesAWrongToken() = Harness(rule, hasDemo = false).show().run {

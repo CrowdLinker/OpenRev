@@ -110,11 +110,12 @@ class Formats(val locale: Locale = Locale.US, private val writing: Writing = Eng
 
     private fun amount(value: Double, currency: String, decimals: Int): String {
         val format = NumberFormat.getCurrencyInstance(locale)
-        format.minimumFractionDigits = decimals
-        format.maximumFractionDigits = decimals
         // The symbol goes in last: letters need a space next to digits (CHF 29), and signs don't ($29). Until then a sign keeps
         // its place, because Android puts a space next to anything else.
         (format as? DecimalFormat)?.apply { decimalFormatSymbols = decimalFormatSymbols.apply { currencySymbol = PLACE.toString() } }
+        // After the symbols: with new ones, Android 8 goes back to the currency's own decimals.
+        format.minimumFractionDigits = decimals
+        format.maximumFractionDigits = decimals
         val text = format.format(value)
         val place = text.indexOf(PLACE)
         if (place < 0) return "$text $currency"

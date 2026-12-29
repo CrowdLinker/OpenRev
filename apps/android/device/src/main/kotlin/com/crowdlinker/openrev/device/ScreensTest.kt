@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.device
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,10 +31,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun today() {
-        signIn(given("ownerToken"))
-        wait("headline")
-        waitForText("$")
-        settle()
+        start()
         shot("today")
         scrollTo(By.textContains("· from ")).click()
         wait("visitor")
@@ -47,8 +45,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun reports() {
-        signIn(given("ownerToken"))
-        wait("headline")
+        start()
         go("reports")
         shot("reports")
         tap("period")
@@ -66,8 +63,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun lists() {
-        signIn(given("ownerToken"))
-        wait("headline")
+        start()
         go("reports")
         visit("all-source", "breakdown", "sources")
         visit("all-country", "breakdown", "countries")
@@ -77,8 +73,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun filters() {
-        signIn(given("ownerToken"))
-        wait("headline")
+        start()
         go("reports")
         tap("filter")
         wait("filter-country")
@@ -93,8 +88,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun revenueAndVisitors() {
-        signIn(given("ownerToken"))
-        wait("headline")
+        start()
         go("revenue")
         shot("revenue")
         for (page in 2..3) {
@@ -113,9 +107,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun otherLooks() {
-        signIn(given("ownerToken"))
-        wait("headline")
-        settle()
+        start()
         if (Build.VERSION.SDK_INT >= 29) {
             look(isDark = true)
             Thread.sleep(2_000)
@@ -148,9 +140,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun websitesAndSettings() {
-        signIn(given("ownerToken"))
-        wait("headline")
-        settle()
+        start()
         if (isWide) {
             shot("sidebar")
             tap("website-test-empty")
@@ -188,7 +178,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun viewerSeesNoRevenue() {
-        signIn(given("viewerToken"))
+        start(given("viewerToken"))
         waitForText("Visitors today")
         go("reports")
         assertFalse(has(tag("metric-revenue")))
@@ -198,12 +188,8 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun savedFiguresWithoutANetwork() {
-        signIn(given("ownerToken"))
-        wait("headline")
-        waitForText("$")
-        settle()
+        start()
         connect(false)
-        Thread.sleep(3_000)
         shell("am force-stop $APP")
         open()
         wait("status")
@@ -213,7 +199,6 @@ class ScreensTest : DeviceTest() {
 
     @Test fun demoWithoutANetwork() {
         connect(false)
-        Thread.sleep(3_000)
         open()
         shot("welcome")
         tap("demo")
@@ -221,6 +206,8 @@ class ScreensTest : DeviceTest() {
         waitForText("$")
         settle()
         shot("demo")
+        // Android 8 has ideas of its own about decimals.
+        assertFalse(has(By.text(Pattern.compile("\\$[\\d,]{4,}\\.\\d\\d"))))
         // It's still there the next time.
         shell("am force-stop $APP")
         open()

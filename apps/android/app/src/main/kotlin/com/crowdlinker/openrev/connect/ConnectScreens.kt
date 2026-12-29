@@ -7,14 +7,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -29,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -70,6 +75,7 @@ import com.crowdlinker.openrev.views.TextAction
 import com.crowdlinker.openrev.views.Type
 import com.crowdlinker.openrev.views.palette
 import java.io.IOException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The first screen, for people without a server on this device. */
@@ -182,8 +188,9 @@ fun ConnectSheet(onClose: () -> Unit) {
                 }
             }
             if (found != null) {
+                val place = remember { BringIntoViewRequester() }
                 FormSection("Token", "An account token shows all your websites. A website's own key (or_…) works too.") {
-                    FormRow {
+                    FormRow(Modifier.bringIntoViewRequester(place)) {
                         PlainField(
                             token,
                             {
@@ -197,6 +204,12 @@ fun ConnectSheet(onClose: () -> Unit) {
                     FormAction("Make a token in the dashboard", { links.openUri(found.address.appending("account")) })
                 }
                 LaunchedEffect(found) { focus.requestFocus() }
+                // Some keyboards close and open again for a password, and would then cover it.
+                val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+                LaunchedEffect(found, keyboard) {
+                    delay(100)
+                    place.bringIntoView()
+                }
             }
             problem?.let { FormSection { ProblemRow(it) } }
             FormSection {

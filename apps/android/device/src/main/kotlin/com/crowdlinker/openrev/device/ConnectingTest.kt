@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,7 +55,12 @@ class ConnectingTest : DeviceTest() {
         wait("scan")
         shot("connect")
         tap("scan")
-        wait(answer("permission_deny_button")).click()
+        val refuse = answer("permission_deny_button")
+        // Android ignores a touch while its question is still coming in.
+        for (attempt in 1..5) {
+            wait(refuse).click()
+            if (device.wait(Until.gone(refuse), 3_000)) break
+        }
         waitForText("No access to the camera")
         shot("scanner-refused")
         shell("pm grant $APP android.permission.CAMERA")
@@ -66,10 +72,7 @@ class ConnectingTest : DeviceTest() {
     }
 
     @Test fun widget() {
-        signIn(given("ownerToken"))
-        wait("headline")
-        waitForText("$")
-        settle()
+        start()
 
         shell("appwidget grantbind --package ${context.packageName} --user 0")
         val manager = AppWidgetManager.getInstance(context)
