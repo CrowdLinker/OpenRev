@@ -73,7 +73,7 @@ Members who can't see revenue don't see it, and neither do share links.
 Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
 
 - **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
-- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**.
+- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**. Connected with one key, OpenRev sees it from the key and does this itself.
 
 For a staging website, turn on **Count test payments as revenue** in **Settings → General**.
 
@@ -109,7 +109,7 @@ The **Customer lifetime value** report always groups customers by their first to
 | Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ | ✅ (beta) |
 | Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ | ✅ |
 | Shopify | [shopify.md](shopify.md) | Paid orders, refunds | | |
-| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | | ✅ (beta) |
+| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ | ✅ (beta) |
 | Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | | |
 | Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | | |
 | Paystack | [paystack.md](paystack.md) | Charges, refunds | | ✅ (beta) |
@@ -122,7 +122,7 @@ You can connect several providers to the same website.
 
 ## Set it up
 
-**With one key** (Stripe, Polar, Paddle):
+**With one key** (Stripe, Polar, Paddle, Dodo Payments):
 
 1. **Settings → Revenue → Connect**, choose your provider and paste a key with the permissions listed there. OpenRev makes the webhook itself.
 2. Pass the visitor id at checkout (see each guide).
@@ -134,6 +134,8 @@ You can connect several providers to the same website.
 3. Pass the visitor id at checkout (see each guide).
 
 Both ways work equally well.
+
+Disconnect your payment provider before you delete OpenRev itself, or delete the webhook there. Otherwise your provider keeps sending to an address that's gone.
 
 Read the visitor id server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
 

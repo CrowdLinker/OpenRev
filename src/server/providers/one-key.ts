@@ -1,10 +1,10 @@
 /** Calls to a provider's webhook API, for connecting with one key (services/one-key.ts). */
 
 /**
- * key: refused. expired: it was valid once. permission: it can't do this. limit: no room for another webhook.
+ * key: refused. ip: only taken from certain addresses. expired: it was valid once. permission: it can't do this. limit: no room for another webhook.
  * refused: the provider says no for another reason. down: no answer, or an error of its own, so it may have done it.
  */
-export type KeyProblem = "key" | "expired" | "permission" | "limit" | "refused" | "slow" | "down";
+export type KeyProblem = "key" | "ip" | "expired" | "permission" | "limit" | "refused" | "slow" | "down";
 
 /** Says what went wrong without the provider's own words, which may hold parts of the key. */
 export class KeyError extends Error {
@@ -38,6 +38,8 @@ function message(provider: string, problem: KeyProblem, permission: string): str
   switch (problem) {
     case "key":
       return `${provider} doesn't accept this key. Copy the whole key, and check that it wasn't deleted and hasn't expired.`;
+    case "ip":
+      return `${provider} only takes this key from certain IP addresses, and OpenRev's isn't one of them. Change the key's list of addresses in ${provider}, or make a key without one.`;
     case "expired":
       return `This key has expired. Make a new one in ${provider}.`;
     case "permission":

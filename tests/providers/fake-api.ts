@@ -121,3 +121,34 @@ export class FakePaddle extends FakeApi {
     return Response.json({ data: shown(hook) });
   }
 }
+
+export class FakeDodo extends FakeApi {
+  hosts = { "live.dodopayments.com": false, "test.dodopayments.com": true };
+
+  answer(method: string, url: URL, key: FakeKey | null, raw: string, init: RequestInit) {
+    const no = (status: number, code: string) => Response.json({ code, message: `${code} ${raw}` }, { status });
+    if (!key) return no(401, "UNAUTHORIZED");
+    if (key.expired) return no(401, "API_KEY_EXPIRED");
+    if (key.can.includes("ip")) return no(403, "IP_ADDRESS_NOT_ALLOWED");
+    if (url.pathname === "/me") return Response.json({ business_id: "bus_1", live_mode: !key.test, credential: { type: "api_key", scopes: key.can, allowed_cidrs: [] } });
+    const [, resource, id, secret] = url.pathname.split("/");
+    if (resource !== "webhooks") return key.can.includes(`${resource}:read`) ? Response.json({ items: [] }) : no(403, "INSUFFICIENT_PERMISSION");
+    if (!key.can.includes("webhooks:write") && !(method === "GET" && key.can.includes("webhooks:read"))) return no(403, "INSUFFICIENT_PERMISSION");
+    const shown = (h: FakeHook) => ({ id: h.id, url: h.url, description: "", metadata: h.text ? { openrev_setup: h.text } : {}, filter_types: h.events, disabled: !h.enabled });
+    const mine = this.hooks.filter((h) => h.test === key.test);
+    const hook = mine.find((h) => h.id === id);
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    if (!id && method === "GET") return Response.json({ data: mine.map(shown), done: true, iterator: null });
+    if (method === "POST") return Response.json(shown(this.add({ url: body.url, events: body.filter_types, text: body.metadata.openrev_setup, test: key.test })));
+    if (!hook) return no(404, "NOT_FOUND");
+    if (secret) return Response.json({ secret: hook.secret });
+    if (method === "DELETE") {
+      this.hooks = this.hooks.filter((h) => h !== hook);
+      return new Response(null, { status: 200 });
+    }
+    if (body.url) hook.url = body.url;
+    if (body.filter_types) hook.events = body.filter_types;
+    if ("disabled" in body) hook.enabled = !body.disabled;
+    return Response.json(shown(hook));
+  }
+}

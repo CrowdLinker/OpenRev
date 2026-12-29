@@ -241,7 +241,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
 
-With Stripe, Polar and Paddle, paste one key and OpenRev makes the webhook itself. For every provider, you can also add the webhook by hand.
+With Stripe, Polar, Paddle and Dodo Payments, paste one key and OpenRev makes the webhook itself. For every provider, you can also add the webhook by hand.
 
 Connect several providers to the same website. Webhook retries are recorded once, refunds inherit the attribution of the payment they refund, and payments that can't be linked to a visit still count toward your totals, as *Unattributed*. Test payments stay out of your reports.
 
