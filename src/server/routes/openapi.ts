@@ -41,7 +41,7 @@ export function openApiSpec(base: string) {
       title: "OpenRev API",
       version: VERSION,
       description:
-        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, costs, LTV and MRR endpoints answer 403.",
+        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, costs, LTV and MRR endpoints answer 403. While the database is too busy, any request can get a 503 with `Retry-After` (seconds). Reports of a website with a lot of visits on Cloudflare D1 have `Server-Timing: db;dur=<milliseconds the database worked>`: then send at most two at a time, and once they add up to more than 2,000, rest twice as long before the next one.",
     },
     servers: [{ url: `${base}/api/v1` }],
     security: [{ bearer: [] }],

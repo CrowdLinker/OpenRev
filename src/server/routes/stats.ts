@@ -1,6 +1,8 @@
 import { Hono, type Context } from "hono";
+import { createPace } from "../../shared/pace";
 import type { AppEnv } from "../context";
 import { paced } from "../db/while-busy";
+import { FREE_WORK } from "../lib/report-pace";
 import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
@@ -82,9 +84,6 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
  * Read-only analytics endpoints. Mounted for signed-in members (/api/sites/:siteId/stats)
  * and for public share links (/api/share/:token/stats). Expects `site` and `canSeeRevenue` to be set.
  */
-/** A report may keep D1 busy for this long before it rests, in milliseconds. */
-const FREE_WORK = 1500;
-
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -93,7 +92,7 @@ export function statsRoutes() {
   app.use("*", async (c, next) => {
     const rt = c.get("rt");
     if (!rt.db.limitedQueries || !isBusy(c.get("site"))) return next();
-    c.set("rt", { ...rt, db: paced(rt.db, { free: FREE_WORK, again: false }) });
+    c.set("rt", { ...rt, db: paced(rt.db, { pace: createPace(FREE_WORK), again: false }) });
     await next();
     c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}`);
   });

@@ -54,9 +54,11 @@ export function unlimitedReads(db: Database): Database {
  * within 10 seconds). The API answers 503 with Retry-After, so clients try again shortly instead of failing.
  */
 export class DatabaseBusyError extends Error {
-  /** Seconds a client should wait before trying again. */
-  readonly retryAfter = 5;
-  constructor(cause?: unknown) {
+  constructor(
+    cause?: unknown,
+    /** Seconds a client should wait before trying again. */
+    readonly retryAfter = 5,
+  ) {
     super(`The database is busy: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = "DatabaseBusyError";
   }

@@ -7,6 +7,7 @@ import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
+import { reportPace } from "../lib/report-pace";
 import { withoutRevenue } from "../lib/revenue";
 import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
@@ -155,7 +156,13 @@ export function v1Routes() {
     const apiKey = key ? await verifyApiKey(c.get("rt").db, key) : null;
     if (!apiKey) return c.json({ status: "error", error: { code: 401, message: "Missing or invalid API key (Authorization: Bearer <key>)" } }, 401);
     c.set("apiKey", apiKey);
+    const pace = reportPace(c.get("rt"));
+    c.set("reportPace", pace);
     await next();
+    const timing = pace.timing();
+    if (!timing) return;
+    c.header("Server-Timing", timing);
+    c.header("Access-Control-Expose-Headers", "Retry-After, Server-Timing");
   });
 
   app.onError((err, c) => {
@@ -164,13 +171,17 @@ export function v1Routes() {
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });
 
-  /** The key's website. Keys act as the member who created them, so they see revenue when that member does. */
+  /**
+   * The key's website. Keys act as the member who created them, so they see revenue when that member does. What a viewer
+   * may do only reads, so from here on it takes turns on a busy website (lib/report-pace.ts). Writes don't wait.
+   */
   const site = async (c: Context<AppEnv>, min: "viewer" | "admin" = "viewer") => {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
     const { site, canSeeRevenue } = await siteForUser(c, id, min);
     c.set("canSeeRevenue", canSeeRevenue);
+    if (min === "viewer") c.set("rt", c.get("reportPace")!.runtime(site));
     return site;
   };
   const query = (c: Context<AppEnv>, s: Site) => buildStatsQuery(c.get("rt").db, s, c.req.query(), { revenue: c.get("canSeeRevenue") });
