@@ -1,7 +1,6 @@
 package com.crowdlinker.openrev.kit
 
 import java.net.IDN
-import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
@@ -10,16 +9,46 @@ internal fun escaped(text: String): String = URLEncoder.encode(text, "UTF-8").re
 
 internal fun unescaped(text: String): String = runCatching { URLDecoder.decode(text.replace("+", "%2B"), "UTF-8") }.getOrDefault(text)
 
+/** Escapes only what can't be in an address as it is. What's escaped already stays. */
+internal fun repaired(text: String, allowed: String = "-._~!$&'()*+,;=:@"): String = buildString {
+    var index = 0
+    while (index < text.length) {
+        val char = text[index]
+        val length = if (char.isHighSurrogate() && index + 1 < text.length) 2 else 1
+        val isEscape = char == '%' && index + 2 < text.length && text.substring(index + 1, index + 3).all { it.digitToIntOrNull(16) != null && it < '\u0080' }
+        if (isEscape || char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in allowed) append(char) else append(escaped(text.substring(index, index + length)))
+        index += length
+    }
+}
+
+/**
+ * The parts of an address on the web. `java.net.URI` would refuse names that people's own networks have (`my_server.local`), and
+ * addresses that every browser opens.
+ */
+internal class WebAddress private constructor(val scheme: String, val host: String, val port: Int?, val path: String) {
+    companion object {
+        private val parts = Regex("""(https?)://(?:[^/?#@]*@)?(\[[0-9a-f:.]+(?:%[\w.~-]+)?]|[^/?#:@\[\]]+)(?::(\d*))?(/[^?#]*)?(?:[?#][\s\S]*)?""", RegexOption.IGNORE_CASE)
+        private val name = Regex("[A-Za-z0-9._~-]+")
+
+        /** International names (bücher.example) come back in their ASCII form. */
+        fun of(text: String): WebAddress? {
+            val (scheme, typedHost, portText, path) = parts.matchEntire(text)?.destructured ?: return null
+            val host = if (typedHost.startsWith("[")) typedHost else runCatching { IDN.toASCII(typedHost) }.getOrNull()?.takeIf(name::matches) ?: return null
+            val port = if (portText.isEmpty()) null else portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            return WebAddress(scheme.lowercase(), host, port, path.split('/').joinToString("/") { repaired(it) })
+        }
+    }
+}
+
 /** The base address of an OpenRev, path included and without a trailing slash: `https://example.com/analytics`. */
 data class ServerAddress(val url: String) {
-    private val uri: URI get() = URI(url)
-    private val host: String get() = uri.host.orEmpty()
+    private val parts: WebAddress? get() = WebAddress.of(url)
 
     /** `example.com/analytics`: what people call it. */
     val displayName: String
-        get() = runCatching { IDN.toUnicode(host) }.getOrDefault(host) + (if (uri.port >= 0) ":${uri.port}" else "") + unescaped(uri.rawPath.orEmpty())
+        get() = parts?.run { runCatching { IDN.toUnicode(host) }.getOrDefault(host) + (port?.let { ":$it" } ?: "") + unescaped(path) } ?: url
 
-    val isLocal: Boolean get() = isLocal(host)
+    val isLocal: Boolean get() = isLocal(parts?.host.orEmpty())
 
     /** `path` is escaped already. */
     fun appending(path: String, query: List<Pair<String, String>> = emptyList()): String =
@@ -35,7 +64,7 @@ data class ServerAddress(val url: String) {
         fun of(scheme: String, host: String, port: Int?, path: String): ServerAddress? {
             if (host.isEmpty()) return null
             val url = "$scheme://$host" + (port?.let { ":$it" } ?: "") + path
-            return runCatching { URI(url) }.getOrNull()?.takeIf { !it.host.isNullOrEmpty() }?.let { ServerAddress(url) }
+            return if (WebAddress.of(url) == null) null else ServerAddress(url)
         }
 
         // Reading what people type
@@ -56,18 +85,11 @@ data class ServerAddress(val url: String) {
                 if (typedScheme != "https" && typedScheme != "http") throw ConnectionProblem.BadAddress
                 rest = text.substring(separator + 3)
             }
-            rest = rest.substringBefore('#').substringBefore('?')
-            val authority = rest.substringBefore('/')
-            if ('@' in authority) throw ConnectionProblem.BadAddress
-            // An IPv6 address has colons of its own.
-            val end = if (authority.startsWith("[")) authority.indexOf(']') + 1 else authority.indexOf(':').let { if (it < 0) authority.length else it }
-            val typedHost = authority.substring(0, end)
-            val portText = authority.substring(end).removePrefix(":")
-            val port = if (portText.isEmpty()) null else portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw ConnectionProblem.BadAddress
-            // Reads international names (bücher.example) too, in their ASCII form.
-            val host = (if (typedHost.startsWith("[")) typedHost else runCatching { IDN.toASCII(typedHost) }.getOrNull() ?: throw ConnectionProblem.BadAddress).lowercase()
+            if ('@' in rest.substringBefore('#').substringBefore('?').substringBefore('/')) throw ConnectionProblem.BadAddress
+            val parts = WebAddress.of("https://$rest") ?: throw ConnectionProblem.BadAddress
+            val host = parts.host.lowercase()
             val local = isLocal(host)
-            if (host.isEmpty() || !(local || '.' in host)) throw ConnectionProblem.BadAddress
+            if (!(local || '.' in host)) throw ConnectionProblem.BadAddress
 
             // A key must never cross the internet unencrypted, so plain http is only for people's own networks.
             val schemes = when (typedScheme) {
@@ -75,8 +97,10 @@ data class ServerAddress(val url: String) {
                 "https" -> listOf("https")
                 else -> if (local) listOf("http", "https") else listOf("https")
             }
-            val segments = rest.substring(authority.length).split('/').filter { it.isNotEmpty() }.take(6).map { escaped(unescaped(it)) }
-            val found = schemes.flatMap { scheme -> (segments.size downTo 0).mapNotNull { count -> of(scheme, host, port, segments.take(count).joinToString("") { "/$it" }) } }
+            val segments = parts.path.split('/').filter { it.isNotEmpty() }.take(6)
+            val found = schemes.flatMap { scheme ->
+                (segments.size downTo 0).mapNotNull { count -> of(scheme, host, parts.port, segments.take(count).joinToString("") { "/$it" }) }
+            }
             if (found.isEmpty()) throw ConnectionProblem.BadAddress
             return found
         }
@@ -103,9 +127,12 @@ data class PairingLink(val address: String, val code: String) {
 
         fun of(text: String): PairingLink? {
             val link = text.trim()
-            val head = link.substringBefore('?')
-            if (!head.trimEnd('/').equals("$SCHEME://connect", ignoreCase = true)) return null
-            val query = link.substringAfter('?', "").substringBefore('#').split('&').associate { it.substringBefore('=') to unescaped(it.substringAfter('=', "")) }
+            val head = link.substringBefore('#').substringBefore('?')
+            val host = head.substringAfter("://", "").substringBefore('/')
+            if (!head.substringBefore("://").equals(SCHEME, ignoreCase = true) || !host.equals("connect", ignoreCase = true)) return null
+            // The first of each name counts.
+            val query = link.substringBefore('#').substringAfter('?', "").split('&').reversed()
+                .associate { it.substringBefore('=') to unescaped(it.substringAfter('=', "")) }
             val address = query["url"]?.ifEmpty { null } ?: return null
             val code = query["code"]?.lowercase() ?: return null
             if (code.length != 40 || !code.all { it in '0'..'9' || it in 'a'..'f' }) return null

@@ -21,7 +21,10 @@ fun LocalDate.start(zone: ZoneId): Instant = atStartOfDay(zone).toInstant()
 val LocalDate.monday: LocalDate get() = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
 /** Reads the date part of `2026-12-22` and `2026-12-22T15:00`. */
-fun day(text: String?): LocalDate? = text?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+fun day(text: String?): LocalDate? {
+    val parts = text?.take(10)?.split('-')?.map { it.toIntOrNull() ?: return null } ?: return null
+    return if (parts.size == 3) runCatching { LocalDate.of(parts[0], parts[1], parts[2]) }.getOrNull() else null
+}
 
 sealed class Period(val code: String) {
     data object Today : Period("today")
@@ -103,7 +106,7 @@ data class Scope(
     val unfiltered: Scope get() = copy(filters = emptyList())
 
     /** The same without a filter, for the report of just that filter's value. */
-    fun without(filter: Filter): Scope = copy(filters = filters - filter)
+    fun without(filter: Filter): Scope = copy(filters = filters.filter { it != filter })
 
     val parameters: List<Pair<String, String>>
         get() = buildList {

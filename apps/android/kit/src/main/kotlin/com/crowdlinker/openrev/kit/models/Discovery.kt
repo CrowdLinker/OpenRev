@@ -150,6 +150,9 @@ data class SocialReport(
 
     data class Summary(val mentions: Long, val x: Totals?, val hackerNews: Totals?) {
         operator fun get(platform: SocialPost.Platform): Totals? = if (platform == SocialPost.Platform.X) x else hackerNews
+
+        /** What the posts and profiles brought. Null for people who can't see revenue. */
+        val creditedRevenue: Double? get() = listOfNotNull(x?.creditedRevenue, hackerNews?.creditedRevenue).ifEmpty { null }?.sum()
     }
 
     val isEmpty: Boolean get() = posts.isEmpty() && profiles.isEmpty()

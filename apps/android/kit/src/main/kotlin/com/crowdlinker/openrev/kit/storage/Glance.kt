@@ -1,6 +1,5 @@
 package com.crowdlinker.openrev.kit
 
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.async
@@ -99,7 +98,7 @@ data class Glance(
                 if (point.start > until) return@forEachIndexed
                 sum += value(point) ?: 0.0
                 val end = if (index + 1 < points.size) points[index + 1].start else point.start.plusSeconds(3600)
-                samples.add(Sample(Duration.between(start, minOf(end, until)).toMillis() / 3_600_000.0, sum))
+                samples.add(Sample(secondsBetween(start, minOf(end, until)) / 3600, sum))
             }
             return samples
         }

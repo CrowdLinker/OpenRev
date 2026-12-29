@@ -1,8 +1,12 @@
 package com.crowdlinker.openrev.kit
 
+import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.math.truncate
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -19,15 +23,21 @@ internal fun JsonElement.asObject(): JsonObject = this as? JsonObject ?: throw U
 
 private fun JsonObject.primitive(key: String): JsonPrimitive? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }
 
+/** Java also takes `12f` and ` 12 ` for numbers. */
+private fun double(text: String): Double? = text.takeIf { it.none { char -> char.isWhitespace() || char in "dDfF" } }?.toDoubleOrNull()
+
 internal fun JsonObject.number(key: String): Double? {
     val value = primitive(key) ?: return null
     if (!value.isString && value.content == "true") return 1.0
     if (!value.isString && value.content == "false") return 0.0
-    return value.content.toDoubleOrNull()?.takeIf { it.isFinite() }
+    return double(value.content)?.takeIf { it.isFinite() }
 }
 
 /** Halves go away from zero. */
-internal fun Double.rounded(): Double = if (this < 0) -Math.floor(-this + 0.5) else Math.floor(this + 0.5)
+internal fun Double.rounded(): Double {
+    val whole = truncate(this)
+    return if (abs(this - whole) >= 0.5) whole + sign(this) else whole
+}
 
 internal fun JsonObject.count(key: String): Long? = number(key)?.rounded()?.toLong()
 
@@ -35,8 +45,15 @@ internal fun JsonObject.count(key: String): Long? = number(key)?.rounded()?.toLo
 internal fun JsonObject.text(key: String): String? {
     val value = primitive(key) ?: return null
     if (value.isString) return value.content.ifEmpty { null }
-    val number = value.content.toDoubleOrNull() ?: return null
-    return if (number == number.rounded() && abs(number) < 1e15) number.toLong().toString() else number.toString()
+    val number = double(value.content)?.takeIf { it.isFinite() } ?: return null
+    return if (number == number.rounded() && abs(number) < 1e15) number.toLong().toString() else plain(number)
+}
+
+/** Java writes 12345678.5 as `1.23456785E7`. */
+private fun plain(number: Double): String {
+    if (abs(number) in 1e-4..1e16) return BigDecimal(number.toString()).stripTrailingZeros().toPlainString()
+    val (digits, exponent) = number.toString().split('E')
+    return digits.removeSuffix(".0") + "e" + (if (exponent.startsWith("-")) "-" else "+") + exponent.removePrefix("-").padStart(2, '0')
 }
 
 internal fun JsonObject.flag(key: String): Boolean = primitive(key)?.let { !it.isString && it.content == "true" } ?: false
@@ -54,8 +71,9 @@ internal fun JsonObject.child(key: String): JsonObject? = this[key] as? JsonObje
 /** A web address that a browser can open. Anything else, such as another app's, isn't one. */
 internal fun JsonObject.link(key: String): String? {
     val text = text(key) ?: return null
-    val url = runCatching { java.net.URI(text) }.getOrNull() ?: return null
-    return text.takeIf { url.scheme?.lowercase() in setOf("https", "http") && !url.host.isNullOrEmpty() }
+    if (WebAddress.of(text) == null) return null
+    val path = text.indexOfAny(charArrayOf('/', '?', '#'), text.indexOf("://") + 3)
+    return if (path < 0) text else text.substring(0, path) + repaired(text.substring(path), "-._~!$&'()*+,;=:@/?#[]")
 }
 
 internal fun <T> attempt(read: () -> T): T? = try {
@@ -81,8 +99,15 @@ internal fun JsonObject.properties(key: String): Map<String, String> {
     }.toMap()
 }
 
-internal fun zone(id: String?): ZoneId? = id?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+/** Java knows these three only by another name. */
+private val shortZones = mapOf("EST" to "-05:00", "MST" to "-07:00", "HST" to "-10:00")
+
+internal fun zone(id: String?): ZoneId? = id?.let { runCatching { ZoneId.of(it, shortZones) }.getOrNull() }
 internal val UTC: ZoneId = ZoneId.of("UTC")
 
 /** For a moment nobody knows. */
 internal val LONG_AGO: Instant = Instant.EPOCH
+internal val FAR_AHEAD: Instant = Instant.parse("4001-01-01T00:00:00Z")
+
+/** `Duration.toMillis` fails for the times that broken answers can have. */
+internal fun secondsBetween(from: Instant, to: Instant): Double = Duration.between(from, to).let { it.seconds + it.nano / 1e9 }

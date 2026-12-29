@@ -98,7 +98,7 @@ class Client(
                 429, 503 -> {
                     // The server says when to come back. It's usually seconds: a busy database, not an outage.
                     val wait = response.header("Retry-After")?.toDoubleOrNull() ?: 2.0
-                    if (attempt >= 2 || wait > 10) throw LoadProblem.Busy
+                    if (attempt >= 2 || !(wait <= 10)) throw LoadProblem.Busy
                     attempt += 1
                     retryDelay(maxOf(0.5, wait))
                 }

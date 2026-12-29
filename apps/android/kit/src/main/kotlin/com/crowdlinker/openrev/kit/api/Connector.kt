@@ -1,14 +1,13 @@
 package com.crowdlinker.openrev.kit
 
-import java.net.URI
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** `0.2.13`. Anything after the numbers (`-beta.1`) is ignored. */
 class ServerVersion(private val text: String) : Comparable<ServerVersion> {
-    private val parts: List<Int> =
-        (text.trimStart('v').takeWhile { it.isDigit() || it == '.' }.split('.').filter { it.isNotEmpty() }.map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).take(3)
+    private val parts: List<Long> =
+        (text.trimStart('v').takeWhile { it.isDigit() || it == '.' }.split('.').filter { it.isNotEmpty() }.map { it.toLongOrNull() ?: 0 } + listOf(0L, 0L, 0L)).take(3)
 
     override fun compareTo(other: ServerVersion): Int = parts.zip(other.parts).map { (a, b) -> a.compareTo(b) }.firstOrNull { it != 0 } ?: 0
     override fun equals(other: Any?) = other is ServerVersion && other.parts == parts
@@ -70,12 +69,23 @@ class Connector(private val transport: Transport = NetworkTransport(12)) {
     }
 
     private fun moved(from: String, location: String): ServerAddress? {
-        val target = runCatching { URI(from).resolve(location) }.getOrNull() ?: return null
-        val path = target.rawPath.orEmpty()
-        val host = target.host ?: return null
-        val scheme = target.scheme?.lowercase()
-        if (!path.endsWith("/api/health") || !(scheme == "https" || (scheme == "http" && ServerAddress.isLocal(host)))) return null
-        return ServerAddress.of(scheme, host, target.port.takeIf { it >= 0 }, path.removeSuffix("/api/health"))
+        val origin = from.substring(0, from.indexOf('/', from.indexOf("://") + 3))
+        val target = when {
+            "://" in location.substringBefore('?') -> location
+            location.startsWith("//") -> from.substringBefore("//") + location
+            location.startsWith("/") -> origin + location
+            else -> from.substringBeforeLast('/') + "/" + location
+        }
+        val parts = WebAddress.of(target) ?: return null
+        val segments = mutableListOf<String>()
+        for (segment in parts.path.split('/').drop(1)) when (segment) {
+            "." -> {}
+            ".." -> segments.removeLastOrNull()
+            else -> segments.add(segment)
+        }
+        val path = segments.joinToString("") { "/$it" }
+        if (!path.endsWith("/api/health") || !(parts.scheme == "https" || ServerAddress.isLocal(parts.host))) return null
+        return ServerAddress.of(parts.scheme, parts.host, parts.port, path.removeSuffix("/api/health"))
     }
 
     /** The websites a key can see. Also how a key is checked. */
