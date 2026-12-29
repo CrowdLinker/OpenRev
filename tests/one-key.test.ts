@@ -61,7 +61,8 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     return { status: res.status, text, json: JSON.parse(text) as any, cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "" };
   };
   const at = (path = "") => `/api/sites/${siteId}/integrations${path}`;
-  const connect = (key: string | undefined = LIVE, extra: object = {}, init: object = {}) => call(at("/one-key"), { body: { provider: "stripe", key, ...extra }, ...init });
+  /** With `null` for the key that's stored already. */
+  const connect = (key: string | null = LIVE, extra: object = {}, init: object = {}) => call(at("/one-key"), { body: { provider: "stripe", ...(key ? { key } : {}), ...extra }, ...init });
   const list = async () => (await call(at())).json.integrations as any[];
   const send = async (integrationId: string, secret: string, event: Record<string, unknown>) => {
     const { raw, headers } = await signed(secret, event);
@@ -216,7 +217,7 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     // Its events are refused for now, so Stripe sends them again.
     expect((await send(half.id, "whsec_we_1", sale("early"))).status).toBe(401);
     stripe.after = () => {};
-    const again = await connect(undefined, { integration_id: half.id });
+    const again = await connect(null, { integration_id: half.id });
     expect(again.status).toBe(200);
     expect(again.json.integration).toMatchObject({ id: half.id, last_error: null, managed: { unfinished: false, id: "we_2" } });
     expect(stripe.webhooks.map((w) => w.id)).toEqual(["we_2"]);
@@ -369,6 +370,55 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect(await list()).toHaveLength(2);
   });
 
+  it("refuses another key that can't look after the webhook", async () => {
+    const { integration } = (await connect()).json;
+    stripe.keys[OTHER] = ["webhook_read"];
+    expect((await connect(OTHER, { integration_id: integration.id })).json.error).toMatch(/Webhook Endpoints/);
+    stripe.keys = { [LIVE]: ALL };
+    // The old key is still the one that's stored.
+    expect((await connect(null, { integration_id: integration.id })).status).toBe(200);
+  });
+
+  it("clears up in the first account before an unfinished set-up gets the key of another one", async () => {
+    stripe.keys[OTHER] = ALL;
+    const accounts = { mine: stripe.webhooks, other: [] as FakeStripe["webhooks"] };
+    const real = stripe.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const account = String((init.headers as Record<string, string>).Authorization).includes(OTHER) ? "other" : "mine";
+      stripe.webhooks = accounts[account];
+      try {
+        return await real(url, init);
+      } finally {
+        accounts[account] = stripe.webhooks;
+      }
+    });
+    stripe.after = (what) => {
+      if (what === "POST webhook_endpoints") throw new Error("connection lost");
+    };
+    await connect();
+    stripe.after = () => {};
+    const [half] = await list();
+    expect(accounts.mine).toHaveLength(1);
+    // Without the first key, nobody could tell what's in that account.
+    delete stripe.keys[LIVE];
+    expect((await connect(OTHER, { integration_id: half.id })).json.error).toMatch(/Paste that key again/);
+    expect(accounts.other).toEqual([]);
+    stripe.keys[LIVE] = ALL;
+    expect((await connect(OTHER, { integration_id: half.id })).status).toBe(200);
+    expect(accounts.mine).toEqual([]);
+    expect(accounts.other).toHaveLength(1);
+  });
+
+  it("says when disconnecting that a webhook may still turn up", async () => {
+    stripe.before = (what) => {
+      if (what === "POST webhook_endpoints") throw new Error("timeout");
+    };
+    await connect();
+    const [half] = await list();
+    expect((await call(at(`/${half.id}`), { method: "DELETE" })).json.webhook_left).toMatchObject({ provider: "Stripe", id: null, why: expect.stringMatching(/may still turn up/) });
+    expect(await list()).toEqual([]);
+  });
+
   it("removes the key and keeps the webhook working", async () => {
     const { integration } = (await connect()).json;
     const r = await call(at(`/${integration.id}/key`), { method: "DELETE" });
@@ -428,11 +478,11 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect(await step()).toMatchObject({ state: "done" });
     stripe.webhooks[0].status = "disabled";
     expect(await step()).toMatchObject({ state: "problem", reason: "switched_off" });
-    expect((await connect(undefined, { integration_id: integration.id })).json.integration.managed.state).toBe("on");
+    expect((await connect(null, { integration_id: integration.id })).json.integration.managed.state).toBe("on");
     expect(stripe.webhooks[0].status).toBe("enabled");
     stripe.webhooks = [];
     expect(await step()).toMatchObject({ state: "problem", reason: "deleted" });
-    expect((await connect(undefined, { integration_id: integration.id })).status).toBe(200);
+    expect((await connect(null, { integration_id: integration.id })).status).toBe(200);
     expect(stripe.webhooks).toHaveLength(1);
     expect(await step()).toMatchObject({ state: "done" });
     // A provider that doesn't answer, or not with a list, says nothing new.
@@ -461,7 +511,7 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
       await later();
       expect((await call(at(`/${hand.id}/check`), { method: "POST" })).json.integration.managed.lacks).toEqual(["charge.refunded"]);
       expect(own.enabled_events).not.toContain("charge.refunded");
-      await connect(undefined, { integration_id: hand.id });
+      await connect(null, { integration_id: hand.id });
       expect(stripe.webhooks.find((w) => w.id === own.id)!.enabled_events).toContain("charge.refunded");
     } finally {
       provider.events = before;
@@ -473,7 +523,7 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     const base = "https://new.example.com";
     expect((await call(at(), { base })).json.integrations[0].managed.moved).toBe(true);
     expect(stripe.webhooks[0].url).toContain(BASE);
-    const r = await connect(undefined, { integration_id: integration.id }, { base });
+    const r = await connect(null, { integration_id: integration.id }, { base });
     expect(r.json.integration.managed.moved).toBe(false);
     expect(stripe.webhooks).toMatchObject([{ id: "we_1", url: `${base}/api/webhooks/${integration.id}` }]);
   });
