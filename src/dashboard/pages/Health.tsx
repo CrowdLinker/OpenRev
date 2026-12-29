@@ -65,7 +65,9 @@ function Sources({ from }: { from: From[] }) {
 }
 
 function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency: string; ignored?: boolean; onChange: () => void }) {
-  const { site, role } = useSite();
+  const { site, role, isPublic, meta } = useSite();
+  // A demo instance's share link can have this tab without that one.
+  const openSpeed = p.kind === "slow_page" && (!isPublic || !!meta?.speed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const level = LEVELS[p.level];
@@ -97,7 +99,7 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
         </details>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {p.kind === "slow_page" && (
+        {openSpeed && (
           <Link href="/speed" className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
             Open Speed
           </Link>
@@ -106,7 +108,7 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
           <Button
             size="sm"
             variant="ghost"
-            className={p.kind === "slow_page" ? undefined : "-ml-2.5"}
+            className={openSpeed ? undefined : "-ml-2.5"}
             loading={busy}
             onClick={async () => {
               setBusy(true);
