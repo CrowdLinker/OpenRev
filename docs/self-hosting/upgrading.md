@@ -14,6 +14,13 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading from 0.3.2 or earlier: ChatGPT ads
+
+Clicks on ads in ChatGPT now count as paid: source ChatGPT, channel **Paid Other** ([how](../tracking/channels.md#chatgpt-ads)).
+Without campaign tags they were in **AI** or **Direct** before. If you buy these ads, expect those to go down and
+Paid Other to go up from the day you update. Older visits stay as they are. If you saved costs for ChatGPT without a
+channel, [choose one](../revenue/costs.md#chatgpt-ads).
+
 ### Upgrading to 0.3.2: busy websites on Cloudflare
 
 With `RAW_MAX_GB`, daily totals now begin at 1 GB instead of half the limit, and more reports read them

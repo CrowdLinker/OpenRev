@@ -169,7 +169,8 @@ export function mayBeSame(a: Draft, b: Draft): boolean {
 
 /**
  * Fills in the channel of costs that only name a source or campaign, from the last 30 days of visits: the channel most
- * of them came from, among those people pay for. A search engine or social network without paid visits still means ads.
+ * of them came from, among those people pay for. A search engine, a social network or ChatGPT without paid visits still
+ * means ads.
  */
 async function fillChannels(db: Database, site: Site, drafts: Draft[], now: number): Promise<void> {
   const open = drafts.filter((d) => !d.channel);
@@ -197,7 +198,8 @@ async function fillChannels(db: Database, site: Site, drafts: Draft[], now: numb
       channel = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
       if (!channel && d.source) {
         const guess = classify({ utm: { source: d.source, medium: "cpc" } }).channel;
-        if (guess === "Paid Search" || guess === "Paid Social") channel = guess;
+        // ChatGPT too: without a channel, its cost would stand next to the free visits as well.
+        if (guess === "Paid Search" || guess === "Paid Social" || d.source === "ChatGPT") channel = guess;
       }
       done.set(k, channel);
     }

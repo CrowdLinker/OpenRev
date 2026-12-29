@@ -5,9 +5,10 @@ import { RateLimiter } from "../lib/rate-limit";
 import { addPicture, deletePicture, readPicture, type Device } from "../services/heat-pictures";
 import { addView, heatmap, heatPages, heatRules, type ViewInput } from "../services/heatmap";
 import { MAX_PART_BYTES, replaySettings } from "../services/replay";
+import type { Site } from "../services/sites";
 import { buildStatsQuery, fail, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
-import { cors, watcher } from "./replay";
+import { cors, demoViewer, watcher } from "./replay";
 
 /** Page views and pictures per address. An office behind one address stays well under it. */
 const SENDS = 600;
@@ -57,11 +58,8 @@ export function heatmapUploadRoutes() {
 
 const DEVICES = ["desktop", "mobile", "tablet"];
 
-/** Heatmaps, under /api/sites/:siteId/heatmaps. The pictures come from visits: who may watch recordings sees them. */
-export function heatmapRoutes() {
-  const app = new Hono<AppEnv>();
-  const access = (c: Context<AppEnv>) => watcher(c, "see heatmaps");
-
+/** Reading heatmaps, for whoever `access` lets in (`file`: it's about a picture's file). */
+function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boolean) => Promise<{ site: Site; canSeeRevenue: boolean }>) {
   app.get("/", async (c) => {
     const { site, canSeeRevenue } = await access(c);
     const { db, config } = c.get("rt");
@@ -75,19 +73,32 @@ export function heatmapRoutes() {
     return c.json({ on, ...map, views: sum(map.views), depth: map.depth.map(sum), places: map.places.map(sum) });
   });
 
+  app.get("/pictures/:id", async (c) => {
+    const { site } = await access(c, true);
+    const data = await readPicture(c.get("rt"), site, c.req.param("id"));
+    if (!data) fail(404, "This picture was deleted");
+    // Hostile input: never shown as a page, only read by the dashboard's own code.
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });
+  });
+}
+
+/** Heatmaps, under /api/sites/:siteId/heatmaps. The pictures come from visits: who may watch recordings sees them. */
+export function heatmapRoutes() {
+  const app = new Hono<AppEnv>();
+  readRoutes(app, (c) => watcher(c, "see heatmaps"));
+
   app.delete("/pictures/:id", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId") ?? "", "admin");
     if (!(await deletePicture(c.get("rt").db, site.id, c.req.param("id")))) fail(404, "This picture was deleted");
     return c.json({ ok: true });
   });
 
-  app.get("/pictures/:id", async (c) => {
-    const { site } = await access(c);
-    const data = await readPicture(c.get("rt"), site, c.req.param("id"));
-    if (!data) fail(404, "This picture was deleted");
-    // Hostile input: never shown as a page, only read by the dashboard's own code.
-    return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });
-  });
+  return app;
+}
 
+/** Heatmaps on a demo instance's share link, under /api/share/:token/heatmaps. Reads only. */
+export function sharedHeatmapRoutes() {
+  const app = new Hono<AppEnv>();
+  readRoutes(app, async (c, file) => demoViewer(c, "heatmaps", file));
   return app;
 }

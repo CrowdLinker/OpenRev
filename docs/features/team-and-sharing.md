@@ -63,7 +63,7 @@ keywords, social posts and AI visits.
 ### What the link shows
 
 Under **What the link shows**, pick the tabs the link has: Dashboard, Realtime, Revenue, MRR, Funnels, Social and
-Crawlers (and Visitors on a demo instance). All of them are on until you change it. For example, share your traffic
+Crawlers (and on a [demo instance](#demo-instances) also Visitors, Recordings, Heatmaps, Speed and Health). All of them are on until you change it. For example, share your traffic
 but not your MRR by leaving MRR out.
 
 A tab you leave out disappears from the link, and the server refuses its data, so it isn't one request away either.
@@ -84,8 +84,6 @@ Funnel definitions and goal names (the #1 KPI included) are only sent to links t
 or MRR tab; anyone who manages the website can remove a tab. The [live badge](live-badge.md) shows its numbers only
 while the link shows Dashboard or Realtime.
 
-[`DEMO_MODE`](../self-hosting/configuration.md) is for instances with made-up data only, like the live demo. Their share links also have the Visitors tab, with each visitor's name, email and journey, so never turn it on where real people are tracked.
-
 Turn on **Hide revenue on share links** (**Settings → General**) to share traffic without revenue. The link then
 leaves out every revenue figure: revenue and refunds, revenue per visitor and customer counts in every report, MRR,
 lifetime value, payments (in realtime too), funnel steps from the first payment on, and keyword, social and AI
@@ -104,6 +102,32 @@ To show your numbers to one person instead, such as someone who may buy your bus
 [seller's report](seller-report.md): a private link that stays as it was on the day you made it.
 
 With the link on, you can also embed a [live badge](live-badge.md) ("3 online · 1,297 visitors today · stats →") that links to it.
+
+### Demo instances
+
+[`DEMO_MODE`](../self-hosting/configuration.md) is for an instance with made-up data only, like the live demo. Never turn it
+on where real people are tracked: its share links have five more tabs.
+
+| Tab | What anyone with the link sees |
+|---|---|
+| Visitors | Each visitor's name, email and journey |
+| Recordings | The list of [recorded visits](session-replay.md), and each one played |
+| Heatmaps | Clicks and scrolling, on a picture of each page ([heatmaps](heatmaps.md)) |
+| Speed | How fast each page loads |
+| Health | What's wrong with the website now and in the last 30 days ([Site Health](site-health.md)) |
+
+- **Without `DEMO_MODE` these tabs don't exist on a share link.** The server decides: no setting of a website, saved choice of
+  tabs or address opens them.
+- Leave tabs out under **What the link shows**, like the others. Recordings, Heatmaps and Speed appear once the website uses
+  them (**Settings**). Without the Visitors tab, recordings have no names or emails.
+- The link only reads. It can't delete, export, change a setting or start a check, and one address can fetch 1,200 files of
+  recordings and pictures in 10 minutes.
+- Browsers can't send in recordings or page pictures while `DEMO_MODE` is on. Otherwise anyone could put a page of their
+  own on your demo. So record your made-up visits with `DEMO_MODE` off, on an address only you know, then turn it on.
+- Recorded pages are drawn without styles and fonts from other servers, because a share page may be shown in a frame on any
+  website. Pages with their own styles look right: a recording includes the ones your site serves itself.
+- Recordings and pictures age like on any instance (**Keep recordings for**, and two weeks for a picture before a newer one
+  takes its place), so a demo that should stay full needs new ones now and then.
 
 ## API keys
 

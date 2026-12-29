@@ -17,6 +17,9 @@ export const DEFAULT_SHARE_CACHE_SECONDS = 60;
 /** The visitors-online counter and the realtime feed are polled every few seconds: they stay fresher. */
 const LIVE_CACHE_SECONDS = 10;
 
+/** What's cached: reports, and on a demo instance recordings and heatmaps. */
+const CACHED = /\/api\/share\/[^/]+\/(stats\/|replay\/|heatmaps(\/|$))/;
+
 export const CACHE_STATUS_HEADER = "X-OpenRev-Cache";
 
 /**
@@ -39,7 +42,7 @@ function ttlFor(path: string, seconds: number): number {
 }
 
 /**
- * Serves a public share link's GET stats request from the runtime's response cache, or runs it and caches a successful
+ * Serves a public share link's GET request from the runtime's response cache, or runs it and caches a successful
  * answer. Share links are public and read-only, so every viewer of a link gets the same response for the same URL.
  * `site` is the website's row as stored, read for this request, so a disabled or changed link is never served from
  * the cache.
@@ -48,7 +51,7 @@ export async function cachedShareStats(c: Context<AppEnv>, next: Next, site: unk
   const rt = c.get("rt");
   const cache = rt.responseCache;
   const seconds = rt.config.shareCacheSeconds ?? DEFAULT_SHARE_CACHE_SECONDS;
-  if (!cache || !(seconds > 0) || c.req.method !== "GET" || !c.req.path.includes("/stats/")) return next();
+  if (!cache || !(seconds > 0) || c.req.method !== "GET" || !CACHED.test(c.req.path)) return next();
 
   const ttl = ttlFor(c.req.path, seconds);
   let key: string | null = null;

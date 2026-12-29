@@ -64,8 +64,9 @@ export interface AppConfig extends BasePathConfig {
   /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
   siteChecksOff?: boolean;
   /**
-   * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
-   * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
+   * For instances with made-up data only, like the live demo: public share links also show visitors,
+   * recordings, heatmaps, speed and Site Health, which they otherwise never do, and browsers can't send in recordings or
+   * pictures of pages. Never set it where real people are tracked.
    */
   demoMode?: boolean;
   /** The bar, title and picture of a demo instance (DEMO_LINK, DEMO_TITLE, …). Only set with demoMode. */

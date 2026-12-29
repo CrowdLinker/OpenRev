@@ -47,7 +47,7 @@ If your app's routes live in the hash (`https://example.com/#/pricing`), use the
 
 or keep `script.js` and add `data-hash="true"`. In hash mode:
 
-- the path includes the hash: `/#/pricing`, `/#/settings/billing`;
+- the path includes the hash: `/#/pricing`, `/#/settings/billing`, without click ids such as `gclid` or `oppref`;
 - `hashchange` events are tracked as well as History API changes;
 - in-page anchors also count as pages: clicking `#features` records `/#features`. Hash mode is only for apps that route with the hash.
 
