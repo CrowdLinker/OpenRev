@@ -15,7 +15,9 @@ OpenRev address with `/mcp` at the end, such as `https://analytics.example.com/m
 
 ## ChatGPT
 
-On the web:
+ChatGPT lets you add your own server on its Business, Enterprise and Edu plans, on the web only
+([OpenAI's help page](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta),
+read on December 29, 2026).
 
 1. Open **Plugins**, select the plus button, then **Add custom MCP server**.
 2. Enter a name, such as OpenRev, and paste your address as the **Server URL**.
@@ -24,7 +26,8 @@ On the web:
 5. Find the plugin in your plugins and install it. OpenRev opens: sign in, tick the websites, and press **Allow**.
 6. In a chat, type `@`, pick the plugin, and ask your question.
 
-In a workspace, an admin may have to allow custom MCP servers first.
+On the Business plan, only an admin or owner of the ChatGPT workspace can add it. On the others, an admin may have to
+allow custom MCP servers first.
 
 ## Claude
 
@@ -39,7 +42,7 @@ On Team and Enterprise plans, an owner adds the connector in **Organization sett
 selects **Connect** and signs in with their own OpenRev account.
 
 **Claude Code:** run `claude mcp add --transport http openrev https://analytics.example.com/mcp`, then `/mcp` in Claude
-Code to sign in.
+Code to sign in. Or sign in from the terminal, with `claude mcp login openrev`.
 
 ## Other assistants
 
