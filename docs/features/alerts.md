@@ -50,6 +50,7 @@ sent to anyone for it. At most three sentences, made like this:
      direction at least half as much in proportion: then everything changed, and the biggest source only looks like the reason.
    A source's ads (the Paid channels and Display) and its other visits are told apart: "ChatGPT ads" and "Unpaid visits
    from ChatGPT". In the dashboard you find them with a filter on the source and the channel.
+   Ads that came without a referrer and without a `utm_source` are "Ads without a source name": tag them with `utm_source` to see their name.
 3. **One more thing**, if there is one: a source's best week in at least five, a source that went the other way, or the visitors.
 
 It says where the change was, not why: OpenRev can't know why people came. It names no source when it can't tell:

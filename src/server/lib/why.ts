@@ -91,15 +91,17 @@ const BIG = 3;
 const LONG_AGO = 5;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-const sourceName = (value: string) => (value === "" || value === "Direct" ? "Direct visits" : nameText(value));
-/** "ChatGPT", "ChatGPT ads" or "Unpaid visits from ChatGPT". */
+const isDirect = (value: string) => value === "" || value === "Direct";
+const sourceName = (value: string) => (isDirect(value) ? "Direct visits" : nameText(value));
+/** "ChatGPT", "ChatGPT ads" or "Unpaid visits from ChatGPT". An ad's click without a referrer or a utm_source is Direct too. */
 const groupName = (g: Group) => {
   const name = sourceName(g.value);
-  // A tag can say so itself, like "fb_ads".
-  return g.only === "ads" ? (/ads?$/i.test(name) ? name : `${name} ads`) : g.only === "unpaid" ? `Unpaid visits from ${name}` : name;
+  if (isDirect(g.value)) return g.only === "ads" ? "Ads without a source name" : name;
+  return g.only === "ads" ? `${name} ads` : g.only === "unpaid" ? `Unpaid visits from ${name}` : name;
 };
-/** The sources, with ads apart from the rest where a source has ads. */
+/** The sources, with ads apart from the rest where a source has ads. A name like "fb_ads" says it all, also without a paid utm_medium. */
 const apart = (w: MoneyWeeks) => w.sources.flatMap((s) => {
+  if (/(^|[^a-z])ads?$/i.test(s.value)) return [s];
   const parts = w.parts.filter((p) => p.value === s.value);
   return parts.some((p) => p.only === "ads") ? parts : [s];
 });
@@ -298,7 +300,7 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
     // The same total can hide two sources that changed a lot.
     const big = w.beforeScript ? [] : apart(w).filter((g) => g.value !== NO_SOURCE && !byHand(g) && !foundAgain(w, g) && enough(g) && Math.abs(change(g)) >= 0.2 * prev).sort((a, b) => change(b) - change(a));
     const [up, down] = [big[0], big[big.length - 1]];
-    const inside = (g: Group) => groupName(g).replace(/^(D(?=irect visits$)|U(?=npaid visits from ))/, (c) => c.toLowerCase());
+    const inside = (g: Group) => groupName(g).replace(/^(D(?=irect visits$)|U(?=npaid visits from )|A(?=ds without a source name$))/, (c) => c.toLowerCase());
     if (up && change(up) > 0 && change(down) < 0) sentences.push(`But ${inside(down)} brought in ${money(-change(down))} less, and ${inside(up)} ${money(change(up))} more.`);
     const record = best();
     if (record) sentences.push(record);

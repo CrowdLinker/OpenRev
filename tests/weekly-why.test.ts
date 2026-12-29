@@ -77,6 +77,23 @@ describe.each([
       const more = await why({ sales: [before, ...steady, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 24, ads), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
       expect(more.why).toEqual(["Revenue rose $500 to $2,000.", "ChatGPT ads brought 20 more customers and $1,000 more revenue.", "Unpaid visits from ChatGPT brought 10 fewer customers and $500 less revenue."]);
     });
+    // A click with gclid and no referrer is Direct in Paid Search.
+    for (const source of ["Direct", ""]) {
+      const [paid, direct] = [{ channel: "Paid Search" }, { channel: "Direct" }];
+      it(`has words for ads and other visits without a source name (${source || "empty"})`, async () => {
+        const up = await why({ sales: [before, ...steady, sales(1, source, 4, paid), sales(0, source, 14, paid), sales(1, source, 5, direct), sales(0, source, 5, direct)] });
+        expect(up.why![1]).toBe("Ads without a source name brought 10 more customers and $500 more revenue.");
+        const rest = await why({ sales: [before, ...steady, sales(1, source, 5, paid), sales(0, source, 5, paid), sales(1, source, 4, direct), sales(0, source, 14, direct)] });
+        expect(rest.why![1]).toBe("Direct visits brought 10 more customers and $500 more revenue.");
+        const opposite = await why({ sales: [before, ...steady, sales(1, source, 4, paid), sales(0, source, 14, paid), sales(1, source, 14, direct), sales(0, source, 4, direct)] });
+        expect(opposite.why![1]).toBe("But direct visits brought in $500 less, and ads without a source name $500 more.");
+      });
+    }
+    it("keeps a name that says it's ads, with and without a paid utm_medium", async () => {
+      const paid = { channel: "Paid Other" };
+      const up = await why({ sales: [before, ...steady, sales(1, "fb_ads", 5, paid), sales(0, "fb_ads", 5, paid), sales(1, "fb_ads", 4), sales(0, "fb_ads", 14)] });
+      expect(up.why![1]).toBe("fb_ads brought 10 more customers and $500 more revenue.");
+    });
     it("names the source when both changed alike", async () => {
       const both = await why({ sales: [before, ...steady, sales(1, "Google", 12, { channel: "Paid Search" }), sales(0, "Google", 5, { channel: "Paid Search" }), sales(1, "Google", 12, { channel: "Organic Search" }), sales(0, "Google", 5, { channel: "Organic Search" })] });
       expect(both.why![1]).toBe("Google brought 14 fewer customers and $700 less revenue.");
