@@ -229,6 +229,8 @@ describe.each([
   it("aren't live in the settings when one is paused while it goes live", async () => {
     const { id } = await createForm(db, "site", { name: "A", config: HEARD });
     let paused = false;
+    // With this, pausing leaves the settings as they are, so nothing tells the other one that it's too late.
+    await publishForms(db, "site");
     // Just before the list with the form in it is written.
     const slow = new Proxy(db, {
       get: (target, key) => {
