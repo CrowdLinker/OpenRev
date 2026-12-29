@@ -104,9 +104,12 @@ abstract class DeviceTest {
                 return it
             }
             if (SystemClock.uptimeMillis() > end) return null
-            if (Build.VERSION.SDK_INT >= 34) isLate = instrumentation.uiAutomation.clearCache()
+            isLate = lookAnew()
         }
     }
+
+    /** Forgets what's known of the screen, where Android can. */
+    private fun lookAnew(): Boolean = Build.VERSION.SDK_INT >= 34 && instrumentation.uiAutomation.clearCache()
 
     protected fun wait(tag: String, seconds: Long = 40) = wait(tag(tag), seconds)
     protected fun waitForText(text: String, seconds: Long = 40) = wait(By.textContains(text), seconds)
@@ -136,6 +139,7 @@ abstract class DeviceTest {
     protected fun scrollTo(selector: BySelector): UiObject2 {
         repeat(25) {
             val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * 0.76f).toInt())
+            lookAnew()
             device.findObjects(selector).firstOrNull { it.visibleCenter.let { spot -> room.contains(spot.x, spot.y) } }?.let { return it }
             swipeUp(0.3f)
         }

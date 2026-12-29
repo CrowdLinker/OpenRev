@@ -39,7 +39,7 @@ The APK from GitHub Actions is not for Google Play: its key is thrown away after
 2. Create a release, upload the bundle, and start the rollout. There's usually no review, and it's there within minutes.
 3. Open the link under "How testers join" on each phone, accept, and install from Google Play.
 
-Try on real phones what an emulator can't show: scanning the code with the camera, an OpenRev on your own network, the widget over a whole day on your launcher, and a tablet if you have one.
+Try on real phones what an emulator can't show: scanning the code with the camera, an OpenRev on your own network, the widget over a whole day on your launcher, and a tablet if you have one. Turn on TalkBack there too, and check that it reads what is on the screen after scrolling.
 
 ## Google Play
 
