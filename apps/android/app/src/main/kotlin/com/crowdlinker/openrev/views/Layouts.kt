@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -178,7 +179,7 @@ fun Card(
 /** A link in a card's corner: 48 high to touch, without pushing the title down. */
 @Composable
 fun SeeAll(onClick: () -> Unit, modifier: Modifier = Modifier, text: String = "See all") {
-    Text(text, modifier.touchable(RoundedCornerShape(8.dp), onClick).padding(horizontal = 4.dp), palette.brand, style = Type.subheadline, maxLines = 1)
+    Text(text, modifier.touchable(RoundedCornerShape(8.dp), onClick), palette.brand, style = Type.subheadline, maxLines = 1)
 }
 
 /**
@@ -316,7 +317,7 @@ private fun androidx.compose.ui.layout.LayoutCoordinates.boundsInWindowUnclipped
 /** A gray shape where text will be. */
 @Composable
 fun Placeholder(sample: String, style: TextStyle, modifier: Modifier = Modifier) {
-    Text(sample, modifier.semantics { hideFromAccessibility() }.clip(RoundedCornerShape(6.dp)).background(palette.quaternary), Color.Transparent, style = style, maxLines = 1)
+    Text(sample, modifier.semantics { hideFromAccessibility() }.testTag("loading").clip(RoundedCornerShape(6.dp)).background(palette.quaternary), Color.Transparent, style = style, maxLines = 1)
 }
 
 /** A share, as a bar behind a row's text. */

@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -98,7 +101,11 @@ class PageScope(val height: Dp, column: ColumnScope) : ColumnScope by column
 fun ListPage(title: String, tag: String, controls: Controls? = null, header: (@Composable () -> Unit)? = null, overlay: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
     Frame(title, tag, controls, {}, header) { bottom ->
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), keep("list") { LazyListState() }, PaddingValues(16.dp, 4.dp, 16.dp, bottom + 24.dp), content = content)
+            LazyColumn(Modifier.fillMaxSize(), keep("list") { LazyListState() }, PaddingValues(16.dp, 4.dp, 16.dp, bottom + 24.dp)) {
+                // A list stays at the row it shows first. With this one, a list at its top stays there when rows come in above.
+                item("top") { Spacer(Modifier.height(1.dp)) }
+                content()
+            }
             Box(Modifier.fillMaxSize().padding(bottom = bottom), Alignment.Center) { overlay() }
         }
     }
@@ -143,10 +150,10 @@ private fun TopBar(title: String, actions: @Composable RowScope.() -> Unit) {
     val window = LocalWindow.current
     val isRoot = LocalIsRoot.current
     val isWide = LocalIsWide.current
-    Box(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = if (isWide) 64.dp else 56.dp).padding(horizontal = if (isWide) 16.dp else 8.dp), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = if (isWide) 64.dp else 56.dp).padding(horizontal = 16.dp), Alignment.Center) {
         if (isRoot && !isWide) SiteMenu()
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            if (!isRoot) BarIcon(R.drawable.ic_back, "Back", { window.back() }, Modifier.clip(CircleShape).background(if (isWide) palette.page else palette.card), palette.primary)
+            if (!isRoot) BarIcon(R.drawable.ic_back, "Back", { window.back() }, Modifier.size(44.dp).clip(CircleShape).background(if (isWide) palette.page else palette.card), palette.primary)
             if (isWide) {
                 Text(title, Modifier.weight(1f).semantics { heading() }, palette.primary, style = if (isRoot) Type.largeTitle else Type.title2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 actions()

@@ -9,3 +9,4 @@ local.properties
 *.jks
 *.keystore
 .test-server/
+screenshots/jvm/

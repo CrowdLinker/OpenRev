@@ -64,13 +64,13 @@ class Palette(
 val LightPalette = Palette(
     isDark = false, brand = Color(0xFF5B4CF5), money = Color(0xFF047857), page = Color(0xFFF2F2F7), card = Color.White, primary = Color.Black,
     secondary = Color(0x993C3C43), tertiary = Color(0x4D3C3C43), quaternary = Color(0x2E3C3C43), separator = Color(0x4A3C3C43), fill = Color(0x1F767680),
-    red = Color(0xFFFF3B30), orange = Color(0xFFFF9500), cyan = Color(0xFF32ADE6), gray = Color(0xFF8E8E93), floating = Color(0xF7FCFCFE), thumb = Color.White,
+    red = Color(0xFFFF3B30), orange = Color(0xFFFF9500), cyan = Color(0xFF32ADE6), gray = Color(0xFF8E8E93), floating = Color(0xFFFCFCFE), thumb = Color.White,
 )
 
 val DarkPalette = Palette(
     isDark = true, brand = Color(0xFF8A78FF), money = Color(0xFF34D399), page = Color.Black, card = Color(0xFF1C1C1E), primary = Color.White,
     secondary = Color(0x99EBEBF5), tertiary = Color(0x4DEBEBF5), quaternary = Color(0x2EEBEBF5), separator = Color(0x99545458), fill = Color(0x3D767680),
-    red = Color(0xFFFF453A), orange = Color(0xFFFF9F0A), cyan = Color(0xFF64D2FF), gray = Color(0xFF8E8E93), floating = Color(0xF72A2A2D), thumb = Color(0xFF636366),
+    red = Color(0xFFFF453A), orange = Color(0xFFFF9F0A), cyan = Color(0xFF64D2FF), gray = Color(0xFF8E8E93), floating = Color(0xFF2A2A2D), thumb = Color(0xFF636366),
 )
 
 fun Palette.channel(name: String): Color = when (name) {

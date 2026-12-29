@@ -155,7 +155,7 @@ fun ConnectSheet(onClose: () -> Unit) {
     AppSheet(onClose, mayClose = !isWorking) { close ->
         SheetBar("Connect your OpenRev", { BarButton("Cancel", close) })
         Form {
-            FormSection(footer = "In your OpenRev on a computer, open /account#phone-app and scan the code there. If there is none, update OpenRev or type its address here.") {
+            FormSection(footer = "In your OpenRev on a computer, open /\u2060account#phone-app and scan the code there. If there is none, update OpenRev or type its address here.") {
                 FormAction("Scan a code", { isScanning = true }, Modifier.testTag("scan"), R.drawable.ic_scan)
             }
             FormSection("Or type its address") {

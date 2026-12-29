@@ -51,6 +51,12 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            it.maxParallelForks = 2
+            // Where Robolectric gets Android from, for networks that can't use its default.
+            System.getenv("ROBOLECTRIC_REPOSITORY")?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
+        }
         animationsDisabled = true
     }
 

@@ -57,11 +57,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.R
 import com.crowdlinker.openrev.connect.ConnectSheet
@@ -147,7 +149,11 @@ private fun PhoneLayout(sections: List<AppSection>) {
                 .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f)).clip(CircleShape).background(palette.floating)
                 .border(0.5.dp, palette.separator, CircleShape).padding(4.dp).selectableGroup(),
         ) {
-            for (section in sections) Tab(section, section == window.section, Modifier.weight(1f)) { window.choose(section) }
+            // Like the iPhone's, the tabs stay readable in one line when all other text grows.
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+                for (section in sections) Tab(section, section == window.section, Modifier.weight(1f)) { window.choose(section) }
+            }
         }
     }
 }
@@ -160,7 +166,7 @@ private fun Tab(section: AppSection, isChosen: Boolean, modifier: Modifier, choo
             .testTag("section-${section.name.lowercase()}").heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 5.dp),
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
-        Symbol(if (isChosen) section.chosenIcon else section.icon, size = 25.dp, tint = color)
+        Symbol(section.icon, size = 25.dp, tint = color)
         FitText(section.title, Type.caption2.semibold, color = color, smallest = 0.6f)
     }
 }
@@ -187,10 +193,10 @@ private fun Sidebar(sections: List<AppSection>) {
     @Composable
     fun chosen(isChosen: Boolean) = if (isChosen) palette.fill else Color.Transparent
     Column(
-        Modifier.width(290.dp).fillMaxHeight().background(back).statusBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp).testTag("sidebar"), Arrangement.spacedBy(2.dp),
+        Modifier.width(280.dp).fillMaxHeight().background(back).statusBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp).testTag("sidebar"), Arrangement.spacedBy(2.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("OpenRev", Modifier.weight(1f).semantics { heading() }, palette.primary, style = Type.largeTitle)
+            Text("OpenRev", Modifier.weight(1f).semantics { heading() }, palette.primary, style = Type.title3)
             var isOpen by remember { mutableStateOf(false) }
             Box {
                 BarIcon(R.drawable.ic_more, "More", { isOpen = true }, Modifier.testTag("more"))
@@ -204,12 +210,12 @@ private fun Sidebar(sections: List<AppSection>) {
             for (section in sections) {
                 val isChosen = section == window.section
                 Row(
-                    Modifier.fillMaxWidth().clip(shape).background(chosen(isChosen)).selectable(isChosen, role = Role.Tab) { window.choose(section) }
+                    Modifier.fillMaxWidth().clip(CircleShape).background(chosen(isChosen)).selectable(isChosen, role = Role.Tab) { window.choose(section) }
                         .testTag("section-${section.name.lowercase()}").heightIn(min = 48.dp).padding(horizontal = 12.dp),
                     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
                 ) {
-                    Symbol(if (isChosen) section.chosenIcon else section.icon, size = 24.dp, tint = palette.brand)
-                    Text(section.title, color = palette.primary, style = if (isChosen) Type.body.semibold else Type.body)
+                    Symbol(section.icon, size = 24.dp, tint = if (isChosen) palette.brand else palette.primary)
+                    Text(section.title, color = if (isChosen) palette.brand else palette.primary, style = Type.body)
                 }
             }
         }

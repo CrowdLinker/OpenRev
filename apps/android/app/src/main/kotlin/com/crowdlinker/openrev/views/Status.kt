@@ -70,7 +70,7 @@ fun <T> Reading<T>.read(endpoint: Endpoint<T>?, every: Duration? = null): Readin
 
 @Composable
 fun Spinner(modifier: Modifier = Modifier, size: Dp = 26.dp) =
-    CircularProgressIndicator(modifier.size(size).semantics { contentDescription = "Loading" }, palette.secondary, size / 10)
+    CircularProgressIndicator(modifier.size(size).semantics { contentDescription = "Loading" }.testTag("spinner"), palette.secondary, size / 10)
 
 private val BannerShape = RoundedCornerShape(14.dp)
 
@@ -198,7 +198,7 @@ fun <T> CardContent(state: Reading.State<T>, height: Dp = 160.dp, spacing: Dp = 
             }
         }
     } else {
-        Column(Modifier.fillMaxWidth().heightIn(min = height).semantics { contentDescription = "Loading" }, Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = height).semantics { contentDescription = "Loading" }.testTag("loading"), Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
             repeat(maxOf(1, (height / 40.dp).toInt())) { row ->
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     val shape = RoundedCornerShape(5.dp)

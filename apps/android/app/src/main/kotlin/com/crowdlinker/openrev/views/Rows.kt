@@ -305,10 +305,10 @@ fun PersonRow(name: String, detail: String, modifier: Modifier = Modifier, badge
         Avatar(name)
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, Modifier.weight(1f, fill = false), palette.primary, style = Type.subheadline.medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, Modifier.weight(1f, fill = false), palette.primary, style = Type.subheadline.medium, maxLines = if (isLargeText) 2 else 1, overflow = TextOverflow.Ellipsis)
                 badge?.invoke()
             }
-            Text(detail, color = palette.secondary, style = Type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = palette.secondary, style = Type.footnote, maxLines = if (isLargeText) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

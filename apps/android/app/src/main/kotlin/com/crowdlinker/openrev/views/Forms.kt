@@ -89,10 +89,10 @@ private fun Grabber() = Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom =
 
 @Composable
 fun SheetBar(title: String, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 52.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), Alignment.CenterStart) { leading?.invoke() }
-        Text(title, Modifier.weight(2f, fill = false).semantics { heading() }, palette.primary, style = Type.headline, textAlign = TextAlign.Center)
-        Box(Modifier.weight(1f), Alignment.CenterEnd) { trailing?.invoke() }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp)) {
+        Text(title, Modifier.align(Alignment.Center).padding(horizontal = 80.dp).semantics { heading() }, palette.primary, style = Type.headline, textAlign = TextAlign.Center)
+        Box(Modifier.align(Alignment.CenterStart)) { leading?.invoke() }
+        Box(Modifier.align(Alignment.CenterEnd)) { trailing?.invoke() }
     }
 }
 
@@ -156,7 +156,7 @@ fun FormAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 fun FormValue(title: String, value: String) {
     FormRow(Modifier.semantics(mergeDescendants = true) {}) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f, fill = false), palette.primary, style = Type.body)
+            Text(title, Modifier.widthIn(max = 200.dp), palette.primary, style = Type.body)
             Text(value, Modifier.weight(1f), palette.secondary, style = Type.body, textAlign = TextAlign.End)
         }
     }
@@ -175,7 +175,7 @@ fun PlainField(
         keyboardActions = KeyboardActions { submit() }, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None, cursorBrush = SolidColor(palette.brand),
         decorationBox = { field ->
             Box(contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text(prompt, color = palette.tertiary, style = Type.body, maxLines = 1)
+                if (text.isEmpty()) Text(prompt, color = palette.secondary, style = Type.body, maxLines = 1)
                 field()
             }
         },

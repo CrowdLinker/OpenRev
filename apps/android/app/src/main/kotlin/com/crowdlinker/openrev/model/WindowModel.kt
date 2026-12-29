@@ -20,11 +20,11 @@ import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ReportDimension
 
-enum class AppSection(val title: String, @param:DrawableRes val icon: Int, @param:DrawableRes val chosenIcon: Int) {
-    TODAY("Today", R.drawable.ic_today, R.drawable.ic_today_on),
-    REPORTS("Reports", R.drawable.ic_reports, R.drawable.ic_reports_on),
-    REVENUE("Revenue", R.drawable.ic_money, R.drawable.ic_money_on),
-    VISITORS("Visitors", R.drawable.ic_visitors, R.drawable.ic_visitors_on),
+enum class AppSection(val title: String, @param:DrawableRes val icon: Int) {
+    TODAY("Today", R.drawable.ic_today_on),
+    REPORTS("Reports", R.drawable.ic_reports_on),
+    REVENUE("Revenue", R.drawable.ic_money_on),
+    VISITORS("Visitors", R.drawable.ic_visitors_on),
 }
 
 /** Where a tap leads. */

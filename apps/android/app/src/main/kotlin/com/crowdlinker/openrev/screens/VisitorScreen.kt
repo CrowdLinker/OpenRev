@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -143,7 +144,7 @@ private fun About(profile: VisitorProfile) {
             for ((title, value) in rows) {
                 if (value.isNullOrEmpty()) continue
                 Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(16.dp)) {
-                    Text(title, Modifier.weight(0.7f, fill = false), palette.secondary, style = Type.subheadline)
+                    Text(title, Modifier.widthIn(max = 180.dp), palette.secondary, style = Type.subheadline)
                     SelectionContainer(Modifier.weight(1f)) { Text(value, Modifier.fillMaxWidth(), palette.primary, style = Type.subheadline, textAlign = TextAlign.End) }
                 }
             }
