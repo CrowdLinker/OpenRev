@@ -822,6 +822,8 @@ function ConnectModal({
               onFailed={onKeyTried}
               onConnected={(c) => {
                 setConnected(c);
+                // Someone can have gone back and picked another one meanwhile.
+                setProviderId(c.integration.provider);
                 onKeyTried();
               }}
             />

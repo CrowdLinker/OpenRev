@@ -332,7 +332,7 @@ export function ConnectedView({ siteId, provider, result, onClose, checkout }: {
           </p>
           <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-400">
             {result.existing ? "This account was already connected to this website, so OpenRev uses that connection. " : ""}
-            {result.test ? `This is a ${provider.oneKey?.testName} key. Its payments never count as revenue.` : `${provider.name} now tells OpenRev about every new sale and refund.`}
+            {result.test ? `This is a ${provider.oneKey?.testName} key. Its payments stay out of your revenue, unless this website counts test payments.` : `${provider.name} now tells OpenRev about every new sale and refund.`}
           </p>
         </div>
       </div>
@@ -430,7 +430,7 @@ export function ManagedNotes({ siteId, integration: i, provider, address, onChan
     </>
   ) : m.state === "key" ? (
     <>
-      {name} no longer accepts the key, or it lacks a permission now. Sales still come in. Importing{provider.id === "stripe" && ", trying the checkout"} and removing the webhook for you don't work until you change it.
+      {name} no longer accepts the key, or it lacks a permission now. Sales still come in as long as the webhook is on there. Importing{provider.id === "stripe" && ", trying the checkout"} and removing the webhook for you don't work until you change it.
       <div>
         <Button size="sm" className="mt-1.5" onClick={onKey}>
           Change key
