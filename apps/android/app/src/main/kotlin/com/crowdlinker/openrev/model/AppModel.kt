@@ -98,7 +98,10 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
         return sites.firstOrNull { it.account.kind == Account.Kind.DEMO }
     }
 
-    suspend fun remove(account: Account) {
+    /** Also goes on when the screen that asked is gone: a key must not stay behind. */
+    suspend fun remove(account: Account) = scope.launch { leave(account) }.join()
+
+    private suspend fun leave(account: Account) {
         val token = if (account.isPaired) store.token(account) else null
         changed(accounts.filter { it.id != account.id })
         forgetRevenue(account)

@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SelectableDates
@@ -111,7 +110,7 @@ private fun PeriodMenu(settings: ReportSettings, hasChart: Boolean, custom: () -
             Text(title, color = palette.primary, style = Type.subheadline.medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Symbol(R.drawable.ic_updown, size = 16.dp, tint = palette.secondary)
         }
-        DropdownMenu(isOpen, { isOpen = false }) {
+        Menu(isOpen, { isOpen = false }) {
             for (period in Period.presets + listOfNotNull(settings.period as? Period.Custom)) {
                 ChoiceItem(period.title(formats), period == settings.period) {
                     settings.choose(period)
@@ -360,7 +359,7 @@ private fun MatchRow(dimension: ReportDimension, matches: List<Filter.Match>, ma
                     Text(match.title, color = palette.secondary, style = Type.body)
                     Symbol(R.drawable.ic_updown, size = 16.dp, tint = palette.secondary)
                 }
-                DropdownMenu(isOpen, { isOpen = false }) {
+                Menu(isOpen, { isOpen = false }) {
                     for (item in matches) {
                         ChoiceItem(item.title, item == match) {
                             choose(item)

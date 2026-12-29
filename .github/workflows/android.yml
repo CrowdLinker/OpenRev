@@ -1,0 +1,162 @@
+name: Android app
+
+# Only while the app is built on its own branch.
+on:
+  push:
+    branches: [android-app]
+    paths: [apps/android/**]
+
+permissions:
+  contents: read
+
+# With pipefail: a failing test must not hide behind a pipe.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: android-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Tests, lint & APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            apps/android/**/*.gradle.kts
+            apps/android/gradle/**
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # Signed with a key that this machine makes up and forgets. It's for trying the app, never for Google Play.
+      - name: Build the APK for testers
+        working-directory: apps/android
+        run: |
+          ./gradlew :app:assemblePreview :device:assemblePreview --stacktrace
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp app/build/outputs/apk/preview/app-preview.apk "$RUNNER_TEMP/apk/OpenRev.apk"
+          cp device/build/outputs/apk/preview/device-preview.apk "$RUNNER_TEMP/device-tests.apk"
+          ls -l "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenRev-apk
+          path: ${{ runner.temp }}/apk
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-tests
+          path: ${{ runner.temp }}/device-tests.apk
+          retention-days: 3
+      - name: Screens and lint
+        working-directory: apps/android
+        run: ./gradlew :app:recordRoborazziDebug :app:lintDebug --stacktrace
+      - name: The kit, against a real OpenRev
+        run: |
+          npm ci && npm run build
+          node apps/android/scripts/test-server.mjs --run "apps/android/gradlew -p apps/android :kit:test"
+      # A green run must have run the tests, those against the server too.
+      - name: The tests ran
+        working-directory: apps/android
+        run: |
+          grep -ho '<testsuite [^>]*' */build/test-results/*/*.xml | cut -c1-140
+          test "$(grep -ho '<testcase ' */build/test-results/*/*.xml | wc -l)" -gt 150
+          ! grep -l '<skipped' */build/test-results/*/*.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-jvm
+          path: |
+            apps/android/screenshots/jvm
+            apps/android/*/build/reports
+          retention-days: 14
+
+  device:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Android 8 phone, id: android-8, api: 26, image: google_apis, device: pixel_2 }
+          - { name: Android 16 phone, id: android-16, api: 36, image: google_apis, device: pixel_8 }
+          - { name: Android 15 tablet, id: tablet, api: 35, image: google_apis, device: pixel_tablet }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/apks
+      - name: Start an OpenRev with made-up visits
+        run: |
+          npm ci && npm run build
+          node apps/android/scripts/test-server.mjs --days 75 > "$RUNNER_TEMP/server.log" 2>&1 &
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          # avdmanager and the emulator look for devices in different folders by default.
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd && mkdir -p "$ANDROID_AVD_HOME"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          image="system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64"
+          "$tools/sdkmanager" emulator "$image" < /dev/null > /dev/null
+          echo no | "$tools/avdmanager" create avd --name test --package "$image" --device ${{ matrix.device }}
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            -camera-back virtualscene > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - name: Wait for the emulator and OpenRev
+        timeout-minutes: 14
+        run: |
+          pgrep -f qemu-system > /dev/null || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 adb wait-for-device
+          timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+          # "Pixel Launcher isn't responding", on a slow machine, would cover the app.
+          adb shell settings put global hide_error_dialogs 1
+          timeout 300 bash -c 'until [ -f apps/android/.test-server/server.json ]; do sleep 2; done'
+          cat "$RUNNER_TEMP/server.log"
+      - name: Install the APK that testers get
+        run: |
+          adb install "$RUNNER_TEMP/apks/OpenRev-apk/OpenRev.apk"
+          adb install "$RUNNER_TEMP/apks/device-tests/device-tests.apk"
+      - name: Use the app
+        timeout-minutes: 25
+        run: |
+          key() { python3 -c "import json; print(json.load(open('apps/android/.test-server/server.json'))['$1'])"; }
+          # 10.0.2.2 is this machine, as the emulator sees it.
+          adb shell am instrument -w -e server 10.0.2.2:4100 -e ownerToken "$(key ownerToken)" -e viewerToken "$(key viewerToken)" -e formerToken "$(key formerToken)" \
+            -e ownerCookie "'$(key ownerCookie)'" com.crowdlinker.openrev.device/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.log"
+          # adb says 0 whatever happened.
+          grep -qE '^OK \([0-9]+ tests\)' "$RUNNER_TEMP/tests.log"
+      - name: Pictures and the device's log
+        if: ${{ !cancelled() }}
+        run: |
+          timeout 60 adb pull /sdcard/Android/data/com.crowdlinker.openrev.device/files/screens "$RUNNER_TEMP/screens" || true
+          timeout 30 adb logcat -d > "$RUNNER_TEMP/device.log" || true
+          grep -A25 "FATAL EXCEPTION" "$RUNNER_TEMP/device.log" | head -80 || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screens-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/screens
+            ${{ runner.temp }}/*.log
+          retention-days: 14

@@ -154,7 +154,7 @@ class AppTest {
         )
         runBlocking { app.addDemo() }
         context.showShortcuts(app.sites)
-        assertEquals(listOf("Lumen", "Fable & Clay", "Find a visitor"), manager.dynamicShortcuts.map { it.shortLabel.toString() })
+        assertEquals(listOf("Lumen", "Fable & Clay", "Find a visitor"), manager.dynamicShortcuts.sortedBy { it.rank }.map { it.shortLabel.toString() })
         context.showShortcuts(emptyList())
         assertTrue(manager.dynamicShortcuts.isEmpty())
     }

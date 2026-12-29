@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -77,6 +76,7 @@ import com.crowdlinker.openrev.views.LocalGo
 import com.crowdlinker.openrev.views.LocalSettings
 import com.crowdlinker.openrev.views.LocalSite
 import com.crowdlinker.openrev.views.LocalWindow
+import com.crowdlinker.openrev.views.Menu
 import com.crowdlinker.openrev.views.Page
 import com.crowdlinker.openrev.views.PaymentRow
 import com.crowdlinker.openrev.views.SearchField
@@ -161,7 +161,7 @@ fun OrderMenu(label: String, content: @Composable (close: () -> Unit) -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     Box {
         BarIcon(R.drawable.ic_sort, label, { isOpen = true }, Modifier.testTag("order"), palette.primary)
-        DropdownMenu(isOpen, { isOpen = false }) { content { isOpen = false } }
+        Menu(isOpen, { isOpen = false }) { content { isOpen = false } }
     }
 }
 

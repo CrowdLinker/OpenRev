@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +36,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
@@ -203,7 +204,7 @@ fun BreakdownRowView(dimension: ReportDimension, row: BreakdownRow, largest: Dou
     fun name() = Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (dimension.hasIcons) RowIcon(dimension, row)
         val isAddress = dimension == ReportDimension.PAGE || dimension == ReportDimension.ENTRY_PAGE || dimension == ReportDimension.EXIT_PAGE || dimension == ReportDimension.OUTBOUND
-        Text(title, color = palette.primary, style = Type.subheadline, maxLines = if (large) 3 else 1, overflow = if (isAddress && !large) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
+        Text(if (isAddress) address(title) else title, color = palette.primary, style = Type.subheadline, maxLines = if (large) 3 else 1, overflow = if (isAddress && !large) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
     }
 
     @Composable
@@ -228,6 +229,10 @@ fun BreakdownRowView(dimension: ReportDimension, row: BreakdownRow, largest: Dou
         }
     }
 }
+
+/** An address stays in one piece between words that are written from right to left: `/docs`, not `docs/`. */
+@Composable
+fun address(text: String): String = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "\u2066$text\u2069" else text
 
 /** Lets rows reach 8 further to both sides than the text above them, so that their bars begin before their names. */
 fun Modifier.reachingOut(by: Dp = 8.dp): Modifier = layout { view, constraints ->
@@ -281,7 +286,7 @@ private fun FilterActions(filter: Filter, route: List<Filter>, isOpen: Boolean, 
         if (new !in settings.filters && settings.filters(route + new).size <= Scope.MAXIMUM_FILTERS) settings.filters += new
         close()
     }
-    DropdownMenu(isOpen, close) {
+    Menu(isOpen, close) {
         DropdownMenuItem({ Text("Show only this everywhere") }, { add(Filter.Match.IS) }, leadingIcon = { Symbol(R.drawable.ic_filter) })
         DropdownMenuItem({ Text("Leave this out everywhere") }, { add(Filter.Match.IS_NOT) }, leadingIcon = { Symbol(R.drawable.ic_minus) })
         val value = filter.values.firstOrNull().orEmpty()

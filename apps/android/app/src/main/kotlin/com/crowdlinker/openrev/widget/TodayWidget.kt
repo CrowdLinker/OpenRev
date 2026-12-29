@@ -37,7 +37,6 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.background
@@ -189,7 +188,9 @@ private fun Change(day: Day, size: TextUnit) {
 @Composable
 private fun SiteName(name: String, modifier: GlanceModifier = GlanceModifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(GlanceModifier.size(18.dp).cornerRadius(5.dp).background(namedColor(name)), Alignment.Center) {
+        Box(GlanceModifier.size(18.dp), Alignment.Center) {
+            // Android before 12 can't round corners of its own.
+            Image(ImageProvider(R.drawable.widget_tile), null, GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(ColorProvider(namedColor(name))))
             Text(name.take(1).uppercase().ifEmpty { "•" }, style = style(10.sp, ColorProvider(Color.White), FontWeight.Bold))
         }
         Spacer(GlanceModifier.width(6.dp))
@@ -281,10 +282,13 @@ private fun LargeGlance(day: Day, room: DpSize) {
         if (sources.isEmpty()) return@Column
         Spacer(GlanceModifier.height(8.dp))
         Box(GlanceModifier.fillMaxWidth().height(1.dp).background(color { it.separator })) {}
-        for (source in sources) {
-            Row(GlanceModifier.fillMaxWidth().padding(top = 5.dp)) {
-                Text(source.name.ifEmpty { DIRECT }, GlanceModifier.defaultWeight(), style(13.sp), 1)
-                Text(day.formats.count(source.visitors), style = style(13.sp, secondary), maxLines = 1)
+        // Glance shows ten children of a column and drops the others, so these have their own.
+        Column(GlanceModifier.fillMaxWidth()) {
+            for (source in sources) {
+                Row(GlanceModifier.fillMaxWidth().padding(top = 5.dp)) {
+                    Text(source.name.ifEmpty { DIRECT }, GlanceModifier.defaultWeight(), style(13.sp), 1)
+                    Text(day.formats.count(source.visitors), style = style(13.sp, secondary), maxLines = 1)
+                }
             }
         }
     }

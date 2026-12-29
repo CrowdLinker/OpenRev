@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "OpenRev"
-include(":kit", ":app")
+include(":kit", ":app", ":device")

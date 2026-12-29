@@ -20,7 +20,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The app's own texts are English. Libraries' other languages would mix with them.
         androidResources.localeFilters += "en"
     }
@@ -96,10 +95,4 @@ dependencies {
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.androidx.test.junit)
     testImplementation(libs.glance.testing)
-
-    androidTestImplementation(platform(libs.compose.bom))
-    androidTestImplementation(libs.compose.ui.test)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.test.junit)
-    androidTestImplementation(libs.uiautomator)
 }

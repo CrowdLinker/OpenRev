@@ -4,11 +4,11 @@ A temporary note while the app is being built. It goes away when it's done.
 
 ## Works
 
-- The `kit` module: API client, models, formats, storage, reading (compiles).
+- The kit with its demo, tested against a real OpenRev, and every screen, sheet, the widget and the shortcuts, tested on the JVM.
 
 ## Left
 
-- Demo data, tests of the kit, the app, its widget and shortcuts, tablet layout, screenshots, emulator workflow, README, store texts.
+- Looking at the emulator's pictures (`.github/workflows/android.yml`), README, store texts.
 
 ## Assumed
 

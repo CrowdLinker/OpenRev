@@ -74,6 +74,7 @@ import com.crowdlinker.openrev.views.Spinner
 import com.crowdlinker.openrev.views.SplitRow
 import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.Type
+import com.crowdlinker.openrev.views.address
 import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.medium
 import com.crowdlinker.openrev.views.outdated
@@ -259,7 +260,7 @@ private fun LiveRow(session: LiveSession) {
             Text(share.orEmpty(), color = palette.orange, style = Type.caption.medium.digits)
         }
     }
-    PersonRow(session.displayName, listOfNotNull(session.page, session.origin.source).joinToString(" · "), badge = badge.takeIf { share != null }) {
+    PersonRow(session.displayName, listOfNotNull(session.page?.let { address(it) }, session.origin.source).joinToString(" · "), badge = badge.takeIf { share != null }) {
         Flag(session.origin.country, spoken = formats.country(session.origin.country).orEmpty())
     }
 }

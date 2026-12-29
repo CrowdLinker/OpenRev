@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.ReportDimension
@@ -84,6 +85,22 @@ class ScreenshotTest {
     @Test fun keywords() { draw("keywords") { at(AppSection.REPORTS, Route.Keywords) } }
     @Test fun social() { draw("social") { at(AppSection.REPORTS, Route.Social) } }
     @Test fun crawlers() { draw("crawlers") { at(AppSection.REPORTS, Route.Crawlers) } }
+
+    @Test fun funnel() = draw("reports-plain") { at(AppSection.REPORTS) }.run {
+        repeat(8) { if (rule.onAllNodesWithTag("funnel-link").fetchSemanticsNodes().isEmpty()) scrollBy("reports", 500f) }
+        rule.onAllNodesWithTag("funnel-link").onFirst().performScrollTo().performClick()
+        settle()
+        shot("funnel")
+    }
+
+    // Languages that are written from right to left
+
+    @Test @Config(qualifiers = "+ar-ldrtl") fun todayFromRightToLeft() { draw("rtl-today") }
+    @Test @Config(qualifiers = "+ar-ldrtl") fun reportsFromRightToLeft() = draw("rtl-reports") { at(AppSection.REPORTS) }.run {
+        scrollBy("reports", 640f)
+        shot("rtl-reports-2")
+    }
+    @Test @Config(qualifiers = "+ar-ldrtl") fun visitorsFromRightToLeft() { draw("rtl-visitors") { at(AppSection.VISITORS) } }
 
     @Test fun websites() { draw("websites") { sheet = Sheet.Websites } }
     @Test fun settings() { draw("settings") { sheet = Sheet.Settings } }

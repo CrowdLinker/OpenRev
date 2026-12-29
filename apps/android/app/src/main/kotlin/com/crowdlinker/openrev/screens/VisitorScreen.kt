@@ -55,6 +55,7 @@ import com.crowdlinker.openrev.views.StatusBanner
 import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.TextAction
 import com.crowdlinker.openrev.views.Type
+import com.crowdlinker.openrev.views.address
 import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.read
@@ -251,7 +252,7 @@ private fun MomentRow(moment: Moment) {
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp)) {
         Box(Modifier.width(20.dp).padding(top = 1.dp), Alignment.TopCenter) { Symbol(moment.kind.icon(), size = 17.dp, tint = color ?: palette.secondary) }
         Column(Modifier.weight(1f)) {
-            Text(moment.title, color = color ?: palette.primary, style = if (color == null) Type.subheadline else Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (moment.kind == MomentKind.PAGE) address(moment.title) else moment.title, color = color ?: palette.primary, style = if (color == null) Type.subheadline else Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!moment.detail.isNullOrEmpty()) Text(moment.detail, color = palette.secondary, style = Type.footnote, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Text(LocalFormats.current.time(moment.date, LocalSite.current.zone), color = palette.secondary, style = Type.footnote.digits, maxLines = 1)

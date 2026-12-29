@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -138,14 +140,17 @@ class FlowTest {
         val account = app.accounts.single()
         rule.onNodeWithTag("leave").performClick()
         wait("welcome")
-        rule.waitUntil(20_000) { "DELETE /api/v1/pair" in server.requests }
+        rule.waitUntil(20_000) {
+            rule.waitForIdle()
+            "DELETE /api/v1/pair" in server.requests
+        }
         assertNull(store.token(account))
     }
 
     // Looking around
 
     @Test fun drillsDownAndComesBack() = demo().run {
-        rule.onNodeWithText("Google").performScrollTo().performClick()
+        rule.onNode(hasTestTag("row") and hasContentDescription("Google", substring = true)).performScrollTo().performClick()
         settle()
         val route = window.stack(AppSection.TODAY).last().route
         assertTrue("$route", route is Route.Segment && route.filters.single().dimension == ReportDimension.SOURCE)

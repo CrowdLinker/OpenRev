@@ -14,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.BuildConfig
 import com.crowdlinker.openrev.R
@@ -83,9 +85,10 @@ fun SettingsSheet(onClose: () -> Unit) {
                             app.remove(account)
                             if (app.accounts.isEmpty()) onClose()
                         }
-                    }, Modifier.testTag("leave"), isMain = true)
+                    }, Modifier.testTag("leave"), isMain = true, color = palette.red)
                 }
             },
+            Modifier.semantics { testTagsAsResourceId = true },
             title = { Text("Disconnect ${account.title}?", style = Type.title3) },
             text = {
                 Text(

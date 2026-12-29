@@ -39,7 +39,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,6 +88,7 @@ import com.crowdlinker.openrev.views.LocalIsWide
 import com.crowdlinker.openrev.views.LocalSettings
 import com.crowdlinker.openrev.views.LocalSite
 import com.crowdlinker.openrev.views.LocalWindow
+import com.crowdlinker.openrev.views.Menu
 import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.Type
 import com.crowdlinker.openrev.views.palette
@@ -200,7 +200,7 @@ private fun Sidebar(sections: List<AppSection>) {
             var isOpen by remember { mutableStateOf(false) }
             Box {
                 BarIcon(R.drawable.ic_more, "More", { isOpen = true }, Modifier.testTag("more"))
-                DropdownMenu(isOpen, { isOpen = false }) {
+                Menu(isOpen, { isOpen = false }) {
                     DropdownMenuItem({ Text("Connect another OpenRev") }, { isOpen = false; window.sheet = Sheet.Connect }, leadingIcon = { Symbol(R.drawable.ic_plus) })
                     DropdownMenuItem({ Text("Settings") }, { isOpen = false; window.sheet = Sheet.Settings }, leadingIcon = { Symbol(R.drawable.ic_settings) })
                 }

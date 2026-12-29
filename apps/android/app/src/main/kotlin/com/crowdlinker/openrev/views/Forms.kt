@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,7 +80,7 @@ fun AppSheet(onClose: () -> Unit, isTall: Boolean = true, mayClose: Boolean = tr
         onClose, sheetState = state, sheetMaxWidth = 640.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), containerColor = palette.page, contentColor = palette.primary,
         tonalElevation = 0.dp, dragHandle = { Grabber() }, contentWindowInsets = { WindowInsets(0) },
     ) {
-        Column(Modifier.fillMaxWidth().then(if (isTall) Modifier.fillMaxHeight(0.96f) else Modifier).imePadding()) { content(close) }
+        Column(Modifier.semantics { testTagsAsResourceId = true }.fillMaxWidth().then(if (isTall) Modifier.fillMaxHeight(0.96f) else Modifier).imePadding()) { content(close) }
     }
 }
 
@@ -97,12 +99,12 @@ fun SheetBar(title: String, leading: (@Composable () -> Unit)? = null, trailing:
 }
 
 @Composable
-fun BarButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isMain: Boolean = false, isEnabled: Boolean = true) {
+fun BarButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isMain: Boolean = false, isEnabled: Boolean = true, color: Color = palette.brand) {
     Box(
         modifier.clip(CircleShape).clickable(isEnabled, role = Role.Button, onClick = onClick).alpha(if (isEnabled) 1f else 0.35f)
             .defaultMinSize(minHeight = 44.dp).padding(horizontal = 8.dp),
         Alignment.Center,
-    ) { Text(text, color = palette.brand, style = if (isMain) Type.headline else Type.body, maxLines = 1) }
+    ) { Text(text, color = color, style = if (isMain) Type.headline else Type.body, maxLines = 1) }
 }
 
 @Composable
@@ -111,6 +113,11 @@ fun BarIcon(@DrawableRes icon: Int, label: String, onClick: () -> Unit, modifier
         Symbol(icon, size = 24.dp, tint = tint)
     }
 }
+
+/** A menu under what opens it. */
+@Composable
+fun Menu(isOpen: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    DropdownMenu(isOpen, close, Modifier.semantics { testTagsAsResourceId = true }, shape = RoundedCornerShape(18.dp), content = content)
 
 /** The scrolling part of a sheet. */
 @Composable
@@ -182,14 +189,15 @@ fun PlainField(
     )
 }
 
+/** @param modifier for the text itself, which is what takes the keyboard. */
 @Composable
 fun SearchField(text: String, change: (String) -> Unit, prompt: String, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(if (palette.isDark) palette.card else palette.floating).heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp),
+        Modifier.fillMaxWidth().clip(CircleShape).background(if (palette.isDark) palette.card else palette.floating).heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Symbol(R.drawable.ic_search, size = 22.dp)
-        PlainField(text, change, prompt, Modifier.weight(1f), action = ImeAction.Search)
+        PlainField(text, change, prompt, modifier.weight(1f), action = ImeAction.Search)
         if (text.isNotEmpty()) BarIcon(R.drawable.ic_clear, "Clear", { change("") }, Modifier.widthIn(max = 44.dp), palette.secondary)
     }
 }

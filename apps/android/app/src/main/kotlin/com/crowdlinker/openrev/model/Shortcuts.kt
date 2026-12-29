@@ -14,14 +14,14 @@ const val FIND_VISITOR = "openrev://visitors"
 /** What a long press on the app's icon offers: its websites, and finding a visitor. */
 fun Context.showShortcuts(sites: List<Site>) {
     val manager = getSystemService(ShortcutManager::class.java) ?: return
-    fun shortcut(id: String, title: String, icon: Int, link: String) = ShortcutInfo.Builder(this, id).setShortLabel(title).setIcon(Icon.createWithResource(this, icon))
+    fun shortcut(rank: Int, id: String, title: String, icon: Int, link: String) = ShortcutInfo.Builder(this, id).setRank(rank).setShortLabel(title).setIcon(Icon.createWithResource(this, icon))
         .setIntent(Intent(Intent.ACTION_VIEW, link.toUri(), this, MainActivity::class.java)).build()
     try {
         manager.dynamicShortcuts = if (sites.isEmpty()) {
             emptyList()
         } else {
-            sites.take(3).map { shortcut(it.id, it.name.ifBlank { it.website.domain }, R.drawable.shortcut_site, it.link) } +
-                shortcut("find", "Find a visitor", R.drawable.shortcut_find, FIND_VISITOR)
+            sites.take(3).mapIndexed { rank, it -> shortcut(rank, it.id, it.name.ifBlank { it.website.domain }, R.drawable.shortcut_site, it.link) } +
+                shortcut(3, "find", "Find a visitor", R.drawable.shortcut_find, FIND_VISITOR)
         }
         // One someone put on their home screen must not open another website.
         val known = sites.mapTo(HashSet()) { it.id } + "find"

@@ -32,7 +32,13 @@ class LocalOpenRev : Closeable {
         thread(isDaemon = true) {
             while (!socket.isClosed) {
                 val connection = runCatching { socket.accept() }.getOrNull() ?: break
-                thread(isDaemon = true) { runCatching { connection.use(::answer) }.getOrNull() }
+                thread(isDaemon = true) {
+                    try {
+                        connection.use(::answer)
+                    } catch (_: java.io.IOException) {
+                        // Nobody waits for this answer any more.
+                    }
+                }
             }
         }
     }

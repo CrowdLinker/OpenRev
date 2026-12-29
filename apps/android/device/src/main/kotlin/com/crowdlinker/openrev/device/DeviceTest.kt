@@ -1,0 +1,142 @@
+package com.crowdlinker.openrev.device
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+
+const val APP = "com.crowdlinker.openrev"
+
+/** Uses the installed app like a person: by what's on the screen. */
+abstract class DeviceTest {
+    protected val instrumentation = InstrumentationRegistry.getInstrumentation()
+    protected val context: Context = instrumentation.context
+    protected val device: UiDevice = UiDevice.getInstance(instrumentation)
+    private val folder = File(context.getExternalFilesDir(null), "screens").apply { mkdirs() }
+
+    /** What `scripts/test-server.mjs` wrote to server.json, handed over by whoever starts the tests. */
+    protected fun given(name: String): String = requireNotNull(InstrumentationRegistry.getArguments().getString(name)) { "Start the tests with -e $name …" }
+
+    /** What the server's address is on this device. */
+    protected val server get() = given("server")
+
+    @get:Rule val picture = object : TestWatcher() {
+        override fun failed(e: Throwable, description: Description) {
+            shot("failed-${description.methodName}")
+            device.dumpWindowHierarchy(File(folder, "failed-${description.methodName}.xml"))
+        }
+    }
+
+    @Before fun startFresh() {
+        device.setOrientationNatural()
+        shell("pm clear $APP")
+    }
+
+    @After fun turnBack() {
+        look(isDark = false)
+        shell("settings put system font_scale 1.0")
+        connect(true)
+        device.unfreezeRotation()
+    }
+
+    protected fun shell(command: String): String = device.executeShellCommand(command)
+
+    protected fun look(isDark: Boolean) {
+        if (Build.VERSION.SDK_INT >= 29) shell("cmd uimode night ${if (isDark) "yes" else "no"}")
+    }
+
+    protected fun connect(isOnline: Boolean) {
+        val switch = if (isOnline) "enable" else "disable"
+        shell("svc wifi $switch")
+        shell("svc data $switch")
+    }
+
+    protected fun open(link: String? = null) {
+        val intent = if (link == null) checkNotNull(context.packageManager.getLaunchIntentForPackage(APP)) else Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(APP)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertTrue("The app opens", device.wait(Until.hasObject(By.pkg(APP).depth(0)), 30_000))
+    }
+
+    protected fun shot(name: String) {
+        device.waitForIdle(3_000)
+        device.takeScreenshot(File(folder, "$name.png"))
+    }
+
+    // What's on the screen
+
+    protected fun tag(name: String): BySelector = By.res(name)
+    protected fun has(selector: BySelector) = device.hasObject(selector)
+    protected fun wait(selector: BySelector, seconds: Long = 40): UiObject2 =
+        checkNotNull(device.wait(Until.findObject(selector), seconds * 1000)) { "$selector didn't come" }
+
+    protected fun wait(tag: String, seconds: Long = 40) = wait(tag(tag), seconds)
+    protected fun waitForText(text: String, seconds: Long = 40) = wait(By.textContains(text), seconds)
+    protected fun tap(tag: String) = wait(tag).click()
+
+    /** Until everything on the screen has its answer. */
+    protected fun settle() {
+        for (tag in listOf("spinner", "loading")) assertTrue("Still $tag", device.wait(Until.gone(tag(tag)), 60_000))
+        device.waitForIdle(3_000)
+        Thread.sleep(700)
+    }
+
+    protected fun go(section: String) {
+        tap("section-$section")
+        wait(section)
+        settle()
+    }
+
+    protected fun swipeUp(part: Float = 0.45f) {
+        val (x, height) = device.displayWidth / 2 to device.displayHeight
+        device.swipe(x, (height * 0.72f).toInt(), x, (height * (0.72f - part)).toInt(), 40)
+        device.waitForIdle(2_000)
+        Thread.sleep(300)
+    }
+
+    /** Scrolls until this is where nothing covers it. */
+    protected fun scrollTo(selector: BySelector): UiObject2 {
+        repeat(25) {
+            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * 0.76f).toInt())
+            device.findObjects(selector).firstOrNull { it.visibleCenter.let { spot -> room.contains(spot.x, spot.y) } }?.let { return it }
+            swipeUp(0.3f)
+        }
+        error("$selector isn't on this screen")
+    }
+
+    protected fun signIn(token: String) {
+        open()
+        tap("connect")
+        wait("address").text = server
+        tap("continue")
+        wait("found")
+        wait("token").text = token
+        tap("continue")
+    }
+
+    /** What someone does in the dashboard, in a browser. */
+    protected fun dashboard(path: String): String {
+        val connection = URL("http://$server$path").openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.setRequestProperty("Cookie", given("ownerCookie"))
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.doOutput = true
+        connection.outputStream.use { it.write("{}".encodeToByteArray()) }
+        return connection.inputStream.use { it.readBytes().decodeToString() }
+    }
+}
