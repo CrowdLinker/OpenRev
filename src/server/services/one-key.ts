@@ -367,7 +367,7 @@ export async function checkWebhook(rt: Runtime, integrationId: string, siteId: s
     try {
       remote = await one.list(config);
     } catch (err) {
-      const refused = err instanceof KeyError && ["key", "expired", "permission"].includes(err.problem);
+      const refused = err instanceof KeyError && ["key", "ip", "expired", "permission"].includes(err.problem);
       const last = await lastSeen(rt.db, row.id);
       await saveSeen(rt.db, row.id, { ...last, at, state: refused ? "key" : (last?.state ?? null) });
       return;

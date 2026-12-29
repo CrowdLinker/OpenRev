@@ -5,7 +5,7 @@ import { getProvider } from "../src/server/providers";
 import { decryptString, hmacHex } from "../src/server/lib/crypto";
 import { testRuntime } from "./helpers";
 import { standardWebhookHeaders } from "./providers/_helpers";
-import { FakePaddle, FakePolar, type FakeApi, type FakeHook } from "./providers/fake-api";
+import { FakeDodo, FakePaddle, FakePolar, type FakeApi, type FakeHook } from "./providers/fake-api";
 
 /** What every provider with one key has to do. tests/one-key.test.ts has the shared part in depth, with Stripe. */
 interface Case {
@@ -29,7 +29,8 @@ interface Case {
   testName: string;
   /** Signed headers and body of a sale and of a trial that begins. */
   sale: (h: FakeHook, id: string) => Promise<{ body: string; headers: Record<string, string> }>;
-  trial: (h: FakeHook, visitorId: string, at: number) => Promise<{ body: string; headers: Record<string, string> }>;
+  /** Left out when it tells of no trials. */
+  trial?: (h: FakeHook, visitorId: string, at: number) => Promise<{ body: string; headers: Record<string, string> }>;
   transaction: (id: string) => string;
   /** What our webhook's address ends with. */
   suffix?: string;
@@ -93,6 +94,26 @@ const CASES: Case[] = [
     trial: (h, visitorId, at) => paddleSigned(h.secret, { event_type: "subscription.created", occurred_at: new Date(at).toISOString(), data: { status: "trialing", custom_data: { openrev_visitor_id: visitorId } } }),
     transaction: (id) => `txn_${id}`,
     suffix: "?by=openrev",
+  },
+  {
+    id: "dodo",
+    name: "Dodo Payments",
+    api: () => new FakeDodo(),
+    live: "dodo_live_AbCdEfGh.live12",
+    test: "dodo_test_AbCdEfGh.test12",
+    other: "dodo_live_AbCdEfGh.other1",
+    all: ["webhooks:write", "payments:read", "refunds:read", "subscriptions:read"],
+    least: ["webhooks:write"],
+    useless: ["webhooks:read"],
+    requiredLabel: "Webhooks: Write",
+    optionalLabels: ["Payments: Read", "Refunds: Read", "Subscriptions: Read"],
+    wrong: [
+      ["whsec_AbCdEfGh", /signing secret/],
+      ["AbCdEfGh.old", /dodo_live_ or dodo_test_/],
+    ],
+    testName: "test mode",
+    sale: (h, id) => standard(h.secret, { type: "payment.succeeded", timestamp: new Date().toISOString(), data: { payment_id: `pay_${id}`, status: "succeeded", total_amount: 2900, currency: "USD", created_at: new Date().toISOString() } }),
+    transaction: (id) => `pay_${id}`,
   },
 ];
 
@@ -250,8 +271,8 @@ describe.each(CASES)("one key for $name", (k) => {
     const visitor = "3f1c2a9e-1b2c-4d5e-8f90-123456789abc";
     await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES (?, ?, ?, ?, 1)", [siteId, visitor, now, now]);
     await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, ?, ?, ?, ?, 'Direct')", [`s-${siteId}`, siteId, visitor, now, now]);
-    for (const h of [old, ours]) expect((await receive(hand.id, await k.trial(h, visitor, now + 1000))).status).toBe(200);
-    expect(await rt.db.first("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND type = 'goal'", [siteId])).toEqual({ n: 1 });
+    for (const h of [old, ours]) if (k.trial) expect((await receive(hand.id, await k.trial(h, visitor, now + 1000))).status).toBe(200);
+    if (k.trial) expect(await rt.db.first("SELECT COUNT(*) AS n FROM events WHERE site_id = ? AND type = 'goal'", [siteId])).toEqual({ n: 1 });
 
     await call(at(`/${hand.id}`), { method: "DELETE" });
     expect(api.hooks).toEqual([old]);
@@ -289,6 +310,45 @@ describe.each(CASES)("one key for $name", (k) => {
     api.before = () => new Response("", { status: 503 });
     expect((await call(at(`/${integration.id}`), { method: "DELETE" })).json.webhook_left).toMatchObject({ id: api.hooks[0].id, why: expect.stringMatching(/didn't answer/) });
     expect(await list()).toEqual([]);
+  });
+});
+
+describe("Dodo Payments: what only it has", () => {
+  const one = getProvider("dodo")!.oneKey!;
+  const live = "dodo_live_AbCdEfGh.live12";
+  const config = { apiKey: live, environment: "live" };
+  let api: FakeDodo;
+  beforeEach(() => {
+    api = new FakeDodo();
+    api.keys = { [live]: { test: false, can: ["webhooks:write"] } };
+    vi.stubGlobal("fetch", api.fetch);
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it.each(["refunds:write", "payments:write", "subscriptions:write", "customers:write", "*"])("refuses a key with %s", async (scope) => {
+    api.keys[live].can.push(scope);
+    await expect(one.read(live)).rejects.toThrow(/OpenRev doesn't need that/);
+  });
+
+  it("says when the key only works from certain addresses", async () => {
+    api.keys[live].can = ["ip"];
+    await expect(one.read(live)).rejects.toThrow(/certain IP addresses/);
+  });
+
+  it("leaves no webhook behind when its secret can't be read", async () => {
+    api.before = (what) => (what.endsWith("/secret") ? Response.json({ code: "INSUFFICIENT_PERMISSION" }, { status: 403 }) : undefined);
+    const create = () => one.create(config, { url: "https://a.example.com", events: ["payment.succeeded"], marker: "m" });
+    await expect(create()).rejects.toMatchObject({ problem: "down" });
+    expect(api.hooks).toEqual([]);
+    // When it can't be deleted either, the next set-up finds it by its marker.
+    api.before = (what) => (what.endsWith("/secret") || what.startsWith("DELETE") ? new Response("", { status: 500 }) : undefined);
+    await expect(create()).rejects.toMatchObject({ problem: "down" });
+    expect(await one.list(config)).toMatchObject([{ marker: "m" }]);
+  });
+
+  it("takes a webhook without a list of events for one with all of them", async () => {
+    api.add({ url: "https://a.example.com", events: [] });
+    expect(await one.list(config)).toMatchObject([{ events: ["*"] }]);
   });
 });
 
