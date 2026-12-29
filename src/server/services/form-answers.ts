@@ -199,6 +199,8 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
   const id = begun?.id ?? (await sha256Hex(`${form.id}|${often ? sessionId : owner}`)).slice(0, 32);
   const { dailyMax } = formSettings(site.settings);
   const day = formatLocalDate(site.timezone, now);
+  // A new answer has this mark until it's counted. Its time wouldn't do: a second try can come in the same millisecond.
+  const fresh = `new:${requestId}`;
   const mine = "EXISTS (SELECT 1 FROM form_responses r WHERE r.id = ? AND r.request_id = ?)";
   const [, stored] = await db.batch([
     // Holds the visit until this is done: erasing its visitor waits, and then finds the answer.
@@ -212,26 +214,28 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
              WHERE s.id = ? AND s.site_id = ? AND s.visitor_id = ? AND f.id = ? AND f.status = 'live'
                AND ((SELECT COALESCE(SUM(d.responses), 0) FROM form_days d WHERE d.site_id = ? AND d.day = ?) < ? OR EXISTS (SELECT 1 FROM form_responses b WHERE b.id = ?))
                AND NOT EXISTS (SELECT 1 FROM form_responses o WHERE o.site_id = ? AND o.visitor_id = ? AND o.form_id = ? AND o.id <> ?${often ? " AND o.session_id = ?" : ""})
-            ON CONFLICT (id) DO UPDATE SET version = excluded.version, completed = excluded.completed, has_text = excluded.has_text, request_id = excluded.request_id
-             WHERE form_responses.completed = 0 AND form_responses.session_id = excluded.session_id AND form_responses.request_id <> excluded.request_id`,
+            ON CONFLICT (id) DO UPDATE SET version = excluded.version, completed = excluded.completed, has_text = excluded.has_text, request_id = ?
+             WHERE form_responses.completed = 0 AND form_responses.session_id = excluded.session_id AND form_responses.request_id <> ?`,
       params: [
-        id, version, now, Number(completed), Number(rows.some((r) => r.text)), requestId, path,
+        id, version, now, Number(completed), Number(rows.some((r) => r.text)), fresh, path,
         sessionId, site.id, owner, form.id,
         site.id, day, dailyMax, id,
         site.id, owner, form.id, id, ...(often ? [sessionId] : []),
+        requestId, requestId,
       ],
     },
+    {
+      // Once: an answer that's finished later was counted when it began.
+      sql: `INSERT INTO form_days (site_id, day, form_id, shown, responses) SELECT ?, ?, ?, 0, 1 WHERE ${mine}
+            ON CONFLICT (site_id, day, form_id) DO UPDATE SET responses = form_days.responses + 1`,
+      params: [site.id, day, form.id, id, fresh],
+    },
+    { sql: "UPDATE form_responses SET request_id = ? WHERE id = ? AND request_id = ?", params: [requestId, id, fresh] },
     { sql: `DELETE FROM form_answers WHERE response_id = ? AND ${mine}`, params: [id, id, requestId] },
     ...rows.map((r) => ({
       sql: `INSERT INTO form_answers (response_id, question_id, n, site_id, form_id, choice, score, text) SELECT ?, ?, CAST(? AS INTEGER), ?, ?, ?, CAST(? AS INTEGER), ? WHERE ${mine}`,
       params: [id, r.question, r.n, site.id, form.id, r.choice, r.score, r.text, id, requestId],
     })),
-    {
-      // Once: an answer that's finished later was counted when it began.
-      sql: `INSERT INTO form_days (site_id, day, form_id, shown, responses) SELECT ?, ?, ?, 0, 1 WHERE EXISTS (SELECT 1 FROM form_responses r WHERE r.id = ? AND r.request_id = ? AND r.ts = ?)
-            ON CONFLICT (site_id, day, form_id) DO UPDATE SET responses = form_days.responses + 1`,
-      params: [site.id, day, form.id, id, requestId, now],
-    },
   ]);
   if (stored.changes) return { ok: true };
   const why = await db.first<{ mine: string | null; other: string | null; today: number }>(

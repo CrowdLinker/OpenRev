@@ -172,9 +172,14 @@ describe.each([
     expect(await rows("form_answers")).toHaveLength(1);
     expect(await days()).toEqual([[0, 1]]);
     await visit("visitor-2");
-    const again = () => recordAnswer(rt, body("visitor-2"), { ...meta, optedOut: false }, "the-same-request", Date.now());
-    expect([await again(), await again()]).toEqual([{ ok: true }, { ok: true }]);
+    // All in one millisecond: the same request twice, and then the rest of an answer that was left halfway.
+    const now = Date.now();
+    const again = (request: string, part: Record<string, unknown>) => recordAnswer(rt, body("visitor-2", part), { ...meta, optedOut: false }, request, now);
+    expect([await again("one", { completed: false }), await again("one", { completed: false })]).toEqual([{ ok: true }, { ok: true }]);
     expect(await days()).toEqual([[0, 2]]);
+    expect(await again("two", {})).toEqual({ ok: true });
+    expect(await days()).toEqual([[0, 2]]);
+    expect((await rows("form_responses")).map((r) => r.request_id)).toContain("two");
   });
 
   it("are refused when something isn't right, and leave nothing behind", async () => {
