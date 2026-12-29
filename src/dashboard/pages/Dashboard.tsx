@@ -80,11 +80,15 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
   if (!c) {
     // As high as the numbers will be, so that nothing below them moves.
     return (
-      <div className="invisible grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7" aria-hidden>
+      <div className="grid animate-pulse grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7" aria-hidden>
         {Array.from({ length: showRevenue ? 7 : 5 }, (_, i) => (
           <div key={i} className="px-4 py-3">
-            <div className="text-xs">&nbsp;</div>
-            <div className="mt-1 text-xl sm:text-2xl">&nbsp;</div>
+            <div className="flex h-4 items-center">
+              <span className="h-2.5 w-14 rounded bg-zinc-100 dark:bg-zinc-800" />
+            </div>
+            <div className="mt-1 flex h-7 items-center sm:h-8">
+              <span className="h-5 w-20 rounded bg-zinc-100 dark:bg-zinc-800" />
+            </div>
             <div className="h-4" />
           </div>
         ))}

@@ -103,7 +103,7 @@ export function ProfitStrip() {
     );
   }
   // Until the numbers are there, others that nobody sees keep their room: on a phone they take several lines.
-  const t = data?.totals ?? { cost: 1_000_000, profit: 10_000_000, roas: 10, cost_per_customer: 1_000 };
+  const t = data?.totals ?? { cost: 1_234_500, profit: 12_345_600, roas: 4.56, cost_per_customer: 2_345 };
   const currency = data?.currency ?? meta.site.currency;
   const item = (label: string, value: ReactNode, hint?: string, tone?: string) => (
     <span className={cx("whitespace-nowrap", !data && "invisible")} title={hint}>
