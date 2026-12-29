@@ -6,6 +6,8 @@ import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -90,7 +92,21 @@ abstract class DeviceTest {
     protected fun tag(name: String): BySelector = By.res(name)
     protected fun has(selector: BySelector) = device.hasObject(selector)
     protected fun wait(selector: BySelector, seconds: Long = 40): UiObject2 =
-        checkNotNull(device.wait(Until.findObject(selector), seconds * 1000)) { "$selector didn't come" }
+        checkNotNull(until(seconds) { device.wait(Until.findObject(selector), 5_000) }) { "$selector didn't come" }
+
+    /** Tries again. What this app knows of the screen can be older than the screen: after the first try it's told to forget it. */
+    private fun <T : Any> until(seconds: Long, attempt: () -> T?): T? {
+        val end = SystemClock.uptimeMillis() + seconds * 1000
+        var isLate = false
+        while (true) {
+            attempt()?.let {
+                if (isLate) Log.w("OpenRevTests", "Came after looking anew")
+                return it
+            }
+            if (SystemClock.uptimeMillis() > end) return null
+            if (Build.VERSION.SDK_INT >= 34) isLate = instrumentation.uiAutomation.clearCache()
+        }
+    }
 
     protected fun wait(tag: String, seconds: Long = 40) = wait(tag(tag), seconds)
     protected fun waitForText(text: String, seconds: Long = 40) = wait(By.textContains(text), seconds)
@@ -98,7 +114,7 @@ abstract class DeviceTest {
 
     /** Until everything on the screen has its answer. */
     protected fun settle() {
-        for (tag in listOf("spinner", "loading")) assertTrue("Still $tag", device.wait(Until.gone(tag(tag)), 60_000))
+        for (tag in listOf("spinner", "loading")) checkNotNull(until(60) { device.wait(Until.gone(tag(tag)), 5_000).takeIf { it } }) { "Still $tag" }
         device.waitForIdle(3_000)
         Thread.sleep(700)
     }
