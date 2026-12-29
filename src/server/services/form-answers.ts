@@ -113,7 +113,7 @@ export function cleanAnswers(form: { config: FormConfig; gone: FormGone }, input
     seen.add(q.id);
     const add = (row: Partial<Row>) => rows.push({ question: q.id, n: rows.filter((r) => r.question === q.id).length, choice: null, score: null, text: null, ...row });
     if (q.type === "one" || q.type === "many") {
-      const offered = new Set([...q.options, ...(form.gone.options[q.id] ?? [])].map((o) => o.id));
+      const offered = new Set([...q.options, ...(Object.hasOwn(form.gone.options, q.id) ? form.gone.options[q.id] : [])].map((o) => o.id));
       if (q.other) offered.add(OTHER_OPTION);
       const picked = [...new Set(Array.isArray(choices) ? choices.slice(0, FORM_LIMITS.options + 1) : [])].filter((c): c is string => typeof c === "string" && offered.has(c));
       for (const choice of q.type === "one" ? picked.slice(0, 1) : picked) add({ choice, text: choice === OTHER_OPTION ? cleanText(text) : null });
