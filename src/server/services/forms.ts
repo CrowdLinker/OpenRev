@@ -175,7 +175,7 @@ export async function deleteForm(db: Database, siteId: string, id: string): Prom
 
 /** Changes the website's settings, over what's stored at that moment. */
 async function changeSettings(db: Database, siteId: string, change: (forms: FormSettings) => FormSettings | Promise<FormSettings>): Promise<SiteSettings | null> {
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [siteId]);
     if (!stored) return null;
     const current = parseSettings(stored.settings);
@@ -190,14 +190,18 @@ async function changeSettings(db: Database, siteId: string, change: (forms: Form
 }
 
 /**
- * Writes the live forms and their pages into the website's settings. The settings are read first and the forms after
- * them, and it's only written over the settings that were read: so of two changes at once, the last one has both.
+ * Writes the live forms and their pages into the website's settings. Then it looks at the forms once more: one that
+ * changed meanwhile may have found nothing to write yet.
  */
 export async function publishForms(db: Database, siteId: string): Promise<void> {
-  await changeSettings(db, siteId, async ({ live: _before, ...rest }) => {
-    const live = (await liveForms(db, siteId)).map(({ id, config }): LiveForm => ({ id, include: config.include, exclude: config.exclude }));
-    return live.length ? { ...rest, live } : rest;
-  });
+  const read = async () => (await liveForms(db, siteId)).map(({ id, config }): LiveForm => ({ id, include: config.include, exclude: config.exclude }));
+  let written = "";
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const live = await read();
+    if (JSON.stringify(live) === written) return;
+    if (!(await changeSettings(db, siteId, ({ live: _before, ...rest }) => (live.length ? { ...rest, live } : rest)))) return;
+    written = JSON.stringify(live);
+  }
 }
 
 /** Changes what holds for all forms of a website. Throws FormError for a value that isn't allowed. */
