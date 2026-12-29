@@ -16,7 +16,8 @@ defaults:
 
 concurrency:
   group: android-app-${{ github.ref }}
-  cancel-in-progress: true
+  # The pictures are worth the wait: a new push queues behind it.
+  cancel-in-progress: false
 
 jobs:
   build:
