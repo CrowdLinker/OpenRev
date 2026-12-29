@@ -102,29 +102,40 @@ The **Customer lifetime value** report always groups customers by their first to
 
 ## Providers
 
-| Provider | Guide | Events | Import history |
-|---|---|---|---|
-| Stripe | [stripe.md](stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ |
-| Lemon Squeezy | [lemonsqueezy.md](lemonsqueezy.md) | Orders, subscription renewals, refunds | ✅ |
-| Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ (beta) |
-| Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ |
-| Shopify | [shopify.md](shopify.md) | Paid orders, refunds | |
-| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ (beta) |
-| Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | |
-| Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | |
-| Paystack | [paystack.md](paystack.md) | Charges, refunds | ✅ (beta) |
-| Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | |
-| WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | |
-| **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | |
-| **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | |
+| Provider | Guide | Events | One key | Import history |
+|---|---|---|---|---|
+| Stripe | [stripe.md](stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ | ✅ |
+| Lemon Squeezy | [lemonsqueezy.md](lemonsqueezy.md) | Orders, subscription renewals, refunds | | ✅ |
+| Polar | [polar.md](polar.md) | Orders, renewals, refunds | | ✅ (beta) |
+| Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | | ✅ |
+| Shopify | [shopify.md](shopify.md) | Paid orders, refunds | | |
+| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | | ✅ (beta) |
+| Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | | |
+| Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | | |
+| Paystack | [paystack.md](paystack.md) | Charges, refunds | | ✅ (beta) |
+| Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | | |
+| WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | | |
+| **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | | |
+| **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | | |
 
 You can connect several providers to the same website.
 
-## Setup in 3 steps
+## Set it up
+
+**With one key** (Stripe):
+
+1. **Settings → Revenue → Connect**, choose your provider and paste a key with the permissions listed there. OpenRev makes the webhook itself.
+2. Pass the visitor id at checkout (see each guide).
+
+**By hand** (every provider):
 
 1. **Settings → Revenue → Connect** and choose your provider. The signing secret can be added after the webhook exists.
 2. Copy the **webhook URL** into your provider's dashboard and subscribe to the listed events, then paste the signing secret into OpenRev.
-3. Pass the visitor id at checkout (see each guide). Read it server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
+3. Pass the visitor id at checkout (see each guide).
+
+Both ways work equally well.
+
+Read the visitor id server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
 
 The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. The Dashboard's [checklist](../guides/check-your-setup.md) shows whether your checkout passes the visitor id. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
 

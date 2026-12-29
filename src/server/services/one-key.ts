@@ -249,7 +249,7 @@ async function setUp(
   let managed = managedOf(before);
   const others = own ? madeByHand(remote, own.row.id, managed) : [];
   const existing = !asked && !!own && (!managed || !!managed.id);
-  if (own) await assertSameAccount(provider, own, managed, test, remote, others.length > 0);
+  if (own) await assertSameAccount(provider, own, managed, test, remote, others.length > 0, (await lastSeen(rt.db, own.row.id))?.state === "gone");
 
   const events = provider.events;
   let row = own?.row;
@@ -319,6 +319,8 @@ async function assertSameAccount(
   remote: RemoteWebhook[],
   /** A webhook made by hand in this account sends to the connection. */
   byHand: boolean,
+  /** The last look found that the webhook OpenRev made was deleted. */
+  gone: boolean,
 ): Promise<void> {
   const other = "To count both, add this key as a new connection.";
   if (managed) {
@@ -326,6 +328,12 @@ async function assertSameAccount(
     if (!managed.id || remote.some((w) => w.id === managed.id)) return;
     // Deleted at the provider, or another account's key. The old key tells, if there's one and it still works.
     const known = await provider.oneKey.list(own.config!).catch(() => null);
+    // Without a word on it, going on could leave a webhook behind that still sends and that nobody knows about.
+    if (!known && !gone)
+      throw new OneKeyError(
+        400,
+        `The webhook that OpenRev made isn't in the ${provider.name} account of this key. Use a key of the same account. If you deleted the webhook there, disconnect and connect again: recorded payments are kept.`,
+      );
     if (known?.some((w) => w.id === managed.id)) throw new OneKeyError(400, `This key belongs to another ${provider.name} account than this connection. ${other}`);
     return;
   }

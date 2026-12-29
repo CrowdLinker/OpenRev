@@ -360,6 +360,10 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     });
     expect((await connect(OTHER, { integration_id: integration.id })).json.error).toMatch(/another Stripe account/);
     expect(other).toEqual([]);
+    // Nor when OpenRev can't look any more: the webhook may well still be there.
+    await call(at(`/${integration.id}/key`), { method: "DELETE" });
+    expect((await connect(OTHER, { integration_id: integration.id })).json.error).toMatch(/isn't in the Stripe account of this key/);
+    expect(other).toEqual([]);
     // As a connection of its own, it's fine.
     expect((await connect(OTHER)).json.existing).toBe(false);
     expect(await list()).toHaveLength(2);

@@ -135,10 +135,17 @@ Payments appear in **Revenue** but their source is **Unattributed**, or they don
 
 Open **Settings → Revenue** and look at the provider's badge:
 
-- **Waiting for first event:** the provider isn't sending webhooks yet. Check that the webhook URL from OpenRev is configured in the provider's dashboard, with the right events, in the right mode (test vs live).
+- **Waiting for first event:** the provider isn't sending webhooks yet. If OpenRev made the webhook with your key, it's waiting for your next sale. Otherwise, check that the webhook URL from OpenRev is configured in the provider's dashboard, with the right events, in the right mode (test vs live).
 - **Error** with *Invalid webhook signature — check the signing secret.*: the secret in OpenRev doesn't match the provider's endpoint. Test and live endpoints have different secrets. Click **Edit** and paste the secret again.
 - **Error** with *Missing … — add it in Settings → Revenue.*: a required field of the integration is empty.
 - **Paused:** the integration is disabled.
+
+If OpenRev made the webhook with your key, the badge can also say:
+
+- **Set-up not finished:** press **Finish set-up**. OpenRev never makes a second webhook.
+- **Switched off in …:** your provider stops sending when OpenRev couldn't be reached for a while. Press **Turn it on again**, then **Import history** for the sales in between.
+- **Webhook deleted in …:** press **Make it again**, then **Import history**.
+- **Key no longer works:** sales still come in. Press **Change key** to import and to look after the webhook again.
 
 Provider-specific steps are in [Revenue](../revenue/README.md).
 
