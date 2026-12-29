@@ -109,7 +109,7 @@ The **Customer lifetime value** report always groups customers by their first to
 | Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ | ✅ (beta) |
 | Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ | ✅ |
 | Shopify | [shopify.md](shopify.md) | Paid orders, refunds | | |
-| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | | ✅ (beta) |
+| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ | ✅ (beta) |
 | Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | | |
 | Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | | |
 | Paystack | [paystack.md](paystack.md) | Charges, refunds | | ✅ (beta) |
@@ -122,7 +122,7 @@ You can connect several providers to the same website.
 
 ## Set it up
 
-**With one key** (Stripe, Polar, Paddle):
+**With one key** (Stripe, Polar, Paddle, Dodo Payments):
 
 1. **Settings → Revenue → Connect**, choose your provider and paste a key with the permissions listed there. OpenRev makes the webhook itself.
 2. Pass the visitor id at checkout (see each guide).
