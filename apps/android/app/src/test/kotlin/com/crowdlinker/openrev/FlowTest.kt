@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -93,6 +94,14 @@ class FlowTest {
         rule.onNodeWithTag("token").assertIsDisplayed().assertIsFocused()
         val field = rule.onNodeWithTag("token").fetchSemanticsNode()
         assertEquals("All of it", field.size.height.toFloat(), field.boundsInRoot.height, 1f)
+        // What's wrong with it has to be seen too.
+        rule.onNodeWithTag("token").performTextInput("not a token")
+        rule.onNodeWithTag("token").performImeAction()
+        wait("connection-problem")
+        settle()
+        shot("connect-small-problem")
+        val problem = rule.onNodeWithTag("connection-problem").assertIsDisplayed().fetchSemanticsNode()
+        assertEquals("All of it", problem.size.height.toFloat(), problem.boundsInRoot.height, 1f)
     }
 
     @Test fun refusesAWrongToken() = Harness(rule, hasDemo = false).show().run {

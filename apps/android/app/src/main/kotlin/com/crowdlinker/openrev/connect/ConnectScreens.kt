@@ -160,6 +160,7 @@ fun ConnectSheet(onClose: () -> Unit) {
     }
 
     AppSheet(onClose, mayClose = !isWorking) { close ->
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
         SheetBar("Connect your OpenRev", { BarButton("Cancel", close) })
         Form {
             FormSection(footer = "In your OpenRev on a computer, open /\u2060account#phone-app and scan the code there. If there is none, update OpenRev or type its address here.") {
@@ -205,13 +206,14 @@ fun ConnectSheet(onClose: () -> Unit) {
                 }
                 LaunchedEffect(found) { focus.requestFocus() }
                 // Some keyboards close and open again for a password, and would then cover it.
-                val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
-                LaunchedEffect(found, keyboard) {
-                    delay(100)
-                    place.bringIntoView()
-                }
+                if (problem == null) KeepInView(place, found, keyboard)
             }
-            problem?.let { FormSection { ProblemRow(it) } }
+            problem?.let {
+                // Below the keyboard nobody would know that something is wrong.
+                val place = remember { BringIntoViewRequester() }
+                Box(Modifier.bringIntoViewRequester(place)) { FormSection { ProblemRow(it) } }
+                KeepInView(place, it, keyboard)
+            }
             FormSection {
                 val isReady = !isWorking && (if (found == null) address.isNotEmpty() else token.isNotEmpty())
                 FormRow(Modifier.testTag("continue"), { if (found == null) find() else connect(found) }, isReady || isWorking) {
@@ -223,6 +225,13 @@ fun ConnectSheet(onClose: () -> Unit) {
         }
     }
     if (isScanning) ScannerSheet({ isScanning = false }) { window.sheet = Sheet.Pair(it) }
+}
+
+/** Scrolls to a place in a form, now and whenever the keyboard gets another height. */
+@Composable
+private fun KeepInView(place: BringIntoViewRequester, what: Any, keyboard: Int) = LaunchedEffect(what, keyboard) {
+    delay(100)
+    place.bringIntoView()
 }
 
 @Composable

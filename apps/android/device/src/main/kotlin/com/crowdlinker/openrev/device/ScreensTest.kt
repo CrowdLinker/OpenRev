@@ -65,7 +65,7 @@ class ScreensTest : DeviceTest() {
     @Test fun lists() {
         start()
         go("reports")
-        visit("all-source", "breakdown", "sources")
+        visit("all-channel", "breakdown", "channels")
         visit("all-country", "breakdown", "countries")
         visit("all-keywords", "keywords")
         visit("all-social", "social")
@@ -76,14 +76,14 @@ class ScreensTest : DeviceTest() {
         start()
         go("reports")
         tap("filter")
-        wait("filter-country")
+        waitForText("Show only")
         shot("filters")
-        tap("filter-country")
+        scrollTo(tag("filter-country")).click()
         wait("value").click()
         shot("filter-values")
         tap("use")
         settle()
-        waitForText("United States")
+        wait(By.desc("Filters: 1"))
         shot("filtered")
     }
 
@@ -166,8 +166,13 @@ class ScreensTest : DeviceTest() {
         shot("huge-reports")
         go("today")
         shot("huge-today")
-        if (isWide) tap("more") else tap("websites")
-        wait(By.text("Settings")).click()
+        if (isWide) {
+            tap("more")
+            wait(By.text("Settings")).click()
+        } else {
+            tap("websites")
+            wait(By.desc("Settings")).click()
+        }
         wait("disconnect")
         shot("settings")
         tap("disconnect")

@@ -144,8 +144,9 @@ abstract class DeviceTest {
         settle()
         if (has(tag("websites"))) tap("websites")
         tap("website-demo-lumen")
+        // On a phone the website's name is what the button above says, on a tablet it's a row that's chosen.
+        if (device.displayWidth < device.displayHeight) wait(By.desc("Website: Lumen"))
         wait("headline")
-        waitForText("Lumen")
         settle()
     }
 
