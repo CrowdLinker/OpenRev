@@ -422,8 +422,8 @@ describe.each([
     await answerAs("visitor-1", "other form", other);
     const form = (await getForm(db, "site", formId))!;
     const [first] = (await rows("form_responses")).filter((r) => r.visitor_id === "visitor-1" && r.form_id === formId);
-    expect(await deleteResponse(db, "another", first.id)).toBe(false);
-    expect(await deleteResponse(db, "site", first.id)).toBe(true);
+    expect(await deleteResponse(db, { id: formId, site_id: "another" }, first.id)).toBe(false);
+    expect(await deleteResponse(db, { id: formId, site_id: "site" }, first.id)).toBe(true);
     expect(await texts()).toEqual(["other form", "visitor-2", "visitor-3"]);
     await db.run("UPDATE form_responses SET ts = 1000 WHERE visitor_id = 'visitor-2'");
     expect(await deleteResponses(db, form, 1000, 1001)).toBe(1);

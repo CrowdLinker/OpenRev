@@ -189,6 +189,7 @@ describe.each([
       const { id } = await createForm(db, "site", { name: on, config: { ...HEARD, when: { on } } });
       ids.push(id);
       await db.run("INSERT INTO form_days (site_id, day, form_id, shown, responses) VALUES ('site', '2026-01-01', ?, 5, 2), ('site', '2026-01-02', ?, 5, 1)", [id, id]);
+      for (const who of ["a", "b", "c"]) await db.run("INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id) VALUES (?, 'site', ?, 1, ?, 's', 1, 1, 0, 'r')", [`${id}${who}`, id, who]);
     }
     const seen = async (as: string) => Object.fromEntries((await call(as, "GET")).json.forms.map((f: any) => [f.name, [f.shown, f.responses]]));
     expect(await seen("owner")).toEqual({ sale: [10, 3], seconds: [10, 3] });

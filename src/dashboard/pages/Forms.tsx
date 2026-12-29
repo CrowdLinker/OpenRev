@@ -152,13 +152,10 @@ function FormRow({ form, canEdit }: { form: FormListItem; canEdit: boolean }) {
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4">
       <div className="min-w-0 flex-1 basis-56">
         <div className="flex items-center gap-2">
-          {canEdit ? (
-            <Link href={`/forms/${form.id}/edit`} className="truncate font-medium hover:underline">
-              {form.name}
-            </Link>
-          ) : (
-            <span className="truncate font-medium">{form.name}</span>
-          )}
+          {/* A draft has nothing to show yet, so it opens where it's made. */}
+          <Link href={canEdit && form.status === "draft" ? `/forms/${form.id}/edit` : `/forms/${form.id}`} className="truncate font-medium hover:underline">
+            {form.name}
+          </Link>
           <StatusBadge status={form.status} />
         </div>
         <p className="text-xs text-zinc-500">

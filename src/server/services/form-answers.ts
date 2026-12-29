@@ -325,10 +325,10 @@ export async function deleteOldAnswers(rt: Runtime, now = Date.now()): Promise<t
 export const answersKept: Statement = { sql: "SELECT 1 FROM form_responses" };
 
 /** Deletes one answer. False when there's no such answer. */
-export async function deleteResponse(db: Database, siteId: string, id: string): Promise<boolean> {
+export async function deleteResponse(db: Database, form: Pick<Form, "id" | "site_id">, id: string): Promise<boolean> {
   const [, { changes }] = await db.batch([
-    { sql: "DELETE FROM form_answers WHERE response_id = ? AND site_id = ?", params: [id, siteId] },
-    { sql: "DELETE FROM form_responses WHERE id = ? AND site_id = ?", params: [id, siteId] },
+    { sql: "DELETE FROM form_answers WHERE response_id = ? AND site_id = ? AND form_id = ?", params: [id, form.site_id, form.id] },
+    { sql: "DELETE FROM form_responses WHERE id = ? AND site_id = ? AND form_id = ?", params: [id, form.site_id, form.id] },
   ]);
   return changes > 0;
 }

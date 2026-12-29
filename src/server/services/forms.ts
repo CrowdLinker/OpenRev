@@ -70,17 +70,20 @@ export interface FormSummary extends Pick<Form, "id" | "name" | "status" | "vers
   questions: number;
   /** What opens it. */
   on: string;
-  /** How often it was shown and answered, ever. Null for who can't see revenue, when it's about buyers. */
+  /** How often it was shown, and the answers there are. Null for who can't see revenue, when it's about buyers. */
   shown: number | null;
   responses: number | null;
 }
 
 export async function listForms(db: Database, siteId: string, revenue: boolean): Promise<FormSummary[]> {
-  const [rows, days] = await Promise.all([
+  const [rows, days, answers] = await Promise.all([
     db.all<FormRow>("SELECT * FROM forms WHERE site_id = ? ORDER BY created_at DESC, id", [siteId]),
-    db.all<{ form_id: string; shown: number; responses: number }>("SELECT form_id, SUM(shown) AS shown, SUM(responses) AS responses FROM form_days WHERE site_id = ? GROUP BY form_id", [siteId]),
+    db.all<{ form_id: string; shown: number }>("SELECT form_id, SUM(shown) AS shown FROM form_days WHERE site_id = ? GROUP BY form_id", [siteId]),
+    // Not from form_days: that also counts answers that were deleted since.
+    db.all<{ form_id: string; responses: number }>("SELECT form_id, COUNT(*) AS responses FROM form_responses WHERE site_id = ? GROUP BY form_id", [siteId]),
   ]);
-  const totals = new Map(days.map((d) => [d.form_id, d]));
+  const totals = new Map<string, { shown?: number; responses?: number }>();
+  for (const row of [...days, ...answers]) totals.set(row.form_id, { ...totals.get(row.form_id), ...row });
   return rows.map(parseForm).map((form) => {
     const { config, gone, site_id: _site, ...rest } = form;
     const hidden = !revenue && asksBuyers({ config, gone });

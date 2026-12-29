@@ -10,6 +10,7 @@ import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
 import { FormEditorPage } from "./FormEditor";
+import { FormResultsPage } from "./FormResults";
 import { FormsPage } from "./Forms";
 import { FunnelsPage } from "./Funnels";
 import { HealthPage } from "./Health";
@@ -137,6 +138,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/funnels" component={FunnelsPage} />
         {/* Without an entry in the menu until forms can do what they're for: ask after a sale. */}
         <Route path="/forms" component={FormsPage} />
+        <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
         <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
         <Route path="/social" component={SocialPage} />
         <Route path="/crawlers" component={CrawlersPage} />

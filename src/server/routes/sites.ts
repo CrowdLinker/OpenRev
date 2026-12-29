@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
 import { unlimitedReads, type Database, type Statement } from "../db/types";
+import { csvHeaders, csvRow } from "../lib/csv";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -1107,20 +1108,8 @@ export function siteRoutes() {
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
     const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-    const esc = (v: unknown) => {
-      if (v === null || v === undefined) return "";
-      let s = String(v);
-      // Neutralise spreadsheet formulas in visitor-controlled text (paths, referrers, UTM values, goal names).
-      if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
-      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const csv = [cols.join(","), ...rows.map((r) => cols.map((k) => esc(r[k])).join(","))].join("\n");
-    return new Response(csv, {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="openrev-${site.domain}-${kind}.csv"`,
-      },
-    });
+    const csv = [cols.join(","), ...rows.map((r) => csvRow(cols.map((k) => r[k])))].join("\n");
+    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-${kind}.csv`) });
   });
 
   return app;

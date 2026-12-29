@@ -3,11 +3,15 @@ import { bodyLimit } from "hono/body-limit";
 import { DEFAULT_FORM, FORM_LIMITS, FORM_SETTINGS_MAX, FormError } from "../../shared/forms";
 import type { AppEnv } from "../context";
 import { changeFormSettings, createForm, deleteForm, FormChanged, formSettings, getForm, listForms, updateForm, type FormChange } from "../services/forms";
-import { DatabaseBusyError } from "../db/types";
+import { DatabaseBusyError, unlimitedReads } from "../db/types";
 import { whileBusy } from "../db/while-busy";
 import { uuid } from "../lib/ids";
 import { RateLimiter } from "../lib/rate-limit";
-import { clearOldText, publicForms, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
+import { csvHeaders } from "../lib/csv";
+import { REVENUE_HIDDEN } from "../lib/revenue";
+import { resolveRange } from "../lib/time";
+import { exportResponses, formResults, hidesNumbers, listResponses } from "../services/form-results";
+import { clearOldText, deleteResponse, deleteResponses, publicForms, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
 import { fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 
@@ -118,6 +122,59 @@ export function formRoutes() {
     const form = await checked(updateForm(c.get("rt").db, site.id, c.req.param("formId"), await readJson<FormChange>(c)));
     if (!form) fail(404, NOT_FOUND);
     return c.json({ form });
+  });
+
+  /** The form of this address, with what the member may see of its answers. */
+  const answered = async (c: Context<AppEnv>, min?: "admin") => {
+    const { site, role, canSeeRevenue } = await siteForUser(c, siteId(c), min);
+    const form = await getForm(c.get("rt").db, site.id, c.req.param("formId")!);
+    if (!form) fail(404, NOT_FOUND);
+    const hidden = hidesNumbers(form, canSeeRevenue);
+    return { site, form, canEdit: role !== "viewer", canSeeRevenue, hidden, canRead: !hidden && (role !== "viewer" || formSettings(site.settings).viewers) };
+  };
+
+  app.get("/:formId/results", async (c) => {
+    const { site, form, canEdit, canSeeRevenue, hidden, canRead } = await answered(c);
+    const range = resolveRange(site.timezone, { period: hidden ? "all" : (c.req.query("period") ?? "all"), from: c.req.query("from"), to: c.req.query("to") }, Date.now(), form.created_at);
+    const { config, gone: _gone, site_id: _site, ...rest } = form;
+    return c.json({
+      form: { ...rest, on: config.when.on },
+      currency: site.currency,
+      period: range.period,
+      ...(await formResults(c.get("rt").db, form, range, { revenue: canSeeRevenue })),
+      hidden,
+      canEdit,
+      canRead,
+    });
+  });
+
+  app.get("/:formId/answers", async (c) => {
+    const { form, hidden, canRead } = await answered(c);
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    if (!canRead) fail(403, "Only owners and admins can read single answers. They can change that in the settings of forms");
+    return c.json(await listResponses(c.get("rt").db, form, { before: c.req.query("before"), written: c.req.query("written") === "1" }));
+  });
+
+  app.get("/:formId/export", async (c) => {
+    const { site, form, hidden } = await answered(c, "admin");
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    return new Response(await exportResponses(unlimitedReads(c.get("rt").db), form), { headers: csvHeaders(`openrev-${site.domain}-form-${form.id}.csv`) });
+  });
+
+  app.delete("/:formId/answers/:id", async (c) => {
+    const { form, hidden } = await answered(c, "admin");
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    if (!(await deleteResponse(c.get("rt").db, form, c.req.param("id")))) fail(404, "Answer not found. It may have been deleted");
+    return c.json({ ok: true });
+  });
+
+  // All answers from one moment to another, for a wave of spam. Both are needed: leaving one out must not delete everything.
+  app.delete("/:formId/answers", async (c) => {
+    const { form, hidden } = await answered(c, "admin");
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    const [from, to] = ["from", "to"].map((key) => (/^\d{1,15}$/.test(c.req.query(key) ?? "") ? Number(c.req.query(key)) : NaN));
+    if (!(from < to)) fail(400, "Give the time to start from and the time to end at, in milliseconds: ?from=…&to=…");
+    return c.json({ deleted: await deleteResponses(c.get("rt").db, form, from, to) });
   });
 
   app.delete("/:formId", async (c) => {
