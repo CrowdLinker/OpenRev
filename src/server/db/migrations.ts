@@ -1303,7 +1303,7 @@ CREATE TABLE IF NOT EXISTS form_responses (
   channel TEXT
 );
 CREATE INDEX IF NOT EXISTS form_responses_form ON form_responses (site_id, form_id, ts);
-CREATE INDEX IF NOT EXISTS form_responses_visitor ON form_responses (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS form_responses_visitor ON form_responses (site_id, visitor_id, form_id, ts);
 CREATE INDEX IF NOT EXISTS form_responses_ts ON form_responses (ts);
 CREATE INDEX IF NOT EXISTS form_responses_text ON form_responses (site_id, ts) WHERE has_text = 1;
 
