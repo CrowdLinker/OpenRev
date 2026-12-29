@@ -19,7 +19,7 @@ import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
 import { WeeklyEmail } from "../components/WeeklyEmail";
-import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
+import { DEMO_SECTIONS, SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
 
@@ -121,6 +121,10 @@ const SHARE_SECTION_LABELS: Record<ShareSection, { label: string; help: string }
   funnels: { label: "Funnels", help: "Your funnels, step by step." },
   social: { label: "Social", help: "Posts on X and Hacker News that sent visitors." },
   crawlers: { label: "Crawlers", help: "AI crawlers and bots reading the site." },
+  recordings: { label: "Recordings", help: "Recorded visits (demo instances only)." },
+  heatmaps: { label: "Heatmaps", help: "Clicks and scrolling on a picture of each page (demo instances only)." },
+  speed: { label: "Speed", help: "How fast pages load for visitors (demo instances only)." },
+  health: { label: "Health", help: "What's wrong with the website (demo instances only)." },
 };
 
 /** Which tabs the public share link shows. The server refuses the other tabs' data, not just the page. */
@@ -132,7 +136,7 @@ function ShareSectionsSettings({ site }: { site: Site }) {
   const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
   const demo = !!instance.data?.demoMode;
-  const options = SHARE_SECTIONS.filter((s) => s !== "visitors" || demo);
+  const options = SHARE_SECTIONS.filter((s) => demo || !DEMO_SECTIONS.includes(s));
   const set = (s: ShareSection, on: boolean) => setPicked(SHARE_SECTIONS.filter((x) => (x === s ? on : picked.includes(x))));
   const badgeOff = !!site.share_token && !picked.includes("dashboard") && !picked.includes("realtime");
   return (

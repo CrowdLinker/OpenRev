@@ -95,7 +95,7 @@ export function CrawlersPage() {
                 {CATEGORIES.map((c) => (
                   <Tile key={c.key} label={c.label} value={num(s[c.key], false)} sub={c.sub} help={c.help} dot={c.dot} />
                 ))}
-                <Tile label={d.range.estimated ? "Visitors from AI (about)" : "Visitors from AI"} value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants" />
+                <Tile label={d.range.estimated ? "Visitors from AI (about)" : "Visitors from AI"} value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants, not from ads there" />
                 {!hideRevenue && <Tile label="Revenue from AI" value={money(s.ai_revenue, cur)} sub="from those visits" tone="money" />}
               </div>
 

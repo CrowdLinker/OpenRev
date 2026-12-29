@@ -4,17 +4,23 @@ import type { ReplaySettings } from "./replay";
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
 /** The tabs a public share link can show, in the dashboard's order. */
-export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "revenue", "mrr", "funnels", "social", "crawlers"] as const;
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "social", "crawlers", "speed", "health"] as const;
 export type ShareSection = (typeof SHARE_SECTIONS)[number];
 
 /**
+ * Tabs about real people's visits, or about what's wrong with the website. Share links have them on a demo instance only
+ * (`DEMO_MODE`, made-up data), whatever a website's settings say.
+ */
+const DEMO_ONLY: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
+
+/**
  * The tabs a website's share link shows: the ones picked in Settings (all by default), without Revenue and MRR while
- * "Hide revenue on share links" is on, and without Visitors except on a demo instance (`DEMO_MODE`).
+ * "Hide revenue on share links" is on, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
  */
 export function sharedSections(settings: SiteSettings, demoMode: boolean): ShareSection[] {
   const picked: readonly string[] = settings.shareSections ?? SHARE_SECTIONS;
   return SHARE_SECTIONS.filter(
-    (s) => picked.includes(s) && (s !== "visitors" || demoMode) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
+    (s) => picked.includes(s) && (demoMode || !DEMO_ONLY.includes(s)) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
   );
 }
 

@@ -24,6 +24,7 @@ export interface Sales {
   original?: number;
   reason?: string;
   byHand?: boolean;
+  channel?: string;
   description?: string;
 }
 export interface Visits {
@@ -44,10 +45,10 @@ export async function makeWeeks(db: Database, opts: { sales?: Sales[]; visits?: 
   const currency = opts.site?.currency ?? "USD";
   insert("sites", { id, domain: "shop.example", name: "Shop", timezone: "UTC", settings: "{}", created_at: 0, ...opts.site, currency });
   let i = 0;
-  const visit = (at: number, source: string, extra: { country?: string; page?: string } = {}, site = id) => {
+  const visit = (at: number, source: string, extra: { country?: string; page?: string; channel?: string } = {}, site = id) => {
     const key = `${id}-${++i}`;
     insert("sessions", {
-      id: key, site_id: site, visitor_id: `v-${key}`, started_at: at, last_seen_at: at, source, channel: "Referral", is_new: 1, pageviews: 1, country: extra.country ?? "US", entry_page: extra.page ?? "/", hostname: "shop.example",
+      id: key, site_id: site, visitor_id: `v-${key}`, started_at: at, last_seen_at: at, source, channel: extra.channel ?? "Referral", is_new: 1, pageviews: 1, country: extra.country ?? "US", entry_page: extra.page ?? "/", hostname: "shop.example",
     });
     return key;
   };

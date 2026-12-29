@@ -63,18 +63,21 @@ export function weekLabel(range: ResolvedRange): string {
   return month(from) === month(to) ? `${month(from)} ${from.getUTCDate()}–${to.getUTCDate()}` : `${month(from)} ${from.getUTCDate()} – ${month(to)} ${to.getUTCDate()}`;
 }
 
+/** Channels of ads. A source can have both: "ChatGPT" is the name of its ads (Paid Other) and of its free visits (AI). */
+const PAID = "(s.channel LIKE 'Paid%' OR s.channel = 'Display')";
+
 /** Both weeks' payments by kind, source, country and landing page, in one read. The same numbers as the dashboard's tables. */
 async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks, "firstSale">> {
   const { site, range } = q;
   const of = (column: string) => `CASE WHEN s.id IS NULL THEN '${NO_SOURCE}' ELSE COALESCE(s.${column}, '') END`;
-  const dims = { type: "x.type", source: "x.source", country: "x.country", page: "x.page" };
+  const dims = { type: "x.type", source: "x.source", ads: "x.ads", unpaid: "x.unpaid", country: "x.country", page: "x.page" };
   const rows = await db.all<Record<string, unknown>>(
     `WITH x AS (
        SELECT CASE WHEN p.ts >= ? THEN 1 ELSE 0 END AS cur, p.type AS type, p.revenue AS revenue,
               CASE WHEN p.type = 'new' THEN p.visitor_id END AS paying, CASE WHEN ${SET_BY_HAND} THEN 1 ELSE 0 END AS by_hand,
               CASE WHEN p.match_reason = 'before_script' AND s.id IS NULL THEN 1 ELSE 0 END AS early,
               CASE WHEN p.revenue_currency <> ? THEN 1 ELSE 0 END AS other,
-              ${of("source")} AS source, ${of("country")} AS country, ${of("entry_page")} AS page
+              ${of("source")} AS source, CASE WHEN ${PAID} THEN COALESCE(s.source, '') END AS ads, CASE WHEN ${PAID} THEN NULL ELSE ${of("source")} END AS unpaid, ${of("country")} AS country, ${of("entry_page")} AS page
        FROM payments p LEFT JOIN sessions s ON s.id = p.${attributionColumn(site, q.attribution)}
        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?
      )
@@ -91,7 +94,7 @@ async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks,
   const groups = (dim: string): Group[] => {
     const out = new Map<string, Group>();
     for (const r of rows) {
-      if (r.dim !== dim) continue;
+      if (r.dim !== dim || r.value === null) continue;
       const value = String(r.value ?? "");
       const g = out.get(value) ?? { value, cur: part(), prev: part() };
       out.set(value, g);
@@ -108,7 +111,7 @@ async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks,
     return { type, cur: week(1), prev: week(0) };
   });
   const any = (key: string) => types.some((r) => n(r[key]) > 0);
-  return { kinds, sources: groups("source"), countries: groups("country"), pages: groups("page"), converting: any("other"), beforeScript: any("early") };
+  return { kinds, sources: groups("source"), parts: (["ads", "unpaid"] as const).flatMap((only) => groups(only).map((g) => ({ ...g, only }))), countries: groups("country"), pages: groups("page"), converting: any("other"), beforeScript: any("early") };
 }
 
 interface Known {

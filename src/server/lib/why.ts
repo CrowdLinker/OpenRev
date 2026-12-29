@@ -20,6 +20,8 @@ export interface Group {
   value: string;
   cur: Part;
   prev: Part;
+  /** Only its ads, or only its visits that weren't from ads. Left out: both, or a source without ads. */
+  only?: "ads" | "unpaid";
 }
 /** Payments of one kind in one of the weeks: what they brought (below zero for refunds) and the biggest of them. */
 export interface Kind {
@@ -31,6 +33,8 @@ export interface Kind {
 export interface MoneyWeeks {
   kinds: Kind[];
   sources: Group[];
+  /** The same, with each source's ads and other visits apart: they can have one name, as ChatGPT and Google do. */
+  parts: Group[];
   countries: Group[];
   /** By the page the credited visit started on. */
   pages: Group[];
@@ -88,6 +92,17 @@ const LONG_AGO = 5;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const sourceName = (value: string) => (value === "" || value === "Direct" ? "Direct visits" : nameText(value));
+/** "ChatGPT", "ChatGPT ads" or "Unpaid visits from ChatGPT". */
+const groupName = (g: Group) => {
+  const name = sourceName(g.value);
+  // A tag can say so itself, like "fb_ads".
+  return g.only === "ads" ? (/ads?$/i.test(name) ? name : `${name} ads`) : g.only === "unpaid" ? `Unpaid visits from ${name}` : name;
+};
+/** The sources, with ads apart from the rest where a source has ads. */
+const apart = (w: MoneyWeeks) => w.sources.flatMap((s) => {
+  const parts = w.parts.filter((p) => p.value === s.value);
+  return parts.some((p) => p.only === "ads") ? parts : [s];
+});
 /** As a part of what there was. Without anything before, any change is beyond measure. */
 const relative = (delta: number, before: number) => (delta === 0 ? 0 : before > 0 ? Math.abs(delta) / before : Infinity);
 
@@ -135,8 +150,8 @@ function sourceSentence(g: Group, money: (minor: number) => string): string {
   if (g.value === NO_SOURCE) return `Revenue without a known source ${d > 0 ? "rose" : "fell"} by ${money(Math.abs(d))} to ${money(g.cur.revenue)}.`;
   const customers = g.cur.customers - g.prev.customers;
   if (Math.abs(customers) >= 2 && Math.sign(customers) === Math.sign(d))
-    return `${sourceName(g.value)} brought ${count(Math.abs(customers), `${customers > 0 ? "more" : "fewer"} customer`)} and ${money(Math.abs(d))} ${more} revenue.`;
-  return `${sourceName(g.value)} brought in ${money(Math.abs(d))} ${more}: ${money(g.cur.revenue)}, after ${money(g.prev.revenue)}.`;
+    return `${groupName(g)} brought ${count(Math.abs(customers), `${customers > 0 ? "more" : "fewer"} customer`)} and ${money(Math.abs(d))} ${more} revenue.`;
+  return `${groupName(g)} brought in ${money(Math.abs(d))} ${more}: ${money(g.cur.revenue)}, after ${money(g.prev.revenue)}.`;
 }
 
 /** The source to look up the weeks before of: the one that rose the most. */
@@ -179,15 +194,19 @@ function onePayment(kinds: Kind[], delta: number, money: (minor: number) => stri
 }
 
 /** Which source, country or page the change came from, as far as that can be told. */
-function whereFrom(w: MoneyWeeks, delta: number, money: (minor: number) => string): { text: string; source?: string } | null {
+function whereFrom(w: MoneyWeeks, delta: number, money: (minor: number) => string): { text: string; source?: Group } | null {
   if (w.beforeScript) return { text: "OpenRev doesn't have the visits of both whole weeks, so it can't tell which source changed." };
   const revenue = (week: "cur" | "prev") => (g: Group) => g[week].revenue;
-  const found = mover(w.sources, revenue("cur"), revenue("prev"));
+  let found = mover(w.sources, revenue("cur"), revenue("prev"));
+  const parts = apart(w);
+  // One source: was it its ads, or the rest of it? None: a source's ads and other visits can have changed in opposite ways.
+  const part = mover(found?.how === "one" ? parts.filter((p) => p.value === found!.top.value) : parts, revenue("cur"), revenue("prev"));
+  if (part?.how === "one") found = part;
   const top = found?.top;
   if (top && foundAgain(w, top)) return { text: `${delta < 0 ? "More" : "Less"} revenue than the week before has no known source, so OpenRev can't tell which source changed.` };
   const named = found?.how === "one" && !byHand(found.top) ? found.top : null;
-  if (named && enough(named)) return { text: sourceSentence(named, money), source: named.value };
-  if (named) return { text: `${named.value === NO_SOURCE ? "Revenue without a known source" : sourceName(named.value)} made up most of that, but had too few sales to mean much.`, source: named.value };
+  if (named && enough(named)) return { text: sourceSentence(named, money), source: named };
+  if (named) return { text: `${named.value === NO_SOURCE ? "Revenue without a known source" : groupName(named)} made up most of that, but had too few sales to mean much.`, source: named };
   for (const [groups, of] of [
     [w.countries, (v: string) => `visitors in ${regionName(v)}`],
     [w.pages, (v: string) => `visits that started on ${nameText(v)}`],
@@ -277,9 +296,9 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
   if (relative(delta, prev) < QUIET) {
     sentences.push(delta ? `Nothing much changed: ${money(cur)} in revenue, after ${money(prev)} the week before.` : `Nothing much changed: ${money(cur)} in revenue, the same as the week before.`);
     // The same total can hide two sources that changed a lot.
-    const big = w.beforeScript ? [] : w.sources.filter((g) => g.value !== NO_SOURCE && !byHand(g) && !foundAgain(w, g) && enough(g) && Math.abs(change(g)) >= 0.2 * prev).sort((a, b) => change(b) - change(a));
+    const big = w.beforeScript ? [] : apart(w).filter((g) => g.value !== NO_SOURCE && !byHand(g) && !foundAgain(w, g) && enough(g) && Math.abs(change(g)) >= 0.2 * prev).sort((a, b) => change(b) - change(a));
     const [up, down] = [big[0], big[big.length - 1]];
-    const inside = (g: Group) => sourceName(g.value).replace(/^Direct visits$/, "direct visits");
+    const inside = (g: Group) => groupName(g).replace(/^(D(?=irect visits$)|U(?=npaid visits from ))/, (c) => c.toLowerCase());
     if (up && change(up) > 0 && change(down) < 0) sentences.push(`But ${inside(down)} brought in ${money(-change(down))} less, and ${inside(up)} ${money(change(up))} more.`);
     const record = best();
     if (record) sentences.push(record);
@@ -289,7 +308,7 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
 
   const changed = `Revenue ${delta > 0 ? "rose" : "fell"} ${money(Math.abs(delta))} to ${money(cur)}.`;
   sentences.push(sales ? changed : `No sales last week, after ${count(salesBefore, "payment")} and ${money(prev)} the week before.`);
-  let named: string | undefined;
+  let named: Group | undefined;
   const one = onePayment(w.kinds, delta, money);
   const kind = mover(w.kinds, (k) => k.cur.revenue, (k) => k.prev.revenue);
   if (!sales) sentences.push(...refunded);
@@ -304,11 +323,11 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
     // When sales lost their source, what the others did can't be told either.
     const told = !from || named !== undefined;
     const other = told && !w.beforeScript
-      ? w.sources
-          .filter((g) => g.value !== NO_SOURCE && !byHand(g) && enough(g) && Math.sign(change(g)) === -Math.sign(delta) && Math.abs(change(g)) >= Math.abs(delta) / 2)
+      ? apart(w)
+          .filter((g) => (named?.only || g.value !== named?.value) && g.value !== NO_SOURCE && !byHand(g) && enough(g) && Math.sign(change(g)) === -Math.sign(delta) && Math.abs(change(g)) >= Math.abs(delta) / 2)
           .sort((a, b) => Math.abs(change(b)) - Math.abs(change(a)))[0]
       : undefined;
-    const record = told ? best(named === rising) : null;
+    const record = told ? best(named?.value === rising && !named?.only) : null;
     if (record) sentences.push(record);
     else if (other) sentences.push(sourceSentence(other, money));
   }

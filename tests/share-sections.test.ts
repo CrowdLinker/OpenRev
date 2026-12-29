@@ -93,7 +93,8 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
   ];
 }
 
-const PUBLIC_TABS = SHARE_SECTIONS.filter((s) => s !== "visitors");
+/** Without the ones only a demo instance has (tests/demo-tabs.test.ts). */
+const PUBLIC_TABS = SHARE_SECTIONS.filter((s) => !["visitors", "recordings", "heatmaps", "speed", "health"].includes(s));
 
 describe.each([
   ["sqlite", testDb],

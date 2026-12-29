@@ -48,6 +48,8 @@ sent to anyone for it. At most three sentences, made like this:
    - refunds, or renewals;
    - one source, or else one country, or else one landing page. It isn't named when the rest changed in the same
      direction at least half as much in proportion: then everything changed, and the biggest source only looks like the reason.
+   A source's ads (the Paid channels and Display) and its other visits are told apart: "ChatGPT ads" and "Unpaid visits
+   from ChatGPT". In the dashboard you find them with a filter on the source and the channel.
 3. **One more thing**, if there is one: a source's best week in at least five, a source that went the other way, or the visitors.
 
 It says where the change was, not why: OpenRev can't know why people came. It names no source when it can't tell:
@@ -59,6 +61,8 @@ It says where the change was, not why: OpenRev can't know why people came. It na
 
 Below that is **Worth a look**, only when there's something: sales without a source, new problems from
 [Site Health](site-health.md), and a payment provider or tracking script that the set-up list shows as failing.
+
+Visitors and **Top sources** go by source, with ads and other visits together, as in the dashboard's table.
 
 The link opens the dashboard on the same week, where you find the same numbers. The week before goes by the calendar, so
 in the two weeks a year around a clock change, the dashboard's own comparison can differ by an hour.
@@ -119,6 +123,10 @@ recipient of a payment alert can see revenue, **Send test** says so.
 In a weekly digest, `data` also has `explanation` (the sentences) and `look_at` (`text` and `url` of each).
 
 Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`, `health.problems`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
+
+These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
+`https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look
+it up with the [API](../api/README.md).
 
 Slack, Discord and webhook URLs must be public `https://` URLs. `localhost`, internal hostnames (single-label names, `.local`, `.internal`, `.lan`…) and private, loopback or link-local IP addresses are rejected when you save the alert and again before each delivery; on Node/Docker, OpenRev also refuses hostnames that resolve to such addresses and connects to the address it checked. Redirects aren't followed (a `3xx` response counts as an error), deliveries time out after 10 seconds, and errors from your own webhook show only the HTTP status. Telegram bot tokens are checked against BotFather's `<digits>:<key>` format.
 

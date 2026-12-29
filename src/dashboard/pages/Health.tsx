@@ -65,7 +65,9 @@ function Sources({ from }: { from: From[] }) {
 }
 
 function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency: string; ignored?: boolean; onChange: () => void }) {
-  const { site, role } = useSite();
+  const { site, role, isPublic, meta } = useSite();
+  // A demo instance's share link can have this tab without that one.
+  const openSpeed = p.kind === "slow_page" && (!isPublic || !!meta?.speed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const level = LEVELS[p.level];
@@ -97,7 +99,7 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
         </details>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {p.kind === "slow_page" && (
+        {openSpeed && (
           <Link href="/speed" className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
             Open Speed
           </Link>
@@ -106,7 +108,7 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
           <Button
             size="sm"
             variant="ghost"
-            className={p.kind === "slow_page" ? undefined : "-ml-2.5"}
+            className={openSpeed ? undefined : "-ml-2.5"}
             loading={busy}
             onClick={async () => {
               setBusy(true);
@@ -175,7 +177,7 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
 }
 
 export function HealthPage() {
-  const { site, statsBase, role } = useSite();
+  const { site, statsBase, role, isPublic } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
   if (error) return <ErrorBox error={error} />;
   if (!d) return <Spinner />;
@@ -212,7 +214,8 @@ export function HealthPage() {
         d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
       )}
 
-      <SiteCheck check={d.site_check} onChange={reload} />
+      {/* A share link has nothing to turn on. */}
+      {(!isPublic || d.site_check.on) && <SiteCheck check={d.site_check} onChange={reload} />}
 
       {!!d.ignored.length && (
         <details>
@@ -246,23 +249,25 @@ export function HealthPage() {
         </Card>
       )}
 
-      <div className="flex gap-2 text-xs text-zinc-500">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <p>
-          {d.status_share !== null && (
-            <>Not every browser tells whether a page exists: OpenRev knows it for {pct(d.status_share)} of the last 7 days' pageviews, and finds broken pages among those. </>
-          )}
-          {canEdit(role) && (
-            <>
-              To hear about new problems, add an alert in{" "}
-              <Link href="/settings/alerts" className="underline">
-                Settings → Alerts
-              </Link>
-              .
-            </>
-          )}
-        </p>
-      </div>
+      {(d.status_share !== null || canEdit(role)) && (
+        <div className="flex gap-2 text-xs text-zinc-500">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <p>
+            {d.status_share !== null && (
+              <>Not every browser tells whether a page exists: OpenRev knows it for {pct(d.status_share)} of the last 7 days' pageviews, and finds broken pages among those. </>
+            )}
+            {canEdit(role) && (
+              <>
+                To hear about new problems, add an alert in{" "}
+                <Link href="/settings/alerts" className="underline">
+                  Settings → Alerts
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

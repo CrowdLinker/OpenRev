@@ -62,6 +62,27 @@ describe.each([
     expect(m.why![1]).toMatch(/^Google brought 7 more customers and \$350 more revenue\.$/);
   });
 
+  describe("a source with ads and other visits under one name, like ChatGPT", () => {
+    const [ads, free] = [{ channel: "Paid Other" }, { channel: "AI" }];
+    const steady = [0, 1].flatMap((w) => [sales(w, "Newsletter", 6), sales(w, "X", 6)]);
+    it("says which of them changed", async () => {
+      const rose = await why({ sales: [before, ...steady, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 14, ads), sales(1, "ChatGPT", 5, free), sales(0, "ChatGPT", 5, free)] });
+      expect(rose.why![1]).toBe("ChatGPT ads brought 10 more customers and $500 more revenue.");
+      const fell = await why({ sales: [before, ...steady, ...[0, 1].map((w) => sales(w, "ChatGPT", 5, ads)), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
+      expect(fell.why![1]).toBe("Unpaid visits from ChatGPT brought 10 fewer customers and $500 less revenue.");
+    });
+    it("doesn't let one hide the other", async () => {
+      const same = await why({ sales: [before, ...steady, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 14, ads), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
+      expect(same.why).toEqual(["Nothing much changed: $1,500 in revenue, the same as the week before.", "But unpaid visits from ChatGPT brought in $500 less, and ChatGPT ads $500 more."]);
+      const more = await why({ sales: [before, ...steady, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 24, ads), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
+      expect(more.why).toEqual(["Revenue rose $500 to $2,000.", "ChatGPT ads brought 20 more customers and $1,000 more revenue.", "Unpaid visits from ChatGPT brought 10 fewer customers and $500 less revenue."]);
+    });
+    it("names the source when both changed alike", async () => {
+      const both = await why({ sales: [before, ...steady, sales(1, "Google", 12, { channel: "Paid Search" }), sales(0, "Google", 5, { channel: "Paid Search" }), sales(1, "Google", 12, { channel: "Organic Search" }), sales(0, "Google", 5, { channel: "Organic Search" })] });
+      expect(both.why![1]).toBe("Google brought 14 fewer customers and $700 less revenue.");
+    });
+  });
+
   it("says when one payment made the difference, and names no source for it", async () => {
     const rose = await why({ sales: [before, ...[0, 1].map((w) => sales(w, "Google", 10)), sales(1, "X", 3), sales(0, "X", 3), sales(0, "X", 1, { amount: 120_000 })] });
     expect(rose.why!.slice(0, 2)).toEqual(["Revenue rose $1,200 to $1,850.", "One sale of $1,200 made up most of that."]);
