@@ -61,6 +61,10 @@ export interface OneKey {
   sets?: string[];
   label: string;
   placeholder: string;
+  /** What the provider calls its test mode, if not that. */
+  testName?: string;
+  /** Other fields worth filling in along with the key, because they decide what's counted. */
+  options?: string[];
   /** Where to make a key, and what to do there. */
   keyPage: string;
   steps: string[];
