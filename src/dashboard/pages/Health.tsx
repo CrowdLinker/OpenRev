@@ -247,23 +247,25 @@ export function HealthPage() {
         </Card>
       )}
 
-      <div className="flex gap-2 text-xs text-zinc-500">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <p>
-          {d.status_share !== null && (
-            <>Not every browser tells whether a page exists: OpenRev knows it for {pct(d.status_share)} of the last 7 days' pageviews, and finds broken pages among those. </>
-          )}
-          {canEdit(role) && (
-            <>
-              To hear about new problems, add an alert in{" "}
-              <Link href="/settings/alerts" className="underline">
-                Settings → Alerts
-              </Link>
-              .
-            </>
-          )}
-        </p>
-      </div>
+      {(d.status_share !== null || canEdit(role)) && (
+        <div className="flex gap-2 text-xs text-zinc-500">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <p>
+            {d.status_share !== null && (
+              <>Not every browser tells whether a page exists: OpenRev knows it for {pct(d.status_share)} of the last 7 days' pageviews, and finds broken pages among those. </>
+            )}
+            {canEdit(role) && (
+              <>
+                To hear about new problems, add an alert in{" "}
+                <Link href="/settings/alerts" className="underline">
+                  Settings → Alerts
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
