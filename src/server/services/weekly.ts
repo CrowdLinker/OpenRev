@@ -173,7 +173,7 @@ async function healthLook(db: Database, site: Site, since: number, url?: string)
 
 /** What the set-up check sees failing. Sales that aren't traced have their own line. Without revenue, only what's about visits. */
 async function setupLook(rt: Runtime, site: Site, revenue: boolean, link: (path: string) => string | undefined): Promise<Look[]> {
-  const { steps } = await setupSteps(rt, site);
+  const { steps } = await setupSteps(rt, site, { sales: revenue });
   const step = steps.find((s) => s.state === "problem" && (s.id === "visit" || (s.id === "provider" && revenue)));
   if (!step) return [];
   if (step.id === "visit") return [{ text: "OpenRev turns the visits of your website away. The set-up list says why.", url: link("") }];

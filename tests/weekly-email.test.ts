@@ -5,6 +5,8 @@ import type { Database } from "../src/server/db/types";
 import { moveAccountEmail, memberAlertScope } from "../src/server/services/account-email";
 import { runScheduledAlerts, type AlertRow } from "../src/server/services/alerts";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
+import { getSite } from "../src/server/services/sites";
+import { startWeekly } from "../src/server/services/weekly-email";
 import { pgliteDb } from "./pglite";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { makeWeeks, MONDAY } from "./weekly-data";
@@ -65,6 +67,32 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ?
     await runScheduledAlerts(rt, MONDAY + 7 * 86_400_000);
     expect(mails.map((m) => m.to)).toEqual([["owner@example.net"]]);
     expect(mails[0].text).toContain("Stop these emails: https://openrev.test/api/stop-emails?t=");
+  });
+
+  it("is one email when a second click comes between looking and saving, also when the first id is another alert's", async () => {
+    const site = (await getSite(rt.db, siteId))!;
+    const owner = { id: "owner", email: "owner@example.net" };
+    const first = `weekly-${siteId}-owner`;
+    const twice = async () => {
+      let clicked = false;
+      const all = (async (sql: string, params?: never[]) => {
+        const rows = await rt.db.all(sql, params);
+        if (!clicked) {
+          clicked = true;
+          await startWeekly(rt, site, owner);
+        }
+        return rows;
+      }) as Database["all"];
+      await startWeekly({ ...rt, db: { ...rt.db, all, first: rt.db.first.bind(rt.db), run: rt.db.run.bind(rt.db) } as Database }, site, owner);
+    };
+    await twice();
+    expect((await alerts()).map((a) => a.id)).toEqual([first]);
+    await rt.db.run("UPDATE alerts SET channel = 'webhook' WHERE id = ?", [first]);
+    await twice();
+    expect((await alerts()).map((a) => a.id)).toEqual([first, `${first}-2`]);
+    await as("owner", "DELETE");
+    await twice();
+    expect((await alerts()).map((a) => [a.id, a.on])).toEqual([[first, 1], [`${first}-2`, 1]]);
   });
 
   it("stops and starts again, for that person only", async () => {

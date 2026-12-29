@@ -1,5 +1,4 @@
 import type { Runtime } from "../context";
-import { uuid } from "../lib/ids";
 import { alertChanged, deliver, digestMessage, digestPreview, invalidateAlerts, sendLogged, type AlertRow } from "./alerts";
 import type { Site } from "./sites";
 import { stopEmails } from "./stop-emails";
@@ -19,7 +18,8 @@ const recipients = (config: { email?: unknown }) => String(config.email ?? "").s
 const weekly = (a: AlertRow) => a.type === "digest" && a.channel === "email" && (JSON.parse(a.config || "{}") as { frequency?: string }).frequency === "weekly";
 const has = (a: AlertRow, email: string) => recipients(JSON.parse(a.config || "{}")).some((e) => e.toLowerCase() === email.toLowerCase());
 
-const weeklyAlerts = async (rt: Runtime, site: Site) => (await rt.db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? AND type = 'digest' AND channel = 'email' ORDER BY created_at ASC", [site.id])).filter(weekly);
+const allAlerts = (rt: Runtime, site: Site) => rt.db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? ORDER BY created_at ASC", [site.id]);
+const weeklyAlerts = async (rt: Runtime, site: Site) => (await allAlerts(rt, site)).filter(weekly);
 
 /** Whether the person gets the weekly digest already, from this or from an alert someone else set up. */
 export async function getsWeekly(rt: Runtime, site: Site, person: Person): Promise<boolean> {
@@ -28,16 +28,19 @@ export async function getsWeekly(rt: Runtime, site: Site, person: Person): Promi
 
 /** Turns it on. Asked twice, also at the same moment, it's still one email: the alert's id is made from who and where. */
 export async function startWeekly(rt: Runtime, site: Site, person: Person): Promise<void> {
-  const id = `weekly-${site.id}-${person.id}`;
+  const base = `weekly-${site.id}-${person.id}`;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const alerts = await weeklyAlerts(rt, site);
+    const all = await allAlerts(rt, site);
+    const alerts = all.filter(weekly);
     if (alerts.some((a) => a.enabled && has(a, person.email))) return;
+    // Someone may have made another alert out of theirs, which stays as it is. The next id is again the same for everyone
+    // who asks at this moment, so only one of them can take it.
+    let id = base;
+    for (let n = 2; all.some((a) => a.id === id && !weekly(a)); n++) id = `${base}-${n}`;
     const own = alerts.find((a) => a.id === id);
     if (!own) {
       const config = JSON.stringify({ email: person.email, frequency: "weekly", hour: 8 });
-      // Someone may have made another alert out of it, which stays as it is.
-      const taken = await rt.db.first("SELECT id FROM alerts WHERE id = ?", [id]);
-      const res = await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'digest', 'email', ?, 1, ?) ON CONFLICT (id) DO NOTHING", [taken ? uuid() : id, site.id, config, Date.now()]);
+      const res = await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, 'digest', 'email', ?, 1, ?) ON CONFLICT (id) DO NOTHING", [id, site.id, config, Date.now()]);
       if (!res.changes) continue;
     } else {
       const config = JSON.parse(own.config || "{}") as Record<string, unknown>;

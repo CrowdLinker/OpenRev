@@ -200,10 +200,10 @@ function whereFrom(w: MoneyWeeks, delta: number, money: (minor: number) => strin
   if (w.beforeScript) return { text: "OpenRev doesn't have the visits of both whole weeks, so it can't tell which source changed." };
   const revenue = (week: "cur" | "prev") => (g: Group) => g[week].revenue;
   let found = mover(w.sources, revenue("cur"), revenue("prev"));
-  const parts = apart(w);
   // One source: was it its ads, or the rest of it? None: a source's ads and other visits can have changed in opposite ways.
-  const part = mover(found?.how === "one" ? parts.filter((p) => p.value === found!.top.value) : parts, revenue("cur"), revenue("prev"));
-  if (part?.how === "one") found = part;
+  // Either has to make up most of the whole change, not only of its source's.
+  const part = mover(apart(w), revenue("cur"), revenue("prev"));
+  if (part?.how === "one" && (found?.how !== "one" || part.top.value === found.top.value)) found = part;
   const top = found?.top;
   if (top && foundAgain(w, top)) return { text: `${delta < 0 ? "More" : "Less"} revenue than the week before has no known source, so OpenRev can't tell which source changed.` };
   const named = found?.how === "one" && !byHand(found.top) ? found.top : null;

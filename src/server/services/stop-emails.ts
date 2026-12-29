@@ -76,8 +76,8 @@ export async function stopEmails(rt: Runtime, stop: Stop): Promise<boolean> {
     if (!row) return false;
     const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
     const left = recipients(config).filter((e) => e.toLowerCase() !== stop.email);
-    // Only if nobody changed the alert since: an old list isn't written back.
-    const res = await rt.db.run(`UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND config = ?`, [JSON.stringify({ ...config, email: left.join(", ") }), row.id, row.config]);
+    // Only if nobody changed the alert since: an old list isn't written back, and one that's a webhook by now stays on.
+    const res = await rt.db.run(`UPDATE alerts SET config = ?${left.length ? "" : ", enabled = 0"} WHERE id = ? AND channel = 'email' AND config = ?`, [JSON.stringify({ ...config, email: left.join(", ") }), row.id, row.config]);
     if (!res.changes) continue;
     invalidateAlerts(row.site_id);
     // Whoever looks after the alerts sees why an address is gone. Without the address: this log outlives accounts.

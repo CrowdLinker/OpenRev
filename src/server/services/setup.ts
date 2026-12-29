@@ -132,16 +132,17 @@ const SETTLED_MS = 30 * 86_400_000;
 
 /**
  * Whether a sale can be traced on this website, step by step, from what OpenRev has seen. Says no amounts.
- * `shown`: whether the Dashboard has a reason to show it, unless the owner chose.
+ * `shown`: whether the Dashboard has a reason to show it, unless the owner chose. `sales: false` doesn't read payments, for
+ * whoever may not know of them: then only the steps about visits say anything, and only visits show that visits came in.
  */
-export async function setupSteps(rt: Runtime, site: Site): Promise<{ steps: SetupStep[]; shown: boolean }> {
+export async function setupSteps(rt: Runtime, site: Site, opts: { sales?: boolean } = {}): Promise<{ steps: SetupStep[]; shown: boolean }> {
   const [seen, refused, rows] = await Promise.all([
     // Or a day with visits: they may all have been deleted since.
     rt.db.first("SELECT id FROM sessions WHERE site_id = ? UNION ALL SELECT site_id FROM rollup_days WHERE site_id = ? AND visits > 0 LIMIT 1", [site.id, site.id]),
     rt.db.first<{ value: string }>("SELECT value FROM instance WHERE key = ?", [refusalKey(site.id)]),
     rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
   ]);
-  const { sales, viaApi } = await salesEvidence(rt, site, rows);
+  const { sales, viaApi } = opts.sales === false ? { sales: [], viaApi: false } : await salesEvidence(rt, site, rows);
   const provider = providerStep(await Promise.all(rows.map((r) => publicIntegration(rt, r, ""))), viaApi);
   const best = (of: (s: Evidence) => boolean) => sales.find((s) => of(s) && !s.test) ?? sales.find(of);
   const linked = best((s) => s.linked);

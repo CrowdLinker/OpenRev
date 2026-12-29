@@ -77,9 +77,11 @@ button. That takes the reader's address out of that one alert: others on it stil
 is turned off. Opening the link changes nothing by itself, since mail apps and virus scanners do that too. Mail apps
 can also show their own unsubscribe button. The list of deliveries says that someone stopped, not who.
 
-- Everyone gets an email of their own, so recipients don't see each other's addresses.
+- With `PUBLIC_URL` set, everyone gets an email of their own, so recipients don't see each other's addresses. Without
+  it, it's one email to all of them, and they do.
 - The link holds the alert and the address, encrypted with `OPENREV_SECRET`. It doesn't expire, but a new
-  `OPENREV_SECRET` ends the links in older emails.
+  `OPENREV_SECRET` ends the links in older emails. Links from before you first set one, made with the secret OpenRev
+  generated itself, stay valid.
 - The links need `PUBLIC_URL`. Without it, OpenRev doesn't know its own address when it sends alerts, and the emails
   have no link.
 - Someone who manages alerts can add an address again.

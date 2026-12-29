@@ -14,13 +14,14 @@ interface State {
 /** The weekly digest for yourself: one click, with a look at last week's before that. `onChange`: it's an alert, so a list of them changes too. */
 export function WeeklyEmail({ site, onChange, hideWhenOn }: { site: Site; onChange?: () => void; hideWhenOn?: boolean }) {
   const path = `/api/sites/${site.id}/weekly-email`;
-  const { data, setData } = useApi<State>(path);
+  const { data, error: notLoaded, setData } = useApi<State>(path);
   const [wasOn, setWasOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [sent, setSent] = useState(false);
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
-  if (!data) return null;
+  // The set-up list just leaves the offer out.
+  if (!data) return hideWhenOn ? null : <ErrorBox error={notLoaded} />;
   if (wasOn === null) setWasOn(data.on);
   // In the set-up list it's an offer. Someone who has just taken it still sees that it worked.
   if (hideWhenOn && (!data.emailEnabled || (data.on && wasOn !== false))) return null;

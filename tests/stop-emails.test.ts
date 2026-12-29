@@ -121,6 +121,21 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ?
     expect(await saved("w")).toEqual({ email: "stays@example.net", on: 1 });
   });
 
+  it("leaves an alert on that became a webhook at that moment", async () => {
+    await alert("w", "ann@example.net");
+    let changed = false;
+    const run: Database["run"] = async (sql, params) => {
+      if (!changed && sql.startsWith("UPDATE alerts")) {
+        changed = true;
+        await rt.db.run("UPDATE alerts SET channel = 'webhook' WHERE id = 'w'");
+      }
+      return rt.db.run(sql, params);
+    };
+    expect(await stopEmails({ ...rt, db: { ...rt.db, all: rt.db.all.bind(rt.db), first: rt.db.first.bind(rt.db), run } as Database }, { alertId: "w", email: "ann@example.net" })).toBe(false);
+    expect(changed).toBe(true);
+    expect(await saved("w")).toEqual({ email: "ann@example.net", on: 1 });
+  });
+
   it("has no link without PUBLIC_URL, rather than a broken one", async () => {
     rt.config.publicUrl = undefined;
     await sendTestAlert(rt, await alert("w", "ann@example.net, bob@example.net"), site, 5, 1000);

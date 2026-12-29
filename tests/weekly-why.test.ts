@@ -71,6 +71,11 @@ describe.each([
       const fell = await why({ sales: [before, ...steady, ...[0, 1].map((w) => sales(w, "ChatGPT", 5, ads)), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
       expect(fell.why![1]).toBe("Unpaid visits from ChatGPT brought 10 fewer customers and $500 less revenue.");
     });
+    it("names the ads only when they made up most of the whole change", async () => {
+      // ChatGPT has 60% of the rise of $5,000, its ads 36%.
+      const rose = await why({ sales: [before, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 40, ads), sales(1, "ChatGPT", 40, free), sales(0, "ChatGPT", 64, free), sales(1, "Newsletter", 100), sales(0, "Newsletter", 120), sales(1, "X", 100), sales(0, "X", 120)] });
+      expect(rose.why!.slice(0, 2)).toEqual(["Revenue rose $5,000 to $17,200.", "ChatGPT brought 60 more customers and $3,000 more revenue."]);
+    });
     it("doesn't let one hide the other", async () => {
       const same = await why({ sales: [before, ...steady, sales(1, "ChatGPT", 4, ads), sales(0, "ChatGPT", 14, ads), sales(1, "ChatGPT", 14, free), sales(0, "ChatGPT", 4, free)] });
       expect(same.why).toEqual(["Nothing much changed: $1,500 in revenue, the same as the week before.", "But unpaid visits from ChatGPT brought in $500 less, and ChatGPT ads $500 more."]);
@@ -250,8 +255,8 @@ describe.each([
       const asked: string[] = [];
       const spied = { ...rt, db: { ...db, all: (sql: string, p?: never[]) => (asked.push(sql), db.all(sql, p)), first: (sql: string, p?: never[]) => (asked.push(sql), db.first(sql, p)) } as Database };
       await digestMessage(spied, site, "weekly", MONDAY, { revenue: false });
-      // The set-up check asks whether sales are linked. Only its steps about visits are used.
-      expect(asked.filter((sql) => /\bpayments\b/.test(sql) && !/received_via/.test(sql))).toEqual([]);
+      expect(asked.length).toBeGreaterThan(5);
+      expect(asked.filter((sql) => /\bpayments\b/.test(sql))).toEqual([]);
     });
 
     it("tells chance from change", async () => {

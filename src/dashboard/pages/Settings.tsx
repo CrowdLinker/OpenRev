@@ -1292,7 +1292,7 @@ function AlertSettings({ site }: { site: Site }) {
     <>
       <Section title="Your weekly email" description="Why last week was better or worse, in a few sentences.">
         {/* The alerts below can turn it on and off too: then it looks again. */}
-        {data && <WeeklyEmail key={data.alerts.map((a) => `${a.id}${a.enabled}${a.config.email}`).join()} site={site} onChange={reload} />}
+        {data && <WeeklyEmail key={data.alerts.map((a) => `${a.id}${a.enabled}${a.channel}${a.config.frequency}${a.config.email}`).join()} site={site} onChange={reload} />}
       </Section>
       <Section
         title="Alerts"
