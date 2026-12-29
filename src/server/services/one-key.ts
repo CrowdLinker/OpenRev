@@ -193,6 +193,27 @@ async function clearPending(one: OneKey, config: ProviderConfig, managed: Manage
   return pending.filter((p) => !gone.has(p.marker) && p.at > Date.now() - PENDING_MS);
 }
 
+/**
+ * Before a connection gets another key: deletes what was asked for with the old one and never used. The new key can be
+ * for another account, where nobody would find it. True when something may have been deleted.
+ */
+async function clearWithOldKey(provider: PaymentProvider & { oneKey: OneKey }, before: ProviderConfig, managed: Managed, remote: RemoteWebhook[]): Promise<boolean> {
+  const one = provider.oneKey;
+  const open = (managed.pending ?? []).filter((p) => p.at > Date.now() - PENDING_MS);
+  // Seen with the new key too, so it's the same account.
+  if (!open.length || remote.some((w) => open.some((p) => p.marker === w.marker))) return false;
+  try {
+    await clearPending(one, before, managed, await one.list(before));
+  } catch (err) {
+    if (!(err instanceof KeyError)) throw err;
+    throw new OneKeyError(
+      400,
+      `${provider.name} didn't answer when OpenRev asked for a webhook with another key, and OpenRev can't look with that key now. Paste that key again, or disconnect and start again.`,
+    );
+  }
+  return true;
+}
+
 /** Webhooks that send to a connection and aren't ours: made by hand. */
 const madeByHand = (remote: RemoteWebhook[], integrationId: string, managed: Managed | null) =>
   remote.filter((w) => integrationOf(w.url) === integrationId && w.id !== managed?.id && !managed?.pending?.some((p) => p.marker === w.marker)).map(({ id, url }) => ({ id, url }));
@@ -239,7 +260,7 @@ async function setUp(
   }
   const { test } = read;
   const fromKey = { ...input.options, ...read.config };
-  const remote = await one.list(fromKey);
+  let remote = await one.list(fromKey);
 
   // The same account again, from a second press, another tab or an earlier set-up by hand: one connection is enough.
   const asked = !!own;
@@ -253,6 +274,8 @@ async function setUp(
   const existing = !asked && !!own && (!managed || !!managed.id);
   if (own) await assertSameAccount(provider, own, managed, test, remote, others.length > 0, (await lastSeen(rt.db, own.row.id))?.state === "gone");
 
+  if (managed && before[one.field] && before[one.field] !== fromKey[one.field] && (await clearWithOldKey(provider, before, managed, remote))) remote = await one.list(fromKey);
+
   const events = provider.events;
   let row = own?.row;
   const mine = managed?.id ? remote.find((w) => w.id === managed!.id) : undefined;
@@ -261,7 +284,9 @@ async function setUp(
     const url = webhookUrl(one, input.base, row.id);
     const lacks = lacking(mine, events);
     const change = { ...(mine.url === url ? {} : { url }), ...(lacks.length ? { events: [...mine.events, ...lacks] } : {}), ...(mine.enabled ? {} : { enabled: true as const }) };
-    if (Object.keys(change).length) await one.update(fromKey, mine.id, change);
+    // Another key may only be able to read webhooks. Writing the address again shows it before the key is stored.
+    const newKey = before[one.field] !== fromKey[one.field];
+    if (Object.keys(change).length || newKey) await one.update(fromKey, mine.id, { url, ...change });
     const pending = await clearPending(one, fromKey, managed, remote);
     row = await store(rt, row, withManaged({ ...before, ...fromKey }, { ...managed, url, events, test, pending }));
   } else {
@@ -436,11 +461,11 @@ async function removeWebhooks(rt: Runtime, row: IntegrationRow): Promise<Left | 
   if (!config) return left("OpenRev can't read this connection's settings any more.");
   const managed = managedOf(config);
   if (!managed || (!managed.id && !managed.pending?.length)) return null;
-  if (!config[one.field]) return managed.id ? left("OpenRev no longer has a key for it.", managed.id, managed.url) : null;
+  if (!config[one.field]) return left("OpenRev no longer has a key for it.", managed.id ?? null, managed.url ?? null);
   try {
     if (managed.id) await one.remove(config, managed.id);
-    if (managed.pending?.length) await clearPending(one, config, managed, await one.list(config));
-    return null;
+    const late = managed.pending?.length ? await clearPending(one, config, managed, await one.list(config)) : [];
+    return late.length ? left(`${provider.name} didn't answer when OpenRev asked for a webhook, so one may still turn up.`) : null;
   } catch (err) {
     return left(err instanceof KeyError ? err.message : keyError(provider.name, "down").message, managed.id ?? null, managed.url ?? null);
   }
