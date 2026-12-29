@@ -49,7 +49,7 @@ describe("a form's checks", () => {
       [{ questions: [{ options: Array(21).fill({ label: "x" }) }] }, /at most 20 options/],
       [{ questions: [{ title: "x".repeat(201) }] }, /at most 200 characters/],
       [{ questions: [{ type: "file" }] }, /must be one of/],
-      [{ look: { color: "red;}" } }, /colour/i],
+      [{ look: { color: "red;}" } }, /color/i],
       [{ when: { seconds: -1 } }, /whole number/],
       [{ when: { percent: 101 } }, /whole number/],
       [{ include: ["pricing"] }, /start with a slash/],
