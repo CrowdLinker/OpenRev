@@ -552,6 +552,43 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect((await send(integration.id, "whsec_we_1", sale("x"))).status).toBe(200);
   });
 
+  /** Runs something right after the first time a row is read this way. */
+  const afterRead = (sql: string, then: () => Promise<unknown>) => {
+    const first = rt.db.first.bind(rt.db);
+    const spy = vi.spyOn(rt.db, "first").mockImplementation(async (q: string, params?: unknown[]) => {
+      const row = await first(q, params as never);
+      if (q === sql) {
+        spy.mockRestore();
+        await then();
+      }
+      return row as never;
+    });
+  };
+
+  it("doesn't let another change undo that a key is for test mode", async () => {
+    const hand = await byHand();
+    afterRead("SELECT * FROM integrations WHERE id = ? AND site_id = ?", async () => expect((await connect(TEST, { integration_id: hand.id })).status).toBe(200));
+    expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { name: "Shop" } })).status).toBe(409);
+    expect((await list())[0]).toMatchObject({ test_mode: true, managed: { test: true } });
+    expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { name: "Shop" } })).json.integration).toMatchObject({ name: "Shop", test_mode: true });
+  });
+
+  it("keeps a signing secret that's saved while it connects", async () => {
+    const hand = await byHand();
+    const all = rt.db.all.bind(rt.db);
+    const spy = vi.spyOn(rt.db, "all").mockImplementation(async (q: string, params?: unknown[]) => {
+      const rows = await all(q, params as never);
+      if (q.includes("AND provider = ? ORDER BY created_at")) {
+        spy.mockRestore();
+        expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { config: { webhookSecret: "whsec_newer" } } })).status).toBe(200);
+      }
+      return rows as never;
+    });
+    expect((await connect()).status).toBe(200);
+    // The webhook made by hand sends with the newer one.
+    expect((await send(hand.id, "whsec_newer", sale("kept"))).json.payments).toBe(1);
+  });
+
   it("is only for the people who may connect a provider", async () => {
     const { integration } = (await connect()).json;
     const calls = stripe.calls.length;

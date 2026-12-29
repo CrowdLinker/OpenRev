@@ -174,10 +174,12 @@ async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, t
   return { ...row, config: sealed, test_mode: testMode, last_error: null };
 }
 
-/** The row with its settings. Read again, because decrypting can store them anew with the current secret. */
+/** The row with its settings, both from the same moment: store() only writes over the settings that were read. */
 async function open(rt: Runtime, row: IntegrationRow): Promise<{ row: IntegrationRow; config: ProviderConfig | null }> {
   const config = await decryptConfig(rt, row);
-  return { row: (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id])) ?? row, config };
+  // Decrypting can store them anew with the current secret, and someone can have changed them meanwhile.
+  const now = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id])) ?? row;
+  return { row: now, config: now.config === row.config ? config : await decryptConfig(rt, now) };
 }
 
 /** A request that got no answer may still be on its way, so its marker is looked for this long. */

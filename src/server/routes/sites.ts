@@ -806,25 +806,22 @@ export function siteRoutes() {
     const testMode = managed?.test || (body.test_mode ?? !!row.test_mode);
     const name = optionalText(body.name) || row.name;
     const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
-    if (unchanged) await rt.db.run("UPDATE integrations SET name = ?, enabled = ?, test_mode = ? WHERE id = ?", [name, enabled, testMode ? 1 : 0, row.id]);
-    else {
-      // Only over the settings that were read (decrypting may have stored those anew): a webhook made meanwhile, with
-      // its secret, must not get lost.
-      const read = await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE id = ?", [row.id]);
-      const same = read && (read.config === row.config || JSON.stringify(await decryptConfig(rt, { id: row.id, config: read.config })) === JSON.stringify(decrypted));
-      // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
-      const saved = same
-        ? await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`, [
-            name,
-            enabled,
-            testMode ? 1 : 0,
-            await encryptConfig(rt, config),
-            row.id,
-            read.config,
-          ])
-        : null;
-      if (!saved?.changes) fail(409, "This connection was changed meanwhile. Reload the page and try again.");
-    }
+    // Only over the settings that were read (decrypting may have stored those anew). A webhook made meanwhile, with its
+    // secret, must not get lost, and neither must it that its key is for test mode.
+    const read = await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE id = ?", [row.id]);
+    const same = read && (read.config === row.config || JSON.stringify(await decryptConfig(rt, { id: row.id, config: read.config })) === JSON.stringify(decrypted));
+    // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
+    const saved = same
+      ? await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`, [
+          name,
+          enabled,
+          testMode ? 1 : 0,
+          unchanged ? read.config : await encryptConfig(rt, config),
+          row.id,
+          read.config,
+        ])
+      : null;
+    if (!saved?.changes) fail(409, "This connection was changed meanwhile. Reload the page and try again.");
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;
     return c.json({ integration: await publicIntegration(rt, updated, publicUrl(c)) });
   });
