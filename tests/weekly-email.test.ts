@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
 import { moveAccountEmail, memberAlertScope } from "../src/server/services/account-email";
 import { runScheduledAlerts, type AlertRow } from "../src/server/services/alerts";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { pgliteDb } from "./pglite";
-import { testDb, testRuntime } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { makeWeeks, MONDAY } from "./weekly-data";
 
 type Mail = { to: string[]; subject: string; html: string; text: string };
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as const)("the weekly email for yourself (%s)", (_name, makeDb) => {
+describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("the weekly email for yourself (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let path: string;
   let siteId: string;

@@ -14,7 +14,7 @@ Use **Send test** to check a destination. The last 50 deliveries (and errors) ar
 without **Can see revenue** don't see the deliveries of payment alerts there, since they carry the amount.
 
 New sale / refund alerts and digests send revenue wherever they go, so only members who can see revenue can set them
-up, change, pause or test them. Admins without it can still add goal, traffic spike and Site Health alerts, and delete any alert.
+up, change, pause or test them. The [weekly email for yourself](#the-weekly-digest) is the exception, since it follows your own permission. Admins without it can still add goal, traffic spike and Site Health alerts, and delete any alert.
 
 Limits, so that alerts can't be used to flood an inbox or a channel:
 
@@ -25,6 +25,14 @@ Limits, so that alerts can't be used to flood an inbox or a channel:
   still counts every completion. Goals come from the public tracker, so without this anyone could trigger them.
 
 ## The weekly digest
+
+**Email me every Monday**, at the top of **Settings → Alerts** and in the set-up list, sends it to the address of your
+own account, Mondays at 8:00 in the website's timezone. **Preview last week** shows the email without sending it, and
+**Send me a test** sends it once, to you only. It's off until you turn it on. This is for owners and
+admins, also without **Can see revenue**: they get the version without revenue. For other channels, addresses or
+hours, add a digest under **New alert**.
+
+![The set-up list with the offer to get your week in one email](../assets/screenshots/weekly-email.png)
 
 It covers the last whole week, Monday to Sunday in the website's timezone, and begins with what changed:
 
@@ -56,6 +64,20 @@ The link opens the dashboard on the same week, where you find the same numbers. 
 in the two weeks a year around a clock change, the dashboard's own comparison can differ by an hour.
 
 Digest emails have no pictures from elsewhere, and OpenRev doesn't track whether they're opened or clicked.
+
+## Stopping the emails
+
+Every alert email ends with a **Stop these emails** link, which works without signing in. It opens a page with one
+button. That takes the reader's address out of that one alert: others on it still get it, and an alert with no one left
+is turned off. Opening the link changes nothing by itself, since mail apps and virus scanners do that too. Mail apps
+can also show their own unsubscribe button. The list of deliveries says that someone stopped, not who.
+
+- Everyone gets an email of their own, so recipients don't see each other's addresses.
+- The link holds the alert and the address, encrypted with `OPENREV_SECRET`. It doesn't expire, but a new
+  `OPENREV_SECRET` ends the links in older emails.
+- The links need `PUBLIC_URL`. Without it, OpenRev doesn't know its own address when it sends alerts, and the emails
+  have no link.
+- Someone who manages alerts can add an address again.
 
 ## Email and “Can see revenue”
 

@@ -89,7 +89,8 @@ With `PROXY_AUTH_SECRET` set:
 
 These work as before: API keys and account tokens, the MCP server, public share links,
 [seller's reports](../features/seller-report.md) (`/report/*`, `/api/report/*`, `/assets/*` and `/favicon.svg`), the tracking script, events,
-badges and payment webhooks.
+badges, payment webhooks, and the page behind [Stop these emails](../features/alerts.md#stopping-the-emails). For
+that link to work without signing in, let `/api/stop-emails` through your proxy.
 
 An existing account is linked the first time someone with its email signs in through the proxy. It keeps its websites
 and settings. New accounts have no password.

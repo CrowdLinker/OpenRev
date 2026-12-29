@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
 import { sendTestAlert, type AlertRow } from "../src/server/services/alerts";
 import { getSite, type Site } from "../src/server/services/sites";
 import { readStop, stopEmails, stopLinks } from "../src/server/services/stop-emails";
 import { buildMessage } from "../src/server/lib/smtp";
 import { pgliteDb } from "./pglite";
-import { testDb, testRuntime } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 
 type Mail = { to: string[]; subject: string; html: string; text: string; headers?: Record<string, string> };
 
-describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as const)("stopping alert emails (%s)", (_name, makeDb) => {
+describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("stopping alert emails (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let app: ReturnType<typeof createApp>;
   let site: Site;
