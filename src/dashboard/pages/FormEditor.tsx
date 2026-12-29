@@ -344,10 +344,10 @@ function Look({ config, set }: Setter) {
       {look.shape === "card" && <Choice label="Corner" value={look.side} onChange={(side) => change({ side })} options={[["left", "Left"], ["right", "Right"]]} />}
       <Choice label="Theme" value={look.theme} onChange={(theme) => change({ theme })} options={[["auto", "Like the visitor's device"], ["light", "Light"], ["dark", "Dark"]]} />
       <div>
-        <span className="label">Colour</span>
+        <span className="label">Color</span>
         <div className="flex items-center gap-2">
-          <input type="color" className="h-9 w-12 cursor-pointer rounded-lg border border-zinc-300 bg-transparent p-1 dark:border-zinc-700" value={look.color} aria-label="Pick a colour" onChange={(e) => pick(e.target.value)} />
-          <input className="input !w-32 font-mono" value={color} maxLength={7} aria-label="The colour as #rrggbb" onChange={(e) => pick(e.target.value)} onBlur={() => setColor(look.color)} />
+          <input type="color" className="h-9 w-12 cursor-pointer rounded-lg border border-zinc-300 bg-transparent p-1 dark:border-zinc-700" value={look.color} aria-label="Pick a color" onChange={(e) => pick(e.target.value)} />
+          <input className="input !w-32 font-mono" value={color} maxLength={7} aria-label="The color as #rrggbb" onChange={(e) => pick(e.target.value)} onBlur={() => setColor(look.color)} />
         </div>
         <p className="help">Made darker or lighter for thin lines where it would be hard to see.</p>
       </div>
