@@ -9,6 +9,8 @@ import { canEdit, SiteContext, useSite } from "../lib/context";
 import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
+import { FormEditorPage } from "./FormEditor";
+import { FormsPage } from "./Forms";
 import { FunnelsPage } from "./Funnels";
 import { HealthPage } from "./Health";
 import { HeatmapsPage } from "./Heatmaps";
@@ -133,6 +135,9 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />
+        {/* Without an entry in the menu until forms can do what they're for: ask after a sale. */}
+        <Route path="/forms" component={FormsPage} />
+        <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
         <Route path="/social" component={SocialPage} />
         <Route path="/crawlers" component={CrawlersPage} />
         <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>

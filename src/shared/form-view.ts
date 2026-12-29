@@ -36,8 +36,8 @@ export interface ViewOptions {
   nonce?: string;
   /** Begins at this question. The number of questions: at the thank-you. */
   step?: number;
-  /** In the editor: inside `parent`, as on a big or a small screen. */
-  preview?: "wide" | "phone";
+  /** In the editor: styles that keep it inside `parent`. It leaves the rest of the page alone, and stays. */
+  preview?: string;
   /** The visitor got to the end. `trap` is what a program wrote where people see nothing. */
   done: (answers: GivenAnswer[], trap: string) => void;
   closed: () => void;
@@ -80,7 +80,7 @@ const CSS =
   "@media(prefers-reduced-motion:no-preference){.c{animation:u .25s ease-out}@keyframes u{from{opacity:0;transform:translateY(16px)}}}" +
   "@media(forced-colors:active){.on{outline:3px solid Highlight}}";
 /** A sheet at the bottom. Room below for the bar that phones have there. */
-const PHONE = "dialog,.full{padding:0;align-items:flex-end}.c,.full .c{width:100%;max-height:85%;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom)}.k{grid-template-columns:repeat(6,1fr)}.k label{height:44px}.b .g{flex:1}";
+export const PHONE = "dialog,.full{padding:0;align-items:flex-end}.c,.full .c{width:100%;max-height:85%;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom)}.k{grid-template-columns:repeat(6,1fr)}.k label{height:44px}.b .g{flex:1}";
 
 type Child = Node | string | null | false | undefined;
 function fill<E extends Element>(e: E, ...children: Child[]): E {
@@ -163,7 +163,8 @@ export function showForm({ words: say, look, questions, paint }: ShownForm, opti
     CSS +
     (look.theme === "dark" ? dark : light) +
     (look.theme === "auto" ? `@media(prefers-color-scheme:dark){${dark}}` : "") +
-    (preview ? ":host{position:absolute!important;z-index:1!important}" + (preview === "phone" ? PHONE : "") : `@media(max-width:520px){${PHONE}}`);
+    `@media(max-width:520px){${PHONE}}` +
+    (preview || "");
   try {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);

@@ -7,6 +7,7 @@ import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { createForm, getForm, publishForms, updateForm } from "../src/server/services/forms";
 import { getSite, getSiteCached, invalidateSite } from "../src/server/services/sites";
 import { changeForm, cleanForm, FORM_LIMITS, FormError, matchesPage, notReady, onPage, type FormConfig, type FormGone } from "../src/shared/forms";
+import { TEMPLATES } from "../src/dashboard/lib/form-templates";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -257,3 +258,13 @@ describe.each([
 /** The type is what the editor sends. */
 const _typed: FormConfig = cleanForm({}, newId);
 void _typed;
+
+describe("the forms to start with", () => {
+  it.each(TEMPLATES)("$name can go live as it is", ({ config }) => {
+    const form = cleanForm(config, newId);
+    expect(notReady(form)).toBeNull();
+    // Nothing got lost or cut on the way.
+    expect(form.questions.map((q) => [q.type, q.title, q.options.map((o) => o.label)])).toEqual(config.questions.map((q) => [q.type, q.title, (q.options ?? []).map((o) => o.label)]));
+    expect(form.when).toMatchObject(config.when ?? {});
+  });
+});
