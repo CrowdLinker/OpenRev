@@ -13,12 +13,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-private const val PHONE = "w400dp-h800dp-xxhdpi"
-private const val TABLET = "w1280dp-h800dp-xhdpi"
+private const val PHONE = "w405dp-h720dp-xxhdpi"
+private const val TABLET = "w1280dp-h720dp-xhdpi"
 
 /**
- * Google Play's pictures, from the demo: nobody's figures. Google takes nothing longer than twice its width.
- * With DEMO_GOOD_DAY=1 the demo has a day that looks good on them.
+ * Google Play's pictures, from the demo: nobody's figures. Their shapes, 9:16 and 16:9, are those Google asks for.
+ * With DEMO_GOOD_DAY=1 the demo has a day that looks good on them, which is what PlayStore/screenshots were made with.
  */
 @RunWith(AndroidJUnit4::class)
 class StoreTest {

@@ -1,6 +1,6 @@
 package com.crowdlinker.openrev.connect
 
-import android.os.Build
+import android.content.res.Resources
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -227,6 +228,7 @@ fun PairSheet(link: PairingLink, onClose: () -> Unit) {
     val app = LocalApp.current
     val window = LocalWindow.current
     val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
     var problem by remember(link) { mutableStateOf<ConnectionProblem?>(null) }
     var isWorking by remember(link) { mutableStateOf(false) }
     val host = remember(link) {
@@ -243,7 +245,7 @@ fun PairSheet(link: PairingLink, onClose: () -> Unit) {
             try {
                 val connector = Connector()
                 val server = connector.find(link.address)
-                val token = connector.pair(server.address, link.code, deviceName())
+                val token = connector.pair(server.address, link.code, deviceName(resources))
                 app.connect(server.address, token, isPaired = true)?.let(window::open)
                 onClose()
             } catch (found: ConnectionProblem) {
@@ -283,8 +285,5 @@ fun PairSheet(link: PairingLink, onClose: () -> Unit) {
     }
 }
 
-/** What the dashboard lists this device as: `Google Pixel 9`. */
-private fun deviceName(): String {
-    val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
-    return if (Build.MODEL.startsWith(maker, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
-}
+/** What the dashboard lists this device as. Its model is nobody's business. */
+private fun deviceName(resources: Resources) = if (resources.configuration.smallestScreenWidthDp >= 600) "Android tablet" else "Android phone"
