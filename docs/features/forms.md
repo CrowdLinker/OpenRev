@@ -1,6 +1,6 @@
 # Forms
 
-A form asks your visitors a question on your website, such as "How did you hear about us?". The report shows each answer next to what these people paid. Everyone who uses OpenRev has forms, and your website's code stays as it is.
+A form asks your visitors a question on your website, such as "How did you hear about us?". The report shows each answer next to what these people paid. The best time to ask is right after a sale. Everyone who uses OpenRev has forms, and your website's code stays as it is.
 
 Clicks can't tell you everything. Someone hears about you in a podcast, searches for your name a week later and buys: the report says "Google". The answer says "Podcast".
 
@@ -18,6 +18,7 @@ Don't ask for health, religion, passwords or card numbers. What people write is 
 
 | Opens | Good to know |
 | --- | --- |
+| After a sale | When a buyer is back on your website after paying. [How it knows](#after-a-sale). |
 | After some seconds | Counted from when the page opens. |
 | Down the page | At the percentage you set. |
 | When someone leaves | When the mouse goes over the top of the page. Phones have no such sign, so it doesn't open there. |
@@ -31,6 +32,21 @@ Don't ask for health, religion, passwords or card numbers. What people write is 
 
 If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also has to forward `/js/script.forms.js` and `/api/forms`.
 
+### After a sale
+
+This is the best moment to ask how someone found you. The form opens for a buyer when one of these is true:
+
+1. **The address says so.** OpenRev recognises the way back from Stripe (`session_id`), Polar and Creem (`checkout_id`) and Dodo Payments (`payment_id`), if your success page has it. Each provider's page says [how to set that up](../revenue/README.md).
+2. **Your website says so,** with [`openrev("payment", …)`](../tracking/script-reference.md). The WooCommerce script does that for you.
+3. **It's a page you named** in the form, such as `/thank-you`.
+4. **OpenRev has the sale.** If someone doesn't come back after paying, they're asked when they are next on your website, for 30 days after the sale. For this, the sale has to be linked to the visitor. OpenRev looks every 5 minutes at most, so it can take that long.
+
+For Lemon Squeezy, Paddle, Gumroad, Paystack, Razorpay and Shopify, name your thank-you page if it's on your own website. If the last page is at the provider, buyers are asked on their next visit.
+
+Your thank-you page needs OpenRev's script, and the form has to be allowed on that page. Someone who opens the page without buying gets the form too, so choose a page that only buyers see.
+
+The question can't help with buyers whose browser blocks OpenRev. The form is a part of it.
+
 ## Read the results
 
 - **People:** everyone counts once, with their latest answer.
@@ -42,7 +58,15 @@ Someone who picks two options is in both rows, so the rows can add up to more th
 
 With fewer than 30 people, the page says that it's too early to compare. A few answers more or less can turn the order around.
 
-An answer never changes the source that OpenRev measured.
+### Said and tracked
+
+Turn on **Asks where people come from** for a question, and the results show what people said next to the source OpenRev measured for the same people's sales. Often both are true: someone hears a podcast, then searches for your name.
+
+You also see what a buyer said on the sale in **Revenue**, and on the visitor's page.
+
+An answer never changes a source by itself. If a sale has no source, open it under **Revenue**: OpenRev suggests what the buyer said, and **Set as source** takes it over. It then counts as set by hand, not as traced. You can undo it.
+
+### Single answers and files
 
 **Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file.
 

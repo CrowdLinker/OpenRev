@@ -150,6 +150,32 @@ async function sender(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { o
   return { site, formId, path, sessionId };
 }
 
+/** How long after a sale its buyer is still asked. */
+const JUST_BOUGHT = 30 * DAY;
+
+/** The visit a request says it's from, when it is that visitor's. One that has just consented can still have it under the id from before. */
+async function visitOf(rt: Runtime, body: IncomingAnswer, meta: RequestMeta, site: Site, sessionId: string, now: number): Promise<string | null> {
+  const session = await rt.db.first<{ visitor_id: string; started_at: number }>("SELECT visitor_id, started_at FROM sessions WHERE id = ? AND site_id = ? AND last_seen_at > ?", [sessionId, site.id, now - VISIT_MS]);
+  if (!session) return null;
+  const owner = session.visitor_id;
+  const known = !site.settings.cookieless && isValidClientId(body.visitorId) && body.visitorId === owner;
+  return known || (await isCookielessVisitor(rt, site, meta, owner, Number(session.started_at), now)) ? owner : null;
+}
+
+/**
+ * Whether the visitor bought something in the last weeks, for a form that asks after a sale: many checkouts don't come
+ * back to a page that the tracker recognises. Renewals don't count, nobody has just bought then.
+ */
+export async function recentBuyer(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<AnswerResult> {
+  const from = await sender(rt, body, meta);
+  if ("reason" in from) return no(from.reason);
+  if (meta.optedOut) return no("opted_out");
+  const visitor = await visitOf(rt, body, meta, from.site, from.sessionId, now);
+  if (!visitor) return no("no_visit");
+  const sale = await rt.db.first("SELECT 1 AS yes FROM payments WHERE site_id = ? AND visitor_id = ? AND type = 'new' AND ts > ? LIMIT 1", [from.site.id, visitor, now - JUST_BOUGHT]);
+  return sale ? { ok: true } : no("no_sale");
+}
+
 /** Counts that a form was shown to a visitor. The browser says so once. */
 export async function recordShown(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<AnswerResult> {
   const from = await sender(rt, body, meta);
@@ -175,19 +201,11 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
   if ("reason" in from) return no(from.reason);
   const { site, formId, path, sessionId } = from;
   const { db } = rt;
-  const [form, session] = await Promise.all([
-    getForm(db, site.id, formId),
-    db.first<{ visitor_id: string; started_at: number }>("SELECT visitor_id, started_at FROM sessions WHERE id = ? AND site_id = ? AND last_seen_at > ?", [sessionId, site.id, now - VISIT_MS]),
-  ]);
+  const [form, owner] = await Promise.all([getForm(db, site.id, formId), visitOf(rt, body, meta, site, sessionId, now)]);
   if (form?.status !== "live") return no("not_live");
   // With Do Not Track or Global Privacy Control, no form opens by itself.
   if (meta.optedOut && !["click", "code"].includes(form.config.when.on)) return no("opted_out");
-  if (!session) return no("no_visit");
-  // The visit has to be this visitor's, as for events. One that has just consented can still have the visit under the
-  // id from before: then it moves with the visit.
-  const owner = session.visitor_id;
-  const known = !site.settings.cookieless && isValidClientId(body.visitorId) && body.visitorId === owner;
-  if (!known && !(await isCookielessVisitor(rt, site, meta, owner, Number(session.started_at), now))) return no("no_visit");
+  if (!owner) return no("no_visit");
 
   const rows = cleanAnswers(form, body.answers);
   if (!rows.length) return no("empty");

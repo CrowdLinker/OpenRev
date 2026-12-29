@@ -2,11 +2,13 @@ import { useState } from "react";
 import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { dateTime } from "../lib/format";
+import { SaidLine, useSaid } from "./Said";
 import { Button, ErrorBox, Spinner } from "./ui";
 
 type Evidence = { kind: "email" } | { kind: "user_id" } | { kind: "time"; minutes: number; page_before: string | null; page_after: string | null };
 interface Suggestion {
   visit: string;
+  visitor_id: string;
   visitor_name: string | null;
   started_at: number;
   source: string | null;
@@ -20,6 +22,7 @@ interface Suggestion {
 export interface Sale {
   id: string;
   match_set_by: string | null;
+  visitor_id: string | null;
 }
 
 const evidenceText = (e: Evidence): string => {
@@ -55,6 +58,7 @@ export function WhereFrom({ sale, onChanged }: { sale: Sale; onChanged: () => vo
   const { busy, error, send } = useSay(sale, onChanged);
   const list = useApi<{ suggestions: Suggestion[] }>(allowed && site && !sale.match_set_by ? `/api/sites/${site.id}/payments/${sale.id}/suggestions` : null);
   const [source, setSource] = useState("");
+  const said = useSaid(allowed && !sale.match_set_by ? [sale.visitor_id, ...(list.data?.suggestions ?? []).map((s) => s.visitor_id)] : []);
   if (!allowed) return null;
   if (sale.match_set_by)
     return (
@@ -67,9 +71,20 @@ export function WhereFrom({ sale, onChanged }: { sale: Sale; onChanged: () => vo
       </div>
     );
   const suggestions = list.data?.suggestions ?? [];
+  const answer = sale.visitor_id ? said[sale.visitor_id]?.answer : undefined;
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
       <h3 className="font-medium">Do you know where this sale came from?</h3>
+      {answer && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-brand-200 bg-brand-50 p-3 dark:border-brand-500/30 dark:bg-brand-500/10">
+          <p className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
+            The buyer said: <strong dir="auto">{answer}</strong>
+          </p>
+          <Button size="sm" loading={busy === "said"} disabled={!!busy} onClick={() => send("said", { source: answer.slice(0, 100) })}>
+            Set as source
+          </Button>
+        </div>
+      )}
       {list.loading && !list.data ? (
         <Spinner />
       ) : (
@@ -91,6 +106,7 @@ export function WhereFrom({ sale, onChanged }: { sale: Sale; onChanged: () => vo
                         <li key={e.kind}>{evidenceText(e)}</li>
                       ))}
                     </ul>
+                    <SaidLine said={said[s.visitor_id]} />
                   </div>
                   <Button size="sm" loading={busy === s.visit} disabled={!!busy} onClick={() => send(s.visit, { visit: s.visit })}>
                     Use this visit

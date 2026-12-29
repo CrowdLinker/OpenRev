@@ -7,6 +7,7 @@ import { url } from "../lib/base";
 import { useSite } from "../lib/context";
 import { money, num } from "../lib/format";
 import type { FormStatus, QuestionType } from "../../shared/forms";
+import { answerText } from "../components/Said";
 import { OPENS, StatusBadge } from "./Forms";
 
 interface ResultRow {
@@ -29,6 +30,7 @@ interface QuestionResult {
   rows: ResultRow[];
   average?: number;
   nps?: number;
+  tracked?: { id: string; state: "traced" | "by_hand" | "none"; source: string | null; customers: number; revenue: number }[];
 }
 interface Results {
   form: { id: string; name: string; status: FormStatus; on: keyof typeof OPENS; updated_at: number };
@@ -116,7 +118,7 @@ export function FormResultsPage({ id }: { id: string }) {
               </Empty>
             </Card>
           ) : (
-            data.questions.map((q) => <Question key={q.id} q={q} currency={data.currency} toWritten={data.canRead ? () => setPart("answers") : undefined} />)
+            data.questions.map((q) => <Question key={q.id} q={q} currency={data.currency} sale={form.on === "sale"} toWritten={data.canRead ? () => setPart("answers") : undefined} />)
           )}
           {totals?.revenue !== undefined && !!totals.people && (
             <p className="text-xs text-zinc-500">
@@ -162,7 +164,7 @@ function Totals({ totals, currency }: { totals: NonNullable<Results["totals"]>; 
 }
 
 /** Each option with a bar. The numbers move below the bar on a phone. */
-function Question({ q, currency, toWritten }: { q: QuestionResult; currency: string; toWritten?: () => void }) {
+function Question({ q, currency, sale, toWritten }: { q: QuestionResult; currency: string; sale: boolean; toWritten?: () => void }) {
   const counts = q.people !== undefined;
   const pays = q.rows.some((r) => r.revenue !== undefined);
   /** On a phone, only the scores that somebody gave: eleven rows are a lot there. */
@@ -173,7 +175,8 @@ function Question({ q, currency, toWritten }: { q: QuestionResult; currency: str
     ...(pays
       ? ([
           ["Customers", (r) => num(r.customers ?? 0, false)],
-          ["Bought after", (r) => num(r.bought_after ?? 0, false)],
+          // Asked after a sale, that would be the second one.
+          ...(sale ? [] : [["Bought after", (r: ResultRow) => num(r.bought_after ?? 0, false)] as [string, (r: ResultRow) => string]]),
           ["Revenue", (r) => money(r.revenue ?? 0, currency)],
         ] as [string, (r: ResultRow) => string][])
       : []),
@@ -236,6 +239,7 @@ function Question({ q, currency, toWritten }: { q: QuestionResult; currency: str
           </table>
         </div>
       )}
+      {!!q.tracked?.length && <SaidAndTracked q={q} currency={currency} />}
       {counts && (text || !!q.written) && (
         <p className={cx("text-sm text-zinc-500", !text && "mt-3")}>
           {num(q.written ?? 0, false)} {q.written === 1 ? "person" : "people"} wrote something.{" "}
@@ -248,6 +252,57 @@ function Question({ q, currency, toWritten }: { q: QuestionResult; currency: str
       )}
       {!counts && text && <p className="text-sm text-zinc-500">What people wrote is only for members who can see revenue.</p>}
     </Card>
+  );
+}
+
+/** What people say, and next to it where OpenRev says the same people's sales came from. */
+function SaidAndTracked({ q, currency }: { q: QuestionResult; currency: string }) {
+  const SHOWN = 3;
+  const rows = q.rows.map((r) => ({ ...r, tracked: q.tracked!.filter((t) => t.id === r.id) })).filter((r) => r.tracked.length);
+  return (
+    <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+      <h3 className="text-sm font-semibold">Said and tracked</h3>
+      <p className="mb-3 text-xs text-zinc-500">The same people's sales, by the source OpenRev measured. Often both are true: someone hears a podcast, then searches for your name. The answers don't change your reports.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm max-sm:text-xs">
+          <thead>
+            <tr className="text-left text-xs text-zinc-500">
+              <th className="pb-2 font-medium">They said</th>
+              <th className="pb-2 pl-3 font-medium">OpenRev tracked</th>
+              <th className="pb-2 pl-3 text-right font-medium">Customers</th>
+              <th className="pb-2 pl-3 text-right font-medium">Revenue</th>
+            </tr>
+          </thead>
+          {rows.map((r) => {
+            const more = r.tracked.slice(SHOWN);
+            return (
+              <tbody key={r.id} className="border-t border-zinc-100 dark:border-zinc-800">
+                {r.tracked.slice(0, SHOWN).map((t, i) => (
+                  <tr key={`${t.state} ${t.source}`}>
+                    <td className="max-w-40 py-1.5 align-top font-medium [overflow-wrap:anywhere]" dir="auto">
+                      {i === 0 && r.label}
+                    </td>
+                    <td className="py-1.5 pl-3 [overflow-wrap:anywhere]">{t.state === "traced" ? t.source || "Direct" : <span className="text-zinc-500">{t.state === "by_hand" ? "Set by hand" : "No source"}</span>}</td>
+                    <td className="tabular py-1.5 pl-3 text-right">{num(t.customers, false)}</td>
+                    <td className="tabular py-1.5 pl-3 text-right">{money(t.revenue, currency)}</td>
+                  </tr>
+                ))}
+                {more.length > 0 && (
+                  <tr className="text-zinc-500">
+                    <td />
+                    <td className="py-1.5 pl-3">
+                      {more.length} more {more.length === 1 ? "source" : "sources"}
+                    </td>
+                    <td />
+                    <td className="tabular py-1.5 pl-3 text-right">{money(more.reduce((sum, t) => sum + t.revenue, 0), currency)}</td>
+                  </tr>
+                )}
+              </tbody>
+            );
+          })}
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -337,7 +392,7 @@ function Answers({ base, canEdit, onDeleted }: { base: string; canEdit: boolean;
                       <dt className="text-xs text-zinc-500 [overflow-wrap:anywhere]" dir="auto">{a.question}</dt>
                       {/* What a visitor wrote is only ever text: React escapes it. */}
                       <dd className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">
-                        {[a.picked.join(", "), a.score === null ? "" : String(a.score), a.text ?? ""].filter(Boolean).join(": ") || <span className="text-zinc-400">Text deleted</span>}
+                        {answerText(a)}
                       </dd>
                     </div>
                   ))}

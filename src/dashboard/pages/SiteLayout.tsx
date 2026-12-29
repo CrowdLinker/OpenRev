@@ -1,4 +1,4 @@
-import { BarChart3, Bot, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
+import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import { useReplay } from "../components/RecordingsLink";
@@ -61,6 +61,7 @@ export function SiteNav({
           { href: "/mrr", label: "MRR", icon: Repeat, section: "mrr" as const },
         ]),
     { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
+    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }]),
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
     ...(isPublic ? [] : [{ href: "/speed", label: "Speed", icon: Gauge }, { href: "/health", label: "Health", icon: HeartPulse }]),
@@ -136,7 +137,6 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />
-        {/* Without an entry in the menu until forms can do what they're for: ask after a sale. */}
         <Route path="/forms" component={FormsPage} />
         <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
         <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>

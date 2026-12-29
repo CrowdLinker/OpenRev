@@ -16,10 +16,10 @@ export const TEMPLATES: FormTemplate[] = [
   {
     id: "heard",
     name: "How did you hear about us?",
-    about: "Finds what no click shows: a podcast, a friend, a video from last week.",
+    about: "Asks buyers after a sale, and shows what each answer is worth. It finds what no click shows: a podcast, a friend.",
     config: {
-      questions: [{ type: "one", title: "How did you hear about us?", options: options("A friend or colleague", "Podcast", "YouTube", "Social media", "Search engine", "AI assistant"), other: true, shuffle: true }],
-      when: { on: "seconds", seconds: 20 },
+      questions: [{ type: "one", title: "How did you hear about us?", options: options("A friend or colleague", "Podcast", "YouTube", "Social media", "Search engine", "AI assistant"), other: true, shuffle: true, source: true }],
+      when: { on: "sale", seconds: 2 },
     },
   },
   {
@@ -31,7 +31,7 @@ export const TEMPLATES: FormTemplate[] = [
         { type: "many", title: "What almost stopped you from buying?", options: options("The price", "I wasn't sure it does what I need", "I couldn't find an answer to a question", "I didn't know if I can trust you", "Nothing"), other: true },
         { type: "long", title: "What would have made it easier?", optional: true },
       ],
-      when: { on: "seconds", seconds: 20 },
+      when: { on: "sale", seconds: 2 },
     },
   },
   {

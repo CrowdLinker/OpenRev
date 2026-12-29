@@ -41,6 +41,8 @@ export interface Question {
   /** What the lowest and highest score mean, for "stars" and "score". */
   low: string;
   high: string;
+  /** For "one": the answer says where someone comes from. It's compared with the source that was measured. */
+  source: boolean;
 }
 
 /** The form's own words, so that it can be in any language. */
@@ -220,6 +222,7 @@ function question(v: unknown, newId: () => string, used: Set<string>): Question 
     shuffle: choices && yes(v.shuffle, "shuffle", false),
     low: scale ? text(v.low, FORM_LIMITS.label, "What the lowest score means") : "",
     high: scale ? text(v.high, FORM_LIMITS.label, "What the highest score means") : "",
+    source: type === "one" && yes(v.source, "source", false),
   };
 }
 
@@ -238,6 +241,8 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
   const color = text(look.color, 7, "The colour", DEFAULT_FORM.look.color).toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(color)) throw new FormError("The colour must be like #4f46e5");
   const used = new Set<string>();
+  const on = pick(when.on, TRIGGERS, "What opens the form", DEFAULT_FORM.when.on);
+  const repeat = pick(input.repeat, REPEATS, "How often", DEFAULT_FORM.repeat);
   return {
     questions: list.map((q) => question(q, newId, used)),
     // Buttons need a name: an empty one gets the usual one.
@@ -252,7 +257,7 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
       credit: yes(look.credit, "credit", false),
     },
     when: {
-      on: pick(when.on, TRIGGERS, "What opens the form", DEFAULT_FORM.when.on),
+      on,
       seconds: whole(when.seconds, 0, FORM_LIMITS.seconds, "The seconds to wait", DEFAULT_FORM.when.seconds),
       percent: whole(when.percent, 1, 100, "How far down the page", DEFAULT_FORM.when.percent),
       selector: text(when.selector, FORM_LIMITS.selector, "The selector"),
@@ -260,7 +265,8 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
     },
     include: pages(input.include, "The form's pages"),
     exclude: pages(input.exclude, "The pages without the form"),
-    repeat: pick(input.repeat, REPEATS, "How often", DEFAULT_FORM.repeat),
+    // A buyer counts as one for weeks: they aren't asked in each visit.
+    repeat: on === "sale" && repeat === "visit" ? "until" : repeat,
   };
 }
 

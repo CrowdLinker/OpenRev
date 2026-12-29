@@ -16,6 +16,7 @@ interface OptionalApi {
   api: string;
   site: string;
   pages: [string, number, string, string][];
+  paid?: number;
   dropped?: number;
   check?: () => void;
   visitorId: () => string | null;
@@ -35,12 +36,14 @@ interface Open {
   /** The visitor got to the end. */
   sent?: boolean;
 }
-/** Shown, closed or answered, and in which visit. */
-type Seen = Record<string, ["s" | "c" | "a", string]>;
+/** By form: shown, closed or answered, and in which visit. Under "": when the server last said that nothing was bought. */
+type Seen = Record<string, ["s" | "c" | "a", string | number]>;
 
 const KEY = "openrev_forms";
 /** Someone who just came isn't leaving yet. */
 const LEAVE_MS = 3000;
+/** The server is asked this often at most whether the visitor bought something. */
+const ASK_MS = 300_000;
 
 (function () {
   const w = window;
@@ -49,8 +52,8 @@ const LEAVE_MS = 3000;
   if (!tracker || !tracker.pages || !tracker.pages.length || tracker.form) return;
   tracker.form = true;
   const url = new URL("forms", tracker.api).href;
-  // A script that has a nonce hides it from the page's markup, but not from the page's scripts.
-  const nonce = (d.querySelector("script[nonce]") as HTMLScriptElement | null)?.nonce;
+  // For a page with a strict policy: the tracker gave this file its own nonce.
+  const nonce = (d.currentScript as HTMLScriptElement).nonce;
 
   let forms: LiveForm[] = [];
   /** The last one that was shown. */
@@ -82,8 +85,8 @@ const LEAVE_MS = 3000;
       /* the browser keeps nothing */
     }
   }
-  function remember(o: Open, state: "s" | "c" | "a") {
-    seen[o.form.id] = [state, o.visit];
+  function remember(id: string, state: "s" | "c" | "a", visit: string | number) {
+    seen[id] = [state, visit];
     keep();
   }
 
@@ -100,18 +103,35 @@ const LEAVE_MS = 3000;
   // ---- sending ----------------------------------------------------------------------
 
   /** Tries a few times: the visit may not be stored yet, or the server busy. */
-  async function send(body: Record<string, unknown>, attempt = 1): Promise<void> {
+  async function send(body: Record<string, unknown>, attempt = 1): Promise<boolean | undefined> {
     let answer: { ok?: boolean; reason?: string } = {};
     try {
-      answer = await (await fetch(url, { method: "POST", keepalive: true, headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) })).json();
+      // Text is sent as text/plain, which needs no question to the server first.
+      answer = await (await fetch(url, { method: "POST", keepalive: true, body: JSON.stringify(body) })).json();
     } catch {
       /* offline */
     }
-    if (!answer.ok && attempt < 4 && (!answer.reason || /^(no_visit|busy)$/.test(answer.reason))) setTimeout(() => send(body, attempt + 1), 2000 * attempt);
+    if (answer.ok || attempt > 3 || (answer.reason && !/^(no_visit|busy)$/.test(answer.reason))) return answer.ok;
+    await new Promise((go) => setTimeout(go, 2000 * attempt));
+    return send(body, attempt + 1);
   }
   const about = (o: Open) => ({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, hash: paths().length > 1 || undefined, sessionId: o.visit, visitorId: tracker.visitorId() });
   function answer(o: Open, answers: GivenAnswer[], completed: boolean, trap = "") {
     return Object.assign(about(o), { type: "answer", ms: Math.round(performance.now() - o.at), website: trap || undefined, completed, answers });
+  }
+
+  const now = (form: LiveForm) => ({ form, visit: visit(), at: performance.now(), href: location.href.replace(/\?[^#]*/, "") }) as Open;
+  /**
+   * The visitor came back from paying: the address says so, or the website's code or its owner. Otherwise the server
+   * knows of a sale in the last weeks, for checkouts that don't come back to the website.
+   */
+  async function bought(form: LiveForm) {
+    const { pages } = form.when;
+    if (tracker!.paid === tracker!.pages.length || (pages.length && onPage({ include: pages, exclude: [] }, ...paths()))) return true;
+    if (seen[""] && Date.now() - (seen[""][1] as number) < ASK_MS) return;
+    const yes = await send(Object.assign(about(now(form)), { type: "sale" }));
+    if (!yes) remember("", "s", Date.now());
+    return yes;
   }
 
   // ---- opening -----------------------------------------------------------------------
@@ -121,37 +141,37 @@ const LEAVE_MS = 3000;
     tracker!.check?.();
     if (isOpen() || stopped() || !d.body || (!asked && (opened || !wanted(form)))) return;
     opened = opened || !asked;
-    const now = { form, visit: visit(), at: performance.now(), href: location.origin + location.pathname + location.hash } as Open;
+    const o = now(form);
     const done = answered(form);
-    now.view = showForm(form, {
+    o.view = showForm(form, {
       parent: d.body,
       nonce,
       focus: asked,
       // It can't be answered again, so a button for it says thank you.
       step: done ? form.questions.length : 0,
       done: (answers, trap) => {
-        now.sent = true;
-        remember(now, "a");
-        if (answers.length) void send(answer(now, answers, true, trap));
+        o.sent = true;
+        remember(form.id, "a", o.visit);
+        if (answers.length) void send(answer(o, answers, true, trap));
       },
       closed: () => {
-        if (now.sent || done) return;
-        remember(now, "c");
-        const answers = now.view.answers();
+        if (o.sent || done) return;
+        remember(form.id, "c", o.visit);
+        const answers = o.view.answers();
         // What's left of a form that somebody closed halfway.
-        if (answers.length) void send(answer(now, answers, false));
+        if (answers.length) void send(answer(o, answers, false));
       },
     });
-    open = now;
+    open = o;
     if (done) return;
-    remember(now, "s");
-    void send(Object.assign(about(now), { type: "shown" }));
+    remember(form.id, "s", o.visit);
+    void send(Object.assign(about(o), { type: "shown" }));
   }
 
   /** Whoever is writing something, perhaps their address at a checkout, isn't interrupted. Nor is a page nobody looks at. */
   const busy = () => {
     const at = d.activeElement as HTMLElement | null;
-    return d.visibilityState !== "visible" || isOpen() || (!!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName)));
+    return d.hidden || isOpen() || (!!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName)));
   };
   function soon(form: LiveForm, mine = turn) {
     if (mine !== turn || opened) return;
@@ -193,6 +213,7 @@ const LEAVE_MS = 3000;
       if (on === "seconds") setTimeout(() => soon(form, mine), Math.max(0, seconds * 1000 - since));
       if (on === "leave") setTimeout(() => mine === turn && onLeave.push(form), Math.max(0, LEAVE_MS - since));
       if (on === "scroll") onScroll.push(form);
+      if (on === "sale") void bought(form).then((yes) => yes && setTimeout(() => soon(form, mine), seconds * 1000));
     }
     // The page may be at that place already, after "back" or on a short page. Later, when a new page has been drawn.
     if (onScroll.length) setTimeout(() => mine === turn && scrolled(page()), 1000);
@@ -211,13 +232,13 @@ const LEAVE_MS = 3000;
       const at = e.target === d ? d.scrollingElement || d.documentElement : (e.target as Element);
       if (isBig(at)) scrolled(at);
     },
-    { capture: true, passive: true },
+    true,
   );
 
   // The mouse goes over the top edge, to the tabs or the address. Phones have no such sign.
   d.addEventListener("mouseout", (e) => {
     if (e.relatedTarget || e.clientY > 0 || !onLeave.length || busy()) return;
-    if (w.matchMedia("(hover: hover) and (pointer: fine)").matches) show(onLeave[0]);
+    if (w.matchMedia("(hover:hover)").matches) show(onLeave[0]);
   });
 
   d.addEventListener(
@@ -253,7 +274,8 @@ const LEAVE_MS = 3000;
   w.addEventListener("openrev", (e) => {
     const { type, value } = (e as CustomEvent<{ type: string; value: unknown }>).detail || {};
     if (type === "showForm") byCode(value);
-    if (type === "pageview" && forms.length) begin();
+    // "pageview" or "payment".
+    if (/^pa/.test(type) && forms.length) begin();
     if (type === "consent") {
       // The visit that had consent is over, and what was answered in it isn't sent any more.
       if (!value) {
@@ -275,7 +297,7 @@ const LEAVE_MS = 3000;
     tracker.check?.();
     if (!open || !isOpen() || open.sent) return;
     const answers = open.view.answers();
-    if (answers.length) navigator.sendBeacon(url, new Blob([JSON.stringify(answer(open, answers, false))], { type: "text/plain" }));
+    if (answers.length) navigator.sendBeacon(url, JSON.stringify(answer(open, answers, false)));
   });
 
   void (async () => {

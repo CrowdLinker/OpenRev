@@ -74,6 +74,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     load: [] as string[],
     /** How often an answer hears that there's no such visit yet. */
     early: 0,
+    /** The server knows of a sale. */
+    bought: false,
     errors: [] as string[],
   };
   let body = "";
@@ -92,6 +94,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       if (url.pathname === "/api/forms") {
         if (req.method === "GET") return json({ forms: v.forms });
         v.sent.push(JSON.parse(text));
+        if (v.sent.at(-1)!.type === "sale" && !v.bought) return json({ ok: false, reason: "no_sale" });
         if (v.early-- > 0) return json({ ok: false, reason: "no_visit" });
         return json({ ok: true });
       }
@@ -212,6 +215,64 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.button("Send").click();
     await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
     expect(v.answers()[0]).toMatchObject({ completed: true, answers: [{ q: "heard", choices: ["other"], text: "A billboard" }, { q: "stars", score: 4 }, { q: "score", score: 10 }, { q: "many", choices: ["a", "b"] }, { q: "more", text: "Two\nlines" }] });
+  });
+
+  test.concurrent.for([
+    ["Stripe's address", "/done?session_id=cs_test_123"],
+    ["a checkout's address", "/done?checkout_id=abc"],
+    ["a payment's address", "/done?payment_id=pay_1&status=succeeded"],
+    ["a page the owner named", "/thank-you/today"],
+  ])("opens after a sale: %s", async ([, path], { v }) => {
+    v.forms = [form("f1", { when: { on: "sale", seconds: 0, pages: ["/thank-you*"] } })];
+    await v.open({ path });
+    await v.shown();
+    // The page knows, so nobody asks the server.
+    expect(v.sent.map((s) => s.type)).toEqual(["shown"]);
+    await v.dialog().getByText("Secret podcast").click();
+    await v.button("Send").click();
+    await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
+    // Not again on the way back, or after the next sale.
+    await v.page.goto(v.base + path);
+    await v.hidden(1200);
+  });
+
+  test.concurrent("opens after a sale the website tells about, and not before", async ({ v }) => {
+    v.forms = [form("f1", { when: { on: "sale", seconds: 0 } })];
+    await v.open();
+    await v.ready();
+    await v.hidden(800);
+    await v.tell("payment", { email: "ann@example.com" });
+    await v.shown();
+  });
+
+  test.concurrent("asks the server about other sales, not on every page", async ({ v }) => {
+    v.forms = [form("f1", { when: { on: "sale", seconds: 0 } })];
+    const asked = () => v.sent.filter((s) => s.type === "sale");
+    await v.open({ path: "/done?session_id=other&payment_id=pay_1&status=failed" });
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0]).toMatchObject({ formId: "f1", websiteId: "site", sessionId: expect.any(String), visitorId: expect.any(String) });
+    v.bought = true;
+    await v.page.goto(v.base + "/two");
+    await v.hidden(1200);
+    expect(asked()).toHaveLength(1);
+    // Some minutes later the shop has told OpenRev about it.
+    await v.page.evaluate(() => (localStorage.openrev_forms = localStorage.openrev_forms.replace(/\d{13}/, (at: string) => String(Number(at) - 301_000))));
+    await v.page.goto(v.base + "/three");
+    await v.shown();
+    expect(asked()).toHaveLength(2);
+    await v.button("Close").click();
+    await v.page.goto(v.base + "/four");
+    await v.hidden(1200);
+    expect(asked()).toHaveLength(2);
+  });
+
+  test.concurrent("doesn't ask about sales with Do Not Track", async ({ v }) => {
+    v.forms = [form("f1", { when: { on: "sale", seconds: 0 } })];
+    v.bought = true;
+    await v.open({ init: "Object.defineProperty(Navigator.prototype, 'doNotTrack', { value: '1' })" });
+    await v.ready();
+    await v.hidden(1000);
+    expect(v.sent).toEqual([]);
   });
 
   test.concurrent("works with the keyboard alone, and gives the focus back", async ({ v }) => {

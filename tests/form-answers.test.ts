@@ -182,6 +182,28 @@ describe.each([
     expect((await rows("form_responses")).map((r) => r.request_id)).toContain("two");
   });
 
+  it("know who just bought something, for a form after a sale", async () => {
+    formId = await make({ when: { on: "sale" } });
+    await visit("visitor-1");
+    await visit("visitor-2");
+    const ask = async (visitor: string, extra = {}, headers = {}) => (await send(body(visitor, { type: "sale", ...extra }), headers)).json;
+    const sale = (visitor: string, type: string, ts: number) =>
+      db.run("INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, created_at) VALUES (?, 'site', 'api', ?, ?, 100, 'USD', 100, 'USD', ?, ?, 0)", [`p${type}${ts}`, `t${type}${ts}`, type, ts, visitor]);
+    expect(await ask("visitor-1")).toEqual({ ok: false, reason: "no_sale" });
+    // A renewal, and a sale long ago.
+    await sale("visitor-1", "renewal", Date.now() - DAY);
+    await sale("visitor-1", "new", Date.now() - 31 * DAY);
+    expect(await ask("visitor-1")).toEqual({ ok: false, reason: "no_sale" });
+    await sale("visitor-1", "new", Date.now() - 29 * DAY);
+    expect(await ask("visitor-1")).toEqual({ ok: true });
+    expect(await ask("visitor-2")).toEqual({ ok: false, reason: "no_sale" });
+    // Nobody learns it about someone else, or with Do Not Track.
+    expect(await ask("visitor-2", { sessionId: "session-visitor-1" })).toEqual({ ok: false, reason: "no_visit" });
+    expect(await ask("visitor-1", {}, { DNT: "1" })).toEqual({ ok: false, reason: "opted_out" });
+    // Asking isn't showing or answering.
+    expect([await days(), await rows("form_responses")]).toEqual([[], []]);
+  });
+
   it("are refused when something isn't right, and leave nothing behind", async () => {
     await visit("visitor-1");
     await visit("visitor-2");

@@ -62,6 +62,10 @@ export async function getForm(db: Database, siteId: string, id: string): Promise
   return row && parseForm(row);
 }
 
+export async function allForms(db: Database, siteId: string): Promise<Form[]> {
+  return (await db.all<FormRow>("SELECT * FROM forms WHERE site_id = ? ORDER BY created_at, id", [siteId])).map(parseForm);
+}
+
 export async function liveForms(db: Database, siteId: string): Promise<Form[]> {
   return (await db.all<FormRow>("SELECT * FROM forms WHERE site_id = ? AND status = 'live' ORDER BY created_at, id", [siteId])).map(parseForm);
 }

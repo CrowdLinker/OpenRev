@@ -247,6 +247,11 @@ interface Payload {
       hash: hashMode || undefined,
       ...data,
     };
+    // For a form that asks buyers (forms.ts).
+    if (type === "payment") {
+      api$.paid = pages.length;
+      tell(type, 1);
+    }
     const body = JSON.stringify(payload);
     try {
       if (beacon && nav.sendBeacon) {
@@ -292,7 +297,7 @@ interface Payload {
     if (d.readyState === "complete") later();
     else w.addEventListener("load", later);
   }
-  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture", value }. */
+  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture" | "payment" | "showForm", value }. */
   function tell(type: string, value: unknown) {
     w.dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
   }
@@ -684,6 +689,8 @@ interface Payload {
     send?: typeof send;
     pages?: typeof pages;
     api?: string;
+    /** The page on which the visitor came back from paying, or the website said so: which one of the pages. */
+    paid?: number;
     /** How many of the pages were viewed before consent was withdrawn. */
     dropped?: number;
     /** The visitor said no, and not yes since. */

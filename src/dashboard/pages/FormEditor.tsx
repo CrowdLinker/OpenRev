@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { FORM_LIMITS, notReady, type FormConfig, type FormStatus, type Question, type QuestionType, type Trigger } from "../../shared/forms";
+import { FORM_LIMITS, notReady, type FormConfig, type FormStatus, type Question, type QuestionType, type Repeat, type Trigger } from "../../shared/forms";
 import { FormPreview } from "../components/FormPreview";
 import { Button, Card, cx, ErrorBox, Loading, Tabs, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -26,6 +26,7 @@ const TYPES: { value: QuestionType; label: string }[] = [
   { value: "long", label: "Longer text" },
 ];
 const TRIGGERS: { value: Trigger; label: string; help: string }[] = [
+  { value: "sale", label: "After a sale", help: "When a buyer is back on your website after paying. The best moment to ask how they found you." },
   { value: "seconds", label: "After some seconds", help: "Once someone has been on the page for a while." },
   { value: "scroll", label: "Down the page", help: "When someone has read that far." },
   { value: "leave", label: "When someone leaves", help: "The mouse goes over the top of the page. Phones have no such sign, so it doesn't open there." },
@@ -184,7 +185,7 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
 
 function Questions({ list, onChange, step, onStep }: { list: Question[]; onChange: (list: Question[]) => void; step: number; onStep: (n: number) => void }) {
   const add = () => {
-    onChange([...list, { id: newId(), type: "one", title: "", hint: "", optional: false, options: [{ id: newId(), label: "" }, { id: newId(), label: "" }], other: false, shuffle: false, low: "", high: "" }]);
+    onChange([...list, { id: newId(), type: "one", title: "", hint: "", optional: false, options: [{ id: newId(), label: "" }, { id: newId(), label: "" }], other: false, shuffle: false, low: "", high: "", source: false }]);
     onStep(list.length);
   };
   return (
@@ -302,6 +303,7 @@ function QuestionCard({ q, n, count, active, onFocus, onChange, onMove, onDelete
           <Toggle checked={q.optional} onChange={(optional) => set({ optional })} label="Can be skipped" />
           {choices && <Toggle checked={q.other} onChange={(other) => set({ other })} label="Add “Other” with a line of text" />}
           {choices && <Toggle checked={q.shuffle} onChange={(shuffle) => set({ shuffle })} label="Mix the order" help="The first option gets picked more often otherwise." />}
+          {q.type === "one" && <Toggle checked={!!q.source} onChange={(source) => set({ source })} label="Asks where people come from" help="The results compare it with the source OpenRev measured, and it's suggested for sales without a source." />}
         </div>
       </div>
     </Card>
@@ -370,7 +372,7 @@ function Look({ config, set }: Setter) {
 // ---- when and where ---------------------------------------------------------------------
 
 /** Pages, one per line. Kept as typed: a line that's half there isn't thrown away. */
-function PageList({ label, help, value, onChange }: { label: string; help: string; value: string[]; onChange: (v: string[]) => void }) {
+function PageList({ label, help, value, example = "/pricing\n/blog/*", onChange }: { label: string; help: string; value: string[]; example?: string; onChange: (v: string[]) => void }) {
   const [text, setText] = useState(value.join("\n"));
   const bad = lines(text).find((l) => !/^[/*]/.test(l));
   return (
@@ -380,7 +382,7 @@ function PageList({ label, help, value, onChange }: { label: string; help: strin
         className="input font-mono"
         rows={3}
         value={text}
-        placeholder={"/pricing\n/blog/*"}
+        placeholder={example}
         onChange={(e) => {
           setText(e.target.value);
           onChange(lines(e.target.value));
@@ -407,7 +409,7 @@ function When({ config, set, id }: Setter & { id: string }) {
           {TRIGGERS.map((t) => (
             <div key={t.value} className={cx("rounded-xl border p-3", when.on === t.value ? "border-brand-500 bg-brand-50/40 dark:bg-brand-500/5" : "border-zinc-200 dark:border-zinc-800")}>
               <label className="flex cursor-pointer items-start gap-3">
-                <input type="radio" name="trigger" className="mt-1 accent-brand-600" checked={when.on === t.value} onChange={() => change({ on: t.value })} />
+                <input type="radio" name="trigger" className="mt-1 accent-brand-600" checked={when.on === t.value} onChange={() => set({ when: { ...when, on: t.value, ...(t.value === "sale" && { seconds: Math.min(when.seconds, 2) }) }, ...(t.value === "sale" && config.repeat === "visit" && { repeat: "until" }) })} />
                 <span>
                   <span className="block text-sm font-medium">{t.label}</span>
                   <span className="block text-xs text-zinc-500">{t.help}</span>
@@ -415,6 +417,12 @@ function When({ config, set, id }: Setter & { id: string }) {
               </label>
               {when.on === t.value && (
                 <div className="pl-7">
+                  {t.value === "sale" && (
+                    <div className="mt-2 space-y-3">
+                      {number("seconds", 0, FORM_LIMITS.seconds, "seconds after the page opens")}
+                      <PageList label="Pages that buyers see after paying (optional)" help="Such as /thank-you. OpenRev recognises the way back from many checkouts by itself. Other buyers are asked when they are next on your website, for 30 days after the sale." value={when.pages} example="/thank-you" onChange={(pages) => change({ pages })} />
+                    </div>
+                  )}
                   {t.value === "seconds" && number("seconds", 0, FORM_LIMITS.seconds, "seconds on the page")}
                   {t.value === "scroll" && number("percent", 1, 100, "percent of the page")}
                   {t.value === "click" && (
@@ -439,7 +447,7 @@ function When({ config, set, id }: Setter & { id: string }) {
         <p className="help">A visitor who turned on Do Not Track or Global Privacy Control only gets a form they click for.</p>
       </fieldset>
       {when.on !== "click" && when.on !== "code" ? (
-        <Choice label="How often" value={config.repeat} onChange={(repeat) => set({ repeat })} options={[["until", "Until they answer or close it"], ["once", "One time"], ["visit", "In every visit"]]} />
+        <Choice label="How often" value={config.repeat} onChange={(repeat) => set({ repeat })} options={[["until", "Until they answer or close it"], ["once", "One time"], ...(when.on === "sale" ? [] : [["visit", "In every visit"] as [Repeat, string]])]} />
       ) : (
         <Choice label="How many answers" value={config.repeat === "visit" ? "visit" : "until"} onChange={(repeat) => set({ repeat })} options={[["until", "One per visitor"], ["visit", "One per visit"]]} />
       )}

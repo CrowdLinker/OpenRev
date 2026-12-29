@@ -26,6 +26,8 @@ describe("a form's checks", () => {
   it("fills in what's missing and leaves out what it doesn't know", () => {
     const form = cleanForm({ ...HEARD, evil: 1, look: { color: "#ABCDEF", x: 2 } }, newId);
     expect(form).toMatchObject({ repeat: "until", include: [], look: { shape: "card", color: "#abcdef", credit: false }, when: { on: "seconds", seconds: 10 }, words: { next: "Next" } });
+    // A buyer isn't asked in each visit.
+    expect(cleanForm({ when: { on: "sale" }, repeat: "visit" }, newId).repeat).toBe("until");
     expect(JSON.stringify(form)).not.toMatch(/evil|"x"/);
     expect(cleanForm(form, newId)).toEqual(form);
     expect(notReady(form)).toBeNull();

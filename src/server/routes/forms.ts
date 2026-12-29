@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { DEFAULT_FORM, FORM_LIMITS, FORM_SETTINGS_MAX, FormError } from "../../shared/forms";
 import type { AppEnv } from "../context";
-import { changeFormSettings, createForm, deleteForm, FormChanged, formSettings, getForm, listForms, updateForm, type FormChange } from "../services/forms";
+import { allForms, changeFormSettings, createForm, deleteForm, FormChanged, formSettings, getForm, listForms, updateForm, type FormChange } from "../services/forms";
 import { DatabaseBusyError, unlimitedReads } from "../db/types";
 import { whileBusy } from "../db/while-busy";
 import { uuid } from "../lib/ids";
@@ -10,8 +10,8 @@ import { RateLimiter } from "../lib/rate-limit";
 import { csvHeaders } from "../lib/csv";
 import { REVENUE_HIDDEN } from "../lib/revenue";
 import { resolveRange } from "../lib/time";
-import { exportResponses, formResults, hidesNumbers, listResponses } from "../services/form-results";
-import { clearOldText, deleteResponse, deleteResponses, publicForms, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
+import { answersOf, exportResponses, formResults, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
+import { clearOldText, deleteResponse, deleteResponses, publicForms, recentBuyer, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
 import { fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 
@@ -36,7 +36,7 @@ const cors = {
   "Access-Control-Max-Age": "86400",
 };
 const MAX_BYTES = 16 * 1024;
-/** Answers per address in ten minutes, and how often forms may say they were shown. An office behind one address stays well under it. */
+/** Answers per address in ten minutes, and how often forms may say they were shown, or ask about a sale. An office behind one address stays well under it. */
 const ANSWERS = 60;
 const SHOWN = 600;
 const answers = new RateLimiter(10 * 60_000);
@@ -61,7 +61,7 @@ export function formAnswerRoutes() {
     } catch {
       /* refused below */
     }
-    if (!body || typeof body !== "object" || (body.type !== "shown" && body.type !== "answer")) return c.json({ ok: false, reason: "invalid" }, 400, cors);
+    if (!body || typeof body !== "object" || !["shown", "answer", "sale"].includes(body.type as string)) return c.json({ ok: false, reason: "invalid" }, 400, cors);
     const meta = { ...(await requestMeta(c)), optedOut: optedOut(c) };
     const [limiter, max] = body.type === "answer" ? [answers, ANSWERS] : [shown, SHOWN];
     const key = meta.ip ?? "";
@@ -71,7 +71,7 @@ export function formAnswerRoutes() {
     const incoming = body;
     const id = uuid();
     const at = Date.now();
-    const storing = whileBusy(() => (incoming.type === "answer" ? recordAnswer(rt, incoming, meta, id, at) : recordShown(rt, incoming, meta, at)));
+    const storing = whileBusy(() => (incoming.type === "answer" ? recordAnswer(rt, incoming, meta, id, at) : incoming.type === "sale" ? recentBuyer(rt, incoming, meta, at) : recordShown(rt, incoming, meta, at)));
     // On Workers this goes on when the visitor leaves meanwhile.
     rt.waitUntil(storing.catch(() => {}));
     try {
@@ -110,6 +110,26 @@ export function formRoutes() {
     return c.json({ settings });
   });
 
+  /** The forms whose single answers this member may read. */
+  const readable = async (c: Context<AppEnv>) => {
+    const { site, role, canSeeRevenue } = await siteForUser(c, siteId(c));
+    const allowed = role !== "viewer" || formSettings(site.settings).viewers;
+    return { site, forms: allowed ? (await allForms(c.get("rt").db, site.id)).filter((f) => !hidesNumbers(f, canSeeRevenue)) : [] };
+  };
+
+  // Next to a sale: where its buyer says they come from. `?visitors=` has up to 50 ids.
+  app.get("/said", async (c) => {
+    const { site, forms } = await readable(c);
+    const visitors = [...new Set((c.req.query("visitors") ?? "").split(",").filter(Boolean))].slice(0, 50);
+    return c.json({ said: await whatTheySaid(c.get("rt").db, forms, site.id, visitors) });
+  });
+
+  // On a visitor's page.
+  app.get("/visitors/:visitorId", async (c) => {
+    const { site, forms } = await readable(c);
+    return c.json({ answers: forms.length ? await answersOf(c.get("rt").db, forms, site.id, c.req.param("visitorId")) : [] });
+  });
+
   app.get("/:formId", async (c) => {
     const { site, role } = await siteForUser(c, siteId(c));
     const form = await getForm(c.get("rt").db, site.id, c.req.param("formId"));
@@ -141,7 +161,7 @@ export function formRoutes() {
       form: { ...rest, on: config.when.on },
       currency: site.currency,
       period: range.period,
-      ...(await formResults(c.get("rt").db, form, range, { revenue: canSeeRevenue })),
+      ...(await formResults(c.get("rt").db, site, form, range, { revenue: canSeeRevenue })),
       hidden,
       canEdit,
       canRead,

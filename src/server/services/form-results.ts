@@ -3,6 +3,9 @@ import type { Database } from "../db/types";
 import { csvRow } from "../lib/csv";
 import type { ResolvedRange } from "../lib/time";
 import type { Form } from "./forms";
+import { SET_BY_HAND } from "./match";
+import type { Site } from "./sites";
+import { attributionColumn } from "./stats";
 
 /**
  * What the owner sees of the answers. Everyone counts once, with their latest answer. The money is what the payments of
@@ -44,8 +47,21 @@ export interface QuestionResult {
   rows: ResultRow[];
   /** For stars and scores. */
   average?: number;
+  /** For a question about where people come from: next to it, where OpenRev says their sales came from. */
+  tracked?: Tracked[];
   /** For scores: percent of 9 and 10, less percent of 0 to 6. */
   nps?: number;
+}
+
+/** Sales of people who gave one answer, by the source they're credited to in the reports. */
+export interface Tracked {
+  /** The option. */
+  id: string;
+  /** "traced": to `source`, null is Direct. "by_hand": someone on the team said so, so nothing was measured. */
+  state: "traced" | "by_hand" | "none";
+  source: string | null;
+  customers: number;
+  revenue: number;
 }
 
 export interface FormResults {
@@ -95,11 +111,12 @@ export const hidesNumbers = (form: Form, revenue: boolean) => !revenue && asksBu
  * buyers see, each count would be one of customers, so there are only whole percentages, of all time: a range would tell
  * on which day somebody bought.
  */
-export async function formResults(db: Database, form: Form, range: Pick<ResolvedRange, "from" | "to" | "fromDate" | "toDate">, opts: { revenue: boolean }): Promise<FormResults> {
+export async function formResults(db: Database, site: Site, form: Form, range: Pick<ResolvedRange, "from" | "to" | "fromDate" | "toDate">, opts: { revenue: boolean }): Promise<FormResults> {
   const hidden = hidesNumbers(form, opts.revenue);
   const [from, to] = hidden ? [0, Number.MAX_SAFE_INTEGER] : [range.from, range.to];
   const latest = [form.site_id, form.id, from, to, from, to, form.site_id];
-  const [rows, all, count, shown] = await Promise.all([
+  const asks = opts.revenue ? allQuestions(form).filter((q) => q.source) : [];
+  const [rows, all, count, shown, tracked] = await Promise.all([
     db.all<Numbers & { question_id: string; choice: string | null; score: number | null; answered: number; written: number }>(
       `WITH ${LATEST}
        SELECT a.question_id, a.choice, a.score, ${NUMBERS}, SUM(CASE WHEN a.n = 0 THEN 1 ELSE 0 END) AS answered, SUM(CASE WHEN a.text IS NOT NULL THEN 1 ELSE 0 END) AS written
@@ -110,6 +127,22 @@ export async function formResults(db: Database, form: Form, range: Pick<Resolved
     db.first<Numbers>(`WITH ${LATEST} SELECT ${NUMBERS} FROM latest l LEFT JOIN paid ON paid.id = l.id`, latest),
     db.first<{ responses: number; completed: number }>("SELECT COUNT(*) AS responses, COALESCE(SUM(completed), 0) AS completed FROM form_responses WHERE site_id = ? AND form_id = ? AND ts >= ? AND ts < ?", [form.site_id, form.id, from, to]),
     db.first<{ shown: number }>("SELECT COALESCE(SUM(shown), 0) AS shown FROM form_days WHERE site_id = ? AND form_id = ? AND day >= ? AND day <= ?", [form.site_id, form.id, range.fromDate, range.toDate]),
+    asks.length
+      ? // A payment is credited to one visit, which stays as long as the payment does. The payment's credit counts, not the
+        // visit in which someone answered: that one can be the way back from the checkout.
+        db.all<{ question_id: string } & Tracked>(
+          `WITH ${LATEST}
+           SELECT t.question_id, t.id, t.state, t.source, COUNT(DISTINCT t.customer) AS customers, SUM(t.revenue) AS revenue FROM (
+             SELECT a.question_id, a.choice AS id, p.revenue, CASE WHEN p.type <> 'refund' THEN p.visitor_id END AS customer,
+                    CASE WHEN ${SET_BY_HAND} THEN 'by_hand' WHEN s.id IS NOT NULL THEN 'traced' ELSE 'none' END AS state,
+                    CASE WHEN ${SET_BY_HAND} THEN NULL ELSE s.source END AS source
+               FROM latest l JOIN form_answers a ON a.response_id = l.id AND a.question_id IN (${asks.map(() => "?").join(", ")}) AND a.choice IS NOT NULL
+               JOIN payments p ON p.site_id = ? AND p.visitor_id = l.visitor_id
+               LEFT JOIN sessions s ON s.id = p.${attributionColumn(site)}
+           ) t GROUP BY t.question_id, t.id, t.state, t.source ORDER BY SUM(t.revenue) DESC, COUNT(DISTINCT t.customer) DESC`,
+          [...latest, ...asks.map((q) => q.id), form.site_id],
+        )
+      : [],
   ]);
 
   const questions = allQuestions(form).map((q): QuestionResult => {
@@ -124,7 +157,7 @@ export async function formResults(db: Database, form: Form, range: Pick<Resolved
       if (hidden) return { id, label, gone, share: Math.round(share * 100) / 100 };
       return { id, label, gone, share, people: n.people, ...(opts.revenue && { customers: n.customers, revenue: n.revenue, bought_after: n.bought_after }) };
     };
-    const base = { id: q.id, type: q.type, title: q.title, gone: q.gone, ...(!hidden && { people, written: mine.reduce((sum, r) => sum + Number(r.written), 0) }) };
+    const base = { id: q.id, type: q.type, title: q.title, gone: q.gone, ...(!hidden && { people, written: mine.reduce((sum, r) => sum + Number(r.written), 0) }), ...(asks.some((a) => a.id === q.id) && { tracked: tracked.filter((t) => t.question_id === q.id).map(({ id, state, source, customers, revenue }) => ({ id, state, source, customers: Number(customers), revenue: Number(revenue) })) }) };
     if (q.type === "one" || q.type === "many") {
       const options = [...labels(form, q)].map(([id, o]) => row(id, o.label, o.gone, mine.filter((r) => r.choice === id)));
       // An option that was removed only shows when somebody picked it.
@@ -147,6 +180,44 @@ export async function formResults(db: Database, form: Form, range: Pick<Resolved
   const sum = numbers(all!);
   const totals = { ...(opts.revenue ? sum : { people: sum.people }), shown: Number(shown?.shown ?? 0), responses: Number(count?.responses ?? 0), completed: Number(count?.completed ?? 0) };
   return { questions: questions.filter((q) => !q.gone || answered.has(q.id)), totals: hidden ? null : totals, early: hidden ? null : sum.people < ENOUGH };
+}
+
+// ---- where someone says they come from ------------------------------------------------
+
+export interface Said {
+  form_id: string;
+  question: string;
+  /** The option, or what was written with "Other". */
+  answer: string;
+  ts: number;
+}
+
+/** What these visitors last said about where they come from. It changes nothing: a person can take it over for a sale. */
+export async function whatTheySaid(db: Database, forms: Form[], siteId: string, visitors: string[]): Promise<Record<string, Said>> {
+  const asked = new Map(forms.map((form) => [form.id, { form, questions: new Map(allQuestions(form).filter((q) => q.source).map((q) => [q.id, { title: q.title, names: labels(form, q) }])) }]));
+  if (!visitors.length || ![...asked.values()].some((f) => f.questions.size)) return {};
+  const rows = await db.all<{ visitor_id: string; form_id: string; ts: number; question_id: string; choice: string; text: string | null }>(
+    `SELECT r.visitor_id, r.form_id, r.ts, a.question_id, a.choice, a.text FROM form_responses r JOIN form_answers a ON a.response_id = r.id
+      WHERE r.site_id = ? AND r.visitor_id IN (${visitors.map(() => "?").join(", ")}) AND a.choice IS NOT NULL ORDER BY r.ts, r.id`,
+    [siteId, ...visitors],
+  );
+  const said: Record<string, Said> = Object.create(null);
+  for (const row of rows) {
+    const q = asked.get(row.form_id)?.questions.get(row.question_id);
+    // "Other" alone names no source.
+    const answer = row.choice === OTHER_OPTION ? row.text : q?.names.get(row.choice)?.label;
+    if (q && answer) said[row.visitor_id] = { form_id: row.form_id, question: q.title, answer, ts: Number(row.ts) };
+  }
+  return said;
+}
+
+/** Everything one visitor answered, for their page. */
+export async function answersOf(db: Database, forms: Form[], siteId: string, visitor: string): Promise<(GivenResponse & { form_id: string; form: string })[]> {
+  const mine = await db.all<{ form_id: string }>("SELECT DISTINCT form_id FROM form_responses WHERE site_id = ? AND visitor_id = ?", [siteId, visitor]);
+  const lists = await Promise.all(
+    forms.filter((f) => mine.some((m) => m.form_id === f.id)).map(async (f) => (await listResponses(db, f, { visitor })).responses.map((r) => ({ ...r, form_id: f.id, form: f.name }))),
+  );
+  return lists.flat().sort((a, b) => b.ts - a.ts);
 }
 
 // ---- answers one by one ----------------------------------------------------------------
@@ -172,14 +243,14 @@ export interface GivenResponse {
 const PAGE = 50;
 
 /** One page of answers, the newest first. `before` is `next` of the page before it. */
-export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
+export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number; visitor?: string } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
   const limit = Math.min(opts.limit ?? PAGE, PAGE);
   const at = opts.before?.match(/^(\d{1,15})\.([0-9a-f]{1,64})$/);
   const rows = await db.all<Omit<GivenResponse, "answers" | "completed"> & { completed: number }>(
     `SELECT id, ts, completed, path, source, channel, visitor_id FROM form_responses
-      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
+      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${opts.visitor ? " AND visitor_id = ?" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
       ORDER BY ts DESC, id DESC LIMIT ${limit + 1}`,
-    [form.site_id, form.id, ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
+    [form.site_id, form.id, ...(opts.visitor ? [opts.visitor] : []), ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
   );
   const page = rows.slice(0, limit);
   const last = page.at(-1);

@@ -17,7 +17,7 @@ import { pgliteDb } from "./pglite";
 const DAY = 86_400_000;
 const NOW = Date.now();
 const QUESTIONS = [
-  { id: "heard", type: "one", title: "How did you hear about us?", options: [{ id: "pod", label: "Podcast" }, { id: "friend", label: "A friend" }, { id: "ad", label: "An ad" }], other: true },
+  { id: "heard", type: "one", title: "How did you hear about us?", options: [{ id: "pod", label: "Podcast" }, { id: "friend", label: "A friend" }, { id: "ad", label: "An ad" }], other: true, source: true },
   { id: "why", type: "many", title: "What do you like?", optional: true, options: [{ id: "price", label: "Price" }, { id: "speed", label: "Speed" }] },
   { id: "score", type: "score", title: "Would you recommend us?", optional: true },
   { id: "more", type: "long", title: "Anything else?", optional: true },
@@ -212,6 +212,66 @@ describe.each([
     expect((await request("owner", `${id}/results`)).json.totals.responses).toBe(49);
     expect((await request("owner", "")).json.forms.find((f: any) => f.id === id).responses).toBe(49);
     expect(Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM form_answers"))!.n)).toBe(49);
+  });
+
+  const visit = (id: string, visitor: string, source: string | null, site = "site") =>
+    db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, source, entry_page, exit_page) VALUES (?, ?, ?, ?, ?, 'Direct', ?, '/', '/')", [id, site, `visitor-${visitor}`, NOW - 2 * DAY, NOW - 2 * DAY, source]);
+
+  it("say next to each answer where the same people's sales were tracked to", async () => {
+    // Ann came with Google and says podcast. Bob came directly. Cid's visit is unknown.
+    await visit("s-ann", "ann", "Google");
+    await visit("s-bob", "bob", null);
+    for (const who of ["ann", "bob", "cid"]) await answer(who, { heard: ["pod"], why: ["price"] });
+    await answer("dee", { heard: ["friend"] });
+    await pay("ann", "new", 5000);
+    await pay("ann", "refund", 1000);
+    await pay("bob", "new", 2000);
+    await pay("cid", "new", 700);
+    const question = async (who: string, name: string) => (await request(who, `${id}/results`)).json.questions.find((q: any) => q.id === name);
+    expect((await question("owner", "heard")).tracked).toEqual([
+      { id: "pod", state: "traced", source: "Google", customers: 1, revenue: 4000 },
+      { id: "pod", state: "traced", source: null, customers: 1, revenue: 2000 },
+      { id: "pod", state: "none", source: null, customers: 1, revenue: 700 },
+    ]);
+    // Only for the question that's about it, and only for who sees revenue.
+    expect((await question("owner", "why")).tracked).toBeUndefined();
+    expect((await question("viewer", "heard")).tracked).toBeUndefined();
+    expect((await question("admin", "heard")).tracked).toBeUndefined();
+  });
+
+  it("are suggested as a sale's source, and only a click takes them over", async () => {
+    await answer("cid", { heard: ["other:A radio show"] }, NOW - 2 * DAY);
+    await answer("cid", { heard: ["pod"], why: ["price"] }, NOW - DAY);
+    await answer("dee", { heard: ["other"] });
+    await pay("cid", "new", 700);
+    const said = async (who: string) => (await request(who, "said?visitors=visitor-cid,visitor-dee,visitor-nobody")).json.said;
+    expect(await said("owner")).toEqual({ "visitor-cid": { form_id: id, question: "How did you hear about us?", answer: "Podcast", ts: NOW - DAY } });
+    expect(await said("paid")).toEqual({});
+    const sale = async () => (await db.first<any>("SELECT id, match_method, match_set_by, last_session_id FROM payments WHERE visitor_id = 'visitor-cid'"))!;
+    const before = await sale();
+    expect([before.match_set_by, before.last_session_id]).toEqual([null, null]);
+    const tracked = async () => (await request("owner", `${id}/results`)).json.questions[0].tracked;
+    expect((await tracked())[0]).toMatchObject({ state: "none", revenue: 700 });
+
+    const res = await app.request(`http://openrev.test/api/sites/site/payments/${before.id}/source`, { method: "POST", headers: { Origin: "http://openrev.test", "Content-Type": "application/json", Cookie: cookies.owner }, body: JSON.stringify({ source: "Podcast" }) });
+    expect(res.status).toBe(200);
+    expect(await sale()).toMatchObject({ match_method: "by_hand", match_set_by: expect.any(String) });
+    // It isn't something that was measured, here or in "Revenue traced".
+    expect(await tracked()).toEqual([{ id: "pod", state: "by_hand", source: null, customers: 1, revenue: 700 }]);
+    const traced = await (await app.request("http://openrev.test/api/sites/site/stats/traced?period=30d", { headers: { Cookie: cookies.owner } })).json() as any;
+    expect([traced.traced_revenue, traced.left_out.set_by_hand.revenue]).toEqual([0, 700]);
+  });
+
+  it("are on the visitor's page, for who may read them", async () => {
+    const sale = await make("sale");
+    await answer("ann", { heard: ["pod"], more: "Hi" });
+    await answer("ann", { heard: ["friend"] }, NOW - 1000, sale);
+    await answer("bob", { more: "Someone else" });
+    const seen = async (who: string) => (await request(who, "visitors/visitor-ann")).json.answers.map((r: any) => [r.form_id === sale, r.answers.map((a: any) => a.picked[0] ?? a.text)]);
+    expect(await seen("owner")).toEqual([[true, ["A friend"]], [false, ["Podcast", "Hi"]]]);
+    // That Ann bought something is revenue.
+    expect(await seen("admin")).toEqual([[false, ["Podcast", "Hi"]]]);
+    expect(await seen("viewer")).toEqual([]);
   });
 
   it("can be saved as a file", async () => {
