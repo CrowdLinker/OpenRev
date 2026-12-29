@@ -235,8 +235,8 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
   if (input.questions !== undefined && !Array.isArray(input.questions)) throw new FormError("Questions must be a list");
   const list = (input.questions as unknown[] | undefined) ?? [];
   if (list.length > FORM_LIMITS.questions) throw new FormError(`A form can have at most ${FORM_LIMITS.questions} questions`);
-  const color = text(look.color, 7, "The colour", DEFAULT_FORM.look.color).toLowerCase();
-  if (!/^#[0-9a-f]{6}$/.test(color)) throw new FormError("The colour must be like #4f46e5");
+  const color = text(look.color, 7, "The color", DEFAULT_FORM.look.color).toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(color)) throw new FormError("The color must be like #4f46e5");
   const used = new Set<string>();
   return {
     questions: list.map((q) => question(q, newId, used)),

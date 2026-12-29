@@ -49,7 +49,7 @@ export function FormPreview({ config, step }: { config: FormConfig; step: number
           ))}
         </div>
         <div ref={frame} className="absolute inset-0" />
-        {(closed || !config.questions.length) && <p className="absolute inset-x-6 bottom-8 text-center text-sm text-zinc-500">{closed ? "Closed. The visitor isn't asked again." : "Add a question to see the form."}</p>}
+        {(closed || !config.questions.length) && <p className="absolute inset-x-6 bottom-8 text-center text-sm text-zinc-500">{closed ? "Closed." : "Add a question to see the form."}</p>}
       </div>
       <p className="mt-2 text-xs text-zinc-500">Try it: nothing you answer here is stored.</p>
     </div>
