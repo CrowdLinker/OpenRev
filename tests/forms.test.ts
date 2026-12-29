@@ -17,6 +17,12 @@ const HEARD = { questions: [{ id: "q1", type: "one", title: "How did you hear ab
 const NONE: FormGone = { questions: [], options: {} };
 
 describe("a form's checks", () => {
+  it("don't take an id that every object has", () => {
+    const form = cleanForm({ questions: [{ ...HEARD.questions[0], id: "constructor", options: [{ id: "constructor", label: "A" }, { label: "B" }] }] }, newId);
+    expect(JSON.stringify(form)).not.toContain("constructor");
+    expect(changeForm(form, NONE, cleanForm({ questions: [] }, newId), newId).gone.questions).toHaveLength(1);
+  });
+
   it("fills in what's missing and leaves out what it doesn't know", () => {
     const form = cleanForm({ ...HEARD, evil: 1, look: { color: "#ABCDEF", x: 2 } }, newId);
     expect(form).toMatchObject({ repeat: "until", include: [], look: { shape: "card", color: "#abcdef", credit: false }, when: { on: "seconds", seconds: 10 }, words: { next: "Next" } });
@@ -219,6 +225,27 @@ describe.each([
     await expect(createForm(db, "site", { name: "one more" })).rejects.toThrow(/at most 50/);
     // The other website has room.
     await createForm(db, "another", { name: "x" });
+  });
+
+  it("aren't live in the settings when one is paused while it goes live", async () => {
+    const { id } = await createForm(db, "site", { name: "A", config: HEARD });
+    let paused = false;
+    // Just before the list with the form in it is written.
+    const slow = new Proxy(db, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key);
+        if (key !== "run") return typeof value === "function" ? value.bind(target) : value;
+        return async (sql: string, params: unknown[]) => {
+          if (/^UPDATE sites SET settings/.test(sql) && !paused) {
+            paused = true;
+            await updateForm(db, "site", id, { status: "paused" });
+          }
+          return target.run(sql, params as never);
+        };
+      },
+    });
+    await updateForm(slow, "site", id, { status: "live" });
+    expect([paused, (await getForm(db, "site", id))!.status, await live()]).toEqual([true, "paused", undefined]);
   });
 
   it("have settings for the whole website", async () => {
