@@ -78,6 +78,19 @@ describe.each([
     recordPayment(rt, (await getSite(db, "site"))!, { provider: "api", transactionId: `t${++n}`, type, amount, currency: "USD", visitorId: `visitor-${visitor}`, timestamp: NOW - DAY / 2, ...extra } as Parameters<typeof recordPayment>[2]);
   const rowsOf = (json: any, question: string) => Object.fromEntries(json.questions.find((q: any) => q.id === question).rows.map((r: any) => [r.id, [r.people, r.customers, r.revenue, r.bought_after]]));
 
+  it.runIf(_name === "sqlite")("look up each visitor's answers, and don't go through all of them for each", async () => {
+    // Without it, 4,000 answers took 19 seconds on SQLite. PostgreSQL knows how many rows there are, SQLite and D1 don't.
+    const plans: string[] = [];
+    const all = db.all.bind(db);
+    db.all = (async (sql: string, params: unknown[]) => {
+      if (sql.includes("latest")) plans.push((await all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join("\n"));
+      return all(sql, params as never);
+    }) as typeof db.all;
+    expect((await request("owner", `${id}/results`)).status).toBe(200);
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) expect(plan).toMatch(/SEARCH n USING .*INDEX form_responses_visitor \(site_id=\? AND visitor_id=\? AND form_id=\?/);
+  });
+
   it("have the net money of each answer, with each buyer counted once", async () => {
     await answer("ann", { heard: ["pod"], why: ["price", "speed"], score: 10 });
     await answer("bob", { heard: ["pod"], score: 9 });
