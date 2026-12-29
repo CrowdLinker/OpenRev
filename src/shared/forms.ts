@@ -144,7 +144,8 @@ export type LiveForm = Pick<FormConfig, "include" | "exclude"> & { id: string };
 export const FORM_SETTINGS = { textMonths: 12, viewers: false, dailyMax: 2000 };
 export const FORM_SETTINGS_MAX = { textMonths: 120, dailyMax: 100_000 };
 
-const ID = /^[a-z0-9]{1,16}$/;
+/** Not "constructor": what's kept by id would find that in every object. */
+const isId = (v: unknown): v is string => typeof v === "string" && /^[a-z0-9]{1,16}$/.test(v) && !(v in {});
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Something in a form that can't be stored. The message is for the person who made it. */
@@ -192,7 +193,7 @@ function pages(v: unknown, what: string): string[] {
 function question(v: unknown, newId: () => string, used: Set<string>): Question {
   if (!isObject(v)) throw new FormError("A question must be an object");
   const idOf = (given: unknown, taken: Set<string>) => {
-    let id = typeof given === "string" && ID.test(given) && !taken.has(given) ? given : newId();
+    let id = isId(given) && !taken.has(given) ? given : newId();
     while (taken.has(id)) id = newId();
     taken.add(id);
     return id;
