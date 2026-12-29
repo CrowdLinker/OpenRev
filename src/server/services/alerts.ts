@@ -4,9 +4,11 @@ import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
+import { digestHtml, digestText, type DigestView } from "../lib/digest-email";
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
+import { nameText, oneLine, unlinked } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail } from "./email";
@@ -14,6 +16,7 @@ import type { PaymentRow } from "./payments";
 import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
+import { lastWeek, weekLabel, weekly, type Look } from "./weekly";
 
 export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest", "health"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
@@ -58,6 +61,13 @@ export interface Message {
   title: string;
   lines: string[];
   url?: string;
+  /** Said before `lines`: what the numbers in them mean, and what to look at, each with its own link. */
+  why?: string[];
+  look?: Look[];
+  /** An email's subject, instead of the title. It isn't logged: the log is there for people who don't see revenue too. */
+  subject?: string;
+  /** How a digest looks as an email. */
+  digest?: DigestView;
   /** structured payload for generic webhooks */
   event: string;
   data: Record<string, unknown>;
@@ -91,11 +101,29 @@ function countryName(code: string | null | undefined): string {
 
 // Alert lines carry visitor-supplied text (names, sources, pages), so escape it for each chat format:
 // otherwise a visitor could ping the channel (<!channel>, @everyone) or post disguised links.
-const slackEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Slack has no way to escape its formatting, so its marks become signs that look like them. "_" only does something
+// at the edge of a word.
+const SLACK_MARKS: Record<string, string> = { "*": "∗", "~": "∼", "`": "ˋ", _: "ˍ" };
+const slackEscape = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[*~`]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (c) => SLACK_MARKS[c]);
 const discordEscape = (s: string) => s.replace(/[\\*_~`|[\]<>#]/g, "\\$&");
 
+/** A message under its title, as lines. Our own links aren't escaped. */
+function body(msg: Message, escape: (s: string) => string, url = (u: string) => u): string[] {
+  return [
+    ...(msg.why ?? []).map(escape),
+    ...(msg.look ?? []).flatMap((l) => [`👉 ${escape(l.text)}`, ...(l.url ? [url(l.url)] : [])]),
+    ...msg.lines.map(escape),
+    ...(msg.url ? [url(msg.url)] : []),
+  ];
+}
+
 function markdown(msg: Message, bold: (s: string) => string, escape: (s: string) => string): string {
-  return [bold(escape(msg.title)), ...msg.lines.map(escape), msg.url ? msg.url : ""].filter(Boolean).join("\n");
+  return [bold(escape(msg.title)), ...body(msg, escape)].filter(Boolean).join("\n");
 }
 
 export const TELEGRAM_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{20,64}$/;
@@ -353,7 +381,7 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
     case "telegram": {
       if (!config.botToken || !config.chatId) throw new Error("Missing Telegram bot token or chat id");
       if (!TELEGRAM_TOKEN.test(config.botToken)) throw new Error("Invalid Telegram bot token");
-      const html = [`<b>${escapeHtml(msg.title)}</b>`, ...msg.lines.map(escapeHtml), msg.url ? escapeHtml(msg.url) : ""].filter(Boolean).join("\n");
+      const html = [`<b>${escapeHtml(msg.title)}</b>`, ...body(msg, escapeHtml, escapeHtml)].join("\n");
       return post(rt, `https://api.telegram.org/bot${config.botToken}/sendMessage`, {
         chat_id: config.chatId,
         text: html,
@@ -363,11 +391,15 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
     }
     case "webhook":
       if (!config.url) throw new Error("Missing webhook URL");
-      return post(rt, config.url, { event: msg.event, website: { id: site.id, domain: site.domain, name: site.name }, title: msg.title, text: msg.lines.join("\n"), url: msg.url ?? null, data: msg.data });
+      return post(rt, config.url, { event: msg.event, website: { id: site.id, domain: site.domain, name: site.name }, title: msg.title, text: body({ ...msg, url: undefined }, (l) => l).join("\n"), url: msg.url ?? null, data: msg.data });
     case "email": {
       if (!emailEnabled(rt)) throw new Error("Email is not configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)");
       const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
       if (!to.length) throw new Error("Missing recipient email");
+      if (msg.digest) {
+        const footer = `Sent by OpenRev for ${site.domain}. Change it in OpenRev under Settings → Alerts.`;
+        return sendEmail(rt, { to, subject: msg.subject ?? `[${site.domain}] ${msg.title}`, html: digestHtml(msg.digest, msg.url, escapeHtml(footer)), text: digestText(msg.digest, msg.url, footer) });
+      }
       const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">
         <h2 style="margin:0 0 12px">${escapeHtml(msg.title)}</h2>
         ${msg.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
@@ -723,9 +755,8 @@ export async function healthAlerts(rt: Runtime, site: Site, key: string, problem
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return null;
   // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
-  const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//").replace(/\.(?=[^\s.])/g, ".\u200b");
   const listed = problems.slice(0, MAX_HEALTH_LINES);
-  const shown = listed.map((p) => ({ ...p, title: plain(p.title), text: plain(p.text) }));
+  const shown = listed.map((p) => ({ ...p, title: unlinked(p.title), text: unlinked(p.text) }));
   const more = problems.length - shown.length;
   const msg: Message = {
     title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,
@@ -791,36 +822,58 @@ async function findTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: n
 /** The daily or weekly summary. With `revenue: false` (for members who can't see it) it has visitors and sources only. */
 export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" | "weekly", now: number, opts: { revenue?: boolean } = {}): Promise<Message> {
   const revenue = opts.revenue !== false;
-  const lp = localParts(site.timezone, now);
-  const day = (offset: number) => new Date(Date.UTC(lp.year, lp.month - 1, lp.day + offset)).toISOString().slice(0, 10);
-  const range =
-    frequency === "daily"
-      ? resolveRange(site.timezone, { period: "yesterday" }, now)
-      : resolveRange(site.timezone, { from: day(-7), to: day(-1) }, now);
+  const range = frequency === "daily" ? resolveRange(site.timezone, { period: "yesterday" }, now) : lastWeek(site.timezone, now);
   const q = { site, range, filters: [], revenue };
   const { current, previous } = await stats.overview(rt.db, q);
-  const sources = await stats.breakdown(rt.db, q, "source", { limit: 5, sort: revenue ? "revenue" : "visitors" });
-  const pct = (a: number, b: number) => (b ? `${a >= b ? "▲" : "▼"} ${Math.abs(Math.round(((a - b) / b) * 100))}%` : "");
-  const label = frequency === "daily" ? `Yesterday (${formatLocalDate(site.timezone, range.from)})` : `Last 7 days`;
-  const sourceName = (s: stats.BreakdownRow) => (s.value === stats.UNATTRIBUTED ? "Unattributed" : s.value || "Direct");
-  const lines = revenue
-    ? [
-        `👀 Visitors: ${current.visitors} ${pct(current.visitors, previous?.visitors ?? 0)}`,
-        `💰 Revenue: ${money(current.revenue, site.currency)} ${pct(current.revenue, previous?.revenue ?? 0)} · ${current.payments} payments`,
-        `📈 Conversion rate: ${(current.conversion_rate * 100).toFixed(2)}% · Revenue/visitor: ${money(Math.round(current.revenue_per_visitor), site.currency)}`,
-        "Top sources:",
-        ...sources.filter((s) => s.visitors || s.revenue).map((s) => `  • ${sourceName(s)}: ${s.visitors} visitors, ${money(s.revenue, site.currency)}`),
-      ]
-    : [
-        `👀 Visitors: ${current.visitors} ${pct(current.visitors, previous?.visitors ?? 0)}`,
-        "Top sources:",
-        ...sources.filter((s) => s.visitors).map((s) => `  • ${sourceName(s)}: ${s.visitors} visitors`),
-      ];
-  const data = { frequency, from: range.from, to: range.to, ...current, top_sources: sources };
+  const all = await stats.breakdown(rt.db, q, "source", { limit: 1000, sort: revenue ? "revenue" : "visitors" });
+  const why = frequency === "weekly" ? await weekly(rt, q, { current, previous, sources: all }, (path) => dashboardUrl(rt, site, path)) : null;
+  const sources = all.slice(0, 5);
+  const pct = (a: number, b: number, known = true) => (b > 0 && known ? `${a >= b ? "▲" : "▼"} ${Math.abs(Math.round(((a - b) / b) * 100))}%` : "");
+  const sourceName = (s: stats.BreakdownRow) => (s.value === stats.UNATTRIBUTED ? "Unattributed" : nameText(s.value) || "Direct");
+  const visitors = (n: number) => `${n} ${n === 1 ? "visitor" : "visitors"}`;
+  const change = pct(current.visitors, previous?.visitors ?? 0, why?.compare.visitors);
+  const payments = `${current.payments} ${current.payments === 1 ? "payment" : "payments"}`;
+  const earned = { value: money(current.revenue, site.currency), change: pct(current.revenue, previous?.revenue ?? 0, why?.compare.revenue) };
+  const rates = { conversion: `${(current.conversion_rate * 100).toFixed(2)}%`, visitor: money(Math.round(current.revenue_per_visitor), site.currency) };
+  const top = sources
+    .filter((s) => s.visitors || (revenue && s.revenue))
+    .map((s) => ({ name: sourceName(s), detail: revenue ? `${visitors(s.visitors)}, ${money(s.revenue, site.currency)}` : visitors(s.visitors) }));
+  const lines = [
+    `👀 Visitors: ${current.visitors} ${change}`,
+    ...(revenue
+      ? [`💰 Revenue: ${earned.value} ${earned.change} · ${payments}`, `📈 Conversion rate: ${rates.conversion} · Revenue/visitor: ${rates.visitor}`]
+      : []),
+    "Top sources:",
+    ...top.map((s) => `  • ${s.name}: ${s.detail}`),
+  ];
+  const period = why ? `Last week, ${weekLabel(range)}` : `Yesterday, ${range.fromDate}`;
+  // The website in its own dashboard, on the days the message is about.
+  const url = dashboardUrl(rt, site, why ? `?from=${range.fromDate}&to=${range.toDate}` : "");
+  const data = { frequency, from: range.from, to: range.to, ...current, top_sources: sources, ...(why ? { explanation: why.sentences, look_at: why.look } : {}) };
+  const name = oneLine(site.name, 100);
   return {
-    title: `📊 ${site.name} — ${label}`,
+    title: why ? `📊 ${name} — Last week (${weekLabel(range)})` : `📊 ${site.name} — Yesterday (${formatLocalDate(site.timezone, range.from)})`,
+    ...(why ? { why: why.sentences, look: why.look, subject: `${name}: ${why.fact}${/last week|your week/.test(why.fact) ? "" : " last week"}` } : {}),
     lines,
-    url: dashboardUrl(rt, site),
+    url,
+    digest: {
+      website: name,
+      period,
+      why: why?.sentences ?? [],
+      look: why?.look ?? [],
+      stats: [
+        { label: "Visitors", value: current.visitors.toLocaleString("en-US"), change },
+        ...(revenue
+          ? [
+              { label: "Revenue", ...earned },
+              { label: "Payments", value: current.payments.toLocaleString("en-US"), change: "" },
+              { label: "Conversion rate", value: rates.conversion, change: "" },
+              { label: "Revenue per visitor", value: rates.visitor, change: "" },
+            ]
+          : []),
+      ],
+      sources: top,
+    },
     event: "digest",
     data: revenue ? data : withoutRevenue(data, { purchaseConversion: true }),
   };

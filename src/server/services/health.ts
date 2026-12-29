@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
+import { oneLine } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
 import { offsetAt, resolveRange } from "../lib/time";
@@ -531,13 +532,6 @@ const METRIC_NAMES: Record<SpeedMetric, string> = {
 };
 
 const count = (v: unknown, one: string, many = `${one}s`) => `${n(v).toLocaleString("en-US")} ${n(v) === 1 ? one : many}`;
-
-/** Text from visitors' browsers (paths, sources) on one line, so it can't pass for a line of ours in a message. */
-export const oneLine = (v: unknown, max = 200) =>
-  String(v ?? "")
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ")
-    .trim()
-    .slice(0, max);
 
 function hostOf(address: string): string {
   try {

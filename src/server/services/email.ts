@@ -1,4 +1,5 @@
 import type { AppConfig, Runtime } from "../context";
+export { escapeHtml } from "../lib/html";
 import { parseMailbox, sendSmtp, type SmtpConfig } from "../lib/smtp";
 
 /** SMTP settings from the environment. `invalid` says why they can't be used: sending then fails with that message. */
@@ -95,8 +96,4 @@ export async function sendEmail(rt: Runtime, msg: { to: string | string[]; subje
     }),
   });
   if (!res.ok) throw new Error(`Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
-}
-
-export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
