@@ -41,6 +41,7 @@ To reach an OpenRev on your computer from an emulator, enter `10.0.2.2:3000`; fr
 - **The application ID** is in `app/build.gradle.kts` and can never change once the app is in Google Play.
 - **Keys** are encrypted with a key in the Android Keystore, in a folder that no backup includes. The app follows no redirects, so a key never reaches another server.
 - **Saved answers** let every screen show something at once and offline. They are deleted with their account, and no backup includes them either.
+- **Reports take turns** (`Turns.kt`): two at a time for each server, with rests when a busy website's OpenRev says that its database had a lot of work (`Server-Timing`).
 - **The demo** computes its reports on the device from made-up visits. Tests load the same visits into a real OpenRev and check that both say the same.
 - **Money** that a server leaves out (for people without "Can see revenue") is left out here too, never shown as zero.
 - **Libraries** are Google's (Compose, Glance, WorkManager, CameraX), Kotlin's (coroutines, serialization) and ZXing, which reads the code. No analytics, no ads, no crash reports. Their versions are in `gradle/libs.versions.toml`.

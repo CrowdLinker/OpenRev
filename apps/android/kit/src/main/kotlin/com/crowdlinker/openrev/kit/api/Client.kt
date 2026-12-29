@@ -34,6 +34,7 @@ class Client(
     val cacheId: String = "",
     private val transport: Transport = NetworkTransport(),
     private val cache: ResponseCache? = null,
+    private val turns: Turns? = null,
     private val retryDelay: suspend (Double) -> Unit = { delay((it * 1000).toLong()) },
 ) {
     /** The last answer to this read, however old. */
@@ -79,7 +80,8 @@ class Client(
         var attempt = 0
         while (true) {
             val response = try {
-                transport.send(request)
+                // Reports wait for their turn. The wait after a 503 isn't part of it, so others go on meanwhile.
+                if (turns != null && method == "GET") turns.take(address) { transport.send(request) } else transport.send(request)
             } catch (error: NoAnswer) {
                 throw problem(error)
             }

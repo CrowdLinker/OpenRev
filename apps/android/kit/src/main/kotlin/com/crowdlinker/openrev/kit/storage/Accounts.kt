@@ -213,7 +213,7 @@ class AccountStore(private val folder: File, cacheFolder: File, private val secr
         val owner = owner(account, website)
         if (account.kind == Account.Kind.DEMO) return Client(DemoTransport.address, DemoTransport.TOKEN, owner, DemoTransport.shared)
         // Without a key the server says it's signed out, which the app knows how to show.
-        return Client(account.address, token(account) ?: "", owner, transport, cache)
+        return Client(account.address, token(account) ?: "", owner, transport, cache, Turns.shared)
     }
 
     private companion object {

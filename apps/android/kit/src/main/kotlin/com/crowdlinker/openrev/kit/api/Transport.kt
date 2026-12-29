@@ -90,7 +90,7 @@ class NetworkTransport(private val timeoutSeconds: Int = 60, private val isOnlin
                 if (status < 0) throw IOException("Not HTTP")
                 // Reading to the end leaves the connection open for the next request.
                 val body = (if (status >= 400) connection.errorStream else connection.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
-                val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it to values.last() } }.toMap()
+                val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it to values.joinToString(", ") } }.toMap()
                 return Response(status, body, headers)
             } catch (error: Exception) {
                 connection.disconnect()
