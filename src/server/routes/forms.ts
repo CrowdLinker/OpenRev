@@ -57,7 +57,7 @@ export function formRoutes() {
 
   app.delete("/:formId", async (c) => {
     const { site } = await siteForUser(c, siteId(c), "admin");
-    if (!(await deleteForm(c.get("rt").db, site.id, c.req.param("formId")))) fail(404, NOT_FOUND);
+    if (!(await checked(deleteForm(c.get("rt").db, site.id, c.req.param("formId"))))) fail(404, NOT_FOUND);
     return c.json({ ok: true });
   });
 
