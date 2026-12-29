@@ -50,7 +50,7 @@ struct Parameters: Sendable, Equatable {
 
     private static let sources: Set<String> = [
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "via", "source", "gclid", "gbraid",
-        "wbraid", "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid",
+        "wbraid", "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid", "oppref",
     ]
     private static let adIds: Set<String> = ["utm_id", "campaign_id", "ad_group_id", "ad_id"]
 

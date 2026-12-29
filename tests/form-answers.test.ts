@@ -10,6 +10,7 @@ import { cleanAnswers, deleteOldAnswers, deleteResponse, deleteResponses, forget
 import { createForm, deleteForm, getForm, updateForm } from "../src/server/services/forms";
 import { ingestEvent } from "../src/server/services/ingest";
 import { deleteSiteStatements } from "../src/server/routes/sites";
+import { optionalFiles } from "../src/server/services/optional-files";
 import { clearDay } from "../src/server/services/raw-rows";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { cleanForm } from "../src/shared/forms";
@@ -259,6 +260,15 @@ describe.each([
       expect((await send(body("visitor-1", { formId: name }))).status).toBeLessThan(500);
     }
     expect((await send(body("visitor-1", { answers: [{ q: "constructor", choices: ["pod"] }] }))).json).toEqual({ ok: true });
+  });
+
+  it("have a script that only goes to the form's pages", async () => {
+    await updateForm(db, "site", formId, { status: "paused" });
+    const loads = async (path: string) => !!(await optionalFiles(rt, { websiteId: "site", href: `https://example.com${path}` } as never, true)).load?.includes("forms");
+    expect(await loads("/pricing")).toBe(false);
+    await make({ include: ["/pricing", "/#/plans"] });
+    const pages = ["/pricing", "/pricing/?ref=x", "/#/plans", "/#/plans?oppref=abc", "/#/plans?tab=2", "/", "/#/other", "/plans"];
+    expect(await Promise.all(pages.map(loads))).toEqual([true, true, true, true, true, false, false, false]);
   });
 
   it("say the same about what doesn't exist and what isn't theirs", async () => {

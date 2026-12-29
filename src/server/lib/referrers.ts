@@ -253,7 +253,7 @@ export interface AttributionInput {
   /** Hostnames that belong to the website itself (self-referrals are treated as Direct). */
   ownHosts?: string[];
   utm: { source?: string | null; medium?: string | null; campaign?: string | null };
-  /** Click ids present on the landing URL (gclid, fbclid, msclkid, ...). */
+  /** Names of the click ids on the landing URL (gclid, fbclid, oppref, ...). Never their values. */
   clickIds?: string[];
   /** In-app browser detected from the user agent (e.g. "Instagram"). */
   inApp?: string | null;
@@ -305,22 +305,27 @@ export function classify(input: AttributionInput): Attribution {
   const utmKey = utmSource.toLowerCase();
   const utmHost = utmKey.includes(".") ? lookupHost(utmKey.replace(/^https?:\/\//, "").replace(/\/.*$/, "")) : null;
   const utmName = utmSource ? (UTM_SOURCE_NAMES[utmKey] ?? utmHost?.name ?? utmSource) : null;
-  const source = known?.name ?? referrerDomain ?? utmName ?? (input.inApp ? input.inApp : null) ?? (input.ref || null) ?? "Direct";
+  const hasSearchClick = clickIds.some((c) => c === "gclid" || c === "gbraid" || c === "wbraid" || c === "gad_campaignid" || c === "msclkid");
+  const hasSocialClick = clickIds.some((c) => ["ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"].includes(c));
+  // OpenAI adds `oppref` to the address of a ChatGPT ad. It says more than the referrer, which apps often leave out. A
+  // paid click id of another platform goes first, as its campaign ids do (lib/ad-ids.ts).
+  const chatgptAd = clickIds.includes("oppref") && !hasSearchClick && !hasSocialClick;
+  const source = (chatgptAd ? "ChatGPT" : known?.name) ?? referrerDomain ?? utmName ?? (input.inApp ? input.inApp : null) ?? (input.ref || null) ?? "Direct";
 
   // Paid traffic
   const paidMedium = /^(cpc|ppc|paid|paidsearch|paid_search|paid-search|sem|cpv|cpa|cpm|paid_social|paidsocial|paid-social|ads?|sponsored)$/.test(
     medium,
   );
   const paidSearchMedium = /^(paid[_-]?search|sem)$/.test(medium);
-  const hasSearchClick = clickIds.some((c) => c === "gclid" || c === "gbraid" || c === "wbraid" || c === "gad_campaignid" || c === "msclkid");
-  const hasSocialClick = clickIds.some((c) => ["ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"].includes(c));
-  const kind: Kind | null = known?.kind ?? utmHost?.kind ?? (utmName ? (KIND_BY_NAME.get(utmName) ?? null) : null);
+  const kind: Kind | null = chatgptAd ? "ai" : (known?.kind ?? utmHost?.kind ?? (utmName ? (KIND_BY_NAME.get(utmName) ?? null) : null));
 
   let channel: Channel;
   if (hasSearchClick || paidSearchMedium || (paidMedium && kind === "search")) {
     channel = "Paid Search";
   } else if (hasSocialClick || (paidMedium && kind === "social") || /paid[_-]?social/.test(medium)) {
     channel = "Paid Social";
+  } else if (chatgptAd) {
+    channel = "Paid Other";
   } else if (/^(display|banner|cpm|programmatic)$/.test(medium)) {
     channel = "Display";
   } else if (paidMedium) {
@@ -347,5 +352,3 @@ export function classify(input: AttributionInput): Attribution {
 
   return { referrer, referrerDomain, source, channel };
 }
-
-export const CLICK_ID_PARAMS = ["gclid", "gbraid", "wbraid", "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid"];

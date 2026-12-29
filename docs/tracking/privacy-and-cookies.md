@@ -10,7 +10,7 @@ For each visit, OpenRev records:
 
 | Data | Details |
 | --- | --- |
-| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` aren't stored. |
+| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` and `oppref` aren't stored. |
 | Referrer | Origin and path of the referring page (no query string). Referrals from your own domains are ignored. |
 | Device | Browser and version, OS and version, device type (from the user agent and screen width), browser language. The raw user agent is not stored. |
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |

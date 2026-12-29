@@ -1,3 +1,4 @@
+import { CLICK_ID_PARAMS, hashWithoutClickIds } from "../../shared/click-ids";
 import type { Runtime } from "../context";
 import type { Statement } from "../db/types";
 import { isBot } from "../lib/bots";
@@ -5,7 +6,7 @@ import { sha256Hex } from "../lib/crypto";
 import { normalizeGeo, type GeoInfo } from "../lib/geo";
 import { isValidClientId, randomToken, uuid } from "../lib/ids";
 import { adIds } from "../lib/ad-ids";
-import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
+import { classify } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { unnameErased, wasErased } from "./erase";
@@ -90,7 +91,7 @@ export function normalizePath(url: URL, includeHash: boolean, isApp = false): st
     /* keep encoded */
   }
   if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
-  if (includeHash && url.hash && url.hash.length > 1) path += url.hash;
+  if (includeHash && url.hash && url.hash.length > 1) path += hashWithoutClickIds(url.hash);
   return path.slice(0, 500);
 }
 

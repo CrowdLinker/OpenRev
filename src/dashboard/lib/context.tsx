@@ -13,6 +13,10 @@ export const useAuth = () => useContext(AuthContext);
 export interface SiteState {
   /** Base URL for stats endpoints (private dashboard or public share link) */
   statsBase: string;
+  /** What `statsBase` is under, for recordings and heatmaps: /api/sites/:id or /api/share/:token. */
+  apiBase: string;
+  /** Where this dashboard's own pages are: /sites/:id or /share/:token. */
+  pageBase: string;
   site: Site | null;
   meta: SiteMeta | null;
   role: Role | null;
@@ -24,6 +28,8 @@ export interface SiteState {
 }
 export const SiteContext = createContext<SiteState>({
   statsBase: "",
+  apiBase: "",
+  pageBase: "",
   site: null,
   meta: null,
   role: null,

@@ -17,7 +17,7 @@ In the player, pages, goals, sales, errors, rage clicks and dead clicks are mark
 there. You can play up to 8 times as fast, and quiet moments are skipped unless you turn that off.
 
 - **Owners and admins can watch.** Viewers can if you allow it in the settings. Sales are shown only to those who may see
-  revenue. Share links and API keys never give access to recordings.
+  revenue. API keys never give access to recordings, and neither do share links (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only).
 - A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
   and unknown parts are taken out before.
 - **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look

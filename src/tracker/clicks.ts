@@ -1,25 +1,16 @@
 /** What the recorder and the heatmap both need to know of a page: its path, and which clicks were in anger or in vain. */
 
 import { FORM_MARK } from "../shared/form-mark";
+import { hashWithoutClickIds } from "../shared/click-ids";
+import { hasRoute, pathOf } from "./page";
 
 /** A click without any effect for this long is a dead one. */
 const DEAD_MS = 2500;
 
-export function optedOut(): boolean {
-  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
-  return nav.globalPrivacyControl === true || nav.doNotTrack === "1" || (window as unknown as { doNotTrack?: string }).doNotTrack === "1";
-}
-
 /** The page's path as OpenRev counts it. A path in the hash (#/account) counts too. */
 export function paths(at: { pathname: string; hash: string } = location): string[] {
-  let path = at.pathname;
-  try {
-    path = decodeURI(path);
-  } catch {
-    /* stays encoded */
-  }
-  if (path.length > 1 && path.slice(-1) === "/") path = path.slice(0, -1);
-  return /^#!?\//.test(at.hash) ? [path + at.hash, path] : [path];
+  const path = pathOf(at.pathname);
+  return hasRoute(at.hash) ? [path + hashWithoutClickIds(at.hash), path] : [path];
 }
 
 /** Through the prototype: a form's fields can have any name, such as "closest". */

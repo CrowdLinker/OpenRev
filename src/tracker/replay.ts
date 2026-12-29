@@ -6,7 +6,8 @@
  */
 import { record } from "@rrweb/record";
 import { matchPath } from "../server/lib/validate";
-import { optedOut, paths, watchClicks } from "./clicks";
+import { paths, watchClicks } from "./clicks";
+import { optedOut } from "./page";
 import { typedWords } from "./typed";
 import { BadSelector, createMasker, typed, type Masker, type MaskRules, type RecordedEvent } from "./mask";
 

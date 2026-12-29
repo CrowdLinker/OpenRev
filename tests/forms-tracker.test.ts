@@ -101,8 +101,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       if (url.pathname.startsWith("/api/")) v.rest.push(`${url.pathname} ${text}`);
       if (url.pathname === "/api/events") {
         // As services/optional-files.ts does.
-        const path = new URL(JSON.parse(text).href).pathname;
-        return json({ ok: true, load: [...v.load, ...(v.forms.some((f) => onPage(f, path)) ? ["forms"] : [])] });
+        const { pathname, hash } = new URL(JSON.parse(text).href);
+        return json({ ok: true, load: [...v.load, ...(v.forms.some((f) => onPage(f, pathname, pathname + hash.split("?")[0])) ? ["forms"] : [])] });
       }
       if (url.pathname === "/api/replay") return json({ ok: true, id: "rec-1", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] });
       if (url.pathname === "/api/heat") return json({ ok: true, hide: [], excludedPaths: [] });
@@ -264,6 +264,18 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.page.goto(v.base + "/four");
     await v.hidden(1200);
     expect(asked()).toHaveLength(2);
+  });
+
+  test.concurrent("knows pages in the hash, also with an ad's click id behind them", async ({ v }) => {
+    v.forms = [form("f1", { include: ["/#/pricing"], exclude: ["/#/pricing/old"], when: { on: "seconds", seconds: 0 } })];
+    await v.open({ path: "/#/about" });
+    await v.hidden(800);
+    await v.page.evaluate("location.hash = '#/pricing/old?oppref=abc'");
+    await v.hidden(800);
+    await v.page.evaluate("location.hash = '#/pricing?oppref=abc'");
+    await v.page.reload();
+    await v.shown();
+    expect(v.sent[0]).toMatchObject({ type: "shown", hash: true });
   });
 
   test.concurrent("doesn't ask about sales with Do Not Track", async ({ v }) => {

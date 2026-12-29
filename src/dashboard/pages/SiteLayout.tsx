@@ -32,6 +32,7 @@ export function SiteNav({
   crawlers = true,
   social = true,
   visitors = !isPublic,
+  speed = !isPublic,
   sections,
 }: {
   isPublic?: boolean;
@@ -41,19 +42,20 @@ export function SiteNav({
   social?: boolean;
   /** Share links have no Visitors tab, except on a demo instance. */
   visitors?: boolean;
+  speed?: boolean;
   /** On a share link: the tabs its website shares (Settings → Public dashboard). */
   sections?: readonly ShareSection[];
 }) {
   const [location] = useLocation();
   const replay = useReplay();
-  const { site } = useSite();
+  const { pageBase } = useSite();
   const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean; reload?: string }[] = [
     { href: "/", label: "Dashboard", icon: BarChart3, section: "dashboard" as const, match: (l: string) => l === "/" || l === "" },
     { href: "/realtime", label: "Realtime", icon: Radio, section: "realtime" as const },
     ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users, section: "visitors" as const }] : []),
-    ...(replay.on && replay.watch ? [{ href: "/recordings", label: "Recordings", icon: Video }] : []),
+    ...(replay.on && replay.watch ? [{ href: "/recordings", label: "Recordings", icon: Video, section: "recordings" as const }] : []),
     // Loaded anew: it has a content policy of its own (lib/page-policy.ts).
-    ...(replay.heatmaps && replay.watch && site ? [{ href: "/heatmaps", label: "Heatmaps", icon: Flame, reload: url(`/sites/${site.id}/heatmaps`) }] : []),
+    ...(replay.heatmaps && replay.watch && pageBase ? [{ href: "/heatmaps", label: "Heatmaps", icon: Flame, section: "heatmaps" as const, reload: url(`${pageBase}/heatmaps`) }] : []),
     ...(hideRevenue
       ? []
       : [
@@ -64,7 +66,9 @@ export function SiteNav({
     ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }]),
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
-    ...(isPublic ? [] : [{ href: "/speed", label: "Speed", icon: Gauge }, { href: "/health", label: "Health", icon: HeartPulse }]),
+    ...(speed ? [{ href: "/speed", label: "Speed", icon: Gauge, section: "speed" as const }] : []),
+    // On a share link only when `sections` has it.
+    ...(!isPublic || sections?.includes("health") ? [{ href: "/health", label: "Health", icon: HeartPulse, section: "health" as const }] : []),
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
@@ -114,6 +118,8 @@ export function SiteLayout({ siteId }: { siteId: string }) {
   if (site.error) return <ErrorBox error={site.error} />;
   const ctx = {
     statsBase: `/api/sites/${siteId}/stats`,
+    apiBase: `/api/sites/${siteId}`,
+    pageBase: `/sites/${siteId}`,
     site: site.data?.site ?? null,
     meta: meta.data ?? null,
     role: site.data?.role ?? null,

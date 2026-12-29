@@ -10,7 +10,7 @@ import type { FormConfig } from "../shared/forms";
 import { onPage } from "../shared/forms";
 import { FORM_MARK } from "../shared/form-mark";
 import { showForm, type FormView, type GivenAnswer, type ShownForm } from "../shared/form-view";
-import { optedOut, paths } from "./clicks";
+import { hasRoute, optedOut, pathOf } from "./page";
 
 interface OptionalApi {
   api: string;
@@ -115,7 +115,12 @@ const ASK_MS = 300_000;
     await new Promise((go) => setTimeout(go, 2000 * attempt));
     return send(body, attempt + 1);
   }
-  const about = (o: Open) => ({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, hash: paths().length > 1 || undefined, sessionId: o.visit, visitorId: tracker.visitorId() });
+  /** Some websites have their pages in the hash. A click id of an ad can come after its "?", so it counts without that too. */
+  const here = (form: Pick<LiveForm, "include" | "exclude">) => {
+    const path = pathOf(location.pathname);
+    return onPage(form, path, path + location.hash, path + location.hash.split("?")[0]);
+  };
+  const about = (o: Open) => ({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, hash: hasRoute(location.hash) || undefined, sessionId: o.visit, visitorId: tracker.visitorId() });
   function answer(o: Open, answers: GivenAnswer[], completed: boolean, trap = "") {
     return Object.assign(about(o), { type: "answer", ms: Math.round(performance.now() - o.at), website: trap || undefined, completed, answers });
   }
@@ -127,7 +132,7 @@ const ASK_MS = 300_000;
    */
   async function bought(form: LiveForm) {
     const { pages } = form.when;
-    if (tracker!.paid === tracker!.pages.length || (pages.length && onPage({ include: pages, exclude: [] }, ...paths()))) return true;
+    if (tracker!.paid === tracker!.pages.length || (pages.length && here({ include: pages, exclude: [] }))) return true;
     if (seen[""] && Date.now() - (seen[""][1] as number) < ASK_MS) return;
     const yes = await send(Object.assign(about(now(form)), { type: "sale" }));
     if (!yes) remember("", "s", Date.now());
@@ -186,7 +191,6 @@ const ASK_MS = 300_000;
     while (el && !(isBig(el) && el.scrollHeight > el.clientHeight + 1)) el = el.parentElement;
     return el || d.documentElement;
   }
-  const here = (form: LiveForm) => onPage(form, ...paths());
 
   function reset() {
     turn++;

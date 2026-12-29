@@ -1,5 +1,10 @@
 # Changelog of openrev-react-native
 
+## Unreleased
+
+- A link with `oppref`, from an ad in ChatGPT, starts a new visit, as one with `gclid` does. OpenRev servers newer than
+  0.3.2 count it as paid.
+
 ## 0.3.0
 
 Everything since 0.1.0. Version 0.2.0 wasn't published.

@@ -14,7 +14,9 @@ function formsOn(site: Site, href: string): boolean {
   const live = site.settings.forms?.live;
   if (!live?.length || !URL.canParse(href)) return false;
   const url = new URL(href);
-  const paths = [normalizePath(url, true), normalizePath(url, false)];
+  const path = normalizePath(url, true);
+  // A page in the hash counts with and without what comes after its "?", as in the browser (tracker/forms.ts).
+  const paths = [path, path.replace(/(#[^?]*)\?.*/, "$1"), normalizePath(url, false)];
   return live.some((form) => onPage(form, ...paths));
 }
 
