@@ -75,6 +75,8 @@ export const NO_SOURCE = "__unattributed__";
 const QUIET = 0.1;
 /** What one value has to make up of the change before it's named. */
 const MOST = 0.6;
+/** What the others together have to make up of it before it counts that they changed too. */
+const SOME = 0.05;
 /** Sales in both weeks together, under which nothing can be told from them. */
 const MIN_SALES = 10;
 /** The same for visitors. */
@@ -107,7 +109,7 @@ function mover<T>(parts: T[], cur: (p: T) => number, prev: (p: T) => number): Mo
   if (by(top) < MOST * Math.abs(total) || by(top) < MOST * moved) return { how: "spread", top };
   const rest = total * sign - by(top);
   const restBefore = parts.reduce((n, p) => n + prev(p), 0) - prev(top);
-  if (rest > 0 && relative(rest, restBefore) >= relative(by(top), prev(top)) / 2) return { how: "like_others", top };
+  if (rest >= SOME * Math.abs(total) && relative(rest, restBefore) >= relative(by(top), prev(top)) / 2) return { how: "like_others", top };
   return { how: "one", top };
 }
 
@@ -146,14 +148,15 @@ export function risingSource(w: MoneyWeeks): string | null {
   return up[0] && !foundAgain(w, up[0]) ? up[0].value : null;
 }
 
-/** "Newsletter brought in $600, the most since the week of October 5." Null when it did as well lately, or too little is known. */
-function bestWeek(source: string, revenue: number, past: PastWeek[], money: (minor: number) => string): string | null {
+/** "Newsletter brought in $600, the most since the week of October 5." Null when it did as well lately, or too little is known. `told`: the sentence before has the amount. */
+function bestWeek(source: string, revenue: number, past: PastWeek[], money: (minor: number) => string, told = false): string | null {
+  const say = (when: string) => (told ? `That was the best week for ${sourceName(source)} ${when}.` : `${sourceName(source)} brought in ${money(revenue)}, the most ${when}.`);
   const at = past.findIndex((w) => w.revenue >= revenue);
   // `past` begins with the week before.
-  if (at >= 0) return at + 1 >= LONG_AGO ? `${sourceName(source)} brought in ${money(revenue)}, the most since the week of ${past[at].label}.` : null;
+  if (at >= 0) return at + 1 >= LONG_AGO ? say(`since the week of ${past[at].label}`) : null;
   // Of weeks it brought something in: a new source has no record to beat.
   if (past.filter((w) => w.revenue > 0).length < LONG_AGO - 1) return null;
-  return `${sourceName(source)} brought in ${money(revenue)}, the most in ${past.length + 1} weeks.`;
+  return say(`in ${past.length + 1} weeks`);
 }
 
 /** The one payment that made the difference, when there is one: a sale, a renewal or a refund far bigger than the others. */
@@ -195,7 +198,7 @@ function whereFrom(w: MoneyWeeks, delta: number, money: (minor: number) => strin
     const d = change(m.top);
     return { text: `Revenue from ${of(m.top.value)} ${d > 0 ? "rose" : "fell"} by ${money(Math.abs(d))} to ${money(m.top.cur.revenue)}.` };
   }
-  if (found?.how === "like_others") return { text: `Together, the other sources ${delta > 0 ? "rose" : "fell"} too, so no single one stands out.` };
+  if (found?.how === "like_others") return { text: `The rest ${delta > 0 ? "rose" : "fell"} too, so no single source stands out.` };
   // A source someone set by hand isn't one OpenRev found: it says nothing about it.
   if (found?.how === "spread" && !byHand(found.top)) return { text: `No single source stands out: the change is spread over several.` };
   return null;
@@ -239,7 +242,7 @@ export function whyVisitors(v: VisitorWeeks, sources: SourceVisitors[]): Why {
   const say = (s: SourceVisitors) =>
     `${s.value === "" || s.value === "Direct" ? "Direct visits" : nameText(s.value)} brought ${Math.abs(s.cur - s.prev).toLocaleString("en-US")} ${s.cur > s.prev ? "more" : "fewer"}: ${s.cur.toLocaleString("en-US")}, after ${s.prev.toLocaleString("en-US")}.`;
   if (found?.how === "one" && visitorsMoved(found.top.cur, found.top.prev)) sentences.push(say(found.top));
-  else if (found?.how === "like_others") sentences.push(`Together, the other sources ${d > 0 ? "rose" : "fell"} too, so no single one stands out.`);
+  else if (found?.how === "like_others") sentences.push(`The rest ${d > 0 ? "rose" : "fell"} too, so no single source stands out.`);
   else if (found?.how === "spread") sentences.push("No single source stands out: the change is spread over several.");
   const other = sources
     .filter((s) => Math.sign(s.cur - s.prev) === -Math.sign(d) && Math.abs(s.cur - s.prev) >= Math.abs(d) / 2 && visitorsMoved(s.cur, s.prev))
@@ -270,7 +273,7 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
   const delta = cur - prev;
   const sentences: string[] = [];
   const rising = risingSource(w);
-  const best = rising === null || !past.length ? null : bestWeek(rising, w.sources.find((g) => g.value === rising)!.cur.revenue, past, money);
+  const best = (told = false) => (rising === null || !past.length ? null : bestWeek(rising, w.sources.find((g) => g.value === rising)!.cur.revenue, past, money, told));
   if (relative(delta, prev) < QUIET) {
     sentences.push(delta ? `Nothing much changed: ${money(cur)} in revenue, after ${money(prev)} the week before.` : `Nothing much changed: ${money(cur)} in revenue, the same as the week before.`);
     // The same total can hide two sources that changed a lot.
@@ -278,7 +281,8 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
     const [up, down] = [big[0], big[big.length - 1]];
     const inside = (g: Group) => sourceName(g.value).replace(/^Direct visits$/, "direct visits");
     if (up && change(up) > 0 && change(down) < 0) sentences.push(`But ${inside(down)} brought in ${money(-change(down))} less, and ${inside(up)} ${money(change(up))} more.`);
-    if (best) sentences.push(best);
+    const record = best();
+    if (record) sentences.push(record);
     sentences.push(...movedVisitors);
     return { sentences: sentences.slice(0, 3), fact: `revenue about the same last week, ${money(cur)}` };
   }
@@ -304,7 +308,8 @@ export function whyRevenue(w: MoneyWeeks, v: VisitorWeeks, money: (minor: number
           .filter((g) => g.value !== NO_SOURCE && !byHand(g) && enough(g) && Math.sign(change(g)) === -Math.sign(delta) && Math.abs(change(g)) >= Math.abs(delta) / 2)
           .sort((a, b) => Math.abs(change(b)) - Math.abs(change(a)))[0]
       : undefined;
-    if (told && best) sentences.push(best);
+    const record = told ? best(named === rising) : null;
+    if (record) sentences.push(record);
     else if (other) sentences.push(sourceSentence(other, money));
   }
   // `one` can be two sentences.

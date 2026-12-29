@@ -54,7 +54,12 @@ describe.each([
     expect(m.why!.slice(0, 2)).toEqual(["Revenue fell $600 to $1,400.", "No single source stands out: the change is spread over several."]);
     // Here Google has 80% of the drop, as it has 80% of everything.
     const big = await why({ sales: [before, sales(1, "Google", 80), sales(0, "Google", 60), sales(1, "X", 20), sales(0, "X", 15)] });
-    expect(big.why!.slice(0, 2)).toEqual(["Revenue fell $1,250 to $3,750.", "Together, the other sources fell too, so no single one stands out."]);
+    expect(big.why!.slice(0, 2)).toEqual(["Revenue fell $1,250 to $3,750.", "The rest fell too, so no single source stands out."]);
+  });
+
+  it("names the only source, whatever few cents have none", async () => {
+    const m = await why({ sales: [before, sales(1, "Google", 5), sales(0, "Google", 12), { ...sales(0, null, 2), amount: 100 }] });
+    expect(m.why![1]).toMatch(/^Google brought 7 more customers and \$350 more revenue\.$/);
   });
 
   it("says when one payment made the difference, and names no source for it", async () => {
@@ -90,16 +95,16 @@ describe.each([
     const past = [sales(10, "Newsletter", 14), sales(3, "Newsletter", 2), sales(5, "Newsletter", 9), sales(6, "Newsletter", 2)];
     const flat = [0, 1].map((w) => sales(w, "Google", 10));
     const m = await why({ sales: [before, ...past, ...flat, sales(1, "Newsletter", 3), sales(0, "Newsletter", 10)] });
-    expect(m.why).toEqual(["Revenue rose $350 to $1,000.", "Newsletter brought 7 more customers and $350 more revenue.", "Newsletter brought in $500, the most since the week of October 5."]);
+    expect(m.why).toEqual(["Revenue rose $350 to $1,000.", "Newsletter brought 7 more customers and $350 more revenue.", "That was the best week for Newsletter since the week of October 5."]);
     // As good three weeks ago: nothing to say.
     const lately = await why({ sales: [before, ...past, sales(3, "Newsletter", 12), ...flat, sales(1, "Newsletter", 3), sales(0, "Newsletter", 10)] });
     expect(lately.why!.join(" ")).not.toMatch(/the most/);
     // Never as good in all the weeks looked at.
     const ever = await why({ sales: [before, ...past.slice(1), sales(8, "Newsletter", 2), ...flat, sales(1, "Newsletter", 3), sales(0, "Newsletter", 10)] });
-    expect(ever.why![2]).toBe("Newsletter brought in $500, the most in 13 weeks.");
+    expect(ever.why![2]).toBe("That was the best week for Newsletter in 13 weeks.");
     // A website that's six weeks old says so many.
     const young = await why({ since: 7, sales: [before, ...past.slice(1), sales(2, "Newsletter", 1), ...flat, sales(1, "Newsletter", 3), sales(0, "Newsletter", 10)] });
-    expect(young.why![2]).toBe("Newsletter brought in $500, the most in 7 weeks.");
+    expect(young.why![2]).toBe("That was the best week for Newsletter in 7 weeks.");
   });
 
   it("says when nothing much changed, and what the same total hides", async () => {
@@ -339,7 +344,7 @@ describe("the digest as an email", () => {
     expect(sent.html).not.toMatch(/<img|<script|<link|url\(|@import|src=/i);
     expect([...sent.html.matchAll(/href="([^"]*)"/g)].map((h) => new URL(h[1]).origin)).toEqual(["https://openrev.test", "https://openrev.test"]);
     expect(sent.html).toContain("prefers-color-scheme:dark");
-    expect(sent.text).toMatchInlineSnapshot(`
+    expect(sent.text.replaceAll(site.id, "shop")).toMatchInlineSnapshot(`
       "Shop · Last week, Dec 14–20
 
       Revenue fell $200 to $700.
@@ -347,7 +352,7 @@ describe("the digest as an email", () => {
 
       WORTH A LOOK
       - 2 sales have no source ($100).
-        https://openrev.test/sites/weekly-90/revenue?from=2026-12-14&to=2026-12-20
+        https://openrev.test/sites/shop/revenue?from=2026-12-14&to=2026-12-20
 
       IN NUMBERS
       Visitors: 12 (▼ 33%)
@@ -361,7 +366,7 @@ describe("the digest as an email", () => {
       - Google: 4 visitors, $200.00
       - Unattributed: 0 visitors, $100.00
 
-      Open the dashboard: https://openrev.test/sites/weekly-90?from=2026-12-14&to=2026-12-20
+      Open the dashboard: https://openrev.test/sites/shop?from=2026-12-14&to=2026-12-20
 
       Sent by OpenRev for shop.example. Change it in OpenRev under Settings → Alerts."
     `);
