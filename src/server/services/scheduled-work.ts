@@ -4,6 +4,7 @@ import { HEALTH_WAITING } from "./alerts";
 import { healthDue } from "./health";
 import { siteChecksDue } from "./health-check";
 import { PICTURE_WAIT_MS } from "./heat-pictures";
+import { answersKept } from "./form-answers";
 import { foldDue } from "./heatmap";
 import { UPLOAD_MS } from "./replay";
 
@@ -28,6 +29,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     "replay-delete": { sql: "SELECT 1 FROM replay_recordings WHERE deleted_at IS NOT NULL AND deleted_at < ? ORDER BY deleted_at", params: [now - UPLOAD_MS] },
     "heat-delete": { sql: "SELECT 1 FROM heat_pictures WHERE deleted_at IS NOT NULL AND deleted_at < ?", params: [now - PICTURE_WAIT_MS] },
     heatmaps: foldDue(rt, now),
+    forms: answersKept,
     health: either(healthDue(now), waitingAlerts),
     "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
     "site-check": either(siteChecksDue(now), waitingAlerts),
