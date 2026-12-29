@@ -1,6 +1,5 @@
 package com.crowdlinker.openrev.kit
 
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.serialization.json.JsonArray
@@ -28,9 +27,8 @@ class Report<out T>(
     fun comparable(now: Instant = Instant.now()): Metrics? {
         val range = range
         if (previousRange != null || range == null || range.to <= now || range.to <= range.from) return previous
-        val length = Duration.between(range.from, range.to).toMillis().toDouble()
-        val left = Duration.between(now, range.to).toMillis()
-        return if (length < 26 * 3_600_000.0 || left / length > 0.15) null else previous
+        val length = secondsBetween(range.from, range.to)
+        return if (length < 26 * 3600 || secondsBetween(now, range.to) / length > 0.15) null else previous
     }
 
     companion object {
@@ -93,7 +91,7 @@ data class RangeInfo(
         fun read(c: JsonObject) = RangeInfo(
             period = c.text("period") ?: "",
             from = c.time("from") ?: LONG_AGO,
-            to = c.time("to") ?: Instant.MAX,
+            to = c.time("to") ?: FAR_AHEAD,
             fromDate = c.text("fromDate") ?: "",
             toDate = c.text("toDate") ?: "",
             interval = Granularity.of(c.text("interval")) ?: Granularity.DAY,

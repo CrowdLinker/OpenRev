@@ -20,7 +20,8 @@ object WorldMap {
 
     /** Where a place is, from 0, 0 at the top left to 1, 1 at the bottom right. Null for what isn't a place on the map. */
     fun point(latitude: Double, longitude: Double): Spot? {
-        if (abs(latitude) > 90 || abs(longitude) > 180) return null
+        // Written so that it's also true for what isn't a number.
+        if (!(abs(latitude) <= 90 && abs(longitude) <= 180)) return null
         val m = sqrt(3.0) / 2
         val t = asin(m * sin(Math.toRadians(latitude)))
         val t2 = t * t

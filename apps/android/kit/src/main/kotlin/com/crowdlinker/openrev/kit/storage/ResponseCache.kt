@@ -84,7 +84,7 @@ class ResponseCache(private val folder: File, private val limit: Int = 300) {
         folder(owner).deleteRecursively()
     }
 
-    private fun prune(owner: String) {
+    internal fun prune(owner: String) {
         val files = folder(owner).listFiles { file -> file.extension == "json" }.orEmpty()
         if (files.size > limit) files.sortedByDescending { it.lastModified() }.drop(limit).forEach { it.delete() }
     }

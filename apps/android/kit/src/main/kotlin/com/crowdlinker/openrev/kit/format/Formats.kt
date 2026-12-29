@@ -2,6 +2,7 @@ package com.crowdlinker.openrev.kit
 
 import java.math.BigDecimal
 import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
@@ -111,7 +112,8 @@ class Formats(val locale: Locale = Locale.US, private val writing: Writing = Eng
         val format = NumberFormat.getCurrencyInstance(locale)
         format.minimumFractionDigits = decimals
         format.maximumFractionDigits = decimals
-        // The symbol goes in last: letters need a space next to digits (CHF 29), and signs don't ($29).
+        // The symbol goes in last: letters need a space next to digits (CHF 29), and signs don't ($29). Until then a sign keeps
+        // its place, because Android puts a space next to anything else.
         (format as? DecimalFormat)?.apply { decimalFormatSymbols = decimalFormatSymbols.apply { currencySymbol = PLACE.toString() } }
         val text = format.format(value)
         val place = text.indexOf(PLACE)
@@ -139,10 +141,16 @@ class Formats(val locale: Locale = Locale.US, private val writing: Writing = Eng
     fun change(change: Double?): String? {
         if (change == null || !change.isFinite()) return null
         if (change > 9.995) return ">" + percent(9.99)
-        val text = percent(abs(change), if (abs(change) < 0.0995) 1 else 0)
+        val size = abs(change)
+        val decimals = if (size < 0.0995) 1 else 0
         // What rounds to nothing has no sign.
-        if (text == percent(0.0)) return text
-        return (if (change > 0) "+" else "-") + text
+        if (percent(size, decimals) == percent(0.0)) return percent(0.0)
+        // The language decides where a sign goes and how a minus looks. A plus takes its place.
+        val less = percent(-size, decimals)
+        if (change < 0) return less
+        val minus = DecimalFormatSymbols.getInstance(locale).minusSign
+        val place = less.indexOfFirst { it == minus || it == '-' || it == '\u2212' }
+        return if (place < 0) "+" + percent(size, decimals) else less.replaceRange(place, place + 1, "+")
     }
 
     // Time
@@ -154,7 +162,10 @@ class Formats(val locale: Locale = Locale.US, private val writing: Writing = Eng
         return when {
             total < 60 -> "${total}s"
             total < 3600 -> join(total / 60, "m", total % 60, "s")
-            else -> join(total / 3600, "h", total % 3600 / 60, "m")
+            else -> {
+                val minutes = Math.rint(total / 60.0).toLong()
+                join(minutes / 60, "h", minutes % 60, "m")
+            }
         }
     }
 
@@ -238,15 +249,21 @@ class Formats(val locale: Locale = Locale.US, private val writing: Writing = Eng
     fun place(city: String?, country: String?): String? = listOfNotNull(city, country(country)).ifEmpty { null }?.joinToString(", ")
 
     companion object {
-        private const val PLACE = '\uE000'
+        private const val PLACE = '$'
         private const val NBSP = "\u00A0"
 
         /** Short signs, as people of the currency write them: a dollar is `$` everywhere. */
-        private val SYMBOLS = mapOf(
-            "USD" to "$", "EUR" to "€", "GBP" to "£", "JPY" to "¥", "CNY" to "¥", "INR" to "₹", "KRW" to "₩", "BRL" to "R$", "CAD" to "$", "AUD" to "$", "NZD" to "$",
-            "HKD" to "$", "SGD" to "$", "TWD" to "$", "MXN" to "$", "CLP" to "$", "COP" to "$", "ARS" to "$", "ILS" to "₪", "TRY" to "₺", "UAH" to "₴", "VND" to "₫",
-            "NGN" to "₦", "PHP" to "₱", "THB" to "฿", "PLN" to "zł", "CZK" to "Kč", "HUF" to "Ft", "SEK" to "kr", "NOK" to "kr", "DKK" to "kr", "ISK" to "kr",
-            "RON" to "lei", "KZT" to "₸", "GEL" to "₾", "CRC" to "₡", "PYG" to "₲", "BDT" to "৳", "LAK" to "₭", "MNT" to "₮", "GHS" to "GH₵", "ZAR" to "R", "RUB" to "₽",
+        private val SYMBOLS = listOf(
+            "ARS", "AUD", "BBD", "BMD", "BND", "BSD", "BZD", "CAD", "CLP", "COP", "CUC", "CUP", "DOP", "FJD", "GYD", "HKD", "JMD", "KYD", "LRD", "MXN", "NAD", "NZD",
+            "SBD", "SGD", "SRD", "TTD", "TWD", "USD", "UYU", "XCD",
+        ).associateWith { "$" } + mapOf(
+            "AFN" to "؋", "AMD" to "֏", "AOA" to "Kz", "AZN" to "₼", "BAM" to "KM", "BDT" to "৳", "BOB" to "Bs", "BRL" to "R$", "BWP" to "P", "CNY" to "¥",
+            "JPY" to "¥", "CRC" to "₡", "CZK" to "Kč", "DKK" to "kr", "ISK" to "kr", "NOK" to "kr", "SEK" to "kr", "EGP" to "E£", "EUR" to "€", "FKP" to "£",
+            "GBP" to "£", "GIP" to "£", "SHP" to "£", "SSP" to "£", "SYP" to "£", "GEL" to "₾", "GHS" to "GH₵", "GNF" to "FG", "GTQ" to "Q", "HNL" to "L",
+            "HUF" to "Ft", "IDR" to "Rp", "ILS" to "₪", "INR" to "₹", "KHR" to "៛", "KMF" to "CF", "KPW" to "₩", "KRW" to "₩", "KZT" to "₸", "LAK" to "₭",
+            "LBP" to "L£", "LKR" to "Rs", "MUR" to "Rs", "NPR" to "Rs", "PKR" to "Rs", "MGA" to "Ar", "MMK" to "K", "MNT" to "₮", "MYR" to "RM", "NGN" to "₦",
+            "NIO" to "C$", "PHP" to "₱", "PLN" to "zł", "PYG" to "₲", "RON" to "lei", "RUB" to "₽", "RWF" to "RF", "STN" to "Db", "THB" to "฿", "TOP" to "T$",
+            "TRY" to "₺", "UAH" to "₴", "VND" to "₫", "XAF" to "FCFA", "XOF" to "F CFA", "XPF" to "CFPF", "ZAR" to "R", "ZMW" to "ZK",
         )
 
         private val whole = setOf(
