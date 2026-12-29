@@ -62,8 +62,9 @@ recipient of a payment alert can see revenue, **Send test** says so.
 
 Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`, `health.problems`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
 
-These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, and before you act
-on a payment, look it up with the [API](../api/README.md).
+These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
+`https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look
+it up with the [API](../api/README.md).
 
 Slack, Discord and webhook URLs must be public `https://` URLs. `localhost`, internal hostnames (single-label names, `.local`, `.internal`, `.lan`…) and private, loopback or link-local IP addresses are rejected when you save the alert and again before each delivery; on Node/Docker, OpenRev also refuses hostnames that resolve to such addresses and connects to the address it checked. Redirects aren't followed (a `3xx` response counts as an error), deliveries time out after 10 seconds, and errors from your own webhook show only the HTTP status. Telegram bot tokens are checked against BotFather's `<digits>:<key>` format.
 
