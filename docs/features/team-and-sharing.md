@@ -105,15 +105,15 @@ To show your numbers to one person instead, such as someone who may buy your bus
 
 With the link on, you can also embed a [live badge](live-badge.md) ("3 online · 1,297 visitors today · stats →") that links to it.
 
-### The bar on a demo instance
-
-A demo has a slim bar at the top of every page: "This is a demo with made-up data." Set `DEMO_LINK` and `DEMO_LINK_2` to put
-up to two links in it, for example back to your own website. `DEMO_TITLE`, `DEMO_DESCRIPTION` and `DEMO_IMAGE` are what people
-see when someone shares a link to it.
-
 ## API keys
 
 Website keys (`or_…`) live in **Settings → API & MCP**; account tokens (`ort_…`) in **Account**. Keys act with their creator's role on each website: a viewer's account token can read data but can't send payments, goals or identities, or add notes over MCP. See the [API docs](../api/README.md).
 
 Keys also follow their creator's **Can see revenue**: without it, the API and MCP leave revenue out, and turning it on
 takes effect for the keys at once. Admins and owners can create website keys.
+
+## The bar on a demo instance
+
+A demo has a slim bar at the top of every page: "This is a demo with made-up data." Set `DEMO_LINK` and `DEMO_LINK_2` to put
+up to two links in it, for example back to your own website. `DEMO_TITLE`, `DEMO_DESCRIPTION` and `DEMO_IMAGE` are what people
+see when someone shares a link to it.
