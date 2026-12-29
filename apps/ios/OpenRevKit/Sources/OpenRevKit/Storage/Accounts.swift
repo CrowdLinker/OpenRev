@@ -181,7 +181,7 @@ public struct AccountStore: Sendable {
             return Client(address: DemoTransport.address, token: DemoTransport.token, cacheID: owner, transport: DemoTransport.shared)
         }
         // Without a key the server says it's signed out, which the app knows how to show.
-        return Client(address: account.address, token: token(of: account) ?? "", cacheID: owner, transport: transport, cache: cache)
+        return Client(address: account.address, token: token(of: account) ?? "", cacheID: owner, transport: transport, cache: cache, turns: .shared)
     }
 }
 

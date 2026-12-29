@@ -41,6 +41,7 @@ Files added to a folder are part of the project; there's no list to update.
 
 - **Keys** are in the Keychain, on this device only. The app follows no redirects, so a key never reaches another server.
 - **Saved answers** let every screen show something at once and offline. They are deleted with their account.
+- **Reports take turns** (`Turns.swift`): two at a time for each server, with rests when a busy website's OpenRev says that its database had a lot of work (`Server-Timing`, see [the API docs](../../docs/api/README.md)).
 - **The demo** computes its reports on the device from made-up visits. `ServerTests` load the same visits into a real OpenRev and check that both say the same.
 - Money that a server leaves out (for people without "Can see revenue") is left out here too, never shown as zero.
 

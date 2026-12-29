@@ -18,10 +18,11 @@ public struct Client: Sendable {
     let token: String
     let transport: any Transport
     let cache: ResponseCache?
+    let turns: Turns?
     let retryDelay: @Sendable (Double) async throws -> Void
 
     public init(
-        address: ServerAddress, token: String, cacheID: String = "", transport: any Transport = NetworkTransport(), cache: ResponseCache? = nil,
+        address: ServerAddress, token: String, cacheID: String = "", transport: any Transport = NetworkTransport(), cache: ResponseCache? = nil, turns: Turns? = nil,
         retryDelay: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         self.address = address
@@ -29,6 +30,7 @@ public struct Client: Sendable {
         self.cacheID = cacheID
         self.transport = transport
         self.cache = cache
+        self.turns = turns
         self.retryDelay = retryDelay
     }
 
@@ -86,7 +88,7 @@ public struct Client: Sendable {
         while true {
             let (data, response): (Data, HTTPURLResponse)
             do {
-                (data, response) = try await transport.send(request)
+                (data, response) = try await answer(to: request)
             } catch {
                 throw Self.problem(for: error)
             }
@@ -107,6 +109,20 @@ public struct Client: Sendable {
             case 502, 504, 520...530: throw LoadProblem.unreachable
             default: throw LoadProblem.server(message: message ?? "HTTP \(response.statusCode)")
             }
+        }
+    }
+
+    /// Reports wait for their turn. The wait after a 503 isn't part of it, so others go on meanwhile.
+    private func answer(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let turns, request.httpMethod == "GET" else { return try await transport.send(request) }
+        try await turns.take(at: address)
+        do {
+            let answer = try await transport.send(request)
+            await turns.end(at: address, timing: answer.1.value(forHTTPHeaderField: "Server-Timing"))
+            return answer
+        } catch {
+            await turns.end(at: address, timing: nil)
+            throw error
         }
     }
 
