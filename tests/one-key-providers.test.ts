@@ -2,10 +2,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { getProvider } from "../src/server/providers";
-import { decryptString } from "../src/server/lib/crypto";
+import { decryptString, hmacHex } from "../src/server/lib/crypto";
 import { testRuntime } from "./helpers";
 import { standardWebhookHeaders } from "./providers/_helpers";
-import { FakePolar, type FakeApi, type FakeHook } from "./providers/fake-api";
+import { FakePaddle, FakePolar, type FakeApi, type FakeHook } from "./providers/fake-api";
 
 /** What every provider with one key has to do. tests/one-key.test.ts has the shared part in depth, with Stripe. */
 interface Case {
@@ -31,11 +31,19 @@ interface Case {
   sale: (h: FakeHook, id: string) => Promise<{ body: string; headers: Record<string, string> }>;
   trial: (h: FakeHook, visitorId: string, at: number) => Promise<{ body: string; headers: Record<string, string> }>;
   transaction: (id: string) => string;
+  /** What our webhook's address ends with. */
+  suffix?: string;
 }
 
 const standard = async (secret: string, event: object) => {
   const body = JSON.stringify(event);
   return { body, headers: await standardWebhookHeaders(body, Uint8Array.from(atob(secret.slice(6)), (c) => c.charCodeAt(0))) };
+};
+
+const paddleSigned = async (secret: string, event: object) => {
+  const body = JSON.stringify(event);
+  const ts = Math.floor(Date.now() / 1000);
+  return { body, headers: { "paddle-signature": `ts=${ts};h1=${await hmacHex("SHA-256", secret, `${ts}:${body}`)}` } };
 };
 
 const CASES: Case[] = [
@@ -61,6 +69,31 @@ const CASES: Case[] = [
     trial: (h, visitorId, at) => standard(h.secret, { type: "subscription.created", timestamp: new Date(at).toISOString(), data: { status: "trialing", metadata: { openrev_visitor_id: visitorId } } }),
     transaction: (id) => id,
   },
+  {
+    id: "paddle",
+    name: "Paddle",
+    api: () => new FakePaddle(),
+    // Shorter than real ones, so that nobody takes them for a leak.
+    live: "pdl_live_apikey_AbCdEfGhLive",
+    test: "pdl_sdbx_apikey_AbCdEfGhTest",
+    other: "pdl_live_apikey_AbCdEfGhOther",
+    all: ["notification_setting.write", "transaction.read", "adjustment.read", "customer.read"],
+    least: ["notification_setting.write"],
+    useless: ["notification_setting.read", "transaction.read"],
+    requiredLabel: "Notification settings: Write",
+    optionalLabels: ["Transactions: Read", "Adjustments: Read", "Customers: Read"],
+    wrong: [
+      ["pdl_ntfset_AbCdEfGh", /webhook's secret key/],
+      ["live_AbCdEfGh", /client-side token/],
+      ["a1".repeat(25), /full access/],
+      ["AbCdEfGh", /pdl_live_apikey_/],
+    ],
+    testName: "the sandbox",
+    sale: (h, id) => paddleSigned(h.secret, { event_type: "transaction.completed", occurred_at: new Date().toISOString(), data: { id: `txn_${id}`, status: "completed", origin: "web", currency_code: "USD", details: { totals: { grand_total: "2900" } }, billed_at: new Date().toISOString() } }),
+    trial: (h, visitorId, at) => paddleSigned(h.secret, { event_type: "subscription.created", occurred_at: new Date(at).toISOString(), data: { status: "trialing", custom_data: { openrev_visitor_id: visitorId } } }),
+    transaction: (id) => `txn_${id}`,
+    suffix: "?by=openrev",
+  },
 ];
 
 const BASE = "https://stats.example.com";
@@ -75,6 +108,7 @@ describe.each(CASES)("one key for $name", (k) => {
   let n = 0;
   const provider = getProvider(k.id)!;
   const url = (id: string) => `${BASE}/api/webhooks/${id}`;
+  const ourUrl = (id: string) => url(id) + (k.suffix ?? "");
 
   const call = async (path: string, init: { method?: string; body?: unknown; raw?: string; headers?: Record<string, string> } = {}) => {
     const body = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
@@ -106,7 +140,7 @@ describe.each(CASES)("one key for $name", (k) => {
     const r = await connect(k.live);
     expect(r.json).toMatchObject({ test: false, existing: false, missing: [], others: [], integration: { missing: [], managed: { unfinished: false, state: "on", test: false } } });
     expect(api.hooks).toHaveLength(1);
-    expect(api.hooks[0]).toMatchObject({ url: url(r.json.integration.id), test: false });
+    expect(api.hooks[0]).toMatchObject({ url: ourUrl(r.json.integration.id), test: false });
     expect(new Set(api.hooks[0].events)).toEqual(new Set(provider.events));
     expect((await receive(r.json.integration.id, await k.sale(api.hooks[0], "a"))).json).toMatchObject({ payments: 1 });
     expect(await sales()).toEqual([k.transaction("a")]);
@@ -182,6 +216,13 @@ describe.each(CASES)("one key for $name", (k) => {
     expect((await receive(half.id, await k.sale(api.hooks[0], "a"))).json.payments).toBe(1);
   });
 
+  it("says when there's no room for another webhook", async () => {
+    if (api.max === Infinity) return;
+    for (let i = 0; i < api.max; i++) api.add({ url: `https://other.example.com/${i}` });
+    expect((await connect(k.live)).json.error).toMatch(/no room for another webhook/);
+    expect(await list()).toEqual([]);
+  });
+
   it("says when the provider is slow or down", async () => {
     api.before = () => new Response("<html>Bad gateway</html>", { status: 502 });
     expect((await connect(k.live)).json.error).toMatch(/didn't answer/);
@@ -227,7 +268,8 @@ describe.each(CASES)("one key for $name", (k) => {
     expect(seen).toMatchObject({ state: "off", lacks: [provider.events[0]] });
     expect((await connect(undefined, { integration_id: integration.id })).status).toBe(200);
     expect(api.hooks).toHaveLength(1);
-    expect(api.hooks[0]).toMatchObject({ id: hook.id, enabled: true, url: url(integration.id) });
+    expect(api.hooks[0]).toMatchObject({ id: hook.id, enabled: true, url: ourUrl(integration.id) });
+    expect((await list())[0].managed).toMatchObject({ moved: false, state: "on", lacks: [] });
     expect(new Set(api.hooks[0].events)).toEqual(new Set(provider.events));
   });
 

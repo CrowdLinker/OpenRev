@@ -1,6 +1,7 @@
 import { intervalFromPeriod, intervalMs, monthlyFactor, parseInterval, type BillingInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
-import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
+import { call, KeyError, keyError, type Call } from "./one-key";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -245,6 +246,112 @@ export function parsePaddleEvent(event: Obj): ProviderResult {
   return { payments, goals, links };
 }
 
+const isSandbox = (key: string) => /_sdbx_/.test(key);
+const apiBase = (key: string) => (isSandbox(key) ? "https://sandbox-api.paddle.com" : "https://api.paddle.com");
+
+const WEBHOOK_WRITE = "Notification settings: Write";
+/** What OpenRev reads with the key apart from webhooks. Each one is tried with the smallest request there is. */
+const READS = [
+  { label: "Transactions: Read", code: "transaction.read", why: "past payments", path: "transactions" },
+  { label: "Adjustments: Read", code: "adjustment.read", why: "past refunds", path: "adjustments" },
+  { label: "Customers: Read", code: "customer.read", why: "the buyers' emails, which can link past payments to visits", path: "customers" },
+];
+
+/** Paddle answers 403 to everything about keys, and says in `code` which it is (https://developer.paddle.com/errors). */
+const PROBLEMS: Record<string, KeyError["problem"]> = {
+  invalid_token: "key",
+  authentication_malformed: "key",
+  authentication_missing: "key",
+  forbidden: "permission",
+  paddle_billing_not_enabled: "refused",
+  notification_maximum_active_settings_reached: "limit",
+  // Only ours has this address, so an earlier request was carried out after all. The next try finds it.
+  notification_setting_cannot_be_duplicate: "down",
+};
+
+const paddleCall = (config: ProviderConfig, path: string, c: Partial<Call> = {}) =>
+  call<Obj>(`${apiBase(config.apiKey ?? "")}/${path}`, {
+    provider: "Paddle",
+    key: config.apiKey ?? "",
+    permission: WEBHOOK_WRITE,
+    problem: (_status, body) => PROBLEMS[String(parseJson<Obj>(body)?.error?.code)],
+    ...c,
+    headers: c.body === undefined ? {} : { "Content-Type": "application/json" },
+  });
+
+/** Paddle has no metadata for webhooks, so the marker is in the description. */
+const markerOf = (description: unknown) => /^OpenRev \(([A-Za-z0-9_-]+)\)$/.exec(String(description ?? ""))?.[1] ?? null;
+
+const oneKey: OneKey = {
+  field: "apiKey",
+  label: "Paddle API key",
+  placeholder: "pdl_live_apikey_...",
+  testName: "sandbox",
+  uniqueUrls: true,
+  keyPage: "https://vendors.paddle.com",
+  steps: [
+    "Open Paddle, go to Settings → Authentication → API keys and click New API key.",
+    "Choose only the permissions below. Once the key expires, you need a new one to import and to look after the webhook.",
+    "Copy the key and paste it here. A key of Paddle's sandbox works too.",
+  ],
+  permissions: [
+    { label: WEBHOOK_WRITE, code: "notification_setting.write", why: "making the webhook that tells OpenRev about sales", required: true },
+    ...READS.map(({ label, code, why }) => ({ label, code, why })),
+  ],
+  webhooksPage: "https://vendors.paddle.com",
+
+  async read(key) {
+    if (/^pdl_ntfset_/.test(key)) throw new KeyError("refused", "This is a webhook's secret key. To use it, connect by hand. For one key, paste an API key. It starts with pdl_live_apikey_.");
+    if (/^(live|test)_/.test(key)) throw new KeyError("refused", "This is a client-side token, which can't make a webhook. Paste an API key. It starts with pdl_live_apikey_.");
+    if (/^[a-z0-9]{50}$/.test(key))
+      throw new KeyError("refused", "This is one of Paddle's old keys, which have full access to your account. OpenRev doesn't need that. Make a new key with only the permissions listed here. It starts with pdl_live_apikey_.");
+    const mode = /^pdl_(live|sdbx)_apikey_[A-Za-z0-9_]+$/.exec(key)?.[1];
+    if (!mode) throw new KeyError("refused", "This isn't a Paddle API key. It starts with pdl_live_apikey_ or pdl_sdbx_apikey_. Copy the whole key.");
+    return { test: mode === "sdbx", config: { apiKey: key } };
+  },
+
+  async list(config) {
+    const out: RemoteWebhook[] = [];
+    let after = "";
+    for (let page = 0; page < 20; page++) {
+      const list = await paddleCall(config, `notification-settings?per_page=200${after}`);
+      if (!Array.isArray(list?.data)) throw keyError("Paddle", "down");
+      const data = list.data as Obj[];
+      for (const w of data) out.push({ id: String(w.id), url: String(w.destination), events: ((w.subscribed_events ?? []) as Obj[]).map((e) => String(e.name)), enabled: w.active !== false, marker: markerOf(w.description) });
+      if (!list.meta?.pagination?.has_more || !data.length) break;
+      after = `&after=${encodeURIComponent(String(data[data.length - 1].id))}`;
+    }
+    return out;
+  },
+
+  async create(config, { url, events, marker }) {
+    // Only real events: a simulated sale would count as one.
+    const body = { description: `OpenRev (${marker})`, type: "url", destination: url, subscribed_events: events, traffic_source: "platform" };
+    const made = (await paddleCall(config, "notification-settings", { method: "POST", body: JSON.stringify(body) }))?.data;
+    if (!made?.id || !made.endpoint_secret_key) throw keyError("Paddle", "down");
+    return { id: String(made.id), secret: String(made.endpoint_secret_key) };
+  },
+
+  async update(config, id, { url, events, enabled }) {
+    const body = { ...(url ? { destination: url } : {}), ...(events ? { subscribed_events: events } : {}), ...(enabled ? { active: true } : {}) };
+    if (!(await paddleCall(config, `notification-settings/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }))) throw keyError("Paddle", "refused");
+  },
+
+  async remove(config, id) {
+    await paddleCall(config, `notification-settings/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async missing(config) {
+    const lacks = await Promise.all(
+      READS.map(({ label, path }) => paddleCall(config, `${path}?per_page=1`, { permission: label }).then(
+        () => null,
+        (err) => (err instanceof KeyError && err.problem === "permission" ? label : null),
+      )),
+    );
+    return lacks.filter((l) => l !== null);
+  },
+};
+
 export const paddle: PaymentProvider = {
   id: "paddle",
   name: "Paddle",
@@ -272,6 +379,7 @@ export const paddle: PaymentProvider = {
   ],
   events: ["transaction.completed", "adjustment.created", "adjustment.updated", "subscription.created", "subscription.canceled"],
   metadataHint: "customData: { openrev_visitor_id, openrev_session_id }",
+  oneKey,
 
   async verify(req: WebhookRequest, config) {
     return verifyPaddleSignature(req.rawBody, req.headers.get("paddle-signature"), config.webhookSecret);
@@ -280,14 +388,14 @@ export const paddle: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parsePaddleEvent(event);
+    return { ...parsePaddleEvent(event), sentAt: toMs(event.occurred_at) };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
     const key = config.apiKey;
     if (!key) throw new Error("A Paddle API key is required to import past transactions.");
-    const test = /_sdbx_/.test(key);
-    const base = test ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
+    const test = isSandbox(key);
+    const base = apiBase(key);
     // cursor format: "<phase>:<after>" where phase is transactions | adjustments
     const [phase = "transactions", after = ""] = (cursor ?? "transactions:").split(":");
     if (phase !== "transactions" && phase !== "adjustments") throw new Error("Invalid import cursor");

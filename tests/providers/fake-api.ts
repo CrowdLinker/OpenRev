@@ -86,3 +86,38 @@ export class FakePolar extends FakeApi {
     return Response.json(shown(hook));
   }
 }
+
+export class FakePaddle extends FakeApi {
+  hosts = { "api.paddle.com": false, "sandbox-api.paddle.com": true };
+  max = 10;
+
+  answer(method: string, url: URL, key: FakeKey | null, raw: string, init: RequestInit) {
+    const no = (status: number, code: string) => Response.json({ error: { type: "request_error", code, detail: `${code}: ${raw}` } }, { status });
+    if (!key || key.expired) return no(403, "invalid_token");
+    const read = { "/transactions": "transaction.read", "/adjustments": "adjustment.read", "/customers": "customer.read" }[url.pathname];
+    if (read) return key.can.includes(read) ? Response.json({ data: [], meta: { pagination: { has_more: false } } }) : no(403, "forbidden");
+    if (!key.can.includes("notification_setting.write") && !(method === "GET" && key.can.includes("notification_setting.read"))) return no(403, "forbidden");
+    const id = url.pathname.split("/")[2];
+    const shown = (h: FakeHook) => ({ id: h.id, description: h.text || "Mine", type: "url", destination: h.url, active: h.enabled, subscribed_events: h.events.map((name) => ({ name, group: "x" })), endpoint_secret_key: h.secret });
+    const mine = this.hooks.filter((h) => h.test === key.test);
+    if (method === "GET") return Response.json({ data: mine.map(shown), meta: { pagination: { has_more: false } } });
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    const hook = mine.find((h) => h.id === id);
+    if (mine.some((h) => h !== hook && h.url === body.destination)) return no(409, "notification_setting_cannot_be_duplicate");
+    const active = mine.filter((h) => h.enabled && h !== hook).length;
+    if (active >= this.max && (method === "POST" || body.active)) return no(400, "notification_maximum_active_settings_reached");
+    if (method === "POST") {
+      const made = this.add({ url: body.destination, events: body.subscribed_events, text: body.description, test: key.test });
+      return Response.json({ data: shown(made) }, { status: 201 });
+    }
+    if (!hook) return no(404, "not_found");
+    if (method === "DELETE") {
+      this.hooks = this.hooks.filter((h) => h !== hook);
+      return new Response(null, { status: 204 });
+    }
+    if (body.destination) hook.url = body.destination;
+    if (body.subscribed_events) hook.events = body.subscribed_events;
+    if ("active" in body) hook.enabled = body.active;
+    return Response.json({ data: shown(hook) });
+  }
+}

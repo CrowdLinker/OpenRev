@@ -63,6 +63,8 @@ export interface OneKey {
   placeholder: string;
   /** What the provider calls its test mode, if not that. */
   testName?: string;
+  /** The provider takes each address only once, so ours has to differ from one that someone added by hand. */
+  uniqueUrls?: boolean;
   /** Other fields worth filling in along with the key, because they decide what's counted. */
   options?: string[];
   /** Where to make a key, and what to do there. */
