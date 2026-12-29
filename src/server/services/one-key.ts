@@ -195,23 +195,22 @@ async function clearPending(one: OneKey, config: ProviderConfig, managed: Manage
 
 /**
  * Before a connection gets another key: deletes what was asked for with the old one and never used. The new key can be
- * for another account, where nobody would find it. True when something may have been deleted.
+ * for another account, where nobody would find it. Refuses the new key while something may still turn up.
  */
-async function clearWithOldKey(provider: PaymentProvider & { oneKey: OneKey }, before: ProviderConfig, managed: Managed, remote: RemoteWebhook[]): Promise<boolean> {
+async function clearWithOldKey(provider: PaymentProvider & { oneKey: OneKey }, before: ProviderConfig, managed: Managed, remote: RemoteWebhook[]): Promise<void> {
   const one = provider.oneKey;
   const open = (managed.pending ?? []).filter((p) => p.at > Date.now() - PENDING_MS);
-  // Seen with the new key too, so it's the same account.
-  if (!open.length || remote.some((w) => open.some((p) => p.marker === w.marker))) return false;
-  try {
-    await clearPending(one, before, managed, await one.list(before));
-  } catch (err) {
-    if (!(err instanceof KeyError)) throw err;
+  // One of ours seen with the new key too: it's the same account.
+  if (!open.length || remote.some((w) => w.id === managed.id || open.some((p) => p.marker === w.marker))) return;
+  const late = await one.list(before).then(
+    (there) => clearPending(one, before, managed, there),
+    (err) => (err instanceof KeyError ? open : Promise.reject(err)),
+  );
+  if (late.length)
     throw new OneKeyError(
       400,
-      `${provider.name} didn't answer when OpenRev asked for a webhook with another key, and OpenRev can't look with that key now. Paste that key again, or disconnect and start again.`,
+      `${provider.name} didn't answer when OpenRev asked for a webhook with another key, so one may still turn up there. Finish with that key first, or disconnect and start again.`,
     );
-  }
-  return true;
 }
 
 /** Webhooks that send to a connection and aren't ours: made by hand. */
@@ -260,7 +259,7 @@ async function setUp(
   }
   const { test } = read;
   const fromKey = { ...input.options, ...read.config };
-  let remote = await one.list(fromKey);
+  const remote = await one.list(fromKey);
 
   // The same account again, from a second press, another tab or an earlier set-up by hand: one connection is enough.
   const asked = !!own;
@@ -274,7 +273,7 @@ async function setUp(
   const existing = !asked && !!own && (!managed || !!managed.id);
   if (own) await assertSameAccount(provider, own, managed, test, remote, others.length > 0, (await lastSeen(rt.db, own.row.id))?.state === "gone");
 
-  if (managed && before[one.field] && before[one.field] !== fromKey[one.field] && (await clearWithOldKey(provider, before, managed, remote))) remote = await one.list(fromKey);
+  if (managed && before[one.field] && before[one.field] !== fromKey[one.field]) await clearWithOldKey(provider, before, managed, remote);
 
   const events = provider.events;
   let row = own?.row;

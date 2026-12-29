@@ -17,9 +17,9 @@ import { pgliteDb } from "./pglite";
 import { ALL, FakeStripe, sale, signed } from "./providers/fake-stripe";
 
 const BASE = "https://stats.example.com";
-const LIVE = "rk_live_AbCdEfGh12345678";
+const LIVE = "rk_live_AbCdEfGh1234KeyEnd";
 const OTHER = "rk_live_Zz9Zz9Zz9Zz98765";
-const TEST = "rk_test_AbCdEfGh12345678";
+const TEST = "rk_test_AbCdEfGh1234KeyEnd";
 const EVENTS = getProvider("stripe")!.events;
 
 /** Cloudflare's own D1, run by workerd on this machine. */
@@ -112,16 +112,16 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
   it("never sends the key back, and stores it encrypted", async () => {
     const r = await connect();
     const seen = [r.text, JSON.stringify(await list()), (await call(`/api/sites/${siteId}/setup`)).text, (await call(`/api/sites/${siteId}`)).text];
-    for (const text of seen) expect(text).not.toMatch(/AbCdEfGh|5678|whsec_we/);
+    for (const text of seen) expect(text).not.toMatch(/AbCdEfGh|KeyEnd|whsec_we/);
     const row = (await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE site_id = ?", [siteId]))!;
     expect(row.config).not.toContain("rk_live");
     expect(JSON.parse(await decryptString("test-secret", row.config))).toMatchObject({ apiKey: LIVE, webhookSecret: "whsec_we_1" });
   });
 
   it.each([
-    ["a full secret key", "sk_live_AbCdEfGh12345678", /full access/],
-    ["a publishable key", "pk_live_AbCdEfGh12345678", /publishable/],
-    ["a signing secret", "whsec_AbCdEfGh12345678", /signing secret/],
+    ["a full secret key", "sk_live_AbCdEfGh1234KeyEnd", /full access/],
+    ["a publishable key", "pk_live_AbCdEfGh1234KeyEnd", /publishable/],
+    ["a signing secret", "whsec_AbCdEfGh1234KeyEnd", /signing secret/],
     ["something else", "AbCdEfGh", /rk_live_/],
     ["nothing", "", /Paste a Stripe key/],
   ])("refuses %s without asking Stripe", async (_what, key, why) => {
@@ -401,12 +401,27 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect(accounts.mine).toHaveLength(1);
     // Without the first key, nobody could tell what's in that account.
     delete stripe.keys[LIVE];
-    expect((await connect(OTHER, { integration_id: half.id })).json.error).toMatch(/Paste that key again/);
+    expect((await connect(OTHER, { integration_id: half.id })).json.error).toMatch(/Finish with that key first/);
     expect(accounts.other).toEqual([]);
     stripe.keys[LIVE] = ALL;
     expect((await connect(OTHER, { integration_id: half.id })).status).toBe(200);
     expect(accounts.mine).toEqual([]);
     expect(accounts.other).toHaveLength(1);
+  });
+
+  it("takes no other key while the first account may still make the webhook", async () => {
+    stripe.keys[OTHER] = ALL;
+    stripe.before = (what) => {
+      if (what === "POST webhook_endpoints") throw new Error("timeout");
+    };
+    await connect();
+    stripe.before = () => {};
+    const [half] = await list();
+    expect((await connect(OTHER, { integration_id: half.id })).json.error).toMatch(/may still turn up there/);
+    expect(stripe.webhooks).toEqual([]);
+    // With the first key it goes on, and then another key of the same account is fine.
+    expect((await connect(null, { integration_id: half.id })).status).toBe(200);
+    expect((await connect(OTHER, { integration_id: half.id })).status).toBe(200);
   });
 
   it("says when disconnecting that a webhook may still turn up", async () => {
@@ -564,7 +579,7 @@ describe("addresses and texts", () => {
   });
 
   it("takes keys out of what a provider says", () => {
-    const said = withoutKeys(`Invalid API Key provided: rk_live_****5678 or ${LIVE}, whsec_abc, and secret-token`, "secret-token");
+    const said = withoutKeys(`Invalid API Key provided: rk_live_****KeyEnd or ${LIVE}, whsec_abc, and secret-token`, "secret-token");
     expect(said).toBe("Invalid API Key provided: [key] or [key], [key], and [key]");
   });
 });
