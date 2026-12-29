@@ -36,6 +36,14 @@ It uses the tool `add_costs`, with a key of someone who is an admin of the websi
 
 Connect your [Google Ads](ad-accounts.md) or [Meta Ads](meta-ads.md) account, and OpenRev reads what each campaign cost every day.
 
+## ChatGPT ads
+
+OpenRev doesn't read these costs itself. Type them in or upload a file, with the source **ChatGPT**. Leave the channel open, or choose **Paid Other**. If your ads' links say paid search or paid social in `utm_medium`, choose that channel.
+
+In the **Profit** card, open **Source**: the row **ChatGPT** with **Paid Other** has the costs, the revenue of [visits from these ads](../tracking/channels.md#chatgpt-ads) and the profit. Free visits from ChatGPT have a row of their own, with the channel **AI**. For profit by campaign, give the cost the `utm_campaign` of the ad's link.
+
+Visits from before OpenRev knew these ads count as **AI** or **Direct**. For those days the costs stand without visits, unless the links had a paid `utm_medium`. A cost you saved before then without a channel stands next to all visits from ChatGPT: edit it and choose **Paid Other**.
+
 ## The same cost never counts twice
 
 - A cost that arrives again for the same source, campaign, channel, name and days replaces the first one, when it comes from a file, the API or an assistant. So does a cost with the same `id`, also when its days or campaign changed. If you type the same cost again, OpenRev asks, as it may be another charge.

@@ -18,7 +18,7 @@ const REQUEST_TIMEOUT = 30_000;
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 // The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
 // and could be the app's own. packages/sdk-cases/cases.json has the same names, and a test compares them with the server.
-const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid|oppref)$/;
 const AD_PARAMS = /^(utm_id|campaign_id|ad_group_id|ad_id)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;

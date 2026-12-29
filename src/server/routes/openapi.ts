@@ -202,7 +202,7 @@ export function openApiSpec(base: string) {
       },
       "/analytics/crawlers": {
         get: {
-          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants",
+          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads)",
           parameters: [...rangeParams, { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } }],
           responses: ok("Crawler report"),
         },
