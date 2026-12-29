@@ -241,7 +241,7 @@ Full profile: `visitor` (identity and custom properties), `sessions`, `events` (
 
 ### `POST /erase`
 
-Erases a person: visitors, visits, events, goals, app installs, identity and recordings. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
+Erases a person: visitors, visits, events, goals, app installs, identity, recordings and answers to forms. Their payments stay as amounts without a name. It can't be undone. [What it covers](../features/dashboard.md#erasing-a-person).
 
 ```json
 { "email": "jane@example.com", "preview": true }
@@ -249,7 +249,7 @@ Erases a person: visitors, visits, events, goals, app installs, identity and rec
 
 Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
 
-The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `payments`, `emails` and `user_ids` if the key can see revenue. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `answers`, `mentions`, `payments`, `emails` and `user_ids` if the key can see revenue. `mentions` are written answers of other people that have one of the emails in them: their text is deleted too. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
 
 `others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
 

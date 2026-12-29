@@ -32,6 +32,7 @@ export const REVENUE_FIELDS = [
   "payments",
   "recent_payments",
   "customers",
+  "bought_after",
   "renewals",
   "repeat_rate",
   // MRR (its reports are refused as a whole; listed so nothing slips through)

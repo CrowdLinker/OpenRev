@@ -7,6 +7,7 @@ import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { createForm, getForm, publishForms, updateForm } from "../src/server/services/forms";
 import { getSite, getSiteCached, invalidateSite } from "../src/server/services/sites";
 import { changeForm, cleanForm, FORM_LIMITS, FormError, matchesPage, notReady, onPage, type FormConfig, type FormGone } from "../src/shared/forms";
+import { TEMPLATES } from "../src/dashboard/lib/form-templates";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -25,6 +26,8 @@ describe("a form's checks", () => {
   it("fills in what's missing and leaves out what it doesn't know", () => {
     const form = cleanForm({ ...HEARD, evil: 1, look: { color: "#ABCDEF", x: 2 } }, newId);
     expect(form).toMatchObject({ repeat: "until", include: [], look: { shape: "card", color: "#abcdef", credit: false }, when: { on: "seconds", seconds: 10 }, words: { next: "Next" } });
+    // A buyer isn't asked in each visit.
+    expect(cleanForm({ when: { on: "sale" }, repeat: "visit" }, newId).repeat).toBe("until");
     expect(JSON.stringify(form)).not.toMatch(/evil|"x"/);
     expect(cleanForm(form, newId)).toEqual(form);
     expect(notReady(form)).toBeNull();
@@ -48,7 +51,7 @@ describe("a form's checks", () => {
       [{ questions: [{ options: Array(21).fill({ label: "x" }) }] }, /at most 20 options/],
       [{ questions: [{ title: "x".repeat(201) }] }, /at most 200 characters/],
       [{ questions: [{ type: "file" }] }, /must be one of/],
-      [{ look: { color: "red;}" } }, /colour/i],
+      [{ look: { color: "red;}" } }, /color/i],
       [{ when: { seconds: -1 } }, /whole number/],
       [{ when: { percent: 101 } }, /whole number/],
       [{ include: ["pricing"] }, /start with a slash/],
@@ -194,6 +197,7 @@ describe.each([
       const { id } = await createForm(db, "site", { name: on, config: { ...HEARD, when: { on } } });
       ids.push(id);
       await db.run("INSERT INTO form_days (site_id, day, form_id, shown, responses) VALUES ('site', '2026-01-01', ?, 5, 2), ('site', '2026-01-02', ?, 5, 1)", [id, id]);
+      for (const who of ["a", "b", "c"]) await db.run("INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id) VALUES (?, 'site', ?, 1, ?, 's', 1, 1, 0, 'r')", [`${id}${who}`, id, who]);
     }
     const seen = async (as: string) => Object.fromEntries((await call(as, "GET")).json.forms.map((f: any) => [f.name, [f.shown, f.responses]]));
     expect(await seen("owner")).toEqual({ sale: [10, 3], seconds: [10, 3] });
@@ -286,3 +290,13 @@ describe.each([
 /** The type is what the editor sends. */
 const _typed: FormConfig = cleanForm({}, newId);
 void _typed;
+
+describe("the forms to start with", () => {
+  it.each(TEMPLATES)("$name can go live as it is", ({ config }) => {
+    const form = cleanForm(config, newId);
+    expect(notReady(form)).toBeNull();
+    // Nothing got lost or cut on the way.
+    expect(form.questions.map((q) => [q.type, q.title, q.options.map((o) => o.label)])).toEqual(config.questions.map((q) => [q.type, q.title, (q.options ?? []).map((o) => o.label)]));
+    expect(form.when).toMatchObject(config.when ?? {});
+  });
+});
