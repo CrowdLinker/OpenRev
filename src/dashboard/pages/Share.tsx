@@ -9,10 +9,14 @@ import { EyeOff, Moon, Sun } from "lucide-react";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
 import { FunnelsPage } from "./Funnels";
+import { HealthPage } from "./Health";
+import { HeatmapsPage } from "./Heatmaps";
 import { RealtimePage } from "./Realtime";
 import { MrrPage } from "./Mrr";
+import { RecordingPage, RecordingsPage } from "./Recordings";
 import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
+import { SpeedPage } from "./Speed";
 import { RevenueOnly, SiteNav } from "./SiteLayout";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
@@ -26,6 +30,10 @@ const SECTION_PATHS: Record<ShareSection, string> = {
   funnels: "/funnels",
   social: "/social",
   crawlers: "/crawlers",
+  recordings: "/recordings",
+  heatmaps: "/heatmaps",
+  speed: "/speed",
+  health: "/health",
 };
 
 function NotShared() {
@@ -50,6 +58,8 @@ export function SharePage({ token }: { token: string }) {
   }
   const ctx = {
     statsBase: `/api/share/${token}/stats`,
+    apiBase: `/api/share/${token}`,
+    pageBase: `/share/${token}`,
     site: null,
     meta: meta.data ?? null,
     role: null,
@@ -88,6 +98,7 @@ export function SharePage({ token }: { token: string }) {
             crawlers={!!meta.data?.crawlers}
             social={!!meta.data?.social}
             visitors={!!meta.data?.visitors}
+            speed={!!meta.data?.speed}
             sections={sections}
           />
           <Switch>
@@ -104,6 +115,12 @@ export function SharePage({ token }: { token: string }) {
             <Route path="/funnels" component={page("funnels", FunnelsPage)} />
             <Route path="/social" component={page("social", SocialPage)} />
             <Route path="/crawlers" component={page("crawlers", CrawlersPage)} />
+            {/* These four too: only a demo instance has them among its sections. */}
+            <Route path="/recordings" component={page("recordings", RecordingsPage)} />
+            <Route path="/recordings/:id">{(p) => (sections.includes("recordings") ? <RecordingPage id={p.id} /> : <NotShared />)}</Route>
+            <Route path="/heatmaps" component={page("heatmaps", HeatmapsPage)} />
+            <Route path="/speed" component={page("speed", SpeedPage)} />
+            <Route path="/health" component={page("health", HealthPage)} />
           </Switch>
         </main>
       </div>

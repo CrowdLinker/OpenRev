@@ -175,7 +175,7 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
 }
 
 export function HealthPage() {
-  const { site, statsBase, role } = useSite();
+  const { site, statsBase, role, isPublic } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
   if (error) return <ErrorBox error={error} />;
   if (!d) return <Spinner />;
@@ -212,7 +212,8 @@ export function HealthPage() {
         d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
       )}
 
-      <SiteCheck check={d.site_check} onChange={reload} />
+      {/* A share link has nothing to turn on. */}
+      {(!isPublic || d.site_check.on) && <SiteCheck check={d.site_check} onChange={reload} />}
 
       {!!d.ignored.length && (
         <details>
