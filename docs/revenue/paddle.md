@@ -2,19 +2,46 @@
 
 OpenRev supports **Paddle Billing** (the current Paddle platform with `txn_…` / `sub_…` ids). It records completed transactions — one-time purchases, subscription first payments and renewals — plus approved refunds and chargebacks. Paddle Classic is not supported.
 
-## 1. Connect Paddle in OpenRev
+## 1. Connect with one key
 
-1. Open **Settings → Revenue → Connect → Paddle** in OpenRev.
-2. The **Webhook secret key** is created by Paddle in the next step. Leave it empty for now, click **Connect**, and copy the webhook URL:
+Paste one API key, and OpenRev makes the webhook in Paddle itself (Paddle calls it a notification destination), with the right events and its secret key.
+
+1. Open your website in OpenRev and go to **Settings → Revenue → Connect → Paddle → With one key**.
+2. In [Paddle](https://vendors.paddle.com), open **Settings → Authentication → API keys**, click **New API key** and choose only these permissions:
+
+   | Permission | Paddle's name for it | Needed for |
+   | --- | --- | --- |
+   | **Notification settings: Write** | `notification_setting.write` | Making the webhook |
+   | **Transactions: Read** | `transaction.read` | Past payments (optional) |
+   | **Adjustments: Read** | `adjustment.read` | Past refunds (optional) |
+   | **Customers: Read** | `customer.read` | The buyers' emails, which can link past payments to visits (optional). An import needs all three |
+
+3. Paste the key (`pdl_live_apikey_…`) and click **Connect**. OpenRev refuses Paddle's old keys without a prefix, because they have full access to your account.
+4. Click **Import history** if you want your past payments too.
+
+Then [pass the visitor id at checkout](#2-pass-the-visitor-id-at-checkout).
+
+OpenRev has to run at a public `https` address for this, because Paddle has to reach it.
+
+**What the permission allows.** With **Notification settings: Write**, a key could also make webhooks for other events, with your customers' data in them. OpenRev only makes the one. If you don't want a key like that to exist, remove it in OpenRev under **Edit → Remove key** and revoke it in Paddle once you're connected: the webhook keeps working. Or connect by hand.
+
+**Expiry date.** When a key expires, sales still come in, but OpenRev can't import or look after the webhook any more. **Settings → Revenue** then says so. Paste a new key under **Change key**.
+
+**Sandbox.** A sandbox key (`pdl_sdbx_apikey_…`) works too. It's a connection of its own, and its payments stay [out of your revenue](README.md#test-payments).
+
+What OpenRev does with the key, going over from a webhook you made by hand, and moving OpenRev to another address: all of that works [as with Stripe](stripe.md#what-openrev-does-with-the-key). Paddle takes each address only once, so the address of OpenRev's own webhook ends with `?by=openrev`. An account can have 10 active webhooks.
+
+## Connect by hand
+
+You add the webhook in Paddle yourself, and OpenRev needs no key. This way works just as well.
+
+1. Go to **Settings → Revenue → Connect → Paddle → By hand**, leave the **Webhook secret key** empty, click **Connect**, and copy the webhook URL:
 
    ```
    https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
    ```
 
-## 2. Create a notification destination in Paddle
-
-1. In Paddle go to **Developer tools → Notifications → New destination**.
-2. Type: **Webhook**. URL: the OpenRev webhook URL. Usage type: platform (or both).
+2. In Paddle go to **Events → Notifications → New destination** (or **Developer tools → Notifications**). Type: **Webhook**. URL: the OpenRev webhook URL. Usage type: platform (or both).
 3. Select these events:
 
    | Event | Used for |
@@ -28,13 +55,13 @@ OpenRev supports **Paddle Billing** (the current Paddle platform with `txn_…` 
 
 Sandbox and live accounts have separate destinations and secrets; use one OpenRev integration per environment. Mark the connection for the test account with **This is a test or sandbox account**, so that its payments [aren't counted as revenue](README.md#test-payments).
 
-**Import past transactions (optional):** in Paddle, create an API key (**Developer tools → Authentication → API
+**Import past transactions (optional):** in Paddle, create an API key (**Settings → Authentication → API
 keys**) with read access to transactions, adjustments and customers. Paste it into OpenRev as **API key**, then click
 **Import history**. OpenRev reads every completed transaction with its customer's email, then approved refunds and
 chargebacks. Sandbox keys (`pdl_sdbx_…`) read the sandbox. Transactions keep the visitor id when it was in
 `customData`; older ones are matched by email when possible.
 
-## 3. Pass the visitor id at checkout
+## 2. Pass the visitor id at checkout
 
 Paddle copies checkout **custom data** to the transaction (`custom_data`). OpenRev reads `openrev_visitor_id` and `openrev_session_id` from it.
 

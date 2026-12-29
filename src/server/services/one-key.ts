@@ -75,7 +75,8 @@ function assertAddress(base: string) {
   if (problem) throw new OneKeyError(400, `Payment providers can't reach OpenRev at ${base}, which is a local address. Open it at its public address, or connect by hand.`);
 }
 
-const webhookUrl = (base: string, integrationId: string) => `${base}/api/webhooks/${integrationId}`;
+/** Where our webhook sends to. What's after the `?` means nothing to OpenRev, but makes the address another one. */
+const webhookUrl = (one: OneKey, base: string, integrationId: string) => `${base}/api/webhooks/${integrationId}${one.uniqueUrls ? "?by=openrev" : ""}`;
 
 /** The connection that a webhook sends to, whatever address OpenRev had then. The ids are random, so no one else has them. */
 const integrationOf = (url: string): string | null => /\/api\/webhooks\/([a-z0-9]+)\/?(?:\?.*)?$/i.exec(url)?.[1] ?? null;
@@ -280,7 +281,7 @@ async function setUp(
   const mine = managed?.id ? remote.find((w) => w.id === managed!.id) : undefined;
 
   if (row && managed && mine && before.webhookSecret) {
-    const url = webhookUrl(input.base, row.id);
+    const url = webhookUrl(one, input.base, row.id);
     const lacks = lacking(mine, events);
     const change = { ...(mine.url === url ? {} : { url }), ...(lacks.length ? { events: [...mine.events, ...lacks] } : {}), ...(mine.enabled ? {} : { enabled: true as const }) };
     // Another key may only be able to read webhooks. Writing the address again shows it before the key is stored.
@@ -306,7 +307,7 @@ async function setUp(
       ]);
       row = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [id]))!;
     }
-    const url = webhookUrl(input.base, row.id);
+    const url = webhookUrl(one, input.base, row.id);
     let made: { id: string; secret: string };
     try {
       made = await one.create(fromKey, { url, events, marker: marker.marker });
@@ -510,7 +511,7 @@ export async function publicManaged(rt: Runtime, row: IntegrationRow, config: Pr
     test: managed.test,
     has_key: !!config[one.field],
     /** OpenRev is open at another address than the webhook sends to. */
-    moved: !!managed.url && !!baseUrl && managed.url !== webhookUrl(baseUrl, row.id),
+    moved: !!managed.url && !!baseUrl && managed.url !== webhookUrl(one, baseUrl, row.id),
     state: seen?.state ?? null,
     checked_at: seen?.at ?? null,
     lacks: seen?.lacks ?? [],
