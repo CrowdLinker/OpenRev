@@ -2,8 +2,9 @@ import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval }
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
-import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
-import { num, parseJson, pickSessionId, pickVisitorId, str, toMs } from "./util";
+import { call, KeyError, keyError, type Call } from "./one-key";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
+import { num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -293,10 +294,111 @@ async function stripeGet(key: string, path: string): Promise<Obj> {
   });
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Stripe API error ${res.status}: ${body.slice(0, 300)}`);
+    throw new Error(`Stripe API error ${res.status}: ${withoutKeys(body, key).slice(0, 300)}`);
   }
   return res.json() as Promise<Obj>;
 }
+
+/**
+ * The version our own webhooks send, whatever the account's default is. It's the first one with `invoice_payment.paid`,
+ * and an endpoint keeps the version it was made with.
+ */
+const WEBHOOK_VERSION = "2025-03-31.basil";
+const WEBHOOK_WRITE = "Webhook Endpoints: Write";
+/** What OpenRev reads with the key apart from webhooks. Each one is tried with the smallest request there is. */
+const READS = [
+  { label: "Checkout Sessions: Read", code: "checkout_session_read", why: "past payments, and trying your checkout", path: "checkout/sessions" },
+  { label: "Invoices: Read", code: "invoice_read", why: "past subscription payments", path: "invoices" },
+  { label: "Charges and Refunds: Read", code: "charge_read", why: "past refunds", path: "charges" },
+];
+
+/** The marker is in the webhook's metadata, which the owner can see but has no reason to change. */
+const MARKER = "openrev_setup";
+
+function webhookCall<T = Obj>(config: ProviderConfig, path: string, c: Partial<Call> = {}) {
+  return call<T>(`https://api.stripe.com/v1/${path}`, {
+    provider: "Stripe",
+    key: config.apiKey ?? "",
+    permission: WEBHOOK_WRITE,
+    problem(status, body) {
+      const error = parseJson<Obj>(body)?.error ?? {};
+      if (error.code === "api_key_expired") return "expired";
+      if (status === 400 && /\b(maximum|limit|too many)\b/i.test(String(error.message))) return "limit";
+      return undefined;
+    },
+    ...c,
+    headers: { "Stripe-Version": WEBHOOK_VERSION, ...(c.body === undefined ? {} : { "Content-Type": "application/x-www-form-urlencoded" }) },
+  });
+}
+
+const oneKey: OneKey = {
+  field: "apiKey",
+  label: "Stripe key",
+  placeholder: "rk_live_...",
+  keyPage: "https://dashboard.stripe.com/apikeys",
+  steps: ["Open your API keys in Stripe and click Create secret key.", "Choose custom permissions, and set only the ones below.", "Create the key and paste it here. It starts with rk_."],
+  permissions: [
+    { label: WEBHOOK_WRITE, code: "webhook_write", why: "making the webhook that tells OpenRev about sales", required: true },
+    ...READS.map(({ label, code, why }) => ({ label, code, why })),
+  ],
+  webhooksPage: "https://dashboard.stripe.com/webhooks",
+
+  async read(key) {
+    if (/^sk_/.test(key))
+      throw new KeyError("refused", "This key has full access to your Stripe account, and OpenRev doesn't need that. Make a key with only the permissions listed here. It starts with rk_.");
+    if (/^pk_/.test(key)) throw new KeyError("refused", "This is a publishable key, which can't make a webhook. Make a key with the permissions listed here. It starts with rk_.");
+    if (/^whsec_/.test(key)) throw new KeyError("refused", "This is a webhook's signing secret. To use it, connect by hand. For one key, paste one that starts with rk_.");
+    const mode = /^rk_(live|test)_[A-Za-z0-9]+$/.exec(key)?.[1];
+    if (!mode) throw new KeyError("refused", "This isn't a Stripe key with chosen permissions. It starts with rk_live_ or rk_test_. Copy the whole key.");
+    return { test: mode === "test", config: { apiKey: key } };
+  },
+
+  async list(config) {
+    const out: RemoteWebhook[] = [];
+    let after = "";
+    // Stripe allows 16. The end is for an answer that never stops.
+    for (let page = 0; page < 10; page++) {
+      const list = await webhookCall(config, `webhook_endpoints?limit=100${after}`);
+      const data = (list?.data ?? []) as Obj[];
+      for (const w of data) out.push({ id: String(w.id), url: String(w.url), events: w.enabled_events ?? [], enabled: w.status === "enabled", marker: str(w.metadata?.[MARKER]) });
+      if (!list?.has_more || !data.length) break;
+      after = `&starting_after=${encodeURIComponent(String(data[data.length - 1].id))}`;
+    }
+    return out;
+  },
+
+  async create(config, { url, events, marker }) {
+    const body = new URLSearchParams({ url, api_version: WEBHOOK_VERSION, description: "Made by OpenRev, which counts your sales with it", [`metadata[${MARKER}]`]: marker });
+    for (const e of events) body.append("enabled_events[]", e);
+    const made = await webhookCall(config, "webhook_endpoints", { method: "POST", body: body.toString() });
+    // Without its secret, which Stripe shows only now, the webhook is no use: it's found by its marker and made again.
+    if (!made?.id || !made.secret) throw keyError("Stripe", "down");
+    return { id: String(made.id), secret: String(made.secret) };
+  },
+
+  async update(config, id, { url, events, enabled }) {
+    const body = new URLSearchParams();
+    if (url) body.set("url", url);
+    if (enabled) body.set("disabled", "false");
+    for (const e of events ?? []) body.append("enabled_events[]", e);
+    if (!(await webhookCall(config, `webhook_endpoints/${encodeURIComponent(id)}`, { method: "POST", body: body.toString() }))) throw keyError("Stripe", "refused");
+  },
+
+  async remove(config, id) {
+    await webhookCall(config, `webhook_endpoints/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async missing(config) {
+    const lacks = await Promise.all(
+      READS.map(({ label, path }) => webhookCall(config, `${path}?limit=1`, { permission: label }).then(
+        () => null,
+        // Anything else says nothing about the permission. An import would show it.
+        (err) => (err instanceof KeyError && err.problem === "permission" ? label : null),
+      )),
+    );
+    return lacks.filter((l) => l !== null);
+  },
+};
 
 export const stripe: PaymentProvider = {
   id: "stripe",
@@ -337,6 +439,7 @@ export const stripe: PaymentProvider = {
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
   marksTests: true,
+  oneKey,
 
   async verify(req: WebhookRequest, config) {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
@@ -345,7 +448,7 @@ export const stripe: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parseStripeEvent(event), test: event.livemode === false };
+    return { ...parseStripeEvent(event), test: event.livemode === false, sentAt: toMs(event.created) };
   },
 
   async lastCheckout(config, since) {

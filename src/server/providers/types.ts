@@ -28,6 +28,57 @@ export interface WebhookRequest {
 
 export type ProviderConfig = Record<string, string | undefined>;
 
+/** A permission that a key needs, named as on the provider's own screen. */
+export interface KeyPermission {
+  /** Name and access, e.g. "Webhook Endpoints: Write". */
+  label: string;
+  /** What the provider's search finds it by, if it has one. */
+  code?: string;
+  /** What OpenRev needs it for. */
+  why: string;
+  /** Connecting fails without it. The others can be left out, and `why` then doesn't work. */
+  required?: boolean;
+}
+
+/** A webhook as the provider lists it. */
+export interface RemoteWebhook {
+  id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  /** The text OpenRev gave it when it made it (`create`), or null for any other webhook. */
+  marker: string | null;
+}
+
+/**
+ * Connecting with one key: OpenRev makes the webhook at the provider itself (services/one-key.ts). Every function throws
+ * a KeyError (providers/one-key.ts), whose message never holds what the provider answered.
+ */
+export interface OneKey {
+  /** The config field that holds the key. */
+  field: string;
+  /** Other config fields that follow from the key, e.g. the environment. Nobody can change them apart from it. */
+  sets?: string[];
+  label: string;
+  placeholder: string;
+  /** Where to make a key, and what to do there. */
+  keyPage: string;
+  steps: string[];
+  permissions: KeyPermission[];
+  /** Where the provider lists its webhooks. */
+  webhooksPage: string;
+  /** Looks at the key itself: whether it's for test mode, and the settings to use it with. Refuses keys of the wrong kind. */
+  read(key: string): Promise<{ test: boolean; config: ProviderConfig }>;
+  /** Every webhook of the account. Also shows whether the key works. */
+  list(config: ProviderConfig): Promise<RemoteWebhook[]>;
+  create(config: ProviderConfig, webhook: { url: string; events: string[]; marker: string }): Promise<{ id: string; secret: string }>;
+  update(config: ProviderConfig, id: string, change: { url?: string; events?: string[]; enabled?: true }): Promise<void>;
+  /** Also fine when it's gone already. */
+  remove(config: ProviderConfig, id: string): Promise<void>;
+  /** The labels of the optional permissions that the key lacks. */
+  missing(config: ProviderConfig): Promise<string[]>;
+}
+
 export interface ProviderResult {
   payments: NormalizedPayment[];
   /** Reserved goals such as `free_trial`, `trial_started`, `subscription_ended`. */
@@ -40,6 +91,8 @@ export interface ProviderResult {
   ignored?: string;
   /** The provider says this event is from its test mode. Left out when it doesn't say: a real sale is never taken for a test. */
   test?: boolean;
+  /** When the provider made the event (ms). Only needed by providers with `oneKey`. */
+  sentAt?: number | null;
   /** The request was accepted without a signature (e.g. WooCommerce's setup ping), so it says nothing about the integration's health. */
   unsigned?: boolean;
 }
@@ -74,6 +127,8 @@ export interface PaymentProvider {
    * webhook or import, is then only what the owner says. Also for a provider whose API address the owner types in.
    */
   ownerRun?: boolean;
+  /** Optional: OpenRev can make the webhook itself, with a key. */
+  oneKey?: OneKey;
   /** Returns true when the request is authentic. */
   verify(req: WebhookRequest, config: ProviderConfig): Promise<boolean>;
   /** Converts a webhook payload into normalized payments / goals. */

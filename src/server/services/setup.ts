@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { publicIntegration, type IntegrationRow } from "./integrations";
+import { checkWebhook, isStale } from "./one-key";
 import type { MatchMethod, MatchReason } from "./match";
 import type { PaymentRow } from "./payments";
 import type { Site } from "./sites";
@@ -15,12 +16,15 @@ export type StepState = "done" | "problem" | "waiting" | "todo";
 export interface SetupStep {
   id: "script" | "visit" | "provider" | "checkout" | "sale";
   state: StepState;
-  /** For `visit`, a REFUSALS value; for `checkout` and `sale`, a match reason; for `provider`: paused, missing or error. */
+  /** For `visit`, a REFUSALS value; for `checkout` and `sale`, a match reason; for `provider`: paused, missing, error,
+   * and for a webhook that OpenRev made: unfinished, switched_off or deleted. */
   reason?: string;
   /** What the reason is about: the hostname that was refused, the missing setting, the provider's error. */
   detail?: string;
   /** The payment provider it's about. */
   provider?: string;
+  /** OpenRev made the webhook itself, so there's nothing to add by hand. */
+  managed?: boolean;
   /** Only a payment made in the provider's test mode shows it so far. */
   test?: boolean;
 }
@@ -115,13 +119,16 @@ async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationR
 }
 
 function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], viaApi: boolean): SetupStep {
-  const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error);
+  const stopped = (i: (typeof integrations)[number]) => i.managed?.state === "off" || i.managed?.state === "gone";
+  const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error && !stopped(i));
   if (working) return { id: "provider", state: "done", provider: working.provider };
   const i = integrations.at(-1);
   const api: SetupStep = { id: "provider", state: "done", provider: "api" };
   if (!i) return viaApi ? api : { id: "provider", state: "todo" };
-  const step = { id: "provider" as const, provider: i.provider };
+  const step = { id: "provider" as const, provider: i.provider, ...(i.managed ? { managed: true } : {}) };
   if (!i.enabled) return { ...step, state: "problem", reason: "paused" };
+  if (i.managed?.unfinished && i.missing.length) return { ...step, state: "problem", reason: "unfinished" };
+  if (stopped(i)) return { ...step, state: "problem", reason: i.managed!.state === "off" ? "switched_off" : "deleted" };
   if (i.missing.length) return { ...step, state: "problem", reason: "missing", detail: i.missing.join(", ") };
   if (i.last_error) return { ...step, state: "problem", reason: "error", detail: i.last_error };
   return viaApi ? api : { ...step, state: "waiting" };
@@ -142,7 +149,11 @@ export async function setupSteps(rt: Runtime, site: Site): Promise<{ steps: Setu
     rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
   ]);
   const { sales, viaApi } = await salesEvidence(rt, site, rows);
-  const provider = providerStep(await Promise.all(rows.map((r) => publicIntegration(rt, r, ""))), viaApi);
+  const shownRows = await Promise.all(rows.map((r) => publicIntegration(rt, r, "")));
+  // In the background: the list reloads itself, and a slow provider mustn't hold it up.
+  const stale = shownRows.find((i) => i.managed?.has_key && !i.managed.unfinished && isStale(i.managed.checked_at ? { at: i.managed.checked_at } : null));
+  if (stale) rt.waitUntil(checkWebhook(rt, stale.id, site.id).catch(() => {}));
+  const provider = providerStep(shownRows, viaApi);
   const best = (of: (s: Evidence) => boolean) => sales.find((s) => of(s) && !s.test) ?? sales.find(of);
   const linked = best((s) => s.linked);
   const named = best((s) => s.named);
