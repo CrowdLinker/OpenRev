@@ -14,6 +14,8 @@ import { noteRefusal } from "../services/setup";
 import { parseSite } from "../services/sites";
 import { fail } from "./helpers";
 import { postbackRoutes } from "./installs";
+import { sharedHeatmapRoutes } from "./heatmaps";
+import { sharedReplayRoutes } from "./replay";
 import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
@@ -122,6 +124,9 @@ export function publicRoutes() {
     return cachedShareStats(c, next, row);
   });
   app.route("/api/share/:token/stats", statsRoutes());
+  // Only on a demo instance (DEMO_MODE): see demoViewer.
+  app.route("/api/share/:token/replay", sharedReplayRoutes());
+  app.route("/api/share/:token/heatmaps", sharedHeatmapRoutes());
 
   // ---- seller's report ------------------------------------------------------------------------------------
 
