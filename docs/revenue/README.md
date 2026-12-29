@@ -135,6 +135,8 @@ You can connect several providers to the same website.
 
 Both ways work equally well.
 
+Disconnect your payment provider before you delete OpenRev itself, or delete the webhook there. Otherwise your provider keeps sending to an address that's gone.
+
 Read the visitor id server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
 
 The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. The Dashboard's [checklist](../guides/check-your-setup.md) shows whether your checkout passes the visitor id. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
