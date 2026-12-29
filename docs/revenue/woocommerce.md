@@ -47,8 +47,10 @@ If you cannot add PHP, add this to your thank-you page (WooCommerce's “order r
 ```html
 <script>
   (function () {
+    // Keeps the call until the OpenRev script has loaded
+    window.openrev = window.openrev || function () { (window.openrev.q = window.openrev.q || []).push(arguments); };
     var key = new URLSearchParams(location.search).get("key");
-    if (key && /^wc_order_/.test(key) && /order-received/.test(location.href)) window.openrev && window.openrev("payment", { ref: key });
+    if (key && /^wc_order_/.test(key) && /order-received/.test(location.href)) window.openrev("payment", { ref: key });
   })();
 </script>
 ```
