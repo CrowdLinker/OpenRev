@@ -145,7 +145,7 @@ class WindowModel(private val saved: SavedStateHandle) : ViewModel() {
 
     /** Choosing the section that's open leads back to its first screen. */
     fun choose(section: AppSection) {
-        if (section == this.section) while (back()) Unit
+        if (section == this.section) while (back()) { /* One screen less. */ }
         this.section = section
     }
 

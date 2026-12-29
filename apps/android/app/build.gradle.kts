@@ -8,7 +8,9 @@ plugins {
 
 android {
     namespace = "com.crowdlinker.openrev"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         // Can never change once the app is in Google Play. Nothing else in the project repeats it.
@@ -58,6 +60,8 @@ android {
         warningsAsErrors = true
         // Newer versions of tools and libraries aren't mistakes, and the target version is explained above.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+        // The icon isn't found in a folder without the version.
+        disable += "ObsoleteSdkInt"
     }
 }
 

@@ -5,6 +5,9 @@
     <string name="widget_description">How a website\'s day goes, next to yesterday.</string>
     <color name="page">#F2F2F7</color>
     <color name="card">#FFFFFF</color>
+    <color name="text">#000000</color>
+    <color name="quiet">#8A8A8E</color>
+    <color name="money">#047857</color>
     <bool name="light_bars">true</bool>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/page</item>

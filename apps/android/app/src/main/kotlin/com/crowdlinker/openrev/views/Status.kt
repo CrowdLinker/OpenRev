@@ -106,7 +106,7 @@ fun StatusBanner(state: Reading.State<*>, saysEstimated: Boolean = true) {
             }
         }
     }
-    loaded?.report?.range?.let { RangeNote(it.limitedFrom, saysEstimated && it.isEstimated) }
+    loaded?.report?.range?.let { RangeNote(it.limitedFrom, isEstimated = saysEstimated && it.isEstimated) }
 }
 
 /**
@@ -114,7 +114,7 @@ fun StatusBanner(state: Reading.State<*>, saysEstimated: Boolean = true) {
  * older days answers like that.
  */
 @Composable
-fun RangeNote(limitedFrom: String?, isEstimated: Boolean = false, modifier: Modifier = Modifier) {
+fun RangeNote(limitedFrom: String?, modifier: Modifier = Modifier, isEstimated: Boolean = false) {
     val text = when {
         limitedFrom != null ->
             "Only visits from ${LocalFormats.current.bucket(limitedFrom, Granularity.DAY, long = true)} on. Your OpenRev keeps daily totals of the days before."

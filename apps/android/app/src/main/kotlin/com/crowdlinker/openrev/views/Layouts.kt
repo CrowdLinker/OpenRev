@@ -12,7 +12,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -157,10 +156,13 @@ fun Columns(minimum: Dp = 310.dp, content: @Composable () -> Unit) {
     AdaptiveGrid(width, 16.dp, 16.dp, Modifier.fillMaxWidth(), fillsWidth = true, content = content)
 }
 
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Card(null, modifier, content = content)
+
 /** A titled block of a screen. */
 @Composable
 fun Card(
-    title: String? = null, modifier: Modifier = Modifier, spacing: Dp = 12.dp, accessory: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    title: String?, modifier: Modifier = Modifier, spacing: Dp = 12.dp, accessory: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxWidth().clip(CardShape).background(palette.card).padding(16.dp), Arrangement.spacedBy(spacing)) {
         if (title != null) {
@@ -187,7 +189,7 @@ fun Modifier.touchable(shape: RoundedCornerShape, onClick: () -> Unit): Modifier
 /** Text that acts, in a list or below one. */
 @Composable
 fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, style: TextStyle = Type.subheadline) {
-    Box(modifier.defaultMinSize(minHeight = 44.dp).clickable(MutableInteractionSource(), null, role = Role.Button, onClick = onClick), Alignment.CenterStart) {
+    Box(modifier.defaultMinSize(minHeight = 44.dp).clickable(null, null, role = Role.Button, onClick = onClick), Alignment.CenterStart) {
         Text(text, color = palette.brand, style = style)
     }
 }

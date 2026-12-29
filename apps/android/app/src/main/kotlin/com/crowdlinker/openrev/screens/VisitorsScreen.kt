@@ -122,7 +122,7 @@ fun VisitorsScreen() {
                 if (showsMoney) CustomersOnly(customersOnly) { customersOnly = it }
             }
         }
-        state.range?.limitedFrom?.let { first -> item("range") { RangeNote(first, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) } }
+        state.range?.limitedFrom?.let { first -> item("range") { RangeNote(first, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) } }
         itemsIndexed(state.items, { _, visitor -> "visitor ${visitor.id}" }) { index, visitor ->
             CompositionLocalProvider(LocalCurrency provides state.currency) {
                 GroupRow(index == 0, index == state.items.lastIndex, Modifier.outdated(state.isOutdated).testTag("visitor-row"), { go(Route.Visitor(visitor.id, visitor.displayName)) }) {

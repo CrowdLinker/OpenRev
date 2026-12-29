@@ -3,7 +3,8 @@
     An OpenRev at home often has no certificate. Android can't allow plain http for local addresses only, so it's allowed here
     and the app itself refuses it for every address that isn't local (NetworkTransport and ServerAddress in the kit).
 -->
-<network-security-config>
+<network-security-config xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="AcceptsUserCertificates,InsecureBaseConfiguration">
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

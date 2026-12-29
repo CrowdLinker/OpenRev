@@ -75,8 +75,8 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
         val oldToken = replacing?.let(store::token)
         val isSameKey = oldToken == token
         val added = Account(
-            id = replacing?.id ?: account.id, address = account.address, kind = account.kind, isPaired = account.isPaired || (isSameKey && replacing?.isPaired == true),
-            keyId = if (isSameKey) replacing?.keyId ?: account.keyId else account.keyId, websites = account.websites,
+            id = replacing?.id ?: account.id, address = account.address, kind = account.kind, isPaired = account.isPaired || (isSameKey && replacing.isPaired),
+            keyId = if (isSameKey) replacing.keyId else account.keyId, websites = account.websites,
         )
         withContext(Dispatchers.IO) { store.keep(token, added) }
         if (replacing != null && !isSameKey) {
@@ -115,6 +115,11 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
     private fun keep(ids: Set<String>) {
         withoutRevenue = ids
         preferences.edit { putStringSet(WITHOUT_REVENUE, ids) }
+    }
+
+    /** The app goes to the background. */
+    fun leave() {
+        scope.launch { refreshWidgets() }
     }
 
     /** Someone opened the app again, perhaps after days. */

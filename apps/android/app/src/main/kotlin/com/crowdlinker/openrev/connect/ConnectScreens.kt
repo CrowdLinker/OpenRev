@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.R
@@ -190,7 +189,7 @@ fun ConnectSheet(onClose: () -> Unit) {
                                 token = it
                                 problem = null
                             },
-                            "ort_…", Modifier.focusRequester(focus).testTag("token"), "Token", KeyboardType.Password, ImeAction.Go, PasswordVisualTransformation(),
+                            "ort_…", Modifier.focusRequester(focus).testTag("token"), "Token", KeyboardType.Password, ImeAction.Go, isSecret = true,
                         ) { connect(found) }
                     }
                     Line(start = 16.dp)

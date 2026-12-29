@@ -27,8 +27,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -63,12 +65,13 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppSheet(onClose: () -> Unit, isTall: Boolean = true, mayClose: Boolean = true, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    val state = rememberModalBottomSheetState(isTall) { mayClose }
+    val state = rememberBottomSheetState(
+        SheetValue.Hidden, if (isTall) setOf(SheetValue.Hidden, SheetValue.Expanded) else setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded), { mayClose },
+    )
     val scope = rememberCoroutineScope()
     val close: () -> Unit = remember(onClose) {
         {
             scope.launch { state.hide() }.invokeOnCompletion { onClose() }
-            Unit
         }
     }
     ModalBottomSheet(
@@ -159,16 +162,17 @@ fun FormValue(title: String, value: String) {
     }
 }
 
-/** Plain text to type, without a frame of its own. */
+/** Plain text to type, without a frame of its own. The screens hold the text, which the newer kind of field wants to do itself. */
+@Suppress("DEPRECATION")
 @Composable
 fun PlainField(
     text: String, change: (String) -> Unit, prompt: String, modifier: Modifier = Modifier, label: String = prompt, type: KeyboardType = KeyboardType.Text, action: ImeAction = ImeAction.Done,
-    hides: VisualTransformation = VisualTransformation.None, submit: () -> Unit = {},
+    isSecret: Boolean = false, submit: () -> Unit = {},
 ) {
     BasicTextField(
         text, change, modifier.fillMaxWidth().semantics { contentDescription = label }, textStyle = Type.body.copy(color = palette.primary), singleLine = true,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = type, imeAction = action),
-        keyboardActions = KeyboardActions { submit() }, visualTransformation = hides, cursorBrush = SolidColor(palette.brand),
+        keyboardActions = KeyboardActions { submit() }, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None, cursorBrush = SolidColor(palette.brand),
         decorationBox = { field ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (text.isEmpty()) Text(prompt, color = palette.tertiary, style = Type.body, maxLines = 1)

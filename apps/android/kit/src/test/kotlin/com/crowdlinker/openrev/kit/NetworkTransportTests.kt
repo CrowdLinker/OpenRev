@@ -88,6 +88,15 @@ class NetworkTransportTests {
         assertEquals(emptyList<String>(), followed)
     }
 
+    @Test fun sendsPlainHttpOnlyToTheLocalNetwork() = test {
+        // Offline, so trying would say "offline".
+        val transport = NetworkTransport(2, isOnline = { false })
+        for (address in listOf("http://stats.example.com/", "http://93.184.216.34/", "http://10.0.0.1.example.com/")) {
+            val refusal = runCatching { transport.send(Request(address, headers = mapOf("Authorization" to "Bearer secret"))) }.exceptionOrNull() as NoAnswer
+            assertEquals(address, NoAnswer.Reason.UNREACHABLE, refusal.reason)
+        }
+    }
+
     @Test fun passesOnWhatWasSentAndAnswered() = test {
         val seen = CompletableFuture<List<String?>>()
         serve("/api/v1/pair") {
