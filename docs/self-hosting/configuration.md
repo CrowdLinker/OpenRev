@@ -32,8 +32,6 @@
 | `REPLAY_PREFIX` | — | Comes before every recording's name in the bucket or folder, for a bucket that also holds other files. |
 | `REPLAY_MONTHLY_MAX` | — (no limit) | Session recordings a month (UTC) of all websites together, for an OpenRev for several people or teams. `0` records nothing. Each website's own limit still applies. See [Limits](../features/session-replay.md#limits). |
 | `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
-| `DEMO_LINK`, `DEMO_LINK_2` | — | Only with `DEMO_MODE`: links in the bar at the top that says the data is made up. A text and an address, like `Our website \| https://example.com`. |
-| `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | "OpenRev demo", a sentence, OpenRev's own picture | Only with `DEMO_MODE`: the page title, and what a shared link to the demo shows. The picture is an `https://` address, best 1200 × 630 pixels. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
 | `GOOGLE_ADS_CONNECT` | off | `1` offers **Connect with Google** for [Google Ads](../revenue/ad-accounts.md) too. Set it once the OAuth client's project has access to the Google Ads API. |
@@ -48,6 +46,8 @@
 | `TRUST_FORWARDED_PREFIX` | `false` | `true`: take that path from each request's `X-Forwarded-Prefix` header, which wins over `BASE_PATH`. Only for a proxy that sets the header and replaces the client's value. |
 | `TRACKER_URL` | the instance's address | Where websites load the tracking script from, when it isn't the dashboard's address. Used in the dashboard's snippets. |
 | `PROXY_AUTH_SECRET` | — | Turns on sign-in through a trusted proxy: the dashboard accepts only signed tokens from the proxy, and OpenRev's own sign-in is off. At least 32 characters, or it's ignored. See [Sign in through a proxy](proxy-sign-in.md), which also lists `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL` and `PROXY_ACCOUNT_URL`. |
+| `DEMO_LINK`, `DEMO_LINK_2` | — | Only with `DEMO_MODE`: links in the bar at the top that says the data is made up. A text and an address, like `Our website \| https://example.com`. |
+| `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | "OpenRev demo", a sentence, OpenRev's own picture | Only with `DEMO_MODE`: the page title, and what a shared link to the demo shows. The picture is an `https://` address, best 1200 × 630 pixels. |
 | `PUBLIC_DIR` | `dist/public` | Location of the built dashboard (advanced). |
 
 ## Cloudflare Workers
