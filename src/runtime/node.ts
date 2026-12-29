@@ -21,6 +21,7 @@ import { nodeSqliteDatabase } from "../server/db/sqlite-node";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
 import type { Database } from "../server/db/types";
 import { basePathConfigFromEnv, basePathProblem } from "../server/lib/base-path";
+import { demoPageFromEnv, demoPageProblems } from "../server/lib/demo-page";
 import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { proxyAuthConfigFromEnv, proxyAuthEnabled, proxyHeaderName, reportProxyAuthProblems } from "../server/lib/proxy-auth";
@@ -172,6 +173,7 @@ async function main() {
       rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
       siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
       demoMode: env.DEMO_MODE === "true",
+      demoPage: demoPageFromEnv(env),
       trustProxy: parseTrustProxy(env.TRUST_PROXY),
       ...googleOAuthConfigFromEnv(env),
       ...adsConfigFromEnv(env),
@@ -203,6 +205,7 @@ async function main() {
 
   const prefixProblem = basePathProblem(rt.config);
   if (prefixProblem) log(prefixProblem);
+  demoPageProblems(env).forEach((problem) => log(problem));
   reportProxyAuthProblems(rt.config, log);
   if (proxyAuthEnabled(rt.config)) log(`Proxy sign-in is on: the dashboard trusts signed identities in ${proxyHeaderName(rt.config.proxyAuth)}`);
 

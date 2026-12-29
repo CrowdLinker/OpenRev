@@ -86,6 +86,10 @@ while the link shows Dashboard or Realtime.
 
 [`DEMO_MODE`](../self-hosting/configuration.md) is for instances with made-up data only, like the live demo. Their share links also have the Visitors tab, with each visitor's name, email and journey, so never turn it on where real people are tracked.
 
+A demo has a slim bar at the top of every page: "This is a demo with made-up data." Set `DEMO_LINK` and `DEMO_LINK_2` to put
+up to two links in it, for example back to your own website. `DEMO_TITLE`, `DEMO_DESCRIPTION` and `DEMO_IMAGE` are what people
+see when someone shares a link to it.
+
 Turn on **Hide revenue on share links** (**Settings → General**) to share traffic without revenue. The link then
 leaves out every revenue figure: revenue and refunds, revenue per visitor and customer counts in every report, MRR,
 lifetime value, payments (in realtime too), funnel steps from the first payment on, and keyword, social and AI

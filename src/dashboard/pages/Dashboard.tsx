@@ -2,7 +2,7 @@ import { History, StickyNote, Star, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { HeatmapLink, WatchLink } from "../components/RecordingsLink";
-import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
+import { BreakdownList, BreakdownPanel, RowsWait } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
@@ -77,7 +77,20 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
   const p = overview?.previous;
   const cur = overview?.currency ?? "USD";
   const d = (k: keyof Metrics) => (c && p ? change(Number(c[k]), Number(p[k])) : null);
-  if (!c) return <div className="h-[88px]" />;
+  if (!c) {
+    // As high as the numbers will be, so that nothing below them moves.
+    return (
+      <div className="invisible grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7" aria-hidden>
+        {Array.from({ length: showRevenue ? 7 : 5 }, (_, i) => (
+          <div key={i} className="px-4 py-3">
+            <div className="text-xs">&nbsp;</div>
+            <div className="mt-1 text-xl sm:text-2xl">&nbsp;</div>
+            <div className="h-4" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7">
       <Kpi label={overview?.range?.estimated ? "Visitors (about)" : "Visitors"} value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
@@ -169,7 +182,7 @@ function GoalsPanel() {
               {showRevenue && <span className="w-20 text-right">Revenue</span>}
             </span>
           </div>
-          <BreakdownList dim="goal" rows={rows} currency={currency} showRevenue={showRevenue} sort="visitors" onSelect={setSelected} />
+          {data ? <BreakdownList dim="goal" rows={rows} currency={currency} showRevenue={showRevenue} sort="visitors" onSelect={setSelected} /> : <RowsWait rows={5} />}
         </>
       )}
       {selected && (
@@ -281,6 +294,21 @@ export function FunnelBars({ results, currency, showRevenue, funnelId }: { resul
   );
 }
 
+/** The room a funnel takes, until its numbers are there. */
+export function FunnelWait({ steps }: { steps: unknown[] }) {
+  return (
+    <div className="space-y-2.5" aria-hidden>
+      {steps.map((_, i) => (
+        <div key={i}>
+          <div className="mb-1 h-5" />
+          <div className="h-6 rounded-md bg-zinc-100 dark:bg-zinc-800" />
+          {i > 0 && <div className="mt-0.5 h-[16.5px]" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Without revenue the server stops a funnel before its first payment step: say so under the bars. */
 export function PaymentStepsHidden({ steps }: { steps: { type: string }[] }) {
   const { canSeeRevenue } = useSite();
@@ -324,6 +352,8 @@ function FunnelPanel() {
           <PaymentStepsHidden steps={current.steps} />
           <RangeNote range={data.range} what="The funnel" />
         </>
+      ) : loading ? (
+        <FunnelWait steps={current.steps} />
       ) : null}
     </div>
   );
@@ -496,6 +526,7 @@ export function DashboardPage() {
         <BreakdownPanel
           id="devices"
           title="Devices"
+          usual={3}
           tabs={[
             { key: "device", label: "Device", dim: "device" },
             { key: "browser", label: "Browser", dim: "browser" },

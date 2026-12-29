@@ -104,7 +104,9 @@ export function RevenuePage() {
             />
           </div>
           {ltv.loading && !ltv.data ? (
-            <Spinner />
+            <div className="min-h-[340px]">
+              <Spinner />
+            </div>
           ) : !ltv.data?.rows.length ? (
             <Empty title="No customers in this period" />
           ) : (
