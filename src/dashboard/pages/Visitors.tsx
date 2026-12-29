@@ -136,13 +136,12 @@ interface Profile {
 }
 
 export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
-  const { statsBase, meta } = useSite();
+  const { statsBase, apiBase, pageBase, meta } = useSite();
   const [, navigate] = useLocation();
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
-  const { site } = useSite();
   const { on, watch } = useReplay();
   // As many as the journey has visits.
-  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
+  const recorded = useApi<{ recordings: Row[] }>(on && watch ? `${apiBase}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
@@ -254,8 +253,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                     <span className="text-xs text-zinc-400">
                       <Flag country={s.country} /> {s.city || countryName(s.country)} · {s.browser} · {duration(Number(s.duration) / 1000)}
                     </span>
-                    {site && recording && (
-                      <a href={recordingLink(site.id, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
+                    {recording && (
+                      <a href={recordingLink(pageBase, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
                         <Play className="h-3 w-3" /> Watch
                       </a>
                     )}

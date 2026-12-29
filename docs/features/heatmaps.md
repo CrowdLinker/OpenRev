@@ -30,7 +30,7 @@ time, and desktop, phone or tablet.
   load can be missing parts, or still show the page before it: delete the picture to get another.
 - Pictures and styles come from your website, as in [recordings](session-replay.md#watching).
 
-Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links and API keys can't.
+Owners and admins can see heatmaps. Viewers can if you allow it in the settings. API keys can't. Share links can't either, except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only.
 
 ## What's measured
 

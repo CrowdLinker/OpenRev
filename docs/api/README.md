@@ -35,6 +35,8 @@ Responses use an envelope:
 { "status": "error", "error": { "code": 401, "message": "Missing or invalid API key" } }
 ```
 
+An address that doesn't exist under `/api/v1` answers `404` with `{ "error": "Not found" }`, without the envelope.
+
 JSON request bodies are limited to 1,000,000 characters (about 1 MB); larger ones get `413`.
 
 ### Signing an app in with a code
