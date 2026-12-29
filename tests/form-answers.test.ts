@@ -10,6 +10,7 @@ import { cleanAnswers, deleteOldAnswers, deleteResponse, deleteResponses, forget
 import { createForm, deleteForm, getForm, updateForm } from "../src/server/services/forms";
 import { ingestEvent } from "../src/server/services/ingest";
 import { deleteSiteStatements } from "../src/server/routes/sites";
+import { clearDay } from "../src/server/services/raw-rows";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { cleanForm } from "../src/shared/forms";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -221,6 +222,62 @@ describe.each([
     // Someone who clicked to open it wants to answer.
     formId = await make({ when: { on: "click", selector: "#feedback" } });
     expect((await send(body("visitor-2"), { DNT: "1" })).json).toEqual({ ok: true });
+  });
+
+  it("can't break the address with names every object has", async () => {
+    // Saving a form refuses such an id. This one got into the database in another way.
+    const stored = (await db.first<{ config: string }>("SELECT config FROM forms WHERE id = ?", [formId]))!;
+    const config = JSON.parse(stored.config);
+    config.questions[0].id = "constructor";
+    await db.run("UPDATE forms SET config = ? WHERE id = ?", [JSON.stringify(config), formId]);
+    await visit("visitor-1");
+    for (const name of ["__proto__", "toString", "valueOf"]) {
+      expect((await send(body("visitor-1", { answers: [{ q: name, choices: [name] }] }))).json).toEqual({ ok: false, reason: "empty" });
+      expect((await send(body("visitor-1", { answers: [{ q: "constructor", choices: [name] }] }))).json).toEqual({ ok: false, reason: "empty" });
+      expect((await send(body("visitor-1", { formId: name }))).status).toBeLessThan(500);
+    }
+    expect((await send(body("visitor-1", { answers: [{ q: "constructor", choices: ["pod"] }] }))).json).toEqual({ ok: true });
+  });
+
+  it("say the same about what doesn't exist and what isn't theirs", async () => {
+    await visit("visitor-1");
+    const paused = await make();
+    await updateForm(db, "site", paused, { status: "paused" });
+    const foreign = await make({}, "another");
+    const reply = async (extra: Record<string, unknown>) => {
+      const { status, json } = await send(body("visitor-1", extra));
+      return [status, json];
+    };
+    const unknown = await reply({ formId: "nothere" });
+    expect(await reply({ formId: paused })).toEqual(unknown);
+    expect(await reply({ formId: foreign })).toEqual(unknown);
+    expect(await reply({ websiteId: "nothere" })).toEqual(unknown);
+    // A visit that isn't there, and one of somebody else.
+    const nobody = await reply({ sessionId: "session-nobody" });
+    expect(await reply({ visitorId: "visitor-2" })).toEqual(nobody);
+    expect(await rows("form_responses")).toEqual([]);
+  });
+
+  it("stay when a visitor who answered consents in a visit in which they had answered too", async () => {
+    await visit("visitor-1");
+    expect((await send(body("visitor-1"))).json).toEqual({ ok: true });
+    await visit(undefined as never, "session-consent", { visitorId: undefined, cookieless: true });
+    expect(await recordAnswer(rt, body("visitor-1", { visitorId: undefined, sessionId: "session-consent" }), { ...meta, optedOut: false }, "r1")).toEqual({ ok: true });
+    await visit("visitor-1", "session-consent", { type: "consent" });
+    // Both are theirs now, and reports count the latest. There's no third one.
+    expect((await rows("form_responses")).map((r) => r.visitor_id)).toEqual(["visitor-1", "visitor-1"]);
+    expect((await recordAnswer(rt, body("visitor-1", { sessionId: "session-consent" }), { ...meta, optedOut: false }, "r2")).ok).toBe(false);
+    expect(await rows("form_responses")).toHaveLength(2);
+  });
+
+  it("stay when old visits become daily totals", async () => {
+    await visit("visitor-1");
+    expect((await send(body("visitor-1"))).json).toEqual({ ok: true });
+    const start = Math.floor(Date.now() / DAY) * DAY;
+    expect(await clearDay(db, "site", start - DAY, start + DAY, Date.now() + DAY, { batches: Infinity, until: Infinity })).toBe(true);
+    expect([await rows("sessions"), await rows("visitors")]).toEqual([[], []]);
+    expect(await rows("form_responses")).toMatchObject([{ visitor_id: "visitor-1", source: "newsletter" }]);
+    expect(await rows("form_answers")).toHaveLength(1);
   });
 
   it("follow the website's exclusions", async () => {
