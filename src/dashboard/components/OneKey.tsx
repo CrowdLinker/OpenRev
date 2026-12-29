@@ -10,6 +10,10 @@ export interface OneKeyInfo {
   sets: string[];
   label: string;
   placeholder: string;
+  /** What the provider calls its test mode. */
+  testName: string;
+  /** Fields worth filling in along with the key. */
+  options: string[];
   keyPage: string;
   steps: string[];
   permissions: { label: string; code?: string; why: string; required?: boolean }[];
@@ -85,6 +89,12 @@ export interface WebhookLeft {
 }
 
 const linkClass = "font-medium text-brand-600 hover:underline dark:text-brand-400";
+
+/** "Live mode", or what the provider calls its test mode. */
+export const modeName = (provider: ProviderInfo, test: boolean) => {
+  const name = test ? (provider.oneKey?.testName ?? "test mode") : "live mode";
+  return name[0].toUpperCase() + name.slice(1);
+};
 
 function Out({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -190,6 +200,7 @@ export function OneKeyForm({
 }) {
   const { oneKey, name } = provider;
   const [key, setKey] = useState("");
+  const [options, setOptions] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -215,7 +226,7 @@ export function OneKeyForm({
     setBusy(true);
     setError(null);
     try {
-      const done = await api<Connected>(`/api/sites/${siteId}/integrations/one-key`, { body: { provider: provider.id, key, integration_id: integration?.id } });
+      const done = await api<Connected>(`/api/sites/${siteId}/integrations/one-key`, { body: { provider: provider.id, key, integration_id: integration?.id, config: options } });
       setKey("");
       onConnected(done);
     } catch (err) {
@@ -261,6 +272,22 @@ export function OneKeyForm({
       <Field label={oneKey.label} help="Stored encrypted and never shown again. You can remove it after connecting, and the webhook keeps working.">
         <input className="input font-mono text-xs" type="password" autoComplete="off" value={key} placeholder={oneKey.placeholder} onChange={(e) => setKey(e.target.value)} aria-label={oneKey.label} />
       </Field>
+      {!integration &&
+        provider.fields
+          .filter((f) => oneKey.options.includes(f.key))
+          .map((f) => (
+            <details key={f.key} className="text-sm">
+              <summary className="cursor-pointer font-medium text-zinc-600 dark:text-zinc-400">{f.label} (optional)</summary>
+              <textarea
+                className="input mt-2 min-h-[64px] font-mono text-xs"
+                value={options[f.key] ?? ""}
+                placeholder={f.placeholder}
+                aria-label={f.label}
+                onChange={(e) => setOptions({ ...options, [f.key]: e.target.value })}
+              />
+              <p className="help">{f.help}</p>
+            </details>
+          ))}
       <ErrorBox error={error} />
       <div className="flex justify-end">
         <Button variant="money" type="submit" loading={busy} disabled={!key.trim()}>
@@ -301,11 +328,11 @@ export function ConnectedView({ siteId, provider, result, onClose, checkout }: {
         <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-money-600" aria-hidden />
         <div>
           <p className="flex flex-wrap items-center gap-2 font-medium">
-            {provider.name} is connected <Badge color={result.test ? "amber" : "green"}>{result.test ? "Test mode" : "Live mode"}</Badge>
+            {provider.name} is connected <Badge color={result.test ? "amber" : "green"}>{modeName(provider, result.test)}</Badge>
           </p>
           <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-400">
             {result.existing ? "This account was already connected to this website, so OpenRev uses that connection. " : ""}
-            {result.test ? "This key is for test mode. Its payments never count as revenue." : `${provider.name} now tells OpenRev about every new sale and refund.`}
+            {result.test ? `This is a ${provider.oneKey?.testName} key. Its payments never count as revenue.` : `${provider.name} now tells OpenRev about every new sale and refund.`}
           </p>
         </div>
       </div>
@@ -403,7 +430,7 @@ export function ManagedNotes({ siteId, integration: i, provider, address, onChan
     </>
   ) : m.state === "key" ? (
     <>
-      {name} no longer accepts the key, or it lacks a permission now. Sales still come in. Importing, trying the checkout and removing the webhook for you don't work until you change it.
+      {name} no longer accepts the key, or it lacks a permission now. Sales still come in. Importing{provider.id === "stripe" && ", trying the checkout"} and removing the webhook for you don't work until you change it.
       <div>
         <Button size="sm" className="mt-1.5" onClick={onKey}>
           Change key
@@ -433,7 +460,7 @@ export function ManagedNotes({ siteId, integration: i, provider, address, onChan
       {m.id && (
         <p className="text-xs text-zinc-500">
           OpenRev made this webhook in {provider.oneKey ? <Out href={provider.oneKey.webhooksPage}>{name}</Out> : name}: <code className="code break-all">{m.id}</code>
-          {!m.has_key && ". It has no key, so OpenRev can't import, try your checkout or check the webhook."}
+          {!m.has_key && ". It has no key, so OpenRev can't import or check the webhook."}
           {m.has_key && m.checked_at && <> · checked {dateTime(m.checked_at)}</>}
         </p>
       )}
@@ -450,7 +477,7 @@ export function KeySettings({ siteId, integration: i, provider, address, onDone 
     return (
       <div>
         <p className="mb-3 text-sm text-zinc-600 dark:text-zinc-400">
-          {i.managed?.has_key ? `Paste a new key of the same ${provider.name} account. The webhook stays the same.` : `Paste a key of the same ${provider.name} account, and OpenRev can import, try your checkout and look after the webhook again.`}
+          {i.managed?.has_key ? `Paste a new key of the same ${provider.name} account. The webhook stays the same.` : `Paste a key of the same ${provider.name} account, and OpenRev can import and look after the webhook again.`}
         </p>
         <OneKeyForm siteId={siteId} provider={provider} integration={i} address={address} onConnected={onDone} />
       </div>
@@ -497,7 +524,7 @@ export function KeySettings({ siteId, integration: i, provider, address, onDone 
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 p-3.5 dark:border-zinc-800">
       <div className="text-sm">
         <div className="font-medium">{provider.oneKey.label}</div>
-        <div className="text-xs text-zinc-500">Stored encrypted, for {i.managed?.test ? "test mode" : "live mode"}.</div>
+        <div className="text-xs text-zinc-500">{modeName(provider, !!i.managed?.test)}. Stored encrypted.</div>
       </div>
       <div className="flex gap-1.5">
         <Button size="sm" onClick={() => setStep("change")}>

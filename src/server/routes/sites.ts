@@ -709,13 +709,20 @@ export function siteRoutes() {
   app.post("/sites/:siteId/integrations/one-key", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
-    const body = await readJson<{ provider?: unknown; key?: unknown; integration_id?: unknown; name?: unknown }>(c);
+    const body = await readJson<{ provider?: unknown; key?: unknown; integration_id?: unknown; name?: unknown; config?: Record<string, string> }>(c);
     const base = publicUrl(c);
+    const provider = getProvider(optionalText(body.provider, "provider") ?? "");
+    const options: Record<string, string> = {};
+    for (const f of provider?.fields ?? []) {
+      const v = provider?.oneKey?.options?.includes(f.key) && settingValue(f, body.config?.[f.key]);
+      if (v) options[f.key] = v;
+    }
     const { row, ...result } = await connectWithKey(rt, site, {
-      provider: optionalText(body.provider, "provider") ?? "",
+      provider: provider?.id ?? "",
       key: optionalText(body.key, "key"),
       integrationId: optionalText(body.integration_id, "connection"),
       name: optionalText(body.name),
+      options,
       base,
     }).catch(oneKeyFail);
     return c.json({ integration: await publicIntegration(rt, row, base), ...result });

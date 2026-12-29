@@ -12,6 +12,7 @@ import {
   ConnectedView,
   KeySettings,
   managedBadge,
+  modeName,
   ManagedNotes,
   OneKeyForm,
   useImport,
@@ -681,7 +682,7 @@ function IntegrationRow({
         <div className="min-w-0 flex-1 basis-52">
           <div className="flex flex-wrap items-center gap-2 font-medium">
             {i.name}
-            {m ? <Badge>{m.test ? "Test mode" : "Live mode"}</Badge> : i.test_mode && <Badge>Test account</Badge>}
+            {m && provider ? <Badge>{modeName(provider, m.test)}</Badge> : i.test_mode && <Badge>Test account</Badge>}
             {!i.enabled ? <Badge>Paused</Badge> : problem ? <Badge color={problem.color}>{problem.text}</Badge> : i.missing.length ? <Badge color="amber">Add {i.missing.join(", ").toLowerCase()}</Badge> : i.last_error ? <Badge color="red">Error</Badge> : i.last_event_at ? <Badge color="green">Receiving events</Badge> : <Badge color="amber">Waiting for first event</Badge>}
           </div>
           <div className="mt-0.5 text-xs text-zinc-500">

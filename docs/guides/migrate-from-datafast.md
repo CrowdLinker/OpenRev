@@ -91,7 +91,7 @@ Stripe Payment Links, Lemon Squeezy checkout links, Gumroad links and Shopify ca
 
 ## 6. Connect your payment providers
 
-DataFast's revenue connections don't carry over. In OpenRev, open **Settings → Revenue → Connect**, pick your provider and follow its guide. For Stripe, paste one key and OpenRev makes the webhook. Otherwise, OpenRev gives you a webhook URL to add in the provider's dashboard. See [Revenue](../revenue/README.md).
+DataFast's revenue connections don't carry over. In OpenRev, open **Settings → Revenue → Connect**, pick your provider and follow its guide. For Stripe and Polar, paste one key and OpenRev makes the webhook. Otherwise, OpenRev gives you a webhook URL to add in the provider's dashboard. See [Revenue](../revenue/README.md).
 
 Some providers support **Import history** to backfill past payments. Payments from before the switch have no OpenRev sessions, so they'll mostly appear as unattributed.
 

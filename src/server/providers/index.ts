@@ -53,6 +53,8 @@ export function providerCatalog() {
           sets: p.oneKey.sets ?? [],
           label: p.oneKey.label,
           placeholder: p.oneKey.placeholder,
+          testName: p.oneKey.testName ?? "test mode",
+          options: p.oneKey.options ?? [],
           keyPage: p.oneKey.keyPage,
           steps: p.oneKey.steps,
           permissions: p.oneKey.permissions,

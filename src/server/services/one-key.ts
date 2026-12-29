@@ -163,7 +163,7 @@ const needOneKey = (provider: PaymentProvider | undefined): PaymentProvider & { 
   return provider as PaymentProvider & { oneKey: OneKey };
 };
 
-const mode = (test: boolean) => (test ? "test mode" : "live mode");
+const mode = (one: OneKey, test: boolean) => (test ? (one.testName ? `the ${one.testName}` : "test mode") : "live mode");
 
 /** Stores new settings, unless someone changed them since they were read. Clears an error, which belonged to the old ones. */
 async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, testMode = row.test_mode): Promise<IntegrationRow> {
@@ -206,7 +206,7 @@ const lacking = (w: RemoteWebhook, events: string[]) => (w.events.includes("*") 
 export async function connectWithKey(
   rt: Runtime,
   site: Site,
-  input: { provider: string; key?: string; integrationId?: string; name?: string; base: string },
+  input: { provider: string; key?: string; integrationId?: string; name?: string; options?: ProviderConfig; base: string },
 ): Promise<Connected> {
   const provider = needOneKey(getProvider(input.provider));
   assertAddress(input.base);
@@ -222,7 +222,7 @@ async function setUp(
   site: Site,
   provider: PaymentProvider & { oneKey: OneKey },
   read: { test: boolean; config: ProviderConfig } | null,
-  input: { integrationId?: string; name?: string; base: string },
+  input: { integrationId?: string; name?: string; options?: ProviderConfig; base: string },
 ): Promise<Connected> {
   const one = provider.oneKey;
   const rows = await rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? AND provider = ? ORDER BY created_at ASC", [site.id, provider.id]);
@@ -236,7 +236,8 @@ async function setUp(
     if (!key) throw new OneKeyError(400, `This connection has no key any more. Paste a ${one.label}.`);
     read = await one.read(key);
   }
-  const { test, config: fromKey } = read;
+  const { test } = read;
+  const fromKey = { ...input.options, ...read.config };
   const remote = await one.list(fromKey);
 
   // The same account again, from a second press, another tab or an earlier set-up by hand: one connection is enough.
@@ -324,7 +325,7 @@ async function assertSameAccount(
 ): Promise<void> {
   const other = "To count both, add this key as a new connection.";
   if (managed) {
-    if (managed.test !== test) throw new OneKeyError(400, `This key is for ${mode(test)}, and this connection is for ${mode(managed.test)}. ${other}`);
+    if (managed.test !== test) throw new OneKeyError(400, `This key is for ${mode(provider.oneKey, test)}, and this connection is for ${mode(provider.oneKey, managed.test)}. ${other}`);
     if (!managed.id || remote.some((w) => w.id === managed.id)) return;
     // Deleted at the provider, or another account's key. The old key tells, if there's one and it still works.
     const known = await provider.oneKey.list(own.config!).catch(() => null);
@@ -341,7 +342,7 @@ async function assertSameAccount(
   if (own.row.last_event_at && own.config?.webhookSecret && !byHand)
     throw new OneKeyError(
       400,
-      `The webhook that sends to this connection isn't in the ${provider.name} account of this key (${mode(test)}). Use a key of the same account, and of the same mode. ${other}`,
+      `The webhook that sends to this connection isn't in the ${provider.name} account of this key (${mode(provider.oneKey, test)}). Use a key of the same account, and of the same mode. ${other}`,
     );
 }
 
