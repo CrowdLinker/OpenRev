@@ -14,10 +14,11 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
-### After 0.4.0: visits in tabs that stay open
+### After 0.4.0: tabs that stay open, and "Paid back"
 
-Someone who comes back to an open tab after more than 30 minutes in the background now begins a new visit. Before, the old
-visit went on, sometimes for days ([how it works now](../tracking/script-reference.md#when-a-visit-ends)). From the day you update:
+**Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a
+new visit. Before, the old visit went on, sometimes for days
+([how it works now](../tracking/script-reference.md#when-a-visit-ends)). From the day you update:
 
 - **Up:** visits, page views, returning visitors and **Direct**. The bounce rate can go up too: a short look at an old tab is
   a visit with one page.
@@ -27,10 +28,8 @@ visit went on, sometimes for days ([how it works now](../tracking/script-referen
 
 How much changes depends on how long your visitors keep your pages open. Older visits stay as they are.
 
-### After 0.4.0: "Paid back" in Profit
-
-**Paid back** can come sooner than before: renewals that only name their subscription now count for the customer who started
-it. So do their refunds.
+**"Paid back" in Profit** can come sooner than before: renewals that only name their subscription now count for the customer
+who started it. So do their refunds.
 
 ### Upgrading to 0.4.0: emails, forms and WooCommerce
 
