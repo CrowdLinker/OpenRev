@@ -11,7 +11,7 @@ import { invalidateSite, parseSite, type Site } from "../src/server/services/sit
 import { parseRobots, robotsAllow, rulesToKeep } from "../src/server/lib/page-check";
 import { runUptime, stopUptime, watchedPath } from "../src/server/services/uptime";
 import { KEEP_DAYS, lasted, oldUptime, step, type Look, type UptimeState } from "../src/server/services/uptime-state";
-import { d1Db } from "./d1";
+import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -127,7 +127,7 @@ describe("the robots.txt that's kept", () => {
   });
 });
 
-const databases: [string, () => Promise<Database>][] = [["sqlite", async () => testDb()], ["pglite", pgliteDb], ["d1", d1Db], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb] as [string, () => Promise<Database>]] : [])];
+const databases: [string, () => Promise<Database>][] = [["sqlite", async () => testDb()], ["pglite", pgliteDb], ["d1", sharedD1()], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb] as [string, () => Promise<Database>]] : [])];
 for (const [name, open] of databases) {
   describe(`is the website up (${name})`, () => {
     let nr = 0;

@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import Sequencer from "./tests/sequence";
 
 export default defineConfig({
   test: {
@@ -6,5 +7,6 @@ export default defineConfig({
     environment: "node",
     globalSetup: ["tests/pglite-setup.ts"],
     testTimeout: 20000,
+    sequence: { sequencer: Sequencer },
   },
 });
