@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
  * Beware of comparing buyers with all visitors over old days: the buyers' visits are there, and the others' aren't.
  */
 const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
-  "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
+  "routes/sites.ts": [["recent", "totals"], "visitors online, and the install check (also takes a day with totals)"],
   "routes/stats.ts": [["recent"], "visitors online"],
   "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
@@ -27,6 +27,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/export.ts": [["from"], "downloads of visits and events: what is left, and from which day that is"],
   "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
   "services/form-results.ts": [["paid"], "which source the sales of people who answered are credited to"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],

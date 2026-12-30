@@ -95,9 +95,36 @@ async function badge(src: string, opts: { host?: string; response?: Record<strin
   el.connectedCallback();
   const linkBefore = (root as FakeElement | null)?.children.find((c) => c.tagName === "A")?.href;
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const link = (root as FakeElement | null)?.children.find((c) => c.tagName === "A")?.href;
-  return { fetched, linkBefore, link, ready: el.getAttribute("data-ready") !== null };
+  const a = (root as FakeElement | null)?.children.find((c) => c.tagName === "A");
+  const link = a?.href;
+  const seen = a?.children.map((c) => c.textContent).filter(Boolean).join(" ");
+  return { fetched, linkBefore, link, seen, label: a?.getAttribute("aria-label"), ready: el.getAttribute("data-ready") !== null };
 }
+
+describe("a badge everyone can read", () => {
+  it("says what it shows, and then what it does", async () => {
+    const { seen, label } = await badge("https://openrev.example/js/badge.js");
+    expect(seen).toBe("3 online · 1,297 visitors today · stats →");
+    expect(label).toBe(`${seen} Open the public analytics dashboard.`);
+  });
+
+  it("has enough contrast for its text in both themes", () => {
+    const luminance = (hex: string) => {
+      const full = hex.length === 4 ? hex.replace(/[^#]/g, "$&$&") : hex;
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const themes = [...badgeCode.matchAll(/--bg:(#\w+);--border:#\w+;--text:(#\w+);--strong:(#\w+);--link:(#\w+)/g)];
+    // Light, dark, and dark by the device's setting.
+    expect(themes).toHaveLength(3);
+    for (const [, bg, ...texts] of themes) {
+      for (const text of texts) {
+        const [high, low] = [luminance(bg), luminance(text)].sort((a, b) => b - a);
+        expect((high + 0.05) / (low + 0.05), `${text} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
 
 describe("badge script address", () => {
   it("loads its numbers from the address the script came from", async () => {

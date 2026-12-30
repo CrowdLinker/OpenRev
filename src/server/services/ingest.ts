@@ -13,7 +13,7 @@ import { unnameErased, wasErased } from "./erase";
 import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
 import { adoptErrors, recordErrors } from "./page-errors";
-import { attachVisitorToPayments } from "./payments";
+import { attachVisitorToPayments, VISIT_EXISTS } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
@@ -494,9 +494,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       if (await wasErased(db, site.id, { visitorId, email })) break;
       if (ref) {
         statements.push({
-          sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)
+          sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at)
+                SELECT ?, ?, ?, ?, CAST(? AS BIGINT) WHERE ${VISIT_EXISTS}
                 ON CONFLICT (site_id, ref) DO NOTHING`,
-          params: [site.id, ref, visitorId, sessionId, now],
+          params: [site.id, ref, visitorId, sessionId, now, sessionId, site.id],
         });
       }
       if (email) {
@@ -543,8 +544,9 @@ function eventInsert(
   status: number | null = null,
 ): Statement {
   return {
-    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status],
+    sql: `INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status)
+          SELECT ?, ?, ?, ?, CAST(? AS BIGINT), ?, ?, ?, ?, ?, CAST(? AS INTEGER) WHERE ${VISIT_EXISTS}`,
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status, sessionId, siteId],
   };
 }
 
@@ -614,8 +616,9 @@ export async function recordServerGoal(
       : { before: [], after: [] };
   await rt.db.batch([
     ...late.before,
-    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
+    // First the visit: erasing the visitor then waits for the goal, and finds it.
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
+    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
     ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
