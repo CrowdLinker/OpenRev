@@ -163,7 +163,9 @@ export type AppEnv = {
     site: Site;
     /** True on public share links: personal data (names, emails) is hidden. */
     isPublic: boolean;
-    /** False on share links with "Hide revenue on share links" and for members without "Can see revenue" (lib/revenue.ts). */
+    /** On a share link: which one (services/share-links.ts). "" for the website's own. */
+    shareLinkId: string;
+    /** False on share links that hide revenue and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
     /** What the signed-in member, or the API key's creator, is on `site`. Not set on share links. */
     role?: Role;

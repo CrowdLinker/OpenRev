@@ -58,7 +58,7 @@ keywords, social posts and AI visits.
 
 ## Public dashboards
 
-**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
+**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time, or give it a **New address**. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
 
 ### What the link shows
 
@@ -80,33 +80,71 @@ A few reports appear on more than one tab, and stay available while any of those
 | Social posts, crawlers | Social, Crawlers |
 
 Funnel definitions and goal names (the #1 KPI included) are only sent to links that show a tab using them. Revenue and MRR stay off while
-**Hide revenue on share links** (below) is on, whatever you pick. Only members who can see revenue can add the Revenue
+**Hide revenue on the public dashboard** (below) is on, whatever you pick. Only members who can see revenue can add the Revenue
 or MRR tab; anyone who manages the website can remove a tab. The [live badge](live-badge.md) shows its numbers only
 while the link shows Dashboard or Realtime.
 
-Turn on **Hide revenue on share links** (**Settings → General**) to share traffic without revenue. The link then
+Turn on **Hide revenue on the public dashboard** (**Settings → General**) to share traffic without revenue. The link then
 leaves out every revenue figure: revenue and refunds, revenue per visitor and customer counts in every report, MRR,
 lifetime value, payments (in realtime too), funnel steps from the first payment on, and keyword, social and AI
 revenue. It's removed on the server, and the page has no revenue cards, tabs or columns. The setting only applies to
-share links: team members follow their own **Can see revenue**. The [live badge](live-badge.md) only shows visitor
+the public dashboard: [links for clients](#links-for-clients) have their own choice, and team members follow their own **Can see revenue**. The [live badge](live-badge.md) only shows visitor
 counts, so it's the same either way.
 
 [Costs and profit](../revenue/costs.md) aren't on share links unless you turn on **Show costs and profit** under **What the link
 shows**. That needs **Can see revenue**, and works only while the link shows revenue.
 
 A link that shows revenue publishes it, so only members who can see revenue can create one or turn **Hide revenue on
-share links** off. Admins without **Can see revenue** can turn it on and then create a link without revenue. Members
+the public dashboard** off. Admins without **Can see revenue** can turn it on and then create a link without revenue. Members
 without it don't get the address of a link that shows revenue: Settings says one exists.
 
-To show your numbers to one person instead, such as someone who may buy your business, make a
-[seller's report](seller-report.md): a private link that stays as it was on the day you made it.
+To show your numbers to one person instead, make [a link for them](#links-for-clients). For someone who may buy your
+business there's also the [seller's report](seller-report.md), which stays as it was on the day you made it.
 
 With the link on, you can also embed a [live badge](live-badge.md) ("3 online · 1,297 visitors today · stats →") that links to it.
+
+### Links for clients
+
+Next to the public dashboard, a website can have a link for each client or buyer, up to 200. Make them in **Settings →
+General → Links for clients**:
+
+![Links for clients in Settings: Acme's shows traffic with a password, the buyer's shows revenue until a last day](../assets/screenshots/share-links.png)
+
+<img src="../assets/screenshots/share-links-phone.png" width="320" alt="The same list on a phone">
+
+Each link has:
+
+- **A name**, such as "Client: Acme". Only owners and admins see it. It's never sent to the link.
+- **Its own tabs**, picked as [above](#what-the-link-shows). A new link starts with the Dashboard only.
+- **Show revenue**, off unless you turn it on, whatever the public dashboard does. Costs and profit are a separate choice.
+- **A last day** (optional). After it, the link stops working.
+- **A password** (optional), of at least 8 characters. Send it another way than the link. Whoever typed it once isn't
+  asked again in that browser tab for 7 days, or until you change the password. Links with a password have no
+  [live badge](live-badge.md).
+
+You can switch a link off and on, give it a **New address** when it ended up with the wrong person, or delete it. The
+other links and the public dashboard stay as they are. A link that was switched off, deleted or has ended answers as if
+it had never existed.
+
+The list shows how often each link was opened, and when last. That's all OpenRev stores: nothing about who opened it. Your
+own visits count too, and loading the page again is another opening. The public dashboard's link has the same count, which
+starts when you update to a version that has it.
+
+A link keeps working when the person who shared it leaves the team or loses **Can see revenue**, so a client's report
+doesn't disappear. The list says who shared each link, and says so when that person is gone or can't see revenue anymore.
+Switch the link off if it shouldn't work without them.
+
+When a link is closed, or its password changes, pages that are already open get no more data. They close with their next
+request, on the Dashboard within 15 seconds while it's in view.
+
+Links for clients follow the same rules as the public dashboard: they only read, and never show names, emails, visitors,
+recordings or what people answered in [forms](forms.md). Links that show revenue are for members who can see revenue: other
+admins see that there is one, without its address, and can only switch it off or delete it.
 
 ### Demo instances
 
 [`DEMO_MODE`](../self-hosting/configuration.md) is for an instance with made-up data only, like the live demo. Never turn it
-on where real people are tracked: its share links have five more tabs.
+on where real people are tracked: its share links can have five more tabs.
 
 | Tab | What anyone with the link sees |
 |---|---|
