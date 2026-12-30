@@ -50,6 +50,7 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/breakdown/goal?period=today", ["dashboard"]],
   ["stats/goals/signup/properties?period=today", ["dashboard"]],
   ["stats/live", ["dashboard"]],
+  ["stats/timing?period=today", ["dashboard"]],
   ["stats/search-keywords?period=today", ["dashboard"]],
   ["stats/notes?period=today", ["dashboard"]],
   ["stats/realtime", ["realtime"]],
@@ -146,6 +147,11 @@ describe.each([
     expect(hidden.customers).toBeUndefined();
     for (const path of ["payments", "ltv", "mrr", "mrr/breakdown"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
     expect((await visit(without.token, "stats/realtime")).text).not.toContain("4900");
+    // When people buy is about buyers: only with revenue.
+    const [blind, full] = [await visit(without.token, "stats/timing?period=today"), await visit(withIt.token, "stats/timing?period=today")];
+    expect([blind.status, full.status]).toEqual([200, 200]);
+    expect(full.text).toMatch(/purchases|customers|revenue|payments/);
+    expect(blind.text).not.toMatch(/purchases|customers|revenue|payments|conversion/);
     expect((await visit(withIt.token, "stats/overview?period=today")).json.current.revenue).toBe(4900);
 
     await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true, shareSections: ["realtime"] } } });

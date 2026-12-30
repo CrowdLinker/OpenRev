@@ -72,7 +72,7 @@ A few reports appear on more than one tab, and stay available while any of those
 | Data | Shared with |
 |---|---|
 | Totals and breakdowns by source, page, location, device and so on | Dashboard or Revenue (the Revenue tab shows revenue per source) |
-| Chart, goals, search keywords, notes and the visitors-online counter | Dashboard |
+| Chart, goals, search keywords, notes, the visitors-online counter, new and returning visitors, and when people come and buy | Dashboard |
 | Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
 | Realtime feed | Realtime |
 | Payments and lifetime value | Revenue |
