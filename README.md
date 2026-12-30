@@ -39,7 +39,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
   <tr>
     <td width="33%" valign="top">
       <h4>💸 Revenue by source</h4>
-      Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
+      Stripe, Lemon Squeezy, Polar, Paddle, Shopify, RevenueCat and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
       <h4>📈 Profit after costs</h4>
@@ -239,6 +239,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | [Paystack](docs/revenue/paystack.md) | Charges, refunds | ✅ (beta) |
 | [Razorpay](docs/revenue/razorpay.md) | Payments, subscriptions, invoices, refunds | |
 | [WooCommerce](docs/revenue/woocommerce.md) | Orders, refunds | |
+| [RevenueCat](docs/revenue/revenuecat.md) (beta) | App subscriptions, renewals, one-time purchases, refunds | |
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
 

@@ -158,6 +158,40 @@ export async function linkCustomer(db: Database, siteId: string, p: PaymentRow):
   return linked;
 }
 
+/**
+ * After a subscription's first payment was stored: renewals that came before it were credited to the visitor they named,
+ * which may be a new one since the app was installed again. They and their refunds go to who bought (NormalizedPayment.subscriptionFirst).
+ * The payment itself is safe by then, so a failure here never fails the request that brought it.
+ */
+export async function renewalsFollowFirst(db: Database, siteId: string, p: PaymentRow): Promise<void> {
+  if (!p.subscription_id || !p.visitor_id || p.match_set_by) return;
+  try {
+    const renewals = await db.all<PaymentRow>(
+      `SELECT * FROM payments WHERE site_id = ? AND subscription_id = ? AND provider = ? AND type = 'renewal' AND ts > ?
+          AND last_session_id IS NOT NULL AND match_set_by IS NULL AND visitor_id <> ?
+          AND NOT EXISTS (SELECT 1 FROM payments f WHERE f.site_id = payments.site_id AND f.subscription_id = payments.subscription_id AND f.provider = payments.provider
+                            AND f.type <> 'refund' AND f.visitor_id IS NOT NULL AND f.match_set_by IS NULL AND f.ts < ?)
+        ORDER BY ts LIMIT ${MOST}`,
+      [siteId, p.subscription_id, p.provider, Number(p.ts), p.visitor_id, Number(p.ts)],
+    );
+    for (const r of renewals) {
+      const s = await attributionSessions(db, siteId, p.visitor_id, Number(r.ts));
+      if (!s.last) continue;
+      const set = "UPDATE payments SET visitor_id = ?, first_session_id = ?, last_session_id = ?, touch_session_id = ?";
+      const to = [p.visitor_id, s.first, s.last, s.touch];
+      await db.batch([
+        { sql: `${set}, match_method = 'customer' WHERE id = ? AND visitor_id = ? AND match_set_by IS NULL`, params: [...to, r.id, r.visitor_id] },
+        {
+          sql: `${set} WHERE site_id = ? AND subscription_id = ? AND provider = ? AND type = 'refund' AND refund_of IN (?, ?) AND visitor_id = ? AND match_set_by IS NULL`,
+          params: [...to, siteId, p.subscription_id, p.provider, r.transaction_id, r.ref ?? r.transaction_id, r.visitor_id],
+        },
+      ]);
+    }
+  } catch (err) {
+    console.error(`[openrev] couldn't link the renewals of ${p.id}:`, err);
+  }
+}
+
 /** Has explainOldPayments look at the customer's payments without a visit again. */
 export function leaveToJob(siteId: string, p: Pick<PaymentRow, "id" | "provider" | "customer_id" | "subscription_id">): Statement {
   return {

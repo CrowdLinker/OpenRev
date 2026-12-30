@@ -1368,6 +1368,15 @@ CREATE INDEX IF NOT EXISTS error_visits_visitor ON error_visits (site_id, visito
 CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
 `,
   },
+  {
+    // 42 to 44 are taken by other work.
+    id: 45,
+    name: "the part of a payment that counts",
+    // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
+    sql: `
+ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

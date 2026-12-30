@@ -274,6 +274,6 @@ describe("the provider's test mark", () => {
     fetched.mockRestore();
   });
   it("is known for the providers that say they have one", () => {
-    expect(PROVIDERS.filter((p) => p.marksTests).map((p) => p.id).sort()).toEqual(["creem", "gumroad", "lemonsqueezy", "paystack", "shopify", "stripe"]);
+    expect(PROVIDERS.filter((p) => p.marksTests).map((p) => p.id).sort()).toEqual(["creem", "gumroad", "lemonsqueezy", "paystack", "revenuecat", "shopify", "stripe"]);
   });
 });
