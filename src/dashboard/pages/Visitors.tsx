@@ -111,14 +111,16 @@ export function VisitorsPage() {
             </table>
           </div>
         )}
-        <div className="mt-4 flex justify-between">
-          <button disabled={page === 0} onClick={() => setPage(page - 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
-            ← Newer
-          </button>
-          <button disabled={(data?.visitors.length ?? 0) < 50} onClick={() => setPage(page + 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
-            Older →
-          </button>
-        </div>
+        {data && (
+          <div className="mt-4 flex justify-between">
+            <button disabled={page === 0} onClick={() => setPage(page - 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
+              ← Newer
+            </button>
+            <button disabled={(data?.visitors.length ?? 0) < 50} onClick={() => setPage(page + 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
+              Older →
+            </button>
+          </div>
+        )}
       </Card>
     </div>
   );
