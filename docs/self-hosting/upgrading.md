@@ -14,7 +14,18 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
-### Upgrading from 0.3.2 or earlier: ChatGPT ads
+### Upgrading to 0.4.0: emails, forms and WooCommerce
+
+- **Alert emails:** each one now ends with a link that stops it for the reader. It needs `PUBLIC_URL`. With that set,
+  everyone on an alert gets an email of their own ([more](../features/alerts.md#stopping-the-emails)).
+- **Weekly digests** start with why the week was better or worse. You don't have to change anything.
+- **WooCommerce without PHP:** the script in the guide never reported the order. If you pasted it into your shop, replace
+  it with [the new one](../revenue/woocommerce.md#alternative-without-php).
+- **The script through your own domain:** forms need one more file and address ([which ones](../tracking/proxy.md)).
+- **Payment providers** that are connected stay as they are. Stripe, Polar, Paddle and Dodo Payments can also be
+  connected [with one key](../revenue/README.md) now.
+
+### Upgrading to 0.4.0: ChatGPT ads
 
 Clicks on ads in ChatGPT now count as paid: source ChatGPT, channel **Paid Other** ([how](../tracking/channels.md#chatgpt-ads)).
 Without campaign tags they were in **AI** or **Direct** before. If you buy these ads, expect those to go down and
