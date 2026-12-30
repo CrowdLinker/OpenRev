@@ -211,7 +211,11 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
     // Another event of the same try can be the one that says who it was.
     if (f.visitorId || f.ref) {
       const who = (await db.first("SELECT 1 AS yes FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL", [site.id, provider.id, paymentId])) && (await trace(db, site, p));
-      if (who) await db.run(`UPDATE failed_payments SET ${WHO} WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL`, [...whoValues(who), site.id, provider.id, paymentId]);
+      if (who) {
+        await db.run(`UPDATE failed_payments SET ${WHO} WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL`, [...whoValues(who), site.id, provider.id, paymentId]);
+        // They may have been erased while this ran.
+        if (await isOfErased(db, site.id, p)) await db.run("DELETE FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ?", [site.id, provider.id, paymentId]);
+      }
     }
     return null;
   }
@@ -301,7 +305,7 @@ const oldest = (rt: Runtime, now: number) => (rt.config.retentionDays && rt.conf
 const dayBefore = (cutoff: number) => new Date(cutoff - DAY).toISOString().slice(0, 10);
 
 /** Queries that one row may need, with room to spare. */
-const ROW_QUERIES = 16;
+const ROW_QUERIES = 20;
 
 export async function lookAtFailedPayments(rt: Runtime, now = Date.now()): Promise<typeof UNFINISHED | void> {
   await forget(rt, now);
@@ -378,6 +382,8 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
       `UPDATE failed_payments SET counts = 1, reason = COALESCE(?, reason)${who ? `, ${WHO}` : ""} WHERE ${same}`,
       [answer.reason ?? null, ...(who ? whoValues(who) : []), ...mine],
     );
+    // They may have been erased while this ran.
+    if (who && (await isOfErased(db, site.id, p))) return await db.run("DELETE FROM failed_payments WHERE id = ?", [row.id]), true;
     if (answer.settled && row.status === "open") await settleFailed(db, site.id, row.provider, { ...answer.settled, paymentId: row.payment_id });
     // The visitor is only known now, and may have bought with another checkout since.
     else if (who && row.kind === "first") {
