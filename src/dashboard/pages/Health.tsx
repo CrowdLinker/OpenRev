@@ -1,5 +1,5 @@
 import { CheckCircle2, HeartPulse, Info } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Button, Card, cx, Empty, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -253,6 +253,13 @@ const REASONS: Record<string, string> = { unreachable: "no answer", certificate:
 function WatchedPage({ path, onChange }: { path: string; onChange: () => void }) {
   const { site, reloadSite } = useSite();
   const [value, setValue] = useState(path);
+  // The path as it was loaded or saved last. What was typed since then stays when the report is loaded again.
+  const known = useRef(path);
+  useEffect(() => {
+    const before = known.current;
+    known.current = path;
+    setValue((v) => (v === before ? path : v));
+  }, [path]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   return (
@@ -264,6 +271,7 @@ function WatchedPage({ path, onChange }: { path: string; onChange: () => void })
         setError(null);
         try {
           await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { uptimePath: value } } });
+          known.current = value;
           reloadSite();
           onChange();
         } catch (err) {
@@ -287,7 +295,7 @@ function WatchedPage({ path, onChange }: { path: string; onChange: () => void })
 
 /** Whether the website is up, from a look every few minutes. */
 function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () => void }) {
-  const { role, isPublic } = useSite();
+  const { site, role, isPublic } = useSite();
   const measured = up.periods.some((p) => p.up !== null);
   const why = {
     refused: 'Your website turns OpenRev away, so there\'s no telling. If you use a firewall or bot protection, allow "OpenRevBot".',
@@ -317,7 +325,7 @@ function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () =
       said={now}
       onChange={onChange}
     >
-      {up.on && !isPublic && canEdit(role) && <WatchedPage key={up.path} path={up.path ?? "/"} onChange={onChange} />}
+      {up.on && !isPublic && canEdit(role) && <WatchedPage key={site!.id} path={up.path ?? "/"} onChange={onChange} />}
       {measured && (
         <>
           <dl className="grid grid-cols-3 gap-3 pt-1">
@@ -329,25 +337,25 @@ function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () =
               </div>
             ))}
           </dl>
-          {!!up.outages.length && (
-            <div>
-              <h3 className="text-sm font-medium">Last outages</h3>
-              <ul className="mt-1 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
-                {up.outages.map((o) => (
-                  <li key={o.started_at} className="flex flex-wrap items-center gap-x-3 py-1.5">
-                    <span className="min-w-0 flex-1">
-                      {time(o.started_at)}: {typeof o.reason === "number" ? `error ${o.reason}` : (REASONS[o.reason] ?? o.reason)}
-                    </span>
-                    <span className="text-xs text-zinc-500">{o.ended_at === null ? "still down" : `${o.sure ? "about" : "at least"} ${length(o.ended_at - o.started_at)}`}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
           <p className="text-xs text-zinc-500">
             OpenRev looks every {up.every_minutes} minutes at best, from one place. It can miss shorter outages, and those only some visitors have. Times are off by a few minutes. What it couldn't measure isn't counted.
           </p>
         </>
+      )}
+      {!!up.outages.length && (
+        <div>
+          <h3 className="text-sm font-medium">Last outages</h3>
+          <ul className="mt-1 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+            {up.outages.map((o) => (
+              <li key={o.started_at} className="flex flex-wrap items-center gap-x-3 py-1.5">
+                <span className="min-w-0 flex-1">
+                  {time(o.started_at)}: {typeof o.reason === "number" ? `error ${o.reason}` : (REASONS[o.reason] ?? o.reason)}
+                </span>
+                <span className="text-xs text-zinc-500">{o.ended_at === null ? "still down" : `${o.sure ? "about" : "at least"} ${length(o.ended_at - o.started_at)}`}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </Extra>
   );

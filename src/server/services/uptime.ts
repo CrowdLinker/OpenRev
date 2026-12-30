@@ -1,10 +1,10 @@
 import type { Runtime } from "../context";
 import { queriesLeft, together } from "../db/query-budget";
 import type { Database, SqlValue, Statement } from "../db/types";
-import { parseRobots } from "../lib/page-check";
+import { parseRobots, rulesToKeep } from "../lib/page-check";
 import { backAlert, HEALTH_WAITING, sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import { sendNews, tellNews, type Found } from "./health";
-import { checker, isChallenge, isRisky, readable, TURNED_AWAY } from "./health-check";
+import { CHECK_AGENT, checker, isChallenge, isRisky, readable, TURNED_AWAY } from "./health-check";
 import { parseSite, type Site } from "./sites";
 import { lasted, LOOK_EVERY, nextLook, step, stepStatements, type Look, type Step, type UptimeState } from "./uptime-state";
 
@@ -51,20 +51,18 @@ export function watchedPath(raw: unknown, fail: (why: string) => never): string 
 interface Asked {
   look: Look;
   /** What it learned about the website itself. */
-  keep: Pick<UptimeState, "base" | "robotsAt" | "allowed">;
+  keep: Pick<UptimeState, "base" | "robotsAt" | "robots">;
 }
 
 /** Asks for the page once, and once a day for robots.txt before it. */
 export async function ask(rt: Pick<Runtime, "openPage" | "platform">, site: Site, state: UptimeState, now: number, opts: { deadline: number; pauseMs?: number }): Promise<Asked> {
   const path = site.settings.uptimePath ?? "/";
-  let { base, robotsAt, allowed } = state;
-  const answer = (look: Look): Asked => ({ look, keep: { base, robotsAt, allowed } });
-  if (robotsAt === undefined || base === undefined || now - robotsAt >= ROBOTS_EVERY) {
+  let { base, robotsAt, robots } = state;
+  const answer = (look: Look): Asked => ({ look, keep: { base, robotsAt, robots } });
+  if (robotsAt === undefined || robots === undefined || now - robotsAt >= ROBOTS_EVERY) {
     const d = site.domain;
-    let found = false;
     for (const at of base ? [base] : [`https://${d}`, `https://www.${d}`, `http://${d}`, `http://www.${d}`]) {
-      const http = checker(rt, site, opts);
-      const res = await http.open(new URL("/robots.txt", at), true);
+      const res = await checker(rt, site, opts).open(new URL("/robots.txt", at), true);
       if ("failed" in res) {
         if (res.failed === "limit") return answer({ saw: "nothing", why: "server" });
         continue;
@@ -72,28 +70,28 @@ export async function ask(rt: Pick<Runtime, "openPage" | "platform">, site: Site
       const { response, url } = res;
       if (response.status === 429 || isChallenge(response) || (response.status === 200 && !readable(response))) return answer({ saw: "nothing", why: "refused" });
       if (response.status < 500) {
-        if (response.status === 200) {
-          const rules = parseRobots(response.body);
-          http.follows(rules);
-          allowed = !rules.tooMany && http.allowed(new URL(path, at));
-        } else if (response.status !== 401 && response.status !== 403) allowed = true;
+        if (response.status === 200) robots = rulesToKeep(parseRobots(response.body), CHECK_AGENT, path);
+        else if (response.status !== 401 && response.status !== 403) robots = "";
         // Hidden: what it said before still holds. A server that never had one may answer like that too.
-        else allowed ??= true;
+        else robots ??= "";
         robotsAt = now;
         base = response.status < 400 ? url.origin : at;
-        found = true;
       }
       break;
     }
     // Without rules to go by, only a website that was read before is asked: it may be down.
-    if (!found && allowed === undefined) return answer({ saw: "nothing", why: "never" });
+    if (robots === undefined) return answer({ saw: "nothing", why: "never" });
   }
-  if (!allowed) return answer({ saw: "nothing", why: "not_allowed" });
+  const http = checker(rt, site, { ...opts, maxBytes: MAX_BYTES });
+  // Also for the pages it redirects to.
+  http.follows(parseRobots(robots));
+  const page = new URL(path, base);
+  if (!http.allowed(page)) return answer({ saw: "nothing", why: "not_allowed" });
 
-  const res = await checker(rt, site, { ...opts, maxBytes: MAX_BYTES }).open(new URL(path, base), true);
+  const res = await http.open(page, true);
   if ("failed" in res) {
     if (res.failed === "limit") return answer({ saw: "nothing", why: "server" });
-    if (res.failed === "unsure") return answer({ saw: "nothing", why: "refused" });
+    if (res.failed === "unsure") return answer({ saw: "nothing", why: http.allowed(res.url) || isRisky(res.url.pathname) ? "refused" : "not_allowed" });
     // It sends visitors to another website, and does so.
     return answer(res.failed === "elsewhere" ? { saw: "up" } : { saw: "down", reason: res.failed });
   }

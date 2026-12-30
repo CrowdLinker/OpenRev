@@ -121,10 +121,11 @@ On Vercel, jobs start when visits come in, or once a day. A website that's down 
 late or not at all, and the switch says so. With a [cron job every 10 minutes](../self-hosting/vercel.md#scheduled-jobs),
 which needs a paid Vercel plan, it works like elsewhere.
 
-The rules of the [daily look](#a-daily-look-at-your-website) hold here too: only your own domain, `OpenRevBot`, robots.txt
-(read once a day), and no addresses that look like they do something. It reads up to 32 kB of the page. A website
-without visits in the last 30 days isn't asked, and a domain that several websites on one instance have is asked once for
-all of them. While this is on, the daily look doesn't report that your website is down.
+The rules of the [daily look](#a-daily-look-at-your-website) hold here too: only your own domain, `OpenRevBot`,
+robots.txt (read once a day, and followed for redirects too), and no addresses that look like they do something. It
+reads up to 32 kB of the page. A website without visits in the last 30 days isn't asked, and a domain that several
+websites on one instance have is asked once for all of them. While this can tell how your website is, and did so within
+the last hour, the daily look doesn't report that it's down.
 
 OpenRev keeps the outages for 180 days and two numbers per day, not every look. Turning it off keeps them; the time it's off
 isn't measured. Another domain for the website deletes them. In one run, OpenRev looks at up to 5 websites on Cloudflare's Free plan, 12 on

@@ -56,10 +56,10 @@ export interface UptimeState {
   better?: number;
   /** A visitor loaded a page while OpenRev got no answer: when. */
   blind?: number;
-  /** Where it answered (https or not, with or without www.), which robots.txt it had, and when that was read. */
+  /** Where it answered (https or not, with or without www.), what its robots.txt says to OpenRevBot, and when that was read. */
   base?: string;
   robotsAt?: number;
-  allowed?: boolean;
+  robots?: string;
   /** Whether the website has visits, and when a whole month was last searched for one. */
   visits?: boolean;
   visitsAt?: number;
@@ -198,9 +198,9 @@ export async function uptimeReport(db: Database, site: Site, state: UptimeState,
       return {
         days: period,
         /** Of the time that was measured, rounded down: 1 only when no outage was seen. Null when nothing was measured. */
-        up: up + down ? Math.floor((up / (up + down)) * 10_000) / 10_000 : null,
+        up: up + down ? Math.floor((up * 10_000) / (up + down)) / 10_000 : null,
         /** The share of the period that was measured, rounded down too. */
-        measured: Math.min(1, Math.floor(((up + down) / all) * 1000) / 1000),
+        measured: Math.min(1, Math.floor(((up + down) * 1000) / all) / 1000),
       };
     }),
     /** `sure`: false when nobody could look at its end, so it may have been longer. */

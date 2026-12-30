@@ -705,11 +705,12 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
   // Counted back from today's date: when the clocks change, a day has 23 or 25 hours.
   const today = Date.parse(formatLocalDate(site.timezone, now));
   const week = Array.from({ length: 7 }, (_, i) => new Date(today - i * DAY).toISOString().slice(0, 10));
+  // The outages that ended are in `uptime`, each by itself.
   const [taken, runs, open, over] = await Promise.all([
     errors ? errorsTaken(db, site.id, week) : { collected: false, left_out: [] },
     db.all<{ kind: string; result: string | null }>("SELECT kind, result FROM health_runs WHERE site_id = ?", [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at IS NULL${visible}`, [site.id]),
-    db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ?${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
+    db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ? AND kind <> 'offline'${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
   ]);
   const resultOf = (kind: string) => JSON.parse(runs.find((r) => r.kind === kind)?.result ?? "{}");
   const result = resultOf("data") as RunResult;
@@ -748,8 +749,7 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     ...(opts.errors ? { page_errors: { on: !!errors, ...taken } } : {}),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
-    // The outages are in `uptime`, each by itself.
-    ended: over.filter((r) => r.kind !== "offline").map(problem),
+    ended: over.map(problem),
   };
   return opts.revenue ? report : withoutRevenue(report);
 }

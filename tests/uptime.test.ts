@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { createApp } from "../src/server/app";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import { runsOften } from "../src/runtime/vercel";
@@ -8,6 +8,7 @@ import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { healthReport } from "../src/server/services/health";
 import { runSiteChecks } from "../src/server/services/health-check";
 import { invalidateSite, parseSite, type Site } from "../src/server/services/sites";
+import { parseRobots, robotsAllow, rulesToKeep } from "../src/server/lib/page-check";
 import { runUptime, stopUptime, watchedPath } from "../src/server/services/uptime";
 import { KEEP_DAYS, lasted, oldUptime, step, type Look, type UptimeState } from "../src/server/services/uptime-state";
 import { d1Db } from "./d1";
@@ -102,12 +103,34 @@ describe("the page to ask for", () => {
   });
 });
 
+describe("the robots.txt that's kept", () => {
+  const says = (text: string, path: string) => robotsAllow(parseRobots(text), "OpenRevBot", path);
+  const kept = (text: string, path = "/") => rulesToKeep(parseRobots(text), "OpenRevBot", path);
+
+  it("says the same as the whole one, for OpenRevBot only", () => {
+    const own = "User-agent: *\nDisallow: /\n\nUser-agent: OpenRevBot\nDisallow: /a*/b$\nDisallow: /caf\u00e9%2F\nAllow: /a/c";
+    expect(kept(own)).not.toContain("Disallow: /\n");
+    for (const text of [own, "User-agent: other\nDisallow: /", "", "User-agent: *\nDisallow: /x"])
+      for (const p of ["/", "/a1/b", "/a1/bc", "/a/c", "/caf%C3%A9%2Fx", "/x"]) expect(says(kept(text), p), `${text} ${p}`).toBe(says(text, p));
+  });
+
+  it("is short: of a long one, only whether the page may be opened", () => {
+    const long = (more: string) => `User-agent: *\n${more}\n${Array.from({ length: 900 }, (_, i) => `Disallow: /private/${i}`).join("\n")}`;
+    const open = kept(long(""), "/pricing");
+    expect(open.length).toBeLessThan(4000);
+    expect(["/pricing", "/pricing/", "/pricing/x", "/other"].map((p) => says(open, p))).toEqual([true, true, false, false]);
+    expect(says(kept(long("Disallow: /pricing"), "/pricing"), "/pricing")).toBe(false);
+    expect(says(kept(long("").repeat(3), "/pricing"), "/pricing")).toBe(false);
+  });
+});
+
 const databases: [string, () => Promise<Database>][] = [["sqlite", async () => testDb()], ["pglite", pgliteDb], ["d1", d1Db], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb] as [string, () => Promise<Database>]] : [])];
 for (const [name, open] of databases) {
   describe(`is the website up (${name})`, () => {
     let nr = 0;
     async function setup(settings: Site["settings"] = { uptime: true }, domain = "shop.test") {
       const db: Database = await open();
+      onTestFinished(() => db.close?.());
       const web: Record<string, Partial<PublicResponse> | Error> = { [`https://${domain}/robots.txt`]: { body: "" }, [`https://${domain}/`]: { body: "<h1>Hi" } };
       const asked: string[] = [];
       const sent: { event: string; title: string; text: string; data: Record<string, unknown> }[] = [];
@@ -330,6 +353,31 @@ for (const [name, open] of databases) {
       for (const h of ["http://shop.test", "https://www.shop.test", "http://www.shop.test"]) never.web[`${h}/robots.txt`] = down;
       for (const m of [0, 10, 20]) await never.look(m);
       expect((await never.report(20)).uptime).toMatchObject({ state: "unknown", why: "never", outages: [] });
+    });
+
+    it("follows robots.txt for redirects too, also when it was read before", async () => {
+      const t = await setup();
+      t.web["https://shop.test/robots.txt"] = { body: "User-agent: *\nDisallow: /private\nAllow: /private/open" };
+      t.web["https://shop.test/"] = { status: 302, headers: { location: "/private" } };
+      for (const m of [0, 10]) await t.look(m);
+      expect(t.asked).toEqual(["https://shop.test/robots.txt", "https://shop.test/", "https://shop.test/"]);
+      expect((await t.report(10)).uptime).toMatchObject({ state: "unknown", why: "not_allowed" });
+      t.web["https://shop.test/"] = { status: 302, headers: { location: "/private/open" } };
+      t.web["https://shop.test/private/open"] = {};
+      await t.look(20);
+      expect(t.asked.at(-1)).toBe("https://shop.test/private/open");
+      expect((await t.report(20)).uptime.state).toBe("up");
+    });
+
+    it("lists 50 problems that ended, not counting outages, and says 57% for 57 of 100", async () => {
+      const t = await setup();
+      const add = (kind: string, target: string, ended: number) =>
+        t.db.run("INSERT INTO health_problems (site_id, kind, target, started_at, ended_at, level, detail) VALUES (?, ?, ?, ?, ?, 'high', '{}')", [t.site.id, kind, target, ended - 1, ended]);
+      await add("offline", "", NOW - 1);
+      for (let i = 0; i < 50; i++) await add("not_found", `/p${i}`, NOW - HOUR - i);
+      await t.db.run("INSERT INTO uptime_days (site_id, day, up_ms, down_ms) VALUES (?, '2026-06-10', 57, 43)", [t.site.id]);
+      const r = await t.report();
+      expect([r.ended.length, r.ended.some((p) => p.kind === "offline"), r.uptime.periods[0].up]).toEqual([50, false, 0.57]);
     });
 
     it("asks a domain once for all websites that have it, and one that hangs doesn't hold up the others", async () => {
