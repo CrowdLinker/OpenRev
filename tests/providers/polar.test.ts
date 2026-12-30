@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { fromBase64 } from "../../src/server/lib/crypto";
-import { MAX_POLAR_PRODUCTS, normalizeProductIds, polar } from "../../src/server/providers/polar";
+import { polar } from "../../src/server/providers/polar";
+import { MAX_PRODUCTS } from "../../src/server/providers/products";
+import { leftOutOf } from "../../src/server/services/products";
+import { testDb } from "../helpers";
 import { SESSION, VISITOR, json, makeRequest, standardWebhookHeaders } from "./_helpers";
 
 // Polar secrets look like `whsec_…` but legacy ones are signed with the UTF-8 bytes of the whole string.
@@ -133,7 +136,13 @@ describe("polar product filter (Products to count)", () => {
     type,
     data: { id: "sub_1", customer_id: "cus_polar_1", product_id: productId, product: { id: productId }, metadata: { openrev_visitor_id: VISITOR }, ...data },
   });
-  const parse = (event: unknown, config: Record<string, string> = onlyA) => polar.parse(makeRequest(json(event)), config);
+  const normalizeProductIds = polar.fields.find((f) => f.key === "productIds")!.normalize!;
+  /** What a website without any sale or visitor counts of an event. */
+  const parse = async (event: unknown, config: Record<string, string> = onlyA) => {
+    const result = await polar.parse(makeRequest(json(event)), config);
+    const out = await leftOutOf(await testDb(), "site", "polar", config, result);
+    return out ? { payments: [], goals: [], ignored: out.reason } : result;
+  };
 
   it("cleans the setting: one per line or comma-separated, trimmed, lowercased, without duplicates", () => {
     expect(normalizeProductIds(` ${APP_A.toUpperCase()} , ${APP_B}\n\n${APP_A}\r\n`)).toBe(`${APP_A}\n${APP_B}`);
@@ -143,8 +152,8 @@ describe("polar product filter (Products to count)", () => {
   it("rejects values that aren't product ids, and more than the maximum", () => {
     expect(() => normalizeProductIds(`${APP_A}, Pro plan`)).toThrow(/"pro" is not a Polar product id/);
     expect(() => normalizeProductIds("prod_123")).toThrow(/not a Polar product id/);
-    const many = Array.from({ length: MAX_POLAR_PRODUCTS + 1 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
-    expect(() => normalizeProductIds(many.join("\n"))).toThrow(`At most ${MAX_POLAR_PRODUCTS} products`);
+    const many = Array.from({ length: MAX_PRODUCTS + 1 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(() => normalizeProductIds(many.join("\n"))).toThrow(`At most ${MAX_PRODUCTS} products`);
     expect(normalizeProductIds(many.slice(1).join(","))).toBe(many.slice(1).join("\n"));
   });
 

@@ -40,6 +40,9 @@ webhook event so that a subscription's first payment counts ([details](../revenu
   its MRR until the year it paid for ends.
 - **A later payment** with the same subscription id counts as a reactivation.
 - **Upgrades and downgrades** show up as expansion or contraction when a payment for a new amount arrives.
+- **A subscription that moves to another website's product** ends here at that moment, if you use
+  [Products to count](../revenue/README.md#several-products-in-one-account). Stripe reports the move at once, Polar with the
+  first payment for the new product. If the change itself costs nothing, that's the next renewal.
 - **Refunds don't change MRR.** It measures recurring commitments; [Revenue](dashboard.md) shows refunds.
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
   MRR until its next full renewal. For Stripe, `customer.subscription.updated` tells the plan's full price, so MRR uses

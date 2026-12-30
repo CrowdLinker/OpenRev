@@ -7,6 +7,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig } from "../providers/types";
 import { decryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
 import type { NormalizedPayment, PaymentRow } from "./payments";
+import { onlyListed } from "./products";
 import type { Site } from "./sites";
 
 /**
@@ -118,9 +119,8 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   if ((await sha256Hex(row.config)) !== state.settings) throw new Error("This integration's settings changed since the report was started. Start a new report.");
   const now = Date.now();
   const page = await provider.importHistory(config, state.cursor);
-  const listed = new Map(page.payments.map((p) => [p.transactionId.slice(0, 200), p]));
-  const ids = [...listed.keys()];
-  const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + ids.length, account: state.account ?? page.account ?? null };
+  const counted = new Set((await onlyListed(rt.db, site.id, provider.id, config, page)).payments.map((p) => p.transactionId));
+  const ids = [...new Set(page.payments.map((p) => p.transactionId.slice(0, 200)))];
 
   const stored = new Map<string, PaymentRow>();
   for (let i = 0; i < ids.length; i += CHUNK) {
@@ -131,6 +131,10 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
     );
     for (const r of rows) stored.set(r.transaction_id, r);
   }
+  // With Products to count, what isn't listed isn't missing here. A sale stored before the list changed is still compared.
+  const payments = page.payments.filter((p) => counted.has(p.transactionId) || stored.has(p.transactionId.slice(0, 200)));
+  const listed = new Map(payments.map((p) => [p.transactionId.slice(0, 200), p]));
+  const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + listed.size, account: state.account ?? page.account ?? null };
   const retyped = [...stored.values()].filter((r) => r.subscription_id && r.type === "new" && listed.get(r.transaction_id)?.type === "renewal").map((r) => r.subscription_id!);
   const trials = new Set<string>();
   for (let i = 0; i < retyped.length; i += CHUNK) {
@@ -149,7 +153,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   // A key that doesn't tell the mode: one real payment makes it a live account. Its tests are still marked as tests.
   // Said only at the end: until then, there may be tests on the pages that weren't read.
   if (keyMode === "unknown") {
-    for (const p of page.payments) if (p.test !== undefined && next.seen !== "live") next.seen = p.test ? "test" : "live";
+    for (const p of payments) if (p.test !== undefined && next.seen !== "live") next.seen = p.test ? "test" : "live";
     if (next.done && next.seen) next.mode = next.seen;
   }
 
