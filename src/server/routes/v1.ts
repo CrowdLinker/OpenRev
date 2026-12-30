@@ -15,6 +15,7 @@ import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -292,7 +293,13 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const report = await crawlerReport(c.get("rt").db, q, { timezone: s.timezone, category: c.req.query("category") });
-    return ok(c, report, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
+    const ai_pages = await aiPages(c.get("rt").db, q, {
+      timezone: s.timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return ok(c, { ...report, ai_pages }, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
   });
 
   app.get("/analytics/social", async (c) => {

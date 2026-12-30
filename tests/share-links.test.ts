@@ -61,6 +61,7 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
   ["stats/social?period=today", ["social"]],
   ["stats/crawlers?period=today", ["crawlers"]],
+  ["stats/crawlers/pages?period=today", ["crawlers"]],
   // Never, whatever the link shows
   ["stats/visitors?period=today", []],
   ["stats/visitors/visitor-link-0001", []],
@@ -152,6 +153,11 @@ describe.each([
     expect([blind.status, full.status]).toEqual([200, 200]);
     expect(full.text).toMatch(/purchases|customers|revenue|payments/);
     expect(blind.text).not.toMatch(/purchases|customers|revenue|payments|conversion/);
+    // Nor do the pages that AI reads say what they earned, or allow an order by it.
+    const pages = await visit(without.token, "stats/crawlers/pages?period=today&page_sort=revenue");
+    expect(pages.status).toBe(200);
+    expect(pages.json.sort).toBe("reads");
+    expect(pages.text).not.toMatch(/customers|revenue/);
     expect((await visit(withIt.token, "stats/overview?period=today")).json.current.revenue).toBe(4900);
 
     await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true, shareSections: ["realtime"] } } });

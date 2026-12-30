@@ -7,6 +7,7 @@ import { isValidClientId } from "../lib/ids";
 import { askApple, isAppleToken, isMetaKey, NO_SOURCE, openMeta, playSource, type InstallSource, type SealedMeta } from "../lib/install-source";
 import { RateLimiter } from "../lib/rate-limit";
 import { getSecret } from "./instance";
+import { VISIT_EXISTS } from "./payments";
 import type { Site } from "./sites";
 import type { StatsQuery } from "./stats";
 
@@ -123,10 +124,10 @@ export async function readInstall(rt: Runtime, site: Site, body: IncomingInstall
     appleToken,
     insert: (sessionId) => ({
       sql: `INSERT INTO installs (site_id, id, visitor_id, session_id, ts, app_id, os, kind, ${SOURCE_COLUMNS.join(", ")}, clicked_at, apple_token, sealed, try_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${SOURCE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?, ?)`,
+            SELECT ?, ?, ?, ?, CAST(? AS BIGINT), ?, ?, ?, ${SOURCE_COLUMNS.map(() => "?").join(", ")}, CAST(? AS BIGINT), ?, ?, CAST(? AS BIGINT) WHERE ${VISIT_EXISTS}`,
       params: [
         site.id, id, visitorId, sessionId, now, input.appId, input.os, kind, ...sourceValues(source),
-        source.interaction ? time(body.clickedAt, now) : null, appleToken, sealed ? JSON.stringify(sealed) : null, appleToken ? now + 2 * MINUTE : null,
+        source.interaction ? time(body.clickedAt, now) : null, appleToken, sealed ? JSON.stringify(sealed) : null, appleToken ? now + 2 * MINUTE : null, sessionId, site.id,
       ],
     }),
   };
