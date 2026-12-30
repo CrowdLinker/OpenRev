@@ -32,10 +32,12 @@ for (const v of variants) {
 
 // Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
 for (const name of ["speed", "replay", "heatmap", "forms"]) {
+  // The forms' styles need Chrome 87 or Safari 14.1 anyway (`inset`), so newer code shuts nobody out and is smaller.
+  const target = [name === "forms" ? "es2020" : "es2017"];
   const file = `script.${name}.js`;
   // rrweb's license asks for its notice in every copy.
   const banner = name === "replay" ? { js: "/*! Includes rrweb (https://github.com/rrweb-io/rrweb), MIT License, Copyright (c) 2018 Contributors */" } : {};
-  await run({ banner, entryPoints: [`src/tracker/${name}.ts`], outfile: `${outdir}/${file}`, bundle: true, minify: true, format: "iife", target: ["es2017"], legalComments: "none" }, file);
+  await run({ banner, entryPoints: [`src/tracker/${name}.ts`], outfile: `${outdir}/${file}`, bundle: true, minify: true, format: "iife", target, legalComments: "none" }, file);
 }
 
 // The embeddable live badge (<openrev-badge>), served next to the tracker.

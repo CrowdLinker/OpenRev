@@ -70,12 +70,27 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
   const problem = useMemo(() => notReady(config), [config]);
   const live = stored.status === "live";
 
-  // Closing the tab, not the links here: those ask themselves.
+  // Closing the tab, and every link of the dashboard: the menu's too. Not the browser's "back".
   useEffect(() => {
     if (!changed) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    let sure = false;
+    const warn = (e: BeforeUnloadEvent) => !sure && e.preventDefault();
+    const ask = (e: MouseEvent) => {
+      const link = e.target instanceof Element && e.target.closest<HTMLAnchorElement>("a[href]");
+      // A link that opens somewhere else leaves this page as it is.
+      if (!link || link.target === "_blank" || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      sure = confirm("Leave without saving your changes?");
+      if (sure) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    // Before the links themselves hear of it.
+    document.addEventListener("click", ask, true);
+    return () => {
+      removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", ask, true);
+    };
   }, [changed]);
 
   const save = async (status?: "live" | "paused") => {
@@ -119,7 +134,7 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/forms" onClick={(e) => changed && !confirm("Leave without saving your changes?") && e.preventDefault()} className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Back to all forms">
+        <Link href="/forms" className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Back to all forms">
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <input className="input min-w-0 flex-1 basis-48 !border-transparent !bg-transparent !px-1 !text-lg font-semibold hover:!border-zinc-300 dark:hover:!border-zinc-700" value={name} maxLength={FORM_LIMITS.name} onChange={(e) => (setSaved(false), setName(e.target.value))} aria-label="The form's name. Only you see it" />

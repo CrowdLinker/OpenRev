@@ -77,15 +77,14 @@ const CSS =
   ".b button{min-height:44px;padding:8px 18px}.b .g{background:var(--b);color:var(--i);font-weight:600}.g:disabled{opacity:.45;cursor:default}" +
   ".r{padding:0 20px 14px;text-align:center}div:empty{display:none}" +
   ".z{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}" +
-  "@media(prefers-reduced-motion:no-preference){.c{animation:u .25s ease-out}@keyframes u{from{opacity:0;transform:translateY(16px)}}}" +
+  "@media(prefers-reduced-motion:no-preference){.c{animation:u .25s}@keyframes u{from{opacity:0;transform:translateY(16px)}}}" +
   "@media(forced-colors:active){.on{outline:3px solid Highlight}}";
 /** A sheet at the bottom. Room below for the bar that phones have there. */
 export const PHONE = "dialog,.full{padding:0;align-items:flex-end}.c,.full .c{width:100%;max-height:85%;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom)}.k{grid-template-columns:repeat(6,1fr)}.k label{height:44px}.b .g{flex:1}";
 
 type Child = Node | string | null | false | undefined;
 function fill<E extends Element>(e: E, ...children: Child[]): E {
-  e.textContent = "";
-  for (const child of children) if (child) e.append(child);
+  e.replaceChildren(...(children.filter(Boolean) as Node[]));
   return e;
 }
 function el<K extends keyof HTMLElementTagNameMap>(name: K, attributes: Record<string, string | number | undefined>, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -255,11 +254,11 @@ export function showForm({ words: say, look, questions, paint }: ShownForm, opti
     const { signal } = end;
     doc.addEventListener("keydown", onKey, { capture: true, signal });
     // On a phone, the keyboard comes up over the bottom of the page.
-    const v = window.visualViewport;
-    if (v) v.addEventListener("resize", () => (dialog.style.height = v.height < innerHeight - 1 ? `${v.height + v.offsetTop}px` : ""), { signal });
+    const v = visualViewport;
+    v?.addEventListener("resize", () => (dialog.style.height = v.height < innerHeight - 1 ? `${v.height + v.offsetTop}px` : ""), { signal });
     // It has the page to itself, but nobody asked for a field.
     if (full && !options.focus) card.focus();
-    else if (!options.focus) setTimeout(() => (news.textContent = questions[step] && questions[step].title), 300);
+    else if (!options.focus) setTimeout(() => (news.textContent = questions[step]?.title), 300);
   }
   return { host, close, touched: () => touched, answers: list };
 }
