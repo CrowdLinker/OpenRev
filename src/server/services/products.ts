@@ -1,5 +1,5 @@
 import type { Database, Statement } from "../db/types";
-import { isListed, productFilter, whyNot, type Product, type Sold } from "../providers/products";
+import { countsHere, isListed, productFilter, type Product, type Sold } from "../providers/products";
 import type { ImportPage, ProviderConfig, ProviderResult } from "../providers/types";
 import { getInstanceValue } from "./instance";
 import type { NormalizedPayment } from "./payments";
@@ -65,30 +65,31 @@ async function productsOfSale(sold: Sold | undefined): Promise<Product[]> {
 }
 
 /** For each entry, why the list leaves it out, or null when it counts. */
-async function decide(db: Database, siteId: string, provider: string, list: ReadonlySet<string>, entries: Entry[]): Promise<(LeftOut | null)[]> {
+async function decide(db: Database, siteId: string, provider: string, config: ProviderConfig, entries: Entry[]): Promise<(LeftOut | null)[]> {
   const refunds = entries.filter((e) => e.type === "refund");
   const has = (ids: Set<string>, id: string | null | undefined) => !!id && ids.has(id.slice(0, 200));
   const here = refunds.length ? await storedSales(db, siteId, provider, refunds.flatMap((e) => [e.relatedTransactionId, e.transactionId])) : new Set<string>();
   const out: (LeftOut | null)[] = entries.map(() => null);
-  const unknown: number[] = [];
+  const unknown: { i: number; reason: string; products: Product[] }[] = [];
   for (const [i, e] of entries.entries()) {
     if (e.type === "refund" && (has(here, e.relatedTransactionId) || has(here, e.transactionId))) continue;
     const products = await productsOfSale(e.sold);
-    if (isListed(list, products)) continue;
-    if (products.length && !e.sold?.more) out[i] = { reason: whyNot(e.sold!.what, products), products };
+    const answer = countsHere(config, { what: e.sold?.what ?? "payment", products, more: e.sold?.more });
+    if (answer.counts === true) continue;
+    if (answer.counts === false) out[i] = { reason: answer.reason, products };
     else if (e.type === "refund") out[i] = { reason: "refund of a payment that isn't counted here", products };
-    else unknown.push(i);
+    else unknown.push({ i, reason: answer.reason, products });
   }
   if (!unknown.length) return out;
-  const visitors = await found(db, unknown.map((i) => entries[i].visitorId), (m) => `SELECT id FROM visitors WHERE site_id = ? AND id IN (${m})`, [siteId]);
+  const visitors = await found(db, unknown.map(({ i }) => entries[i].visitorId), (m) => `SELECT id FROM visitors WHERE site_id = ? AND id IN (${m})`, [siteId]);
   const subscriptions = await found(
     db,
-    unknown.map((i) => entries[i].subscriptionId),
+    unknown.map(({ i }) => entries[i].subscriptionId),
     (m) => `SELECT DISTINCT subscription_id FROM payments WHERE site_id = ? AND provider = ? AND subscription_id IN (${m})`,
     [siteId, provider],
   );
-  for (const i of unknown)
-    if (!has(visitors, entries[i].visitorId) && !has(subscriptions, entries[i].subscriptionId)) out[i] = { reason: whyNot(entries[i].sold?.what ?? "payment", []), products: [] };
+  for (const { i, reason, products } of unknown)
+    if (!has(visitors, entries[i].visitorId) && !has(subscriptions, entries[i].subscriptionId)) out[i] = { reason, products };
   return out;
 }
 
@@ -99,7 +100,7 @@ export async function leftOutOf(db: Database, siteId: string, provider: string, 
   if (!list || !sold || !(payments.length || goals.length || links.length || sold.subscription)) return null;
   // An event is for one sale or one subscription.
   const about: Partial<NormalizedPayment> = payments[0] ?? { visitorId: goals[0]?.visitorId, subscriptionId: links[0]?.subscriptionId ?? sold.subscription?.id };
-  return (await decide(db, siteId, provider, list, [{ ...about, sold }]))[0];
+  return (await decide(db, siteId, provider, config, [{ ...about, sold }]))[0];
 }
 
 /** A page of an import without what the list leaves out, and how many payments that were. */
@@ -108,7 +109,7 @@ export async function onlyListed(db: Database, siteId: string, provider: string,
   if (!list) return { ...page, left: 0 };
   const links = (page.links ?? []).filter((l) => !page.payments.some((p) => p.transactionId === l.transactionId));
   const entries: Entry[] = [...page.payments, ...links].map((e) => ({ ...e, sold: page.sold?.get(e.transactionId) }));
-  const verdicts = await decide(db, siteId, provider, list, entries);
+  const verdicts = await decide(db, siteId, provider, config, entries);
   const out = new Set(entries.filter((_, i) => verdicts[i]).map((e) => e.transactionId));
   const payments = page.payments.filter((p) => !out.has(p.transactionId));
   return { ...page, payments, links: page.links?.filter((l) => !out.has(l.transactionId)), left: page.payments.length - payments.length };
