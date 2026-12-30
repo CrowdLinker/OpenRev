@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../../src/server/db/types";
 import { revenuecat } from "../../src/server/providers/revenuecat";
-import { d1Db } from "../d1";
+import { sharedD1 } from "../d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
 import { pgliteDb } from "../pglite";
 import { json, makeRequest, signHex, VISITOR } from "./_helpers";
@@ -233,7 +233,7 @@ describe("RevenueCat events", () => {
 const DATABASES: [string, () => Promise<Database>][] = [
   ["sqlite", testDb],
   ["pglite", pgliteDb],
-  ["d1", d1Db],
+  ["d1", sharedD1()],
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
 
@@ -251,17 +251,20 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
   };
   const at = (day: number, transaction_id: string, over: Json = {}) => ({ purchased_at_ms: START + day * DAY, transaction_id, ...over });
 
-  it("credits a trial's first charge as a new sale, and renewals after it, in any order and sent twice", async () => {
-    const trial = event("INITIAL_PURCHASE", { period_type: "TRIAL", expiration_at_ms: START + 7 * DAY, ...unpaid });
-    const first = event("RENEWAL", at(7, "1001", { is_trial_conversion: true }));
-    const second = event("RENEWAL", at(37, "1002", { is_trial_conversion: false }));
-    for (const order of [[trial, first, first, second, trial], [second, first, trial]]) {
-      const r = await setUp();
-      for (const e of order) await r.send(e, START + 37 * DAY + 10_000);
-      expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"]]);
-      expect(await r.goals()).toEqual(["trial_started"]);
-      expect(await r.mrr(START + 38 * DAY)).toMatchObject({ mrr: 999, subscribers: 1 });
-    }
+  it.each([
+    ["in order, some sent twice", ["trial", "first", "first", "second", "trial"]],
+    ["the other way around", ["second", "first", "trial"]],
+  ] as const)("credits a trial's first charge as a new sale, and renewals after it, %s", async (_order, order) => {
+    const events = {
+      trial: event("INITIAL_PURCHASE", { period_type: "TRIAL", expiration_at_ms: START + 7 * DAY, ...unpaid }),
+      first: event("RENEWAL", at(7, "1001", { is_trial_conversion: true })),
+      second: event("RENEWAL", at(37, "1002", { is_trial_conversion: false })),
+    };
+    const r = await setUp();
+    for (const e of order) await r.send(events[e], START + 37 * DAY + 10_000);
+    expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"]]);
+    expect(await r.goals()).toEqual(["trial_started"]);
+    expect(await r.mrr(START + 38 * DAY)).toMatchObject({ mrr: 999, subscribers: 1 });
   });
 
   it("counts someone who pays long after the trial as a new customer", async () => {
@@ -288,61 +291,62 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     expect((await other.payments()).reduce((n, p) => n + Number(p.revenue), 0)).toBe(999);
   });
 
-  it("refunds the share that the sale was counted with, whatever the setting says by then", async () => {
-    for (const store of ["APP_STORE", "STRIPE"]) {
-      for (const [before, after, amount] of [["proceeds", "gross", 629], ["gross", "proceeds", 999]] as const) {
-        const r = await setUp();
-        await r.configure({ revenue: before });
-        await r.send(event("INITIAL_PURCHASE", { store }));
-        await r.configure({ revenue: after });
-        // RevenueCat's estimate can change too.
-        await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", commission_percentage: 0.12, price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }));
-        expect((await r.payments()).map((p) => Number(p.amount)), `${store} ${before}`).toEqual([amount, -amount]);
-        await r.send(event("RENEWAL", at(30, "1001", { store })));
-        expect(Number((await r.payments()).at(-1)!.amount)).toBe(after === "gross" ? 999 : 629);
-      }
-    }
+  /** The store, the setting at the first event and at the second, and the amount that both then count. */
+  const SHARES = ["APP_STORE", "STRIPE"].flatMap((store) => [[store, "proceeds", "gross", 629] as const, [store, "gross", "proceeds", 999] as const]);
+
+  it.each(SHARES)("refunds the share that the sale was counted with, whatever the setting says by then (%s, first %s)", async (store, before, after, amount) => {
+    const r = await setUp();
+    await r.configure({ revenue: before });
+    await r.send(event("INITIAL_PURCHASE", { store }));
+    await r.configure({ revenue: after });
+    // RevenueCat's estimate can change too.
+    await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", commission_percentage: 0.12, price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }));
+    expect((await r.payments()).map((p) => Number(p.amount))).toEqual([amount, -amount]);
+    await r.send(event("RENEWAL", at(30, "1001", { store })));
+    expect(Number((await r.payments()).at(-1)!.amount)).toBe(after === "gross" ? 999 : 629);
   });
 
-  it("counts the same share of a sale that arrives after its refund", async () => {
-    for (const store of ["APP_STORE", "STRIPE"]) {
-      for (const [before, after, amount] of [["proceeds", "gross", 629], ["gross", "proceeds", 999]] as const) {
-        const r = await setUp();
-        const late = START + 40 * DAY;
-        await r.configure({ revenue: before });
-        await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }), START + DAY);
-        await r.configure({ revenue: after });
-        await r.send(event("INITIAL_PURCHASE", { store }), late);
-        // A later payment has nothing to do with that refund, also when Stripe's id is the same.
-        await r.send(event("RENEWAL", { store, purchased_at_ms: START + 30 * DAY, ...(store === "STRIPE" ? {} : { transaction_id: "1001" }) }), late);
-        expect((await r.payments()).map((p) => Number(p.amount)), `${store} ${before}`).toEqual([amount, -amount, after === "gross" ? 999 : 629]);
-      }
-    }
+  it.each(SHARES)("counts the same share of a sale that arrives after its refund (%s, first %s)", async (store, before, after, amount) => {
+    const r = await setUp();
+    const late = START + 40 * DAY;
+    await r.configure({ revenue: before });
+    await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }), START + DAY);
+    await r.configure({ revenue: after });
+    await r.send(event("INITIAL_PURCHASE", { store }), late);
+    // A later payment has nothing to do with that refund, also when Stripe's id is the same.
+    await r.send(event("RENEWAL", { store, purchased_at_ms: START + 30 * DAY, ...(store === "STRIPE" ? {} : { transaction_id: "1001" }) }), late);
+    expect((await r.payments()).map((p) => Number(p.amount))).toEqual([amount, -amount, after === "gross" ? 999 : 629]);
   });
 
-  it("keeps the latest of refunds and reversals, in any order and at the same time", async () => {
+  describe("refunds and reversals", () => {
     const refund = (hours: number) => event("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + hours * 3_600_000 });
     const reversed = (hours: number) => event("REFUND_REVERSED", { event_timestamp_ms: START + hours * 3_600_000 });
     const late = START + 2 * DAY;
-    const again = await setUp();
-    await again.send(event("INITIAL_PURCHASE"));
-    for (const e of [refund(1), refund(3), reversed(2)]) await again.send(e, late);
-    expect((await again.payments()).map((p) => Number(p.amount))).toEqual([999, -999]);
-    // Only another amount has to be looked up at the provider again.
-    const checked = async () => (await again.rt.db.first<{ checked_as: string }>("SELECT checked_as FROM payments WHERE site_id = ? AND type = 'refund'", [again.siteId]))?.checked_as;
-    await again.rt.db.run("UPDATE payments SET checked_as = 'plain' WHERE site_id = ?", [again.siteId]);
-    await again.send(refund(4), late);
-    expect(await checked()).toBe("plain");
-    await again.send(reversed(5), late);
-    expect(await checked()).toBe("different");
 
-    for (const both of [[refund(1), reversed(2)], [reversed(2), refund(1)]]) {
+    it("keeps the latest, in any order", async () => {
+      const again = await setUp();
+      await again.send(event("INITIAL_PURCHASE"));
+      for (const e of [refund(1), refund(3), reversed(2)]) await again.send(e, late);
+      expect((await again.payments()).map((p) => Number(p.amount))).toEqual([999, -999]);
+      // Only another amount has to be looked up at the provider again.
+      const checked = async () => (await again.rt.db.first<{ checked_as: string }>("SELECT checked_as FROM payments WHERE site_id = ? AND type = 'refund'", [again.siteId]))?.checked_as;
+      await again.rt.db.run("UPDATE payments SET checked_as = 'plain' WHERE site_id = ?", [again.siteId]);
+      await again.send(refund(4), late);
+      expect(await checked()).toBe("plain");
+      await again.send(reversed(5), late);
+      expect(await checked()).toBe("different");
+    });
+
+    it.each([
+      ["the refund first", [refund(1), reversed(2)]],
+      ["the reversal first", [reversed(2), refund(1)]],
+    ])("keeps the latest of two at the same time, %s", async (_order, both) => {
       const r = await setUp();
       await r.send(event("INITIAL_PURCHASE"));
       // Both read before either is stored.
       const db = r.rt.db;
       const batch = db.batch.bind(db);
-      let waiting: (() => void)[] = [];
+      const waiting: (() => void)[] = [];
       db.batch = async (statements) => {
         if (statements.some((s) => s.sql.startsWith("INSERT INTO payments ")) && waiting.length < 2) {
           await new Promise<void>((go) => {
@@ -355,8 +359,7 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
       await Promise.all(both.map((e) => r.send(e, late)));
       expect(waiting).toHaveLength(2);
       expect((await r.payments()).map((p) => Number(p.amount)).sort()).toEqual([0, 999]);
-      waiting = [];
-    }
+    });
   });
 
   it("spreads yearly and weekly plans over months", async () => {
@@ -506,22 +509,23 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     expect(await r.goals()).toEqual([]);
   });
 
-  it("counts a sale whose first tries failed, once and on the day it was made", async () => {
-    // Each try has its own time and signature, and the same event.
-    for (const late of [80 * 60_000, 3 * DAY]) {
-      const r = await setUp();
-      const sale = event("INITIAL_PURCHASE");
-      const raw = json(sale);
-      const first = Math.floor(START / 1000);
-      const old = { "x-revenuecat-webhook-signature": `t=${first},v1=${await signHex("SHA-256", "replay-signing-secret", `${first}.${raw}`)}` };
-      // The first try's own signature is too old by then.
-      await expect(r.raw(START + late, raw, old)).rejects.toThrow("401");
-      expect(await r.payments()).toEqual([]);
-      for (let i = 0; i < 2; i++) await r.send(sale, START + late + i * 60_000);
-      const payments = await r.payments();
-      expect(payments).toHaveLength(1);
-      expect(Number(payments[0].ts)).toBe(START);
-    }
+  // Each try has its own time and signature, and the same event.
+  it.each([
+    ["80 minutes", 80 * 60_000],
+    ["three days", 3 * DAY],
+  ])("counts a sale whose first tries failed, once and on the day it was made, %s later", async (_later, late) => {
+    const r = await setUp();
+    const sale = event("INITIAL_PURCHASE");
+    const raw = json(sale);
+    const first = Math.floor(START / 1000);
+    const old = { "x-revenuecat-webhook-signature": `t=${first},v1=${await signHex("SHA-256", "replay-signing-secret", `${first}.${raw}`)}` };
+    // The first try's own signature is too old by then.
+    await expect(r.raw(START + late, raw, old)).rejects.toThrow("401");
+    expect(await r.payments()).toEqual([]);
+    for (let i = 0; i < 2; i++) await r.send(sale, START + late + i * 60_000);
+    const payments = await r.payments();
+    expect(payments).toHaveLength(1);
+    expect(Number(payments[0].ts)).toBe(START);
   });
 
   it("stores nothing from a request that isn't signed right", async () => {

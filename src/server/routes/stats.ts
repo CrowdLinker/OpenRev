@@ -10,6 +10,7 @@ import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { forReports, isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
@@ -294,6 +295,14 @@ export function statsRoutes() {
     const q = await statsQuery(c, c.get("site"));
     const report = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, installs: !c.get("isPublic") });
     return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
+  });
+
+  app.get("/failed-payments", async (c) => {
+    shared(c, "revenue");
+    requireRevenue(c);
+    const q = await statsQuery(c, c.get("site"));
+    const report = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
 
   app.get("/mrr/breakdown", async (c) => {

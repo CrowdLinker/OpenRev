@@ -24,11 +24,11 @@ export const CACHE_STATUS_HEADER = "X-OpenRev-Cache";
 
 /**
  * The cache key: the request's URL (share token, report, period, filters, in a stable order) under a fingerprint of
- * the website's row and of what else shapes the response. Changing the website's settings (hidden revenue, shared
- * tabs, timezone, the share token itself...) changes the fingerprint, so its old responses are never served again.
+ * the website's row, the link's own row and what else shapes the response. Changing the website's settings or the link
+ * (hidden revenue, shared tabs, timezone, the share token itself...) changes the fingerprint, so its old responses are never served again.
  */
-async function cacheKey(url: URL, site: unknown, demoMode: boolean): Promise<string> {
-  const data = new TextEncoder().encode(JSON.stringify([VERSION, demoMode, site]));
+async function cacheKey(url: URL, stored: unknown, demoMode: boolean): Promise<string> {
+  const data = new TextEncoder().encode(JSON.stringify([VERSION, demoMode, stored]));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   const fingerprint = Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
   const params = new URLSearchParams(url.search);
@@ -44,10 +44,10 @@ function ttlFor(path: string, seconds: number): number {
 /**
  * Serves a public share link's GET request from the runtime's response cache, or runs it and caches a successful
  * answer. Share links are public and read-only, so every viewer of a link gets the same response for the same URL.
- * `site` is the website's row as stored, read for this request, so a disabled or changed link is never served from
+ * `stored` is the website's row as stored, with the link's when it has one, read for this request, so a disabled or changed link is never served from
  * the cache.
  */
-export async function cachedShareStats(c: Context<AppEnv>, next: Next, site: unknown): Promise<Response | void> {
+export async function cachedShareStats(c: Context<AppEnv>, next: Next, stored: unknown): Promise<Response | void> {
   const rt = c.get("rt");
   const cache = rt.responseCache;
   const seconds = rt.config.shareCacheSeconds ?? DEFAULT_SHARE_CACHE_SECONDS;
@@ -56,7 +56,7 @@ export async function cachedShareStats(c: Context<AppEnv>, next: Next, site: unk
   const ttl = ttlFor(c.req.path, seconds);
   let key: string | null = null;
   try {
-    key = await cacheKey(new URL(c.req.url), site, !!rt.config.demoMode);
+    key = await cacheKey(new URL(c.req.url), stored, !!rt.config.demoMode);
     const hit = await cache.match(key);
     if (hit) {
       // A copy with headers that can be changed (the app's middleware adds its own), without the stored max-age.
@@ -74,9 +74,9 @@ export async function cachedShareStats(c: Context<AppEnv>, next: Next, site: unk
 
   await next();
   if (!key || c.res.status !== 200) return;
-  const stored = new Response(c.res.clone().body, c.res);
-  stored.headers.set("Cache-Control", `public, max-age=${ttl}`);
-  stored.headers.delete("Set-Cookie");
+  const copy = new Response(c.res.clone().body, c.res);
+  copy.headers.set("Cache-Control", `public, max-age=${ttl}`);
+  copy.headers.delete("Set-Cookie");
   c.header(CACHE_STATUS_HEADER, "MISS");
-  rt.waitUntil(cache.put(key, stored).catch((err) => console.warn("[openrev] share cache write failed:", err)));
+  rt.waitUntil(cache.put(key, copy).catch((err) => console.warn("[openrev] share cache write failed:", err)));
 }

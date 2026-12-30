@@ -14,7 +14,7 @@ import { deleteOldErrors, errorsTaken, MAX_DAILY, MAX_DIFFERENT, readError } fro
 import { runScheduled } from "../src/server/services/scheduler";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { cleanFile, cleanMessage, isNoise } from "../src/shared/error-text";
-import { d1Db } from "./d1";
+import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -148,7 +148,7 @@ describe("an error from a browser", () => {
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
-  ["d1", d1Db],
+  ["d1", sharedD1()],
   ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : []),
 ] as [string, () => Promise<Database>][])("errors on pages (%s)", (name, makeDb) => {
   let db: Database;

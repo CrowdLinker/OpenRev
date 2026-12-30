@@ -49,6 +49,7 @@ You add the webhook in Paddle yourself, and OpenRev needs no key. This way works
    | `transaction.completed` | Every paid transaction (`origin` tells first purchases from renewals) |
    | `adjustment.created`, `adjustment.updated` | Refunds and chargebacks (counted once Paddle approves them) |
    | `subscription.created`, `subscription.canceled` | Goals: `trial_started`, `subscription_ended` (optional) |
+   | `transaction.payment_failed`, `transaction.canceled` | [Failed payments](#failed-payments) (optional) |
 
 4. Save, open the destination again and copy its **Secret key** (`pdl_ntfset_…`).
 5. In OpenRev click **Edit** on the Paddle integration and paste the secret key.
@@ -129,3 +130,16 @@ await fetch("https://api.paddle.com/transactions", {
 - Renewal transactions are attributed through the Paddle customer id of the first payment when they carry no custom data.
 - Refunds are adjustments with `action: refund` (or `chargeback`). Most refunds need Paddle's approval: they are recorded when `status` becomes `approved` and are linked to the original transaction.
 - The `transaction.completed` webhook does not include the customer's email.
+
+## Failed payments
+
+OpenRev keeps payments that failed apart from sales, and [the Revenue page shows them](README.md#failed-payments-and-refunds). They never count in revenue, MRR or customers.
+
+**Connected with one key?** OpenRev adds the two events to its webhook the next time someone opens **Settings → Revenue**. **By hand?** Add `transaction.payment_failed` and `transaction.canceled` to your destination in Paddle. Without them, sales come in as before.
+
+- A try that fails again is the same problem, as long as it's for the same transaction. **Paid later** means that this transaction was paid.
+- A payment that goes through within an hour is no problem and isn't kept.
+- The reason is in Paddle's event, so OpenRev doesn't have to ask for it.
+- Paddle doesn't say when it has stopped trying. So there's no [Payment failed for good](../features/alerts.md) alert for Paddle.
+
+[What is kept about someone who never paid](../tracking/privacy-and-cookies.md#failed-payments) is little, and it goes after 30 days.

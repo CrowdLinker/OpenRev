@@ -85,6 +85,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/realtime", ["realtime"]],
     ["/payments?period=today", ["revenue"]],
     ["/ltv?period=today", ["revenue"]],
+    ["/failed-payments?period=today", ["revenue"]],
     ["/mrr?period=today", ["mrr"]],
     ["/mrr/breakdown?period=today", ["mrr"]],
     ["/retention?period=today", ["mrr"]],

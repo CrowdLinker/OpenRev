@@ -5,6 +5,7 @@
 | Alert | When | Message |
 |---|---|---|
 | New sale / refund | A payment is recorded | Amount (and original currency), product, source & channel, campaign, location & device, landing page, journey (visits, pageviews, days to convert), customer, provider |
+| Payment failed for good | A bill of a subscription failed, and the provider has stopped trying. Once for each bill. [Stripe](../revenue/stripe.md#failed-payments) so far | Amount, why it failed, how often it was tried, source, channel & campaign, customer |
 | Goal completed | A visitor completes the chosen goal | Goal, source, location, visitor |
 | Traffic spike | A source sends ≥ N× (default 4×) its usual hourly visitors, with at least M visitors (default 20) | Source, visitors last hour vs. average, landing page |
 | Daily / weekly digest | At the chosen hour in the website timezone (weekly: Mondays) | Visitors, revenue, payments, conversion rate, revenue/visitor, top sources — compared with the previous period. The weekly one also says [why the week was better or worse](#the-weekly-digest) |
@@ -14,7 +15,7 @@
 Use **Send test** to check a destination. The last 50 deliveries (and errors) are listed under the alerts. Admins
 without **Can see revenue** don't see the deliveries of payment alerts there, since they carry the amount, nor those of alerts with answers from buyers.
 
-New sale / refund alerts and digests send revenue wherever they go, so only members who can see revenue can set them
+New sale / refund alerts, alerts about unpaid bills, and digests send revenue wherever they go, so only members who can see revenue can set them
 up, change, pause or test them. The [weekly email for yourself](#the-weekly-digest) is the exception, since it follows your own permission. Admins without it can still add goal, answer, traffic spike and Site Health alerts, and delete any alert.
 
 Limits, so that alerts can't be used to flood an inbox or a channel:
@@ -24,6 +25,9 @@ Limits, so that alerts can't be used to flood an inbox or a channel:
 - **Send test** waits once the alert was sent 5 times in the last 10 minutes (tests and real alerts both count);
 - a goal alert is sent up to 30 times an hour. The 30th says that more are paused until the hour is up; the dashboard
   still counts every completion. Goals come from the public tracker, so without this anyone could trigger them;
+- an alert about unpaid bills is sent up to 30 times an hour too. The 30th says so. Those above
+  the limit aren't sent later either, but the
+  [Revenue page](../revenue/README.md#failed-payments-and-refunds) has all of them;
 - alerts about answers have the same limit, and the next alert after the hour says how many answers were left out.
 
 ## New answers
@@ -106,7 +110,7 @@ can also show their own unsubscribe button. The list of deliveries says that som
 Email alerts follow each recipient's **Can see revenue** ([who sees revenue](team-and-sharing.md#who-sees-revenue)).
 Recipients who are members of the website without it:
 
-- get no new sale or refund alerts;
+- get no new sale or refund alerts, and none about unpaid bills;
 - get digests without revenue: visitors and the top sources by visitors, with no revenue, payments, conversion rate,
   revenue per visitor or customers. The weekly digest then explains the change in visitors, and doesn't mention sales
   without a source or payment providers;
@@ -157,7 +161,7 @@ visitor wrote: treat it as untrusted.
 }
 ```
 
-Events: `payment.created`, `payment.refunded`, `goal.completed`, `form.answered`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
+Events: `payment.created`, `payment.refunded`, `payment.failed`, `goal.completed`, `form.answered`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
 
 These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
 `https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look

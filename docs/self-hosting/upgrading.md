@@ -14,6 +14,19 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.4.0: visits in tabs that stay open
+
+Someone who comes back to an open tab after more than 30 minutes in the background now begins a new visit. Before, the old
+visit went on, sometimes for days ([how it works now](../tracking/script-reference.md#when-a-visit-ends)). From the day you update:
+
+- **Up:** visits, page views, returning visitors and **Direct**. The bounce rate can go up too: a short look at an old tab is
+  a visit with one page.
+- **Down:** pages and time per visit.
+- **Sales** stay with the ad or link that brought the customer, unless you chose **Last touch**: then a sale after such a
+  return goes to Direct. Goals after it count for Direct too.
+
+How much changes depends on how long your visitors keep your pages open. Older visits stay as they are.
+
 ### Upgrading to 0.4.0: emails, forms and WooCommerce
 
 - **Alert emails:** each one now ends with a link that stops it for the reader. It needs `PUBLIC_URL`. With that set,
@@ -159,9 +172,9 @@ Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored paymen
 
 ## Exporting data
 
-Owners and admins can download the raw sessions, events, payments, costs and visitors of a website from **Settings → Data**, as CSV or JSON. Payments and costs are only there for people who can see revenue. [Errors on your pages](../features/site-health.md#errors-on-your-pages) aren't in these downloads. The [API](../api/README.md) has visitors, payments and costs too, a page at a time.
+Owners and admins can download the raw sessions, events, payments, failed payments, costs and visitors of a website from **Settings → Data**, as CSV or JSON. Payments, failed payments and costs are only there for people who can see revenue. [Errors on your pages](../features/site-health.md#errors-on-your-pages) aren't in these downloads. The [API](../api/README.md) has visitors, payments and costs too, a page at a time.
 
-- **There's no limit on rows.** Pick the first and the last day, or leave them empty to get everything. Days are in the website's timezone. For visitors, it's everyone who was first seen before the end of the period and last seen after its start. For costs, it's every cost with a day in the period.
+- **There's no limit on rows.** Pick the first and the last day, or leave them empty to get everything. Days are in the website's timezone. For visitors, it's everyone who was first seen before the end of the period and last seen after its start. For costs, it's every cost with a day in the period. For failed payments, it's the day they first failed.
 - **You get the whole file or none.** The page shows how many rows there are and how many it has. It saves the file once it has all of them. If the connection breaks, **Continue** goes on where it stopped. If someone adds, removes or moves a form's questions during a CSV download, it has to start again. Keep the page open until then.
 - **It doesn't slow down counting visits.** Rows are read a few thousand at a time. On Cloudflare D1, it rests in between, so a big table takes some minutes.
 - **Excel** shows 1,048,576 rows of a file at most. Pick a shorter period, or open the file with another program.
