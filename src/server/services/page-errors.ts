@@ -52,10 +52,15 @@ export interface PageError {
 }
 
 /**
- * Ad blockers stop these on purpose, for a good part of all visitors. That isn't an error of the website, and would fill
- * the list.
+ * Ad blockers stop scripts from these on purpose, for a good part of all visitors. That isn't an error of the website,
+ * and would fill the list. Only ads and analytics: a payment or checkout script that doesn't load costs sales, so nothing
+ * a website sells with belongs here (the test has a list).
  */
-const BLOCKED = /^([\w-]+\.)*(google-analytics|googletagmanager|googlesyndication|googleadservices|doubleclick|clarity|hotjar|facebook|segment|mixpanel|amplitude|fullstory|criteo|taboola|outbrain|adroll|licdn|ads-twitter|scorecardresearch|quantserve)\.(com|net|io|ms)$/;
+const BLOCKED = [
+  ...["google-analytics.com", "googletagmanager.com", "googlesyndication.com", "googleadservices.com", "doubleclick.net", "clarity.ms", "hotjar.com", "facebook.net", "segment.com", "segment.io"],
+  ...["mixpanel.com", "mxpnl.com", "amplitude.com", "fullstory.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "adroll.com", "licdn.com", "ads-twitter.com", "scorecardresearch.com", "quantserve.com"],
+];
+const isBlocked = (host: string) => BLOCKED.some((domain) => host === domain || host.endsWith(`.${domain}`));
 
 /** A build puts a new hash into the names of its files. The error is the same one after it. */
 const withoutHash = (file: string) => file.replace(/(^|[./-])(\w{6,})(?=[./])/g, (all, before, word) => (/\d/.test(word) || (word.length === 8 && /[A-Z]/.test(word) && /[a-z]/.test(word)) ? `${before}*` : all));
@@ -71,7 +76,7 @@ export async function readError(input: unknown, page: URL): Promise<PageError | 
   let file = "";
   if (URL.canParse(given)) {
     const url = new URL(given);
-    if (isNoise("", given) || BLOCKED.test(url.hostname)) return null;
+    if (isNoise("", given) || isBlocked(url.hostname)) return null;
     const own = bare(url.hostname) === bare(page.hostname);
     // What's written into the page is named by the page already. Blobs and data have no name.
     if (/^https?:$/.test(url.protocol) && !(own && url.pathname === page.pathname)) file = cleanFile(own ? url.pathname : url.hostname + url.pathname).slice(0, 300);

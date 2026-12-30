@@ -94,12 +94,37 @@ describe("an error from a browser", () => {
     expect(await read({ file: "chrome-extension://abc/x.js" })).toBeNull();
   });
 
-  it("leaves out what ad blockers stop on purpose", async () => {
+  describe("in a script or style that doesn't load", () => {
     const script = (file: string) => read({ kind: "script", message: "ignored", file });
-    expect(await script("https://www.googletagmanager.com/gtag/js")).toBeNull();
-    expect(await script("https://connect.facebook.net/en_US/fbevents.js")).toBeNull();
-    expect(await script("https://js.stripe.com/v3/")).toMatchObject({ kind: "script", message: "", file: "js.stripe.com/v3/" });
-    expect(await script("https://notfacebook.net/a.js")).not.toBeNull();
+    it.each([
+      "https://www.googletagmanager.com/gtag/js",
+      "https://www.google-analytics.com/analytics.js",
+      "https://connect.facebook.net/en_US/fbevents.js",
+      "https://googleads.g.doubleclick.net/pagead/id",
+      "https://static.hotjar.com/c/hotjar-1.js",
+      "https://snap.licdn.com/li.lms-analytics/insight.min.js",
+      "https://www.clarity.ms/tag/abc",
+    ])("is left out when ad blockers stop it on purpose: %s", async (file) => expect(await script(file)).toBeNull());
+    it.each([
+      "https://js.stripe.com/v3/",
+      "https://checkout.stripe.com/checkout.js",
+      "https://cdn.paddle.com/paddle/v2/paddle.js",
+      "https://www.paypal.com/sdk/js",
+      "https://www.paypalobjects.com/api/checkout.js",
+      "https://pay.google.com/gp/p/js/pay.js",
+      "https://applepay.cdn-apple.com/jsapi/v1/apple-pay-sdk.js",
+      "https://x.klarnacdn.net/kp/lib/v1/api.js",
+      "https://js.braintreegateway.com/web/3.97.2/js/client.min.js",
+      "https://checkoutshopper-live.adyen.com/checkoutshopper/sdk/5.0.0/adyen.js",
+      "https://web.squarecdn.com/v1/square.js",
+      "https://checkout.razorpay.com/v1/checkout.js",
+      "https://js.paystack.co/v1/inline.js",
+      "https://app.lemonsqueezy.com/js/lemon.js",
+      "https://gumroad.com/js/gumroad.js",
+      "https://cdn.shopify.com/shopifycloud/checkout-web/assets/app.js",
+      "https://www.google.com/recaptcha/api.js",
+      "https://notfacebook.net/a.js",
+    ])("is kept when a website sells with it: %s", async (file) => expect(await script(file)).toMatchObject({ kind: "script", message: "" }));
   });
 
   it("is the same one in another line, with another number, and after another build", async () => {
