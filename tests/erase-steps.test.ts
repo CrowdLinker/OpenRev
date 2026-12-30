@@ -72,6 +72,7 @@ describe.each([
   /** What stores something about a visitor. A star: it may keep a visitor without a visit and without a name. */
   const STORES: Record<string, () => Promise<unknown>> = {
     "a page view": () => send(),
+    "the first page view of a new visit": () => send({ sessionId: `session-later-${n}` }),
     "a goal": () => send({ type: "goal", name: "signup" }),
     "a click on a link": () => send({ type: "outbound", url: "https://other.example/" }),
     "a success page": () => send({ type: "payment", ref: "cs_jane" }),
@@ -114,7 +115,10 @@ describe.each([
 
   const rows = async () => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, await db.all<Record<string, unknown>>(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id])]))) as Record<string, Record<string, unknown>[]>;
 
-  /** What's left of someone who was erased, as table.column. A visit that goes on, or a new one, is a new visitor's. */
+  /**
+   * What's left of someone who was erased, as table.column. A visit that goes on, or a new one, is a new visitor's.
+   * Without the random ids that stand for erased people: they can spell anything.
+   */
   const left = async () => {
     const all = await rows();
     const visits = new Set(all.sessions.map((s) => s.id));
@@ -124,7 +128,7 @@ describe.each([
       for (const row of list.filter((r) => !r.deleted_at)) {
         for (const [column, value] of Object.entries(row)) {
           if (typeof value !== "string") continue;
-          if (/jane/i.test(value)) found.add(`${table}.${column}: ${value}`);
+          if (/jane/i.test(value.replace(/^erased_[0-9a-z]{16}$/, ""))) found.add(`${table}.${column}: ${value}`);
           if (column === "visitor_id" && !visitors.has(value)) found.add(`${table}.${column} without its visitor`);
           if (column.endsWith("session_id") && !visits.has(value)) found.add(`${table}.${column} without its visit`);
         }
@@ -152,6 +156,33 @@ describe.each([
       }
       expect(step, when).toBeGreaterThan(1);
       expect(step, when).toBeLessThan(100);
+    }
+  });
+
+  // PostgreSQL runs transactions side by side: one doesn't see what the other hasn't committed. SQLite and D1 don't.
+  it.runIf(_name === "postgres").each(Object.keys(STORES))("leaves nothing of %s, in two transactions at once", async (name) => {
+    const store = STORES[name];
+    const erase = () => erasePerson(rt, site, { visitorId: VISITOR });
+    /** Keeps the transactions of `first` open for a moment, and runs `second` meanwhile. */
+    const atOnce = async (first: () => Promise<unknown>, second: () => Promise<unknown>, which: RegExp) => {
+      let open = () => {};
+      const opened = new Promise<void>((resolve) => (open = resolve));
+      const batch: Database["batch"] = (statements) => {
+        if (!statements.some((q) => which.test(q.sql))) return db.batch(statements);
+        setTimeout(open, 100);
+        return db.batch([...statements, { sql: "SELECT pg_sleep(0.4)" }]);
+      };
+      rt.db = Object.assign(Object.create(db), { batch }) as Database;
+      const one = first().finally(open);
+      await opened;
+      rt.db = db;
+      await Promise.all([one, second()]);
+      while (later.length) await Promise.all(later.splice(0));
+    };
+    for (const [when, run] of [["erased during it", () => atOnce(store, erase, /./)], ["stored during the erase", () => atOnce(erase, store, /DELETE FROM sessions/)]] as const) {
+      await start();
+      await run();
+      expect((await left()).found, when).toEqual([]);
     }
   });
 });
