@@ -148,18 +148,18 @@ describe("dodo.importHistory", () => {
   });
 
   it("pages through succeeded payments, then refunds", async () => {
-    const full = Array.from({ length: 100 }, (_, i) => payment(`pay_${i}`, i ? "renewal" : "new"));
+    const full = Array.from({ length: 40 }, (_, i) => payment(`pay_${i}`, i ? "renewal" : "new"));
     const calls = fakeApi([
       [/\/payments\?.*page_number=0/, { items: full }],
-      [/\/payments\?.*page_number=1/, { items: [payment("pay_100", "renewal")] }],
+      [/\/payments\?.*page_number=1/, { items: [payment("pay_40", "renewal")] }],
       [/\/subscriptions\/sub_9$/, { subscription_id: "sub_9", payment_frequency_interval: "Year", payment_frequency_count: 1 }],
       [/\/refunds\?/, { items: [{ refund_id: "ref_1", payment_id: "pay_0", amount: 1500, currency: "USD", status: "succeeded", created_at: "2026-05-02T00:00:00Z", is_partial: false }] }],
     ]);
     const first = await dodo.importHistory!({ apiKey: "dodo_key", environment: "test" }, null);
-    expect(calls[0].url).toBe("https://test.dodopayments.com/payments?page_size=100&page_number=0&status=succeeded");
-    expect(first.payments).toHaveLength(100);
+    expect(calls[0].url).toBe("https://test.dodopayments.com/payments?page_size=40&page_number=0&status=succeeded");
+    expect(first.payments).toHaveLength(40);
     expect(first.payments[0]).toMatchObject({ transactionId: "pay_0", type: "new", email: "linus@example.com", visitorId: VISITOR });
-    // The list has no billing interval: it comes from the subscription, read once for the page's 100 payments.
+    // The list has no billing interval: it comes from the subscription, read once for the page's 40 payments.
     expect(first.payments.every((p) => p.interval?.unit === "year" && p.interval.count === 1)).toBe(true);
     expect(calls.map((c) => c.url)).toEqual([calls[0].url, "https://test.dodopayments.com/subscriptions/sub_9"]);
     expect(first.nextCursor).toBe("payments:1");

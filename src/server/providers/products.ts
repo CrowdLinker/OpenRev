@@ -15,7 +15,7 @@ export const MAX_PRODUCTS = 50;
 export const PRODUCT_PAGES = 5;
 
 /**
- * Payments per page of an import with a list, where the provider may have to be asked about each of them: a Worker on
+ * Payments per page of an import where the provider may have to be asked about each of them: a Worker on
  * Cloudflare's Free plan may make 50 outside requests per run.
  */
 export const IMPORT_PAGE = 40;

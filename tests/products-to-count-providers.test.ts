@@ -320,23 +320,30 @@ describe.each(DATABASES)("products to count (%s)", (_name, makeDb) => {
       expect((await call(at())).json.integrations[0].last_error).toMatch(/^Products to count: OpenRev couldn't find out what was sold/);
     }, 20_000);
 
-    it("Dodo Payments: an import with a list stays within 50 requests a page, and misses nothing", async () => {
+    it.each([
+      ["with a list, asking for each payment", true, 45],
+      ["without a list, with a subscription each", false, 90],
+    ])("Dodo Payments: an import stays within 50 requests a page and misses nothing, %s", async (_case, list, expected) => {
       Object.assign(api, { "/payments?page_size=1": { items: [] }, "/subscriptions?page_size=1": { items: [] }, "/refunds": { items: [] } });
-      const id = (await connect(dodo, dodo.a)).json.integration.id;
-      const all = Array.from({ length: 90 }, (_, n) => (dodo.sale(`p${n}`, [n % 2 ? dodo.b : dodo.a]) as any).data);
-      const listed = all.map((d) => ({ ...d, product_cart: undefined }));
+      const id = (await connect(dodo, list ? dodo.a : "")).json.integration.id;
+      const listed = Array.from({ length: 90 }, (_, n) => {
+        if (list) return { ...(dodo.sale(`p${n}`, [n % 2 ? dodo.b : dodo.a]) as any).data, product_cart: undefined };
+        api[`/subscriptions/sub_${n}`] = { subscription_id: `sub_${n}`, product_id: dodo.a, payment_frequency_interval: "Month", payment_frequency_count: 1 };
+        return { ...(dodo.renewal(`p${n}`, dodo.a, 3) as any).data, subscription_id: `sub_${n}`, payment_frequency_interval: undefined };
+      });
       for (const page of [0, 1, 2]) api[`/payments?page_size=40&page_number=${page}&status=succeeded`] = { items: listed.slice(page * 40, page * 40 + 40) };
       let cursor: string | null = null;
       let imported = 0;
+      let most = 0;
       do {
         calls = [];
         const r: any = await call(at(`/${id}/import`), { body: { cursor } });
         expect(r.status, JSON.stringify(r.json)).toBe(200);
-        expect(calls.length).toBeLessThan(50);
+        most = Math.max(most, calls.length);
         imported += r.json.imported;
         cursor = r.json.nextCursor;
       } while (cursor);
-      expect(imported).toBe(45);
+      expect({ most, imported }).toEqual({ most: 41, imported: expected });
     }, 30_000);
 
     it("Dodo Payments: imports by the same rule, and lists products", async () => {
