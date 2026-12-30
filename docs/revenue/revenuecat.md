@@ -76,6 +76,18 @@ A change only applies to later sales. A refund always takes back the same part t
 
 **Sales from the web.** RevenueCat also sends sales from Stripe, Paddle and its own web checkout. If you connected Stripe or Paddle to OpenRev as well, set **Sales to count** to **Only app stores**. Those sales would count twice otherwise. If another provider is connected already, OpenRev selects this for you. If you connect one later, **Settings → Revenue** tells you.
 
+## Products to count
+
+If one RevenueCat project sells for several apps, and each has its own website in OpenRev, list each website's products in **Products to count**. OpenRev leaves out all others. [How it counts](README.md#several-products-in-one-account) is the same for every provider.
+
+- Use the store's identifier, as RevenueCat shows it under **Product catalog → Products**, such as `com.example.app.monthly`.
+- On **Google Play**, the id includes the plan, such as `premium:monthly`. List each plan.
+- The App Store and Google Play have ids of their own, so list both.
+
+If something is missing, **Settings → Revenue** shows the last sale that was left out, with a button that adds its product.
+
+RevenueCat can also limit a webhook to one app of the project. If each website has its own app there, you can do that instead.
+
 ## How each event counts
 
 | Event | In OpenRev |

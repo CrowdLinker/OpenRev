@@ -1,6 +1,7 @@
 import { intervalFromPeriod } from "../lib/billing";
 import { isValidCurrency, toMinor } from "../lib/currency";
 import type { NormalizedGoal, NormalizedPayment } from "../services/payments";
+import { normalizeProducts, productField, productsOf, type Sold } from "./products";
 import type { PaymentProvider, ProviderConfig, ProviderResult, WebhookRequest } from "./types";
 import { asObject, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -28,6 +29,8 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  * has to cover clocks that are off, and a late try isn't refused.
  */
 const TOLERANCE_SECONDS = 600;
+
+const PRODUCT_ID = "com.example.app.monthly";
 
 /** Events that can change something here, to select on the webhook. */
 const EVENTS = ["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE", "CANCELLATION", "REFUND_REVERSED", "EXPIRATION", "SUBSCRIPTION_EXTENDED"];
@@ -225,6 +228,23 @@ export function parseRevenueCatEvent(body: Obj, config: ProviderConfig = {}): Pr
   }
 }
 
+/**
+ * What an event is for. `product_id` is always there: the store's id, for Google Play with the plan (`premium:monthly`)
+ * (https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields). A purchase or renewal also says what the
+ * subscription is for from then on: a changed plan shows with its first charge.
+ */
+function soldIn(e: Obj, result: ProviderResult): Sold | undefined {
+  const { payments, goals = [], links = [] } = result;
+  // An event that's ignored for another reason, such as one of family sharing, says nothing about the subscription.
+  if (!payments.length && !goals.length && !links.length) return undefined;
+  const type = str(e.type) ?? "";
+  const products = productsOf(e.product_id);
+  const id = str(e.original_transaction_id);
+  const at = payments[0]?.timestamp ?? links[0]?.billedAt ?? toMs(e.purchased_at_ms);
+  const charged = type === "INITIAL_PURCHASE" || type === "RENEWAL";
+  return { what: charged || type === "NON_RENEWING_PURCHASE" ? "purchase" : payments[0]?.type === "refund" ? "refund" : "subscription", products, ...(charged && id && at ? { subscription: { id, at } } : {}) };
+}
+
 export const revenuecat: PaymentProvider = {
   id: "revenuecat",
   name: "RevenueCat",
@@ -261,6 +281,13 @@ export const revenuecat: PaymentProvider = {
       ],
       help: "All stores, unless you choose otherwise. RevenueCat also sends sales from Stripe, Paddle and its own web checkout. If you connected Stripe or Paddle to OpenRev too, choose only app stores, or those sales count twice.",
     },
+    // Any id is taken: every store has its own form, and Stripe's are passed on as they are.
+    productField(
+      "RevenueCat",
+      PRODUCT_ID,
+      (value) => normalizeProducts(value, "RevenueCat", PRODUCT_ID, /^[^\s,]{1,255}$/),
+      "Use the store's identifier as RevenueCat shows it under Product catalog → Products, for Google Play with the plan, such as premium:monthly. The App Store and Google Play have their own ids, so list both.",
+    ),
   ],
   events: EVENTS,
   async verify(req: WebhookRequest, config) {
@@ -268,6 +295,8 @@ export const revenuecat: PaymentProvider = {
   },
   async parse(req, config) {
     const body = parseJson<Obj>(req.rawBody);
-    return body && typeof body === "object" ? parseRevenueCatEvent(body, config) : ignored("invalid JSON");
+    if (!body || typeof body !== "object") return ignored("invalid JSON");
+    const result = parseRevenueCatEvent(body, config);
+    return { ...result, sold: soldIn(asObject(body.event) ?? {}, result) };
   },
 };

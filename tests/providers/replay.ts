@@ -86,6 +86,8 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
     identify: (visitorId: string, sessionId: string, userId: string) => call("/api/events", { websiteId: siteId, type: "identify", visitorId, sessionId, userId, href: "https://shop.example.com/" }),
     /** Changes the connection's settings. */
     configure: (config: Json) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { config }, {}, "PATCH"),
+    /** The connection as Settings shows it. */
+    settings: async () => ((await call(`/api/sites/${siteId}/integrations`)).integrations as Json[]).find((i) => i.id === integrationId)!,
     /** Stored payments, with the utm_source each one is credited to (last touch). */
     payments: () =>
       rt.db.all<PaymentRow & { source: string | null }>(

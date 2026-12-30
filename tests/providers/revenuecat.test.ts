@@ -448,6 +448,55 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     expect((await two.payments())[0]).toMatchObject({ source: null, match_reason: "no_visitor_id" });
   });
 
+  describe("with Products to count", () => {
+    const refund = { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 };
+    const only = async (productIds: string) => {
+      const r = await setUp();
+      await r.configure({ productIds });
+      return r;
+    };
+
+    it("counts the listed products only, and says what was left out", async () => {
+      const r = await only("pro_monthly, premium:monthly");
+      await r.send(event("INITIAL_PURCHASE"));
+      await r.send(event("NON_RENEWING_PURCHASE", { transaction_id: "2000", product_id: "premium:monthly", store: "PLAY_STORE" }));
+      expect((await r.settings()).left_out).toBeNull();
+      for (const type of ["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE"]) {
+        const answer = await r.send(event(type, { transaction_id: `other-${type}`, original_transaction_id: "3000", product_id: "other_app" }));
+        expect(answer.ignored).toBe("purchase for product other_app, which isn't in Products to count");
+      }
+      const other = { transaction_id: "4000", original_transaction_id: "4000", product_id: "other_app" };
+      await r.send(event("INITIAL_PURCHASE", { ...other, period_type: "TRIAL", ...unpaid }));
+      await r.send(event("CANCELLATION", { ...other, cancel_reason: "UNSUBSCRIBE" }));
+      await r.send(event("EXPIRATION", { ...other, ...unpaid }));
+      expect((await r.payments()).map((p) => p.transaction_id)).toEqual(["1000", "2000"]);
+      expect(await r.goals()).toEqual([]);
+      expect(await r.rt.db.all("SELECT 1 FROM payment_links WHERE site_id = ?", [r.siteId])).toEqual([]);
+      expect((await r.settings()).left_out).toMatchObject({ products: [{ id: "other_app" }] });
+    });
+
+    it("lets a refund follow its sale, whatever the list says by then", async () => {
+      const r = await only("pro_monthly");
+      await r.send(event("INITIAL_PURCHASE"));
+      await r.configure({ productIds: "something_else" });
+      await r.send(event("CANCELLATION", { ...refund, event_timestamp_ms: START + DAY }));
+      await r.send(event("CANCELLATION", { ...refund, transaction_id: "5000", event_timestamp_ms: START + DAY }));
+      expect((await r.payments()).map((p) => Number(p.amount))).toEqual([999, -999]);
+      await r.send(event("REFUND_REVERSED", { event_timestamp_ms: START + 2 * DAY }));
+      expect((await r.payments()).map((p) => Number(p.amount)).sort()).toEqual([0, 999]);
+    });
+
+    it("ends a subscription that moves to another website's product, and not for an event that's ignored anyway", async () => {
+      const r = await only("pro_monthly");
+      await r.send(event("INITIAL_PURCHASE"));
+      await r.send(event("RENEWAL", at(5, "1001", { product_id: "other_app", is_family_share: true })));
+      expect(await r.mrr(START + 9 * DAY)).toMatchObject({ mrr: 999, subscribers: 1 });
+      await r.send(event("RENEWAL", at(10, "1002", { product_id: "other_app" })));
+      expect(await r.mrr(START + 11 * DAY)).toMatchObject({ mrr: 0, subscribers: 0 });
+      expect(await r.list()).toEqual([["new", 999, "newsletter"]]);
+    });
+  });
+
   it("keeps sandbox purchases out of revenue", async () => {
     const r = await setUp();
     expect(await r.send(event("INITIAL_PURCHASE", { environment: "SANDBOX" }))).toMatchObject({ payments: 0, test_payments: 1 });
