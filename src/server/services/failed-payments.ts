@@ -296,16 +296,15 @@ export async function boughtAfterAll(db: Database, siteId: string, visitorId: st
 /** Whether there's anything for `lookAtFailedPayments`. */
 export function failedDue(rt: Runtime, now: number): Statement {
   const cutoff = oldest(rt, now);
-  return {
-    sql: `SELECT 1 WHERE EXISTS (SELECT 1 FROM failed_payments WHERE look_at IS NOT NULL AND look_at <= ?) OR EXISTS (SELECT 1 FROM failed_payments WHERE forget_at IS NOT NULL AND forget_at <= ?)
-      OR EXISTS (SELECT 1 FROM failed_payments WHERE first_failed_at < ?) OR EXISTS (SELECT 1 FROM failed_payment_days WHERE day < ?)`,
-    params: [now, now, cutoff, dayBefore(cutoff)],
-  };
+  const due = "SELECT 1 WHERE EXISTS (SELECT 1 FROM failed_payments WHERE look_at IS NOT NULL AND look_at <= ?) OR EXISTS (SELECT 1 FROM failed_payments WHERE forget_at IS NOT NULL AND forget_at <= ?)";
+  if (!cutoff) return { sql: due, params: [now, now] };
+  // A day's count goes with its rows. One without any goes with those of the next day.
+  return { sql: `${due} OR EXISTS (SELECT 1 FROM failed_payments WHERE first_failed_at < ?)`, params: [now, now, cutoff] };
 }
 
 const oldest = (rt: Runtime, now: number) => (rt.config.retentionDays && rt.config.retentionDays > 0 ? now - rt.config.retentionDays * DAY : 0);
 /** The day the cutoff is in goes a day later, in every timezone. */
-const dayBefore = (cutoff: number) => (cutoff ? new Date(cutoff - DAY).toISOString().slice(0, 10) : "");
+const dayBefore = (cutoff: number) => new Date(cutoff - DAY).toISOString().slice(0, 10);
 
 /** Queries that one row may need, with room to spare. */
 const ROW_QUERIES = 13;
