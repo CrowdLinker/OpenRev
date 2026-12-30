@@ -10,6 +10,9 @@ interface Counts {
   visits: number;
   events: number;
   recordings: number;
+  /** These two too. */
+  answers?: number;
+  mentions?: number;
   /** Left out for people who can't see revenue. */
   payments?: number;
   emails?: string[];
@@ -99,7 +102,7 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
     setOpen(true);
   };
   const tick = (kind: keyof Also, id: string, on: boolean) => setAlso((a) => ({ ...a, [kind]: on ? [...a[kind], id] : a[kind].filter((x) => x !== id) }));
-  const parts = counts ? [many(counts.visits, "visit"), many(counts.events, "event"), ...(counts.recordings ? [many(counts.recordings, "recording")] : [])] : [];
+  const parts = counts ? [many(counts.visits, "visit"), many(counts.events, "event"), ...(counts.recordings ? [many(counts.recordings, "recording")] : []), ...(counts.answers ? [many(counts.answers, "answered form")] : [])] : [];
   const gone = `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}${counts && counts.visitors > 1 ? ` from ${many(counts.visitors, "visitor")}` : ""}`;
 
   return (
@@ -121,6 +124,11 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
               <li>
                 <b>Deleted:</b> their name, email and other details, and {gone}{counts.more && " or more"}.
               </li>
+              {!!counts.mentions && (
+                <li>
+                  <b>Also deleted:</b> the text of {many(counts.mentions, "written answer")} from other people, because their email is in it.
+                </li>
+              )}
               {!!counts.payments && (
                 <li>
                   <b>Kept without a name:</b> {many(counts.payments, "payment")}. The amounts still count, but no longer for a source.

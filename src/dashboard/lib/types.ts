@@ -33,6 +33,8 @@ export interface Instance {
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
 export interface SiteSettings {
+  /** There since the first form went live. */
+  forms?: object;
   allowedHostnames?: string[];
   excludedIps?: string[];
   excludedPaths?: string[];

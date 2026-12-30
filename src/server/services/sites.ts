@@ -1,3 +1,4 @@
+import type { FormSettings } from "../../shared/forms";
 import type { Database } from "../db/types";
 import type { ReplaySettings } from "./replay";
 
@@ -58,6 +59,8 @@ export interface SiteSettings {
   shareSections?: ShareSection[];
   /** Session replay (services/replay.ts). Unset until someone saves its settings. */
   replay?: Partial<ReplaySettings>;
+  /** Forms (services/forms.ts): which are live on which pages, and what holds for all of them. */
+  forms?: FormSettings;
 }
 
 export interface Site {

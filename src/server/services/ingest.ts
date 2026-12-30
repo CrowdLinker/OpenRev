@@ -148,6 +148,18 @@ export function isExcluded(site: Site, hostname: string, path: string, meta: Req
  */
 const IDENTITY_FIELDS = ["user_id", "name", "email", "image", "props"];
 
+/**
+ * Whether `owner` is the cookieless id of the browser that sent this, on the day its visit started: today or yesterday,
+ * as a visit that began before UTC midnight belongs to yesterday's id.
+ */
+export async function isCookielessVisitor(rt: Runtime, site: Site, meta: RequestMeta, owner: string, startedAt: number, now: number): Promise<boolean> {
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return (
+    owner === (await cookielessVisitorId(rt, site, meta, now)) ||
+    (day(startedAt) === day(now - 86_400_000) && owner === (await cookielessVisitorId(rt, site, meta, startedAt)))
+  );
+}
+
 async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEvent, meta: RequestMeta, now: number): Promise<IngestResult> {
   const visitorId = body.visitorId;
   const sessionId = body.sessionId;
@@ -159,12 +171,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
   if (!session || session.visitor_id === visitorId) return { ok: true, visitorId, sessionId };
   const owner = session.visitor_id;
   const startedAt = Number(session.started_at);
-  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
-  // A session that began before UTC midnight belongs to yesterday's cookieless id.
-  const ownedHere =
-    owner === (await cookielessVisitorId(rt, site, meta, now)) ||
-    (day(startedAt) === day(now - 86_400_000) && owner === (await cookielessVisitorId(rt, site, meta, startedAt)));
-  if (!ownedHere) return { ok: true, visitorId, sessionId };
+  if (!(await isCookielessVisitor(rt, site, meta, owner, startedAt, now))) return { ok: true, visitorId, sessionId };
   // Every update checks the owner, so if two consent requests race for the session only the first one moves anything.
   const counts = `UPDATE visitors SET sessions = (SELECT COUNT(*) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
                   WHERE site_id = ? AND id IN (?, ?)`;
@@ -185,6 +192,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
     { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_views SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_pictures SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    { sql: "UPDATE form_responses SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (

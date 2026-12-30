@@ -148,6 +148,7 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 | --- | --- | --- |
 | `openrev_session_id`, `openrev_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
 | `openrev_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
+| `openrev_forms` | `localStorage`, or `sessionStorage` without cookies | Only on websites that show forms: which ones this browser has seen, so that nobody is asked twice, and when it last asked whether there was a sale. Withdrawing consent deletes it |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
