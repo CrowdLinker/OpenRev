@@ -20,6 +20,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "routes/sites.ts": [["recent", "totals"], "visitors online, and the install check (also takes a day with totals)"],
   "routes/stats.ts": [["recent"], "visitors online"],
   "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
+  "services/ai-pages.ts": [["from", "paid"], "visits and revenue from AI per landing page, with the reads of the same days"],
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
   "services/archive.ts": [["job"], "copies a day before it's deleted"],
   "services/badge.ts": [["recent"], "visitors today and online"],

@@ -4,6 +4,7 @@ import { paced } from "../db/while-busy";
 import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
@@ -242,6 +243,19 @@ export function statsRoutes() {
     const q = await statsQuery(c, c.get("site"));
     const report = await crawlerReport(c.get("rt").db, q, { timezone: c.get("site").timezone, category: c.req.query("category") });
     return send(c, { range: rangeInfo({ ...q, filters: [] }), currency: q.site.currency, ...report });
+  });
+
+  // Apart from the report, so sorting the table doesn't read all of it again.
+  app.get("/crawlers/pages", async (c) => {
+    shared(c, "crawlers");
+    const q = await statsQuery(c, c.get("site"));
+    const report = await aiPages(c.get("rt").db, q, {
+      timezone: c.get("site").timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return send(c, { currency: q.site.currency, ...report });
   });
 
   app.get("/social", async (c) => {
