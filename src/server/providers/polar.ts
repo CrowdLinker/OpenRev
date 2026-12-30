@@ -1,7 +1,7 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import { normalizeProducts, PRODUCT_PAGES, productField, productsOf, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
@@ -323,10 +323,9 @@ export const polar: PaymentProvider = {
     const test = config.environment === "sandbox";
     const page = Math.max(1, Number(cursor) || 1);
     const statuses = ["paid", "refunded", "partially_refunded"].map((s) => `&status=${s}`).join("");
-    // Polar filters by the order's product. Each order is checked again, as it is for webhooks.
-    const products = productFilter(config);
-    const productQuery = products ? [...products].map((id) => `&product_id=${encodeURIComponent(id)}`).join("") : "";
-    const list = await apiGet<Obj>("Polar", `${apiBase(config)}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}${productQuery}`, token);
+    // Every order, also with Products to count: one that isn't listed can be a refund of a stored sale, or a sale
+    // without a product that's this website's anyway.
+    const list = await apiGet<Obj>("Polar", `${apiBase(config)}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}`, token);
     const payments: NormalizedPayment[] = [];
     const sold = new Map<string, Sold>();
     for (const o of (list.items ?? []) as Obj[]) {

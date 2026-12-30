@@ -41,8 +41,8 @@ export interface Sold {
 }
 
 const split = (value: string) => value.split(/[\s,]+/).filter(Boolean);
-/** No provider has ids that differ only in this, and people paste them in capitals. */
-const same = (id: string) => id.toLowerCase();
+/** Ids at Stripe can differ in capitals only. In a UUID, which Polar has, they mean nothing. */
+const same = (id: string) => (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : id);
 
 /** The products a website counts, or null when it counts all of them. */
 export function productFilter(config: ProviderConfig): Set<string> | null {
@@ -80,13 +80,7 @@ export const productsOf = (...ids: unknown[]): Product[] => ids.filter((id): id 
 
 /** Cleans the setting before it's saved: ids, one per line or comma-separated, kept one per line. */
 export function normalizeProducts(value: string, provider: string, example: string, valid: RegExp): string {
-  const ids: string[] = [];
-  const known = new Set<string>();
-  for (const id of split(value)) {
-    if (known.has(same(id))) continue;
-    known.add(same(id));
-    ids.push(id);
-  }
+  const ids = [...new Set(split(value))];
   const bad = ids.find((id) => !valid.test(id));
   if (bad) throw new Error(notAProduct(bad, provider, example));
   if (ids.length > MAX_PRODUCTS) throw new Error(`At most ${MAX_PRODUCTS} products (${ids.length} given).`);
