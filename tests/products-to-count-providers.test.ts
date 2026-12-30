@@ -320,6 +320,25 @@ describe.each(DATABASES)("products to count (%s)", (_name, makeDb) => {
       expect((await call(at())).json.integrations[0].last_error).toMatch(/^Products to count: OpenRev couldn't find out what was sold/);
     }, 20_000);
 
+    it("Dodo Payments: an import with a list stays within 50 requests a page, and misses nothing", async () => {
+      Object.assign(api, { "/payments?page_size=1": { items: [] }, "/subscriptions?page_size=1": { items: [] }, "/refunds": { items: [] } });
+      const id = (await connect(dodo, dodo.a)).json.integration.id;
+      const all = Array.from({ length: 90 }, (_, n) => (dodo.sale(`p${n}`, [n % 2 ? dodo.b : dodo.a]) as any).data);
+      const listed = all.map((d) => ({ ...d, product_cart: undefined }));
+      for (const page of [0, 1, 2]) api[`/payments?page_size=40&page_number=${page}&status=succeeded`] = { items: listed.slice(page * 40, page * 40 + 40) };
+      let cursor: string | null = null;
+      let imported = 0;
+      do {
+        calls = [];
+        const r: any = await call(at(`/${id}/import`), { body: { cursor } });
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+        expect(calls.length).toBeLessThan(50);
+        imported += r.json.imported;
+        cursor = r.json.nextCursor;
+      } while (cursor);
+      expect(imported).toBe(45);
+    }, 30_000);
+
     it("Dodo Payments: imports by the same rule, and lists products", async () => {
       Object.assign(api, { "/payments?page_size=1": { items: [] }, "/subscriptions?page_size=1": { items: [] } });
       const id = (await connect(dodo, dodo.a)).json.integration.id;

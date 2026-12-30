@@ -121,7 +121,7 @@ If one Dodo Payments account sells for several websites, tell each website which
 
 - **It needs a key**, also when you connect by hand. A one-time sale names its products, but a subscription's payment doesn't, so OpenRev asks which product the subscription is for. The key needs **Payments: Read** and **Subscriptions: Read**. OpenRev checks that when you save the list. To pick products by name, also add **Products: Read**.
 - **If Dodo Payments doesn't answer**, or the key stops working, OpenRev answers the webhook with an error. The connection shows it, and Dodo Payments sends the sale again.
-- A subscription that moves to a product of another website ends here with its first payment for that product.
+- A subscription that moves to a product of another website ends here with its first payment for that product. Dodo Payments may change the plan just after that payment, so OpenRev waits three seconds before it asks which product it is.
 - **Import history** goes by the product a subscription has today, also for its older payments. Payments that are stored already stay.
 - An id looks like `pdt_0NbHLBjcDnVvJwBsLhGQj`. In Dodo Payments, open **Products**.
 

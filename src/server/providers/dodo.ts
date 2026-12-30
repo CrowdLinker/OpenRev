@@ -1,7 +1,7 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedPayment } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import { IMPORT_PAGE, normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
@@ -328,11 +328,13 @@ export const dodo: PaymentProvider = {
     if (!key) throw new Error("A Dodo Payments API key is required to import past payments.");
     const test = config.environment === "test";
     const base = apiBase(config);
-    // cursor format: "<phase>:<page>" where phase is payments | refunds; pages count from 0
-    const [phase = "payments", pageStr] = (cursor ?? "payments:0").split(":");
+    // cursor format: "<phase>:<page>" where phase is payments | refunds; pages count from 0. With a list,
+    // ":<size>" follows. It stays the same when the list changes in between, or payments would be skipped.
+    const [phase = "payments", pageStr, sizeStr] = (cursor ?? `payments:0:${productFilter(config) ? IMPORT_PAGE : 100}`).split(":");
+    const size = Number(sizeStr) === IMPORT_PAGE ? IMPORT_PAGE : 100;
     if (phase !== "payments" && phase !== "refunds") throw new Error("Invalid import cursor");
     const page = Math.max(0, Number(pageStr) || 0);
-    const list = await apiGet<Obj>("Dodo Payments", `${base}/${phase}?page_size=100&page_number=${page}&status=succeeded`, key);
+    const list = await apiGet<Obj>("Dodo Payments", `${base}/${phase}?page_size=${size}&page_number=${page}&status=succeeded`, key);
     const items = (list.items ?? []) as Obj[];
     const payments: NormalizedPayment[] = [];
     // Listed payments don't carry the billing interval, so it's read from each subscription (once per page).
@@ -368,7 +370,7 @@ export const dodo: PaymentProvider = {
       }
     }
     let next: string | null = null;
-    if (items.length === 100) next = `${phase}:${page + 1}`;
+    if (items.length === size) next = `${phase}:${page + 1}${size === 100 ? "" : `:${size}`}`;
     else if (phase === "payments") next = "refunds:0";
     return { payments: payments.map((p) => ({ ...p, test })), sold, nextCursor: next };
   },
