@@ -1,5 +1,13 @@
 # Changelog of openrev-cli
 
+## 0.4.0
+
+- `openrev crawls send --ip` also sends the addresses in your access log, so that OpenRev can tell real crawlers from
+  fake ones. It needs OpenRev 0.5.0 or later; an older server ignores the addresses. Use it only if the first field of
+  your log is the visitor's address: behind a proxy it's often the proxy's.
+- `openrev crawlers` shows how many requests of each crawler were real, once your server sends addresses.
+- Sales from RevenueCat are shown with its name.
+
 ## 0.3.0
 
 New commands. They need OpenRev 0.3.0 or later, and say so on an older server:

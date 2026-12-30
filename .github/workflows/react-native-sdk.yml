@@ -104,6 +104,17 @@ jobs:
             echo "::warning::The emulator has no network: starting it again"
             adb emu kill && wait $! || true
           done
+          # In the first 20 seconds after a boot, Android sets its colors, once or twice, and builds every open screen anew for it,
+          # the app's too. So wait until it has, and 10 seconds went by without another time.
+          colors() { adb logcat -d -s ActivityTaskManager:I | grep -c "Config changes=80000000" || true; }
+          times=0
+          for _ in $(seq 1 12); do
+            now=$(colors)
+            [ "$now" != 0 ] && [ "$now" = "$times" ] && break
+            times=$now
+            sleep 10
+          done
+          [ "$times" != 0 ] || echo "::warning::Android hasn't put its colors in place in two minutes"
           adb shell input keyevent 82
           adb install "$RUNNER_TEMP/app/Probe/android/app/build/outputs/apk/release/app-release.apk"
       - name: Drive it
