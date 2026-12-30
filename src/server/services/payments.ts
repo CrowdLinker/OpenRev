@@ -744,11 +744,13 @@ export async function deletePayment(db: Database, siteId: string, idOrTransactio
 export async function recomputeRevenue(rt: Runtime, site: Site): Promise<void> {
   const rates = await getRates(rt.db);
   // Every payment of the website, in the background: no time limit.
-  const statements: Statement[] = [];
-  for (const [table, value] of [["payments", "revenue"], ["failed_payments", "value"]]) {
+  // Failed ones up to three times: another try can change the amount meanwhile, and is then converted anew.
+  for (const [table, value] of [["payments", "revenue"], ["failed_payments", "value"], ["failed_payments", "value"], ["failed_payments", "value"]]) {
     const rows = await unlimitedReads(rt.db).all<{ id: string; amount: number; currency: string }>(`SELECT id, amount, currency FROM ${table} WHERE site_id = ? AND ${value}_currency <> ?`, [site.id, site.currency]);
-    for (const r of rows)
-      statements.push({ sql: `UPDATE ${table} SET ${value} = ?, ${value}_currency = ? WHERE id = ?`, params: [convertMinor(Number(r.amount), r.currency, site.currency, rates), site.currency, r.id] });
+    const statements: Statement[] = rows.map((r) => ({
+      sql: `UPDATE ${table} SET ${value} = ?, ${value}_currency = ? WHERE id = ? AND amount = ? AND currency = ?`,
+      params: [convertMinor(Number(r.amount), r.currency, site.currency, rates), site.currency, r.id, r.amount, r.currency],
+    }));
+    for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
   }
-  for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
 }

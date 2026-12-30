@@ -173,7 +173,11 @@ When a payment fails, the person may never become a customer. OpenRev then store
 - the visitor id, if the visitor is known, with the visits that led to the purchase
 - the channel, source and campaign they came from, as text
 
-30 days after the last try, the payment's id, the visitor id and the link to the visits are deleted. The rest stays for the reports and names nobody. For someone who has paid you before, OpenRev also keeps their customer and subscription id at the provider, as it does for their sales.
+30 days after the last try, the payment's id, the visitor id and the link to the visits are deleted. The rest stays for the reports and names nobody.
+
+For someone who has paid you before, that's different: OpenRev keeps those ids, and their customer and subscription id at the provider, as it does for their sales.
+
+When Paddle cancels a payment, OpenRev keeps its id for 30 days, with nothing about the person. Otherwise a late event could show it as still owed.
 
 Erasing a person deletes their failed payments, and so do resetting and deleting the website. With `RETENTION_DAYS`, all failed payments go after that many days.
 

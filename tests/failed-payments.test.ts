@@ -5,6 +5,7 @@ import type { Database } from "../src/server/db/types";
 import { erasePerson } from "../src/server/services/erase";
 import { failedAlertsWaiting } from "../src/server/services/failed-alerts";
 import { ASKS_PER_RUN, failedDue, FIRST_PER_DAY, FORGET_MS, lookAtFailedPayments } from "../src/server/services/failed-payments";
+import { recomputeRevenue } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { d1Db } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -234,6 +235,80 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await one()).toMatchObject({ payment_id: "in_late", status: "paid" });
   });
 
+  it("goes by when a checkout was paid, not by when that was found out", async () => {
+    await connect();
+    await visit();
+    for (const [name, paid] of [["soon", T + 10 * MINUTE], ["later", T + 100 * MINUTE]] as const) {
+      stripe.sessions[`cs_${name}`] = { ...checkout(name), lines: [] };
+      stripe.charges[`ch_${name}`] = { payment_intent: `pi_${name}`, status: "succeeded", created: seconds(paid) };
+      await send("payment_intent.payment_failed", intent(name, "do_not_honor"), T);
+    }
+    await look();
+    const row = await one();
+    expect([row.payment_id, row.status, Number(row.closed_at)]).toEqual(["pi_later", "paid", seconds(T + 100 * MINUTE) * 1000]);
+  });
+
+  it("keeps a bill as paid later when the event of the failed try comes last", async () => {
+    await connect();
+    await customer();
+    await billPaid("soon", T + 10 * MINUTE);
+    await billFailed("soon", T);
+    await billPaid("later", T + 2 * HOUR);
+    await billFailed("later", T);
+    const row = await one();
+    expect([row.payment_id, row.status, row.counts, Number(row.first_failed_at), Number(row.closed_at)]).toEqual(["in_later", "paid", 1, seconds(T) * 1000, seconds(T + 2 * HOUR) * 1000]);
+    // The same for someone who has bought with another checkout.
+    await send("checkout.session.completed", checkout("new"), T + 90 * MINUTE);
+    await send("checkout.session.async_payment_failed", checkout("old", { payment_status: "unpaid" }), T);
+    expect((await rows()).find((r) => r.payment_id === "pi_old")).toBeUndefined();
+  });
+
+  it("closes a failed first purchase when the event of the sale comes again after an error", async () => {
+    await connect();
+    await visit();
+    await send("checkout.session.async_payment_failed", checkout("old", { payment_status: "unpaid" }), T);
+    await send("checkout.session.completed", checkout("new", { created: seconds(T + 2 * HOUR) }), T + 2 * HOUR);
+    await rt.db.run("UPDATE failed_payments SET status = 'open', closed_at = NULL");
+    await send("checkout.session.completed", checkout("new", { created: seconds(T + 2 * HOUR) }), T + 2 * HOUR);
+    expect(await one()).toMatchObject({ payment_id: "pi_old", status: "paid" });
+  });
+
+  it("keeps the later of two tries that are stored at the same moment", async () => {
+    await connect();
+    await customer();
+    const real = rt.db;
+    // Before the first one's row is written, the other event comes in and is stored.
+    let once = true;
+    const run: Database["run"] = async (sql, params) => {
+      if (once && /^INSERT INTO failed_payments/.test(sql)) {
+        once = false;
+        rt.db = real;
+        await billFailed("renewal", T);
+      }
+      return real.run(sql, params);
+    };
+    rt.db = Object.assign(Object.create(real), { run }) as Database;
+    try {
+      await billFailed("renewal", T + MINUTE, { attempt_count: 2, amount_due: 3900, amount_remaining: 3900 });
+    } finally {
+      rt.db = real;
+    }
+    expect(once).toBe(false);
+    const row = await one();
+    expect([row.attempts, row.amount, row.first_failed_at, row.last_failed_at].map(Number)).toEqual([2, 3900, seconds(T) * 1000, seconds(T + MINUTE) * 1000]);
+  });
+
+  it("drops a payment that no checkout made, also when its email is a visitor's", async () => {
+    await connect();
+    await visit();
+    await rt.db.run("UPDATE visitors SET email = 'anna@example.com' WHERE site_id = ?", [siteId]);
+    await send("payment_intent.payment_failed", intent("elsewhere", "do_not_honor", { receipt_email: "anna@example.com" }), T);
+    await send("payment_intent.payment_failed", intent("checkout", "do_not_honor", { receipt_email: "anna@example.com" }), T);
+    stripe.sessions.cs_checkout = { ...checkout("checkout", { payment_status: "unpaid", status: "open", client_reference_id: null, customer_details: { email: "anna@example.com" } }), lines: [] };
+    await look();
+    expect(await one()).toMatchObject({ payment_id: "pi_checkout", counts: 1, visitor_id: ANNA });
+  });
+
   it("works without a key: bills are kept without a reason, and checkouts only with a visitor id", async () => {
     await byHand();
     await customer();
@@ -273,7 +348,10 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     await look();
     expect((await rows()).map((r) => [r.payment_id, r.looks, r.look_at !== null])).toEqual([["in_renewal", 1, true], ["pi_x", 1, true]]);
     for (let i = 2; i <= 5; i++) await look(Date.now() + i * HOUR);
-    expect(await one()).toMatchObject({ payment_id: "in_renewal", counts: 1, look_at: null, status: "open" });
+    // The bill is asked about once a day from now on, as nobody knows whether that was the last try.
+    const row = await one();
+    expect(row).toMatchObject({ payment_id: "in_renewal", counts: 1, status: "open", alerted_at: null });
+    expect(Number(row.look_at)).toBeGreaterThan(Date.now() + DAY);
     vi.restoreAllMocks();
   });
 
@@ -314,6 +392,25 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(Number((await one()).value)).toBe(2900);
   });
 
+  it("converts the amount of a try that comes in while the currency changes", async () => {
+    await connect();
+    await customer();
+    await billFailed("renewal", T, { currency: "eur" });
+    const site = { ...(await getSite(rt.db, siteId))!, currency: "EUR" };
+    let once = true;
+    const batch: Database["batch"] = async (statements) => {
+      if (once && /UPDATE failed_payments SET value/.test(statements[0]?.sql ?? "")) {
+        once = false;
+        await rt.db.run("UPDATE failed_payments SET amount = 5900, value = 6300 WHERE site_id = ?", [siteId]);
+      }
+      return rt.db.batch(statements);
+    };
+    await recomputeRevenue({ ...rt, db: Object.assign(Object.create(rt.db), { batch }) }, site);
+    expect(once).toBe(false);
+    const row = await one();
+    expect([row.value_currency, Number(row.amount), Number(row.value)]).toEqual(["EUR", 5900, 5900]);
+  });
+
   it("goes with an erased person, and doesn't come back", async () => {
     await connect();
     await visit();
@@ -324,6 +421,17 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await erasePerson(rt, (await getSite(rt.db, siteId))!, { visitorId: ANNA })).not.toBeNull();
     expect(await rows()).toEqual([]);
     await fails();
+    expect(await rows()).toEqual([]);
+  });
+
+  it("stays away after an erase, also when another event of it doesn't say whose it is", async () => {
+    await connect();
+    await visit();
+    await send("payment_intent.payment_failed", intent("debit", "insufficient_funds"), T);
+    await send("checkout.session.async_payment_failed", checkout("debit", { payment_status: "unpaid" }), T);
+    expect(await one()).toMatchObject({ visitor_id: ANNA });
+    await erasePerson(rt, (await getSite(rt.db, siteId))!, { visitorId: ANNA });
+    await send("payment_intent.payment_failed", intent("debit", "insufficient_funds"), T);
     expect(await rows()).toEqual([]);
   });
 
@@ -431,16 +539,35 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     it("follows filters, and the visit's own source while the visit is there", async () => {
       await visit(ANNA, Date.now() - 21 * DAY);
       await failed(ANNA, "Direct", { touch_session_id: `s-${siteId}-${ANNA}` });
-      await failed("gone", "Email");
-      expect((await report()).rows.map((x: any) => x.value).sort()).toEqual(["Email", "Paid search"]);
-      const filters = encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", value: "google" }]));
-      expect((await report(`&filters=${filters}`)).rows.map((x: any) => x.value)).toEqual(["Paid search"]);
+      // Their visits were deleted since. The rows still say where they came from.
+      await failed("gone", "Email", { source: "newsletter" });
+      await failed("lost", "Organic search", { campaign: "summer" });
+      const by = async (...filters: object[]) => (await report(`&filters=${encodeURIComponent(JSON.stringify(filters))}`)).rows.map((x: any) => x.value).sort();
+      expect(await by()).toEqual(["Email", "Organic search", "Paid search"]);
+      expect(await by({ dim: "source", op: "is", value: "google" })).toEqual(["Organic search", "Paid search"]);
+      expect(await by({ dim: "source", op: "is_not", value: "google" })).toEqual(["Email"]);
+      expect(await by({ dim: "utm_campaign", op: "contains", value: "summ" })).toEqual(["Organic search"]);
+      // By the visit where it's there: the row says "Direct".
+      expect(await by({ dim: "channel", op: "is", value: "Direct" })).toEqual([]);
+      // Only a visit knows the page.
+      expect(await by({ dim: "source", op: "is", value: "google" }, { dim: "page", op: "is", value: "/pricing" })).toEqual([]);
+    });
+
+    it("counts someone once per reason for everyone, also when they came from two sources", async () => {
+      await failed("ann", "Email");
+      await failed("ann", "Direct");
+      const r = await report();
+      expect(r.total.bill_people).toBe(1);
+      expect(r.reasons).toMatchObject([{ reason: "insufficient_funds", bill_people: 1 }]);
+      expect(r.rows.map((x: any) => [x.value, x.bill_people, x.bill_reason])).toEqual([["Direct", 1, "insufficient_funds"], ["Email", 1, "insufficient_funds"]]);
     });
 
     it("says how many were only counted", async () => {
       const day = new Date(Date.now() - DAY_BACK).toISOString().slice(0, 10);
       await rt.db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, ?)", [siteId, day, FIRST_PER_DAY + 340]);
       expect((await report()).above_limit).toBe(340);
+      // Nobody knows where those came from, so filters don't hide them.
+      expect((await report(`&filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", value: "google" }]))}`)).above_limit).toBe(340);
     });
 
     it("asks for the events of a webhook made by hand until one has come, and never of its own", async () => {
@@ -529,6 +656,50 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect((await rows()).map((r) => [r.payment_id, r.status])).toEqual([["in_first2", "open"], ["in_paid", "paid"], ["in_void", "voided"]]);
     });
 
+    it("says nothing while Stripe doesn't answer, and asks once a day after the fifth time", async () => {
+      await connect();
+      await customer();
+      await alert();
+      await billFailed("renewal", T);
+      // Stripe knows no such bill: an error every time.
+      let now = Date.now();
+      for (let i = 0; i < 6; i++) {
+        await look(now);
+        now = Number((await one()).look_at);
+      }
+      expect(posts).toEqual([]);
+      const row = await one();
+      expect(row).toMatchObject({ status: "open", counts: 1, alerted_at: null });
+      expect(now - Date.now()).toBeGreaterThan(DAY + 4 * HOUR);
+      inStripe("renewal");
+      await look(now);
+      expect(posts).toHaveLength(1);
+    });
+
+    it("withdraws one that waits when the bill failed once more, and sends it after the last try", async () => {
+      await connect();
+      await customer();
+      const alertId = await alert();
+      await billFailed("renewal", T);
+      inStripe("renewal");
+      // The run before had no time left to send it.
+      const { id: bill } = await one();
+      await rt.db.run("UPDATE failed_payments SET alerted_at = 1, look_at = NULL WHERE id = ?", [bill]);
+      await rt.db.run("INSERT INTO instance (key, value) VALUES (?, ?)", [`failed-alert:${bill}`, JSON.stringify({ siteId, ids: [alertId], at: Date.now() })]);
+      const waiting = () => rt.db.all("SELECT key FROM instance WHERE key LIKE 'failed-alert:%'");
+      const next = Date.now() + 2 * DAY;
+      await billFailed("renewal", Date.now(), { attempt_count: 2, next_payment_attempt: seconds(next) });
+      inStripe("renewal", { next_payment_attempt: seconds(next) });
+      await look();
+      expect([posts, await waiting()]).toEqual([[], []]);
+      expect(await one()).toMatchObject({ alerted_at: null });
+      inStripe("renewal");
+      await billFailed("renewal", next, { attempt_count: 3 });
+      await look(next + 2 * HOUR);
+      expect(posts).toHaveLength(1);
+      expect(JSON.stringify(posts[0].body)).toContain("Tried 3 times");
+    });
+
     it("goes by the event when there's no key to ask with", async () => {
       await byHand();
       await customer();
@@ -551,14 +722,14 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect(posts).toEqual([]);
     });
 
-    it("sends 30 an hour, and the 30th says that more are paused", async () => {
+    it("sends 30 an hour, and the 30th says that no more come", async () => {
       await byHand();
       await customer();
       await alert();
       for (let i = 0; i < 33; i++) await billFailed(`b${i}`, T);
       await look();
       expect(posts).toHaveLength(30);
-      expect(posts.filter((p) => JSON.stringify(p.body).includes("more are paused"))).toEqual([posts[29]]);
+      expect(posts.filter((p) => JSON.stringify(p.body).includes("no more are sent"))).toEqual([posts[29]]);
       expect(await rt.db.all("SELECT key FROM instance WHERE key LIKE 'failed-alert:%'")).toEqual([]);
     });
 
@@ -608,6 +779,12 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect((await call(`/api/webhooks/${hook}`, { raw, headers: { "Paddle-Signature": `ts=${ts};h1=${h1}` } })).status).toBe(200);
     };
     const tries = (k: number) => ({ status: "past_due", payments: Array.from({ length: k }, (_, i) => ({ status: "error", error_code: "not_enough_balance", created_at: new Date(T + i * MINUTE).toISOString() })) });
+    // Canceled before the event of the failed try got here: nobody owes it, and it's in no report.
+    await event("transaction.canceled", T + HOUR, { id: "txn_0", status: "canceled" });
+    await event("transaction.payment_failed", T, { ...tries(1), id: "txn_0" });
+    expect(await one()).toMatchObject({ payment_id: "txn_0", status: "voided", counts: 0, visitor_id: null, customer_id: null });
+    await look(T + HOUR + FORGET_MS + MINUTE);
+    expect(await rows()).toEqual([]);
     await event("transaction.payment_failed", T, tries(1));
     await event("transaction.payment_failed", T + 80 * MINUTE, tries(2));
     expect(await one()).toMatchObject({ provider: "paddle", status: "open", attempts: 2, reason: "insufficient_funds", counts: 1 });

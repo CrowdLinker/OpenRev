@@ -31,6 +31,8 @@ interface Waiting {
   /** The alerts that still have to be sent. */
   ids: string[];
   at: number;
+  /** One of them was taken already. */
+  begun?: true;
 }
 
 /** Notes that a bill is lost unless someone does something, if it's still as `same` says. */
@@ -53,11 +55,20 @@ export async function sendFailedAlerts(rt: Runtime, now: number, until: number):
   for (const { key, value } of rows) {
     const enough = () => queriesLeft(rt) >= SEND_QUERIES && Date.now() < until;
     if (!enough()) return false;
-    const { siteId, ids, at } = JSON.parse(value) as Waiting;
+    const { siteId, ids, at, begun } = JSON.parse(value) as Waiting;
     const drop = () => db.run("DELETE FROM instance WHERE key = ?", [key]);
     const site = at > now - LATE_MS ? await getSite(db, siteId) : null;
     // Paid, erased or deleted meanwhile.
     const bill = site && (await db.first<Bill>("SELECT * FROM failed_payments WHERE id = ? AND site_id = ? AND status = 'open'", [key.slice(PREFIX.length), siteId]));
+    // It failed once more since, or will be tried again: "no further try" isn't known any more. The job looks again, and
+    // then it's announced anew, unless somebody was told already.
+    if (bill && (bill.look_at !== null || bill.next_try_at !== null)) {
+      await db.batch([
+        { sql: "DELETE FROM instance WHERE key = ?", params: [key] },
+        ...(begun ? [] : [{ sql: "UPDATE failed_payments SET alerted_at = NULL WHERE id = ? AND alerted_at = ?", params: [bill.id, bill.alerted_at] }]),
+      ]);
+      continue;
+    }
     const alerts = bill ? (await siteAlerts(rt, siteId)).filter((a) => a.type === "failed_payment" && ids.includes(a.id)) : [];
     if (!site || !bill || !alerts.length) {
       await drop();
@@ -68,14 +79,14 @@ export async function sendFailedAlerts(rt: Runtime, now: number, until: number):
     while (alerts.length) {
       if (!enough()) return false;
       const alert = alerts.shift()!;
-      const next = JSON.stringify({ siteId, ids: alerts.map((a) => a.id), at } satisfies Waiting);
+      const next = JSON.stringify({ siteId, ids: alerts.map((a) => a.id), at, begun: true } satisfies Waiting);
       const taken = await db.run("UPDATE instance SET value = ? WHERE key = ? AND value = ?", [next, key, written]);
       // Another run goes on with it.
       if (!taken.changes) break;
       written = next;
       const slot = await reserveSend(rt, alert, Date.now(), msg.title, 3_600_000, FAILED_ALERTS_PER_HOUR);
       if (!slot) continue;
-      const last = `⏸ ${FAILED_ALERTS_PER_HOUR} alerts about unpaid bills in the last hour: more are paused until the hour is up. The Revenue page has all of them.`;
+      const last = `⏸ ${FAILED_ALERTS_PER_HOUR} alerts about unpaid bills in the last hour. Until the hour is up, no more are sent, and those bills get none later. The Revenue page has all of them.`;
       // Members who can't see revenue get none. An error is in the log of deliveries.
       await trigger(rt, alert, site, slot.last ? { ...msg, lines: [...msg.lines, last] } : msg, null, slot.id).catch(() => {});
     }
@@ -95,6 +106,9 @@ interface Bill {
   reason: string | null;
   attempts: number;
   first_failed_at: number;
+  look_at: number | null;
+  next_try_at: number | null;
+  alerted_at: number;
   customer_id: string | null;
   subscription_id: string | null;
   visitor_id: string | null;

@@ -398,17 +398,18 @@ function settledIn(event: Obj): Settled | undefined {
   }
 }
 
-/** Why the last charge failed. Null without that, or without the permission to read charges. */
-async function chargeReason(config: ProviderConfig, path: string): Promise<FailedReason | null> {
+/** The last charge. Empty without one, or without the permission to read charges. */
+async function lastCharge(config: ProviderConfig, path: string): Promise<Obj> {
   try {
     const answer = await ask(config, path, READ_CHARGES);
-    const charge: Obj = Array.isArray(answer.data) ? (answer.data[0] ?? {}) : answer;
-    return charge.status === "failed" ? reasonOf(charge.outcome?.reason, charge.failure_code) : null;
+    return Array.isArray(answer.data) ? (answer.data[0] ?? {}) : answer;
   } catch (err) {
-    if (err instanceof KeyError && err.problem === "permission") return null;
+    if (err instanceof KeyError && err.problem === "permission") return {};
     throw err;
   }
 }
+
+const chargeReason = (charge: Obj): FailedReason | null => (charge.status === "failed" ? reasonOf(charge.outcome?.reason, charge.failure_code) : null);
 
 const sessionOf = async (config: ProviderConfig, which: string): Promise<Obj | undefined> => ((await ask(config, `checkout/sessions?limit=1&${which}`, READ_CHECKOUTS)).data ?? [])[0];
 
@@ -426,7 +427,7 @@ async function askFailed(config: ProviderConfig, paymentId: string): Promise<Fai
       ...(as ? { settled: { as, at: toMs(times.paid_at ?? times.voided_at ?? times.marked_uncollectible_at) ?? Date.now() } } : {}),
       // An event leaves it out when automations plan the tries.
       nextTryAt: toMs(invoice.next_payment_attempt),
-      reason: str(invoice.charge) ? await chargeReason(config, `charges/${encodeURIComponent(str(invoice.charge)!)}`) : null,
+      reason: str(invoice.charge) ? chargeReason(await lastCharge(config, `charges/${encodeURIComponent(str(invoice.charge)!)}`)) : null,
       products: () => allInvoiceProducts(config, paymentId),
       ...(from ? { visitorId: from.visitorId, sessionId: from.sessionId, ref: from.ref } : {}),
     };
@@ -434,14 +435,16 @@ async function askFailed(config: ProviderConfig, paymentId: string): Promise<Fai
   const session = await sessionOf(config, `payment_intent=${encodeURIComponent(paymentId)}`);
   if (!session) return { sale: false, products: [] };
   const p = checkoutSession(session);
+  const charge = await lastCharge(config, `charges?limit=1&payment_intent=${encodeURIComponent(paymentId)}`);
   return {
     sale: true,
     // Paid means that its own event is late or got lost.
-    ...(session.payment_status === "paid" ? { settled: { as: "paid" as const, at: Date.now() } } : {}),
-    reason: await chargeReason(config, `charges?limit=1&payment_intent=${encodeURIComponent(paymentId)}`),
+    ...(session.payment_status === "paid" ? { settled: { as: "paid" as const, at: (charge.status === "succeeded" && toMs(charge.created)) || Date.now() } } : {}),
+    reason: chargeReason(charge),
     products: () => sessionProducts(config, String(session.id)),
     visitorId: p.visitorId,
     sessionId: p.sessionId,
+    email: p.email,
     ref: p.ref,
   };
 }

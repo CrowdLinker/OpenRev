@@ -3,7 +3,7 @@ import type { Database, SqlValue } from "../db/types";
 import { handSiteId } from "./by-hand";
 import { FIRST_PER_DAY, SETTLES_MS, type FailedKind } from "./failed-payments";
 import type { AttributionModel } from "./sites";
-import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
+import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, valueCondition, type StatsQuery } from "./stats";
 
 /**
  * Failed payments and refunds by where the customers came from: how many people's payment failed, how many of them paid
@@ -56,7 +56,7 @@ export interface FailedReport {
   count: number;
   /** Why, for everyone. `reason` is null when the provider didn't say. */
   reasons: { reason: string | null; text: string; bill_people: number; first_people: number }[];
-  /** Failed first purchases that were only counted: they were above the limit of their day. In no other number. */
+  /** Failed first purchases that were only counted: they were above the limit of their day. In no other number, and of the whole website, whatever the filters. */
   above_limit: number;
 }
 
@@ -71,10 +71,12 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
   const column = group;
   const sites: SqlValue[] = [q.site.id, handSiteId(q.site.id)];
 
-  // The visit can be gone: the row then still says where it came from, unless a filter asks for more than that.
+  // The visit can be gone: the row then still says where it came from, also to these filters. The others need the visit.
+  const ofVisit = sessionFilterSql(q.filters.filter((x) => !(x.dim in GROUPS)));
+  const ofRow = q.filters.filter((x) => x.dim in GROUPS).map((x) => valueCondition(`(CASE WHEN s.id IS NOT NULL THEN s.${x.dim} ELSE x.${GROUPS[x.dim as FailedGroup]} END)`, x));
   const from = `FROM failed_payments x LEFT JOIN sessions s ON s.id = x.${attr} AND s.site_id = x.site_id
-     WHERE x.site_id = ? AND x.first_failed_at >= ? AND x.first_failed_at < ? AND x.first_failed_at <= ? AND x.counts = 1${f.sql}`;
-  const params: SqlValue[] = [q.site.id, q.range.from, q.range.to, now - SETTLES_MS, ...f.params];
+     WHERE x.site_id = ? AND x.first_failed_at >= ? AND x.first_failed_at < ? AND x.first_failed_at <= ? AND x.counts = 1${ofVisit.sql}${ofRow.map((c) => ` AND ${c.sql}`).join("")}`;
+  const params: SqlValue[] = [q.site.id, q.range.from, q.range.to, now - SETTLES_MS, ...ofVisit.params, ...ofRow.flatMap((c) => c.params)];
   const value = `CASE WHEN s.id IS NOT NULL THEN COALESCE(s.${column}, '') WHEN x.channel IS NOT NULL THEN COALESCE(x.${GROUPS[group]}, '') ELSE '${UNATTRIBUTED}' END`;
   const person = "COALESCE(x.visitor_id, x.customer_id, x.id)";
   /** One row per person first, so that nobody counts twice. */
@@ -83,10 +85,15 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
                     SUM(CASE WHEN x.status = 'open' AND x.kind = 'renewal' THEN x.value ELSE 0 END) AS owed ${from} GROUP BY 1, 2, 3) p GROUP BY value, kind`;
   type Counted = { value: string; kind: FailedKind; meta: string | null; people: number; paid_later: number; open_people: number; open_amount: number };
 
-  const [byGroup, everyone, reasonRows, money, days] = await Promise.all([
+  const why = (key: string) => `SELECT ${key} AS value, x.kind, x.reason, COUNT(DISTINCT ${person}) AS people ${from} GROUP BY 1, 2, 3`;
+  type Why = { value: string; kind: FailedKind; reason: string | null; people: number };
+
+  const [byGroup, everyone, reasonRows, allReasons, money, days] = await Promise.all([
     db.all<Counted>(count(value), params),
     db.all<Counted>(count("'all'"), params),
-    db.all<{ value: string; kind: FailedKind; reason: string | null; people: number }>(`SELECT ${value} AS value, x.kind, x.reason, COUNT(DISTINCT ${person}) AS people ${from} GROUP BY 1, 2, 3`, params),
+    db.all<Why>(why(value), params),
+    // On its own: someone can be in two rows for the same reason.
+    db.all<Why>(why("'all'"), params),
     // Like every report about revenue: credited to a visit of the website, or to a source that was named by hand.
     db.all<{ value: string; meta: string | null; sales: number; refunds: number }>(
       `SELECT CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(s.${column}, '') END AS value, MAX(s.referrer_domain) AS meta,
@@ -95,10 +102,8 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
         WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql} GROUP BY 1`,
       [...sites, q.site.id, q.range.from, q.range.to, ...f.params],
     ),
-    // A day's count can't be split by source, so filters leave it out.
-    q.filters.length
-      ? []
-      : db.all<{ n: number }>("SELECT seen - ? AS n FROM failed_payment_days WHERE site_id = ? AND day >= ? AND day <= ? AND seen > ?", [FIRST_PER_DAY, q.site.id, dayOf(q.range.from), dayOf(q.range.to - 1), FIRST_PER_DAY]),
+    // A day's count can't be split by source. With filters it still says that some may be missing.
+    db.all<{ n: number }>("SELECT seen - ? AS n FROM failed_payment_days WHERE site_id = ? AND day >= ? AND day <= ? AND seen > ?", [FIRST_PER_DAY, q.site.id, dayOf(q.range.from), dayOf(q.range.to - 1), FIRST_PER_DAY]),
   ]);
 
   const rows = new Map<string, FailedRow>();
@@ -128,14 +133,16 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
   }
 
   const reasons = new Map<string | null, { bill_people: number; first_people: number }>();
+  for (const r of allReasons) {
+    const sum = reasons.get(r.reason) ?? { bill_people: 0, first_people: 0 };
+    sum[r.kind === "renewal" ? "bill_people" : "first_people"] += Number(r.people);
+    reasons.set(r.reason, sum);
+  }
   const most = new Map<string, number>();
   // Of two that are as common, always the same one.
   for (const r of reasonRows.sort((a, b) => (a.reason ?? "").localeCompare(b.reason ?? ""))) {
     const people = Number(r.people);
     const kind = r.kind === "renewal" ? "bill" : "first";
-    const sum = reasons.get(r.reason) ?? { bill_people: 0, first_people: 0 };
-    sum[`${kind}_people`] += people;
-    reasons.set(r.reason, sum);
     const row = rows.get(r.value);
     const key = `${kind}:${r.value}`;
     if (row && r.reason && people > (most.get(key) ?? 0)) {

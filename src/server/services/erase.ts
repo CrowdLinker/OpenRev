@@ -299,6 +299,12 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
   const { emails, ownEmails, customers, payments } = person;
 
   // First the list, so that a webhook that arrives now is already refused the name.
+  // Failed payments too: another event of one may not say whose it was, and would store its id again.
+  const failed: { provider: string; payment_id: string }[] = [];
+  const FAILED = "SELECT provider, payment_id FROM failed_payments WHERE payment_id IS NOT NULL AND site_id = ? AND";
+  for (const part of chunks([...person.visitors.keys()], 90)) failed.push(...(await db.all<(typeof failed)[number]>(`${FAILED} ${inList("visitor_id", part)}`, [site.id, ...part])));
+  for (const part of chunks(customers, 40))
+    failed.push(...(await db.all<(typeof failed)[number]>(`${FAILED} (${part.map(() => "(provider = ? AND customer_id = ?)").join(" OR ")})`, [site.id, ...part.flatMap((c) => [c.provider, c.customer_id])])));
   const key = await eraseKey(db, true);
   const hashes = await scramble(key!, [
     ...emails.map((email) => `email:${email}`),
@@ -310,6 +316,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       ...(row?.user_id ? [`visitor:${id}:user:${row.user_id}`] : []),
     ]),
     ...customers.map((c) => `customer:${customerKey(c)}`),
+    ...unique(failed.map((f) => `payment:${f.provider}:${f.payment_id}`)),
     ...payments.flatMap((p) => [`payment:${p.provider}:${p.transaction_id}`, ...(p.subscription_id ? [`subscription:${p.provider}:${p.subscription_id}`] : [])]),
   ]);
   const chosen = (await tokenOf(db, site.id, hashes)) ?? TOKEN + randomId(16);

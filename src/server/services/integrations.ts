@@ -179,7 +179,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     const parsed = await provider.parse(req, config);
     const test = !!row.test_mode || !!parsed.test;
     // First, as finding out what was sold can fail.
-    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled);
+    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled, provider.askFailed ? undefined : row.id);
     if (parsed.failed && !managedOf(config)) await db.run("INSERT INTO instance (key, value) SELECT ?, '1' FROM integrations WHERE id = ? ON CONFLICT (key) DO NOTHING", [failedSeenKey(row.id), row.id]);
     if (parsed.failed && (!test || site.settings.countTestPayments)) {
       const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
@@ -205,7 +205,8 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
-      if (created && payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
+      // Also when the event comes again, as this may have failed the first time.
+      if (payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
     // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
     const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;

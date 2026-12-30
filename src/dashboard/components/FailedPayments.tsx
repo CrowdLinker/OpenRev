@@ -64,7 +64,8 @@ export function FailedPayments() {
             </span>
           ),
         })),
-        ...(data.rows.length > 1 ? [{ key: "all rows", row: data.total, why: [], name: <span className="font-medium">Everyone</span>, all: true }] : []),
+        // Sources with sales only have no row, but they're in the total.
+        ...(data.rows.length > 1 || (data.rows.length === 1 && data.rows[0].sales !== data.total.sales) ? [{ key: "all rows", row: data.total, why: [], name: <span className="font-medium">Everyone</span>, all: true }] : []),
       ]
     : [];
   const count = (n: number) => (n ? num(n, false) : "–");
@@ -89,7 +90,7 @@ export function FailedPayments() {
       </div>
       <ErrorBox error={error} />
       {/* The last answer stays until the next one is there: its rows are another grouping's then. */}
-      {!data || !t || data.group !== group ? (
+      {!data || !t || error || data.group !== group ? (
         loading && <Spinner />
       ) : !data.rows.length && !data.above_limit ? (
         <Empty title="No failed payments or refunds in this period">
@@ -222,7 +223,7 @@ export function FailedPayments() {
             )}
             {data.above_limit > 0 && (
               <p>
-                {num(data.above_limit, false)} more failed first purchases aren&apos;t in these numbers: OpenRev keeps up to 200 a day. So many at once usually means that someone is trying out stolen cards.
+                {num(data.above_limit, false)} more failed first purchases {q.filters.length > 0 && "on the whole website "}aren&apos;t in these numbers: OpenRev keeps up to 200 a day.{q.filters.length > 0 && " Some of them may fit your filters."} So many at once usually means that someone is trying out stolen cards.
               </p>
             )}
             {(t.bill_people > 0 || t.first_people > 0) && (

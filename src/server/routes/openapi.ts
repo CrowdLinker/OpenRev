@@ -175,7 +175,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Failed payments and refunds, by channel, source or campaign",
           description:
-            "People with a bill that failed and wasn't paid within an hour (`bill_people`), how many paid since (`bill_paid_later`), who still owes one (`open_people`, `open_amount`), and apart from those, people whose first purchase failed (`first_people`, `first_paid_later`). The most common reason of each (`bill_reason`, `first_reason`), and `refunds` as a share of `sales` (`refunded_share`, 0 to 1). `total` has everyone, and `reasons` why. Amounts are in minor units and no part of revenue. `above_limit` counts failed first purchases above 200 a day, which are in no other number.",
+            "People with a bill that failed and wasn't paid within an hour (`bill_people`), how many paid since (`bill_paid_later`), who still owes one (`open_people`, `open_amount`), and apart from those, people whose first purchase failed (`first_people`, `first_paid_later`). The most common reason of each (`bill_reason`, `first_reason`), and `refunds` as a share of `sales` (`refunded_share`, which is above 1 when older sales were refunded, and null without sales). `total` has everyone, and `reasons` why. Amounts are in minor units and no part of revenue. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters.",
           parameters: [
             ...rangeParams,
             { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },

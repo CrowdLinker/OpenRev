@@ -25,7 +25,8 @@ Limits, so that alerts can't be used to flood an inbox or a channel:
 - **Send test** waits once the alert was sent 5 times in the last 10 minutes (tests and real alerts both count);
 - a goal alert is sent up to 30 times an hour. The 30th says that more are paused until the hour is up; the dashboard
   still counts every completion. Goals come from the public tracker, so without this anyone could trigger them;
-- an alert about unpaid bills is sent up to 30 times an hour too. The 30th says so, and the
+- an alert about unpaid bills is sent up to 30 times an hour too. The 30th says so. Those above
+  the limit aren't sent later either, but the
   [Revenue page](../revenue/README.md#failed-payments-and-refunds) has all of them;
 - alerts about answers have the same limit, and the next alert after the hour says how many answers were left out.
 

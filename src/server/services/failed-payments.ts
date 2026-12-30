@@ -73,6 +73,8 @@ export interface FailedAnswer {
   products: Product[] | (() => Promise<Product[]>);
   visitorId?: string | null;
   sessionId?: string | null;
+  /** Only used to find the visitor. Not stored. */
+  email?: string | null;
   ref?: string | null;
 }
 
@@ -162,6 +164,7 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
   if (f.unsure && !canAsk) return "failed payment without a visitor id";
   const p = asPayment(provider.id, f);
   if (await isOfErased(db, site.id, p)) return "failed payment of someone who was erased";
+  if (!provider.askFailed && (await db.first(`SELECT 1 AS yes FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ? AND ${CLOSED_BEFORE}`, [site.id, provider.id, paymentId]))) return "failed payment that was canceled since";
 
   let counts = f.unsure ? 0 : 1;
   if (productFilter(config)) {
@@ -176,7 +179,7 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
   const value = convertMinor(amount, currency, site.currency, rates);
   // Events can come twice, and in any order: only a later try changes what's known about the last one.
   const tries = Math.max(0, Math.round(f.attempts ?? 0));
-  const again = await db.run(
+  const again = () => db.run(
     `UPDATE failed_payments SET
        attempts = CASE WHEN ? > attempts THEN ? WHEN ? = 0 AND ? > last_failed_at THEN attempts + 1 ELSE attempts END,
        reason = CASE WHEN ? > last_failed_at THEN ? ELSE COALESCE(reason, ?) END,
@@ -207,7 +210,7 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
       site.id, provider.id, paymentId,
     ],
   );
-  if (again.changes) {
+  if ((await again()).changes) {
     // Another event of the same try can be the one that says who it was.
     if (f.visitorId || f.ref) {
       const who = (await db.first("SELECT 1 AS yes FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL", [site.id, provider.id, paymentId])) && (await trace(db, site, p));
@@ -220,12 +223,14 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
     return null;
   }
   // The event of the payment itself can be faster than that of the try before it.
-  if (await isPaid(db, site.id, provider.id, paymentId)) return "failed payment that was paid since";
+  const paid = await paidAt(db, site.id, provider.id, paymentId);
+  if (paid !== null && paid - at < SETTLES_MS) return "failed payment that was paid since";
   if (f.kind === "first" && !(await roomToday(db, site.id, at))) return "failed payment above the limit of the day, only counted";
 
-  const found = await trace(db, site, p);
+  // An email alone doesn't make it a sale of this website. The job asks the provider first.
+  const found = f.unsure ? null : await trace(db, site, p);
   const customer = await hasPaid(db, site.id, provider.id, p);
-  await db.run(
+  const stored = await db.run(
     `INSERT INTO failed_payments (id, site_id, integration_id, provider, payment_id, kind, status, counts, amount, currency, value, value_currency, reason, attempts,
        first_failed_at, last_failed_at, next_try_at, customer_id, subscription_id, visitor_id, first_session_id, last_session_id, touch_session_id, channel, source, campaign, look_at, forget_at)
      SELECT ?, i.site_id, i.id, i.provider, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM integrations i WHERE i.id = ?
@@ -238,15 +243,31 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
       at + SETTLES_MS, customer ? null : at + FORGET_MS, integrationId,
     ],
   );
-  // Someone may have been erased, or have paid, while this ran.
-  if ((await isOfErased(db, site.id, p)) || (await isPaid(db, site.id, provider.id, paymentId)))
+  // Another event of it was stored at the same moment. The later try of the two counts.
+  if (!stored.changes) await again();
+  // Someone may have been erased while this ran.
+  if (await isOfErased(db, site.id, p)) {
     await db.run("DELETE FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ?", [site.id, provider.id, paymentId]);
+    return null;
+  }
+  // This event can be days late: they may have paid long since, or have bought with another checkout.
+  const since = await paidAt(db, site.id, provider.id, paymentId);
+  if (since !== null) await settleFailed(db, site.id, provider.id, { paymentId, as: "paid", at: since });
+  else if (f.kind === "first" && found) await boughtSince(db, site.id, found.visitorId, at);
   return null;
 }
 
-/** Whether a sale with this id is stored. */
-const isPaid = async (db: Database, siteId: string, provider: string, paymentId: string) =>
-  !!(await db.first("SELECT 1 AS yes FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?", [siteId, provider, paymentId]));
+/** When the sale with this id was paid. Null when there's none. */
+async function paidAt(db: Database, siteId: string, provider: string, paymentId: string): Promise<number | null> {
+  const row = await db.first<{ ts: number }>("SELECT ts FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ? AND type <> 'refund'", [siteId, provider, paymentId]);
+  return row ? Number(row.ts) : null;
+}
+
+/** Closes what failed before someone's next first purchase, if they made one. */
+async function boughtSince(db: Database, siteId: string, visitorId: string, at: number): Promise<void> {
+  const sale = await db.first<{ ts: number }>("SELECT ts FROM payments WHERE site_id = ? AND visitor_id = ? AND type = 'new' AND ts >= ? ORDER BY ts LIMIT 1", [siteId, visitorId, at]);
+  if (sale) await boughtAfterAll(db, siteId, visitorId, Number(sale.ts));
+}
 
 /** Whether the customer or subscription has a payment here: then they're in the customers list already. */
 async function hasPaid(db: Database, siteId: string, provider: string, p: NormalizedPayment): Promise<boolean> {
@@ -261,8 +282,8 @@ async function hasPaid(db: Database, siteId: string, provider: string, p: Normal
 /** Counts a failed first purchase, and says whether the day has room for its row. */
 async function roomToday(db: Database, siteId: string, at: number): Promise<boolean> {
   const day = new Date(at).toISOString().slice(0, 10);
-  await db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, 1) ON CONFLICT (site_id, day) DO UPDATE SET seen = failed_payment_days.seen + 1", [siteId, day]);
-  const row = await db.first<{ seen: number }>("SELECT seen FROM failed_payment_days WHERE site_id = ? AND day = ?", [siteId, day]);
+  // In one statement, or two at once could both see the count of the later one.
+  const row = await db.first<{ seen: number }>("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, 1) ON CONFLICT (site_id, day) DO UPDATE SET seen = failed_payment_days.seen + 1 RETURNING seen", [siteId, day]);
   return Number(row?.seen ?? 0) <= FIRST_PER_DAY;
 }
 
@@ -279,9 +300,26 @@ async function close(db: Database, as: Settled["as"], at: number, which: string,
   ]);
 }
 
-/** The provider says what became of a payment. Nearly always it never failed, and this finds nothing. */
-export async function settleFailed(db: Database, siteId: string, provider: string, s: Settled): Promise<void> {
-  await close(db, s.as, Math.round(s.at), "site_id = ? AND provider = ? AND payment_id = ?", [siteId, provider, s.paymentId.slice(0, 200)]);
+/** Notes that a payment was closed before any event said that it failed. In no report. */
+const CLOSED_BEFORE = "counts = 0 AND amount = 0 AND status <> 'open'";
+
+/**
+ * The provider says what became of a payment. Nearly always it never failed, and this finds nothing. `noteFor`: the
+ * connection, when its provider can't be asked. The event of the failed try can come after this one, and would then
+ * look like money that's still owed. So the id of a canceled payment is kept for as long as events may come.
+ */
+export async function settleFailed(db: Database, siteId: string, provider: string, s: Settled, noteFor?: string): Promise<void> {
+  const at = Math.round(s.at);
+  const paymentId = s.paymentId.slice(0, 200);
+  await close(db, s.as, at, "site_id = ? AND provider = ? AND payment_id = ?", [siteId, provider, paymentId]);
+  // A sale is in `payments`.
+  if (!noteFor || s.as === "paid") return;
+  await db.run(
+    `INSERT INTO failed_payments (id, site_id, integration_id, provider, payment_id, kind, status, counts, amount, currency, value, value_currency, attempts, first_failed_at, last_failed_at, closed_at, forget_at)
+     SELECT ?, i.site_id, i.id, i.provider, ?, 'renewal', ?, 0, 0, s.currency, 0, s.currency, 0, ?, ?, ?, ? FROM integrations i JOIN sites s ON s.id = i.site_id WHERE i.id = ?
+     ON CONFLICT (site_id, provider, payment_id) DO NOTHING`,
+    [uuid(), paymentId, s.as, at, at, at, at + FORGET_MS, noteFor],
+  );
 }
 
 /** Someone whose first purchase failed bought after all, with a new checkout. */
@@ -358,7 +396,13 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
   };
   const provider = getProvider(row.provider);
   if (!site || !provider || !row.payment_id) return await drop(), false;
-  if (row.status === "open" && (await isPaid(db, site.id, row.provider, row.payment_id))) return await drop(), false;
+  const paid = row.status === "open" ? await paidAt(db, site.id, row.provider, row.payment_id) : null;
+  if (paid !== null) {
+    // Its sale is stored here, so it's this website's.
+    await db.run(`UPDATE failed_payments SET counts = 1, look_at = NULL WHERE ${same}`, mine);
+    await settleFailed(db, site.id, row.provider, { paymentId: row.payment_id, as: "paid", at: paid });
+    return false;
+  }
   const unknown = !Number(row.counts);
   const canAsk = !!connection?.row.enabled && !!provider.askFailed && !!connection.config.apiKey;
   // Of a bill, also whether it will be tried again.
@@ -373,6 +417,7 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
       sessionId: answer.sessionId,
       customerId: row.customer_id,
       subscriptionId: row.subscription_id,
+      email: answer.email,
       ref: answer.ref,
     };
     if (await isOfErased(db, site.id, p)) return await drop(), true;
@@ -386,16 +431,18 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
     if (who && (await isOfErased(db, site.id, p))) return await db.run("DELETE FROM failed_payments WHERE id = ?", [row.id]), true;
     if (answer.settled && row.status === "open") await settleFailed(db, site.id, row.provider, { ...answer.settled, paymentId: row.payment_id });
     // The visitor is only known now, and may have bought with another checkout since.
-    else if (who && row.kind === "first") {
-      const sale = await db.first<{ ts: number }>("SELECT ts FROM payments WHERE site_id = ? AND visitor_id = ? AND type = 'new' AND ts >= ? ORDER BY ts LIMIT 1", [site.id, who.visitorId, Number(row.first_failed_at)]);
-      if (sale) await boughtAfterAll(db, site.id, who.visitorId, Number(sale.ts));
-    }
+    else if (who && row.kind === "first") await boughtSince(db, site.id, who.visitorId, Number(row.first_failed_at));
     // Only if it's still open after that.
     await done(answer.nextTryAt);
   } catch (err) {
     // No answer, or the key lacks a permission. Without the reason it's still a problem that's worth showing.
     if (looks < MAX_LOOKS) await db.run(`UPDATE failed_payments SET looks = ?, look_at = ? WHERE ${same}`, [looks, now + HOUR, ...mine]);
-    else await (unknown ? drop() : done());
+    else if (unknown) await drop();
+    else {
+      // Whether that was the last try isn't known, so nobody is told that it was. A bill is asked about once a day then.
+      const owed = provider.saysLastTry && row.status === "open" && row.kind === "renewal" && !row.alerted_at && now - Number(row.last_failed_at) < GIVE_UP_MS;
+      await db.run(`UPDATE failed_payments SET looks = ?, look_at = ? WHERE ${same}`, [looks, owed ? now + DAY : null, ...mine]);
+    }
     if (looks === MAX_LOOKS) console.error(`[openrev] ${provider.name} didn't say more about a failed payment: ${err instanceof Error ? err.message : String(err)}`);
   }
   return true;
