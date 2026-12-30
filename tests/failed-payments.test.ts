@@ -84,6 +84,26 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen) VALUES (?, ?, ?, ?)", [siteId, visitorId, at, at]);
     await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, source, utm_campaign) VALUES (?, ?, ?, ?, ?, 'Paid search', 'google', 'spring')", [`s-${siteId}-${visitorId}`, siteId, visitorId, at, at]);
   };
+  /** Runs `first`, and right before its statement that matches, all of `second`. */
+  const meanwhile = async (statement: RegExp, second: () => Promise<unknown>, first: () => Promise<unknown>) => {
+    const real = rt.db;
+    let ran = false;
+    const on = (call: (sql: string, params?: any) => Promise<any>) => async (sql: string, params?: any) => {
+      if (!ran && statement.test(sql)) {
+        ran = true;
+        rt.db = real;
+        await second();
+      }
+      return call.call(real, sql, params);
+    };
+    rt.db = Object.assign(Object.create(real), { run: on(real.run), first: on(real.first) }) as Database;
+    try {
+      await first();
+    } finally {
+      rt.db = real;
+    }
+    expect(ran).toBe(true);
+  };
   /** Anna has paid before, a month ago. */
   const customer = async () => {
     await visit(ANNA, T - 31 * DAY);
@@ -273,27 +293,20 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await one()).toMatchObject({ payment_id: "pi_old", status: "paid" });
   });
 
+  it("keeps the later of two tries also when the other one took the last place of the day", async () => {
+    await connect();
+    await rt.db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, 199)", [siteId, new Date(T).toISOString().slice(0, 10)]);
+    const tried = (code: string, at: number) => send("payment_intent.payment_failed", intent("last", code), at);
+    await meanwhile(/^INSERT INTO failed_payment_days/, () => tried("do_not_honor", T), () => tried("insufficient_funds", T + 1000));
+    expect(await one()).toMatchObject({ reason: "insufficient_funds" });
+    expect(Number((await one()).last_failed_at)).toBe(seconds(T + 1000) * 1000);
+  });
+
   it("keeps the later of two tries that are stored at the same moment", async () => {
     await connect();
     await customer();
-    const real = rt.db;
     // Before the first one's row is written, the other event comes in and is stored.
-    let once = true;
-    const run: Database["run"] = async (sql, params) => {
-      if (once && /^INSERT INTO failed_payments/.test(sql)) {
-        once = false;
-        rt.db = real;
-        await billFailed("renewal", T);
-      }
-      return real.run(sql, params);
-    };
-    rt.db = Object.assign(Object.create(real), { run }) as Database;
-    try {
-      await billFailed("renewal", T + MINUTE, { attempt_count: 2, amount_due: 3900, amount_remaining: 3900 });
-    } finally {
-      rt.db = real;
-    }
-    expect(once).toBe(false);
+    await meanwhile(/^INSERT INTO failed_payments/, () => billFailed("renewal", T), () => billFailed("renewal", T + MINUTE, { attempt_count: 2, amount_due: 3900, amount_remaining: 3900 }));
     const row = await one();
     expect([row.attempts, row.amount, row.first_failed_at, row.last_failed_at].map(Number)).toEqual([2, 3900, seconds(T) * 1000, seconds(T + MINUTE) * 1000]);
   });
@@ -785,6 +798,14 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await one()).toMatchObject({ payment_id: "txn_0", status: "voided", counts: 0, visitor_id: null, customer_id: null });
     await look(T + HOUR + FORGET_MS + MINUTE);
     expect(await rows()).toEqual([]);
+    // Both at the same moment, whichever is stored first.
+    const canceled = () => event("transaction.canceled", T + HOUR, { id: "txn_0", status: "canceled" });
+    const failed = () => event("transaction.payment_failed", T, { ...tries(1), id: "txn_0" });
+    for (const [first, second, counts] of [[canceled, failed, 1], [failed, canceled, 0]] as const) {
+      await meanwhile(/^INSERT INTO failed_payments/, second, first);
+      expect(await one()).toMatchObject({ status: "voided", counts });
+      await rt.db.run("DELETE FROM failed_payments");
+    }
     await event("transaction.payment_failed", T, tries(1));
     await event("transaction.payment_failed", T + 80 * MINUTE, tries(2));
     expect(await one()).toMatchObject({ provider: "paddle", status: "open", attempts: 2, reason: "insufficient_funds", counts: 1 });

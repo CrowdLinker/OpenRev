@@ -193,7 +193,7 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
        counts = CASE WHEN ? > counts THEN ? ELSE counts END,
        first_failed_at = CASE WHEN ? < first_failed_at THEN ? ELSE first_failed_at END,
        last_failed_at = CASE WHEN ? > last_failed_at THEN ? ELSE last_failed_at END
-     WHERE site_id = ? AND provider = ? AND payment_id = ?`,
+     WHERE site_id = ? AND provider = ? AND payment_id = ? AND NOT (${CLOSED_BEFORE})`,
     [
       tries, tries, tries, at,
       at, f.reason ?? null, f.reason ?? null,
@@ -216,8 +216,8 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
       const who = (await db.first("SELECT 1 AS yes FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL", [site.id, provider.id, paymentId])) && (await trace(db, site, p));
       if (who) {
         await db.run(`UPDATE failed_payments SET ${WHO} WHERE site_id = ? AND provider = ? AND payment_id = ? AND visitor_id IS NULL`, [...whoValues(who), site.id, provider.id, paymentId]);
-        // They may have been erased while this ran.
-        if (await isOfErased(db, site.id, p)) await db.run("DELETE FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ?", [site.id, provider.id, paymentId]);
+        // They may have been erased while this ran. The event itself doesn't always say who it was.
+        if (await isOfErased(db, site.id, { ...p, visitorId: who.visitorId })) await db.run("DELETE FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ?", [site.id, provider.id, paymentId]);
       }
     }
     return null;
@@ -225,7 +225,8 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
   // The event of the payment itself can be faster than that of the try before it.
   const paid = await paidAt(db, site.id, provider.id, paymentId);
   if (paid !== null && paid - at < SETTLES_MS) return "failed payment that was paid since";
-  if (f.kind === "first" && !(await roomToday(db, site.id, at))) return "failed payment above the limit of the day, only counted";
+  // Another event of it may have taken the last place of the day a moment ago.
+  if (f.kind === "first" && !(await roomToday(db, site.id, at))) return (await again()).changes ? null : "failed payment above the limit of the day, only counted";
 
   // An email alone doesn't make it a sale of this website. The job asks the provider first.
   const found = f.unsure ? null : await trace(db, site, p);
@@ -246,7 +247,7 @@ export async function recordFailed(rt: Runtime, site: Site, integrationId: strin
   // Another event of it was stored at the same moment. The later try of the two counts.
   if (!stored.changes) await again();
   // Someone may have been erased while this ran.
-  if (await isOfErased(db, site.id, p)) {
+  if (await isOfErased(db, site.id, { ...p, visitorId: found?.visitorId ?? p.visitorId })) {
     await db.run("DELETE FROM failed_payments WHERE site_id = ? AND provider = ? AND payment_id = ?", [site.id, provider.id, paymentId]);
     return null;
   }
@@ -311,15 +312,18 @@ const CLOSED_BEFORE = "counts = 0 AND amount = 0 AND status <> 'open'";
 export async function settleFailed(db: Database, siteId: string, provider: string, s: Settled, noteFor?: string): Promise<void> {
   const at = Math.round(s.at);
   const paymentId = s.paymentId.slice(0, 200);
-  await close(db, s.as, at, "site_id = ? AND provider = ? AND payment_id = ?", [siteId, provider, paymentId]);
+  const closeIt = () => close(db, s.as, at, "site_id = ? AND provider = ? AND payment_id = ?", [siteId, provider, paymentId]);
+  await closeIt();
   // A sale is in `payments`.
   if (!noteFor || s.as === "paid") return;
-  await db.run(
+  const noted = await db.run(
     `INSERT INTO failed_payments (id, site_id, integration_id, provider, payment_id, kind, status, counts, amount, currency, value, value_currency, attempts, first_failed_at, last_failed_at, closed_at, forget_at)
      SELECT ?, i.site_id, i.id, i.provider, ?, 'renewal', ?, 0, 0, s.currency, 0, s.currency, 0, ?, ?, ?, ? FROM integrations i JOIN sites s ON s.id = i.site_id WHERE i.id = ?
      ON CONFLICT (site_id, provider, payment_id) DO NOTHING`,
     [uuid(), paymentId, s.as, at, at, at, at + FORGET_MS, noteFor],
   );
+  // The failed try was stored at the same moment.
+  if (!noted.changes) await closeIt();
 }
 
 /** Someone whose first purchase failed bought after all, with a new checkout. */
@@ -428,7 +432,7 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
       [answer.reason ?? null, ...(who ? whoValues(who) : []), ...mine],
     );
     // They may have been erased while this ran.
-    if (who && (await isOfErased(db, site.id, p))) return await db.run("DELETE FROM failed_payments WHERE id = ?", [row.id]), true;
+    if (who && (await isOfErased(db, site.id, { ...p, visitorId: who.visitorId }))) return await db.run("DELETE FROM failed_payments WHERE id = ?", [row.id]), true;
     if (answer.settled && row.status === "open") await settleFailed(db, site.id, row.provider, { ...answer.settled, paymentId: row.payment_id });
     // The visitor is only known now, and may have bought with another checkout since.
     else if (who && row.kind === "first") await boughtSince(db, site.id, who.visitorId, Number(row.first_failed_at));

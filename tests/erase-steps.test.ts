@@ -39,6 +39,7 @@ describe.each([
   let site: Site;
   let formId: string;
   let n = 0;
+  let asked: object = {};
   /** What goes on after the answer, such as alerts. */
   let later: Promise<unknown>[] = [];
 
@@ -62,6 +63,9 @@ describe.each([
     await pay("tx-1");
     await db.run("DELETE FROM failed_payments");
     await db.run("INSERT INTO integrations (id, site_id, provider, config, created_at) VALUES (?, ?, 'stripe', ?, 0)", [`int-${id}`, id, await encryptConfig(rt, STRIPE)]);
+    // Only the success page said that these checkouts are Jane's.
+    asked = { client_reference_id: VISITOR };
+    for (const ref of ["cs_hint", "cs_asked"]) await db.run("INSERT INTO checkout_refs (site_id, ref, visitor_id, created_at) VALUES (?, ?, ?, ?)", [id, ref, VISITOR, Date.now()]);
     // Two that failed, and nobody knows yet that they're Jane's.
     await failed("pi_again", { visitorId: null });
     await failed("pi_asked", { visitorId: null });
@@ -71,7 +75,7 @@ describe.each([
   beforeAll(() => {
     // What Stripe says about a failed checkout: whose it was.
     vi.stubGlobal("fetch", async (url: string) =>
-      Response.json({ data: /checkout\/sessions/.test(String(url)) ? [{ id: "cs_asked", mode: "payment", status: "open", payment_status: "unpaid", amount_total: 4900, currency: "usd", client_reference_id: VISITOR }] : [] }));
+      Response.json({ data: /checkout\/sessions/.test(String(url)) ? [{ id: "cs_asked", mode: "payment", status: "open", payment_status: "unpaid", amount_total: 4900, currency: "usd", ...asked }] : [] }));
   });
   afterAll(() => void vi.unstubAllGlobals());
 
@@ -105,6 +109,12 @@ describe.each([
     "a failed bill of a customer": () => failed("in_new", { kind: "renewal", visitorId: null, customerId: "cus_jane", email: JANE }),
     "another try of a failed payment, which says whose it is": () => failed("pi_again", { at: Date.now() + 1 }),
     "the look at a failed payment, which finds whose it is": () => lookAtFailedPayments(rt),
+    "a failed payment that only the success page knows": () => failed("pi_new", { visitorId: null, ref: "cs_hint" }),
+    "another try of a failed payment that only the success page knows": () => failed("pi_again", { at: Date.now() + 1, visitorId: null, ref: "cs_hint" }),
+    "the look at a failed payment that only the success page knows": async () => {
+      asked = {};
+      await lookAtFailedPayments(rt);
+    },
     "a recording and a picture of the page": () => startRecording(rt, here(), meta),
     "a view for the heatmap": () => addView(rt, { ...here(), view: "abcdef12", depth: 5, clicks: [["#buy", 1]] } as never, meta),
     "a form that's shown": () => recordShown(rt, { ...here(), formId } as never, meta),
