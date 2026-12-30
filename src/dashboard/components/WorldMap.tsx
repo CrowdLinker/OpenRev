@@ -35,7 +35,7 @@ export function WorldMap({ data, onSelect }: { data: { country: string; visitors
     return geoPath(projection);
   }, []);
 
-  if (!features) return <div className="h-[260px] animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800/50" />;
+  if (!features) return <div className="aspect-[2/1] animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800/50" />;
   const hovered = hover ? byCountry.get(hover.code) : null;
 
   return (

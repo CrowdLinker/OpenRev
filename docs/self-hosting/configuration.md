@@ -46,6 +46,8 @@
 | `TRUST_FORWARDED_PREFIX` | `false` | `true`: take that path from each request's `X-Forwarded-Prefix` header, which wins over `BASE_PATH`. Only for a proxy that sets the header and replaces the client's value. |
 | `TRACKER_URL` | the instance's address | Where websites load the tracking script from, when it isn't the dashboard's address. Used in the dashboard's snippets. |
 | `PROXY_AUTH_SECRET` | — | Turns on sign-in through a trusted proxy: the dashboard accepts only signed tokens from the proxy, and OpenRev's own sign-in is off. At least 32 characters, or it's ignored. See [Sign in through a proxy](proxy-sign-in.md), which also lists `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL` and `PROXY_ACCOUNT_URL`. |
+| `DEMO_LINK`, `DEMO_LINK_2` | — | Only with `DEMO_MODE`: links in the bar at the top that says the data is made up. A text and an address, like `Our website \| https://example.com`. |
+| `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | "OpenRev demo", a sentence, OpenRev's own picture | Only with `DEMO_MODE`: the page title, and what a shared link to the demo shows. The picture is an `https://` address, best 1200 × 630 pixels. |
 | `PUBLIC_DIR` | `dist/public` | Location of the built dashboard (advanced). |
 
 ## Cloudflare Workers
@@ -74,6 +76,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |
 | `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
+| `DEMO_LINK`, `DEMO_LINK_2`, `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | var |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
 | `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL` | var, optional: see [Serve OpenRev under a path](sub-path.md) |
