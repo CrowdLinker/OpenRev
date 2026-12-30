@@ -1,9 +1,9 @@
-import { ArrowLeft, Download, Info, MessageSquareText, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Info, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Badge, Button, Card, cx, Empty, ErrorBox, Loading, Modal, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
-import { url } from "../lib/base";
+import { ExportAnswers } from "../components/ExportData";
 import { useSite } from "../lib/context";
 import { money, num } from "../lib/format";
 import type { FormStatus, QuestionType } from "../../shared/forms";
@@ -81,11 +81,7 @@ export function FormResultsPage({ id }: { id: string }) {
         <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{form.name}</h1>
         <StatusBadge status={form.status} />
         <span className="flex-1" />
-        {data.canEdit && !data.hidden && (
-          <a href={url(`${base}/export`)} download className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800">
-            <Download className="h-4 w-4" /> CSV
-          </a>
-        )}
+        {data.canEdit && !data.hidden && <ExportAnswers base={base} />}
         {data.canEdit && (
           <Link href={`/forms/${id}/edit`} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800">
             <Pencil className="h-4 w-4" /> Edit
