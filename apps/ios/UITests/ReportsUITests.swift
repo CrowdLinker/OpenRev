@@ -215,20 +215,27 @@ final class ReportsUITests: AppTestCase {
         // The sheet is half a screen at first.
         app.navigationBars["Cities"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
         let list = app.collectionViews.containing(NSPredicate(format: "identifier == 'value'")).firstMatch
-        // On iPhones the search field lies over the end of the list. A tap on it opens the keyboard, and then nothing scrolls.
+        // Only what no bar covers. On iPhones the search field lies over the end of the list: a tap on it opens the keyboard,
+        // and then nothing scrolls.
         let search = app.searchFields.firstMatch
-        let end = search.exists && search.frame.minY > app.frame.midY ? search.frame.minY - 12 : app.frame.maxY
+        let top = app.navigationBars["Cities"].frame.maxY
+        let end = search.exists && search.frame.minY > app.frame.midY ? search.frame.minY - 12 : list.frame.maxY
+        /// The rows in between, all from one look at the screen: asking for each one takes minutes on a slow machine.
+        func rows() throws -> [any XCUIElementSnapshot] {
+            func all(_ part: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] { part.identifier == "value" ? [part] : part.children.flatMap(all) }
+            return try all(list.snapshot()).filter { $0.frame.minY > top && $0.frame.maxY < end }
+        }
         var chosen: Set<String> = []
-        for _ in 0..<12 where chosen.count < 20 {
-            for value in values.allElementsBoundByIndex where chosen.count < 20 {
-                guard value.exists, value.frame.maxY < end, value.isHittable, !value.isSelected, !chosen.contains(value.label) else { continue }
-                let label = value.label
-                value.tap()
-                // The list may still move, and then the tap lands on another one.
-                if values.matching(NSPredicate(format: "label == %@ AND selected == true", label)).firstMatch.exists { chosen.insert(label) }
+        for _ in 0..<16 where chosen.count < 20 {
+            let shown = try rows()
+            chosen.formUnion(shown.filter(\.isSelected).map(\.label))
+            let next = shown.filter { !$0.isSelected }.prefix(20 - chosen.count)
+            for row in next {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
             }
-            // Less than a screen, without a swing: there are hardly more than twenty, so none may be skipped.
-            if chosen.count < 20 {
+            // The next look says whether the taps arrived. Less than a screen, without a swing: there are hardly more than
+            // twenty, so none may be skipped.
+            if next.isEmpty, chosen.count < 20 {
                 let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)), to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
                 from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
             }
