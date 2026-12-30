@@ -49,6 +49,8 @@ export function providerCatalog() {
     events: p.events,
     metadataHint: p.metadataHint ?? null,
     marksTests: !!p.marksTests,
+    /** Its products can be picked by name, with a key in the field `oneKey.field`. */
+    listsProducts: typeof p.listProducts === "function",
     supportsImport: typeof p.importHistory === "function",
     oneKey: p.oneKey
       ? {

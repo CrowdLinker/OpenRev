@@ -1,4 +1,5 @@
 import type { NormalizedGoal, NormalizedPayment, PaymentLink, PaymentRef } from "../services/payments";
+import type { Product, Sold } from "./products";
 
 export interface ProviderField {
   key: string;
@@ -93,6 +94,8 @@ export interface ProviderResult {
   links?: PaymentLink[];
   /** Other ids of payments, when refunds name a payment by one that the payment itself doesn't carry. */
   refs?: PaymentRef[];
+  /** What was sold, for "Products to count". Without it, the event counts whatever that setting says. */
+  sold?: Sold;
   /** Set when the event was valid but not relevant (the answer to the webhook says it). */
   ignored?: string;
   /** The provider says this event is from its test mode. Left out when it doesn't say: a real sale is never taken for a test. */
@@ -106,6 +109,11 @@ export interface ProviderResult {
 export interface ImportPage {
   payments: NormalizedPayment[];
   links?: PaymentLink[];
+  /**
+   * What was sold, by transaction id, for "Products to count". Only read when that's set. A refund that isn't in here
+   * goes by whether its sale is stored.
+   */
+  sold?: Map<string, Sold>;
   /** The name of the account that was read, when the provider tells it. */
   account?: string | null;
   nextCursor: string | null;
@@ -143,6 +151,10 @@ export interface PaymentProvider {
   parse(req: WebhookRequest, config: ProviderConfig): Promise<ProviderResult>;
   /** Optional: import historical payments with API credentials (paginated). */
   importHistory?(config: ProviderConfig, cursor: string | null): Promise<ImportPage>;
+  /** Optional: the account's products, to pick "Products to count" from by name. Throws a KeyError. */
+  listProducts?(config: ProviderConfig): Promise<{ products: (Product & { archived?: boolean })[]; more: boolean }>;
+  /** Optional: refuses "Products to count" with settings it can't work with, such as without a key when events don't say what was sold. */
+  checkProducts?(config: ProviderConfig): Promise<void>;
   /** Optional: the last checkout opened since a time (ms), paid or not, with the API key in field `apiKey`. For trying the checkout. */
   lastCheckout?(config: ProviderConfig, since: number): Promise<NormalizedPayment | null>;
 }

@@ -15,6 +15,7 @@ Paste one key, and OpenRev makes the webhook in Stripe itself, with the right ev
    | **Checkout Sessions: Read** | `checkout_session_read` | Past payments, and [testing your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) |
    | **Invoices: Read** | `invoice_read` | Past subscription payments |
    | **Charges and Refunds: Read** | `charge_read` | Past refunds |
+   | **Products: Read** | `product_read` | Picking the [products to count](#products-to-count) by name |
 
    Only the first one is required. Without the others, new sales still come in.
 3. Paste the key and click **Connect**. It starts with `rk_live_`, or with `rk_test_` for test mode. OpenRev refuses a key with full access (`sk_…`), because it doesn't need that.
@@ -32,7 +33,7 @@ OpenRev has to run at a public `https` address for this, because Stripe only sen
 - When a new version of OpenRev needs another event, it adds that to its webhook and says so.
 - When you disconnect, it deletes the webhook in Stripe. If it can't, it tells you which one is left and where to delete it.
 
-**Remove the key** in **Edit → Remove key** if you don't want OpenRev to keep it. Sales still come in. What stops: importing, testing your checkout, noticing that Stripe switched the webhook off, and deleting the webhook for you.
+**Remove the key** in **Edit → Remove key** if you don't want OpenRev to keep it. Sales still come in. What stops: importing, testing your checkout, noticing that Stripe switched the webhook off, and deleting the webhook for you. With [Products to count](#products-to-count) set, OpenRev needs the key and keeps it.
 
 **Test mode** is a connection of its own: connect again with an `rk_test_` key. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
 
@@ -117,6 +118,16 @@ await stripe.paymentIntents.create({
 `payment_intent.succeeded` is only recorded when this metadata is present (otherwise Checkout events already cover the payment).
 
 In the browser, `window.openrev.visitorId()` returns the same id if you create checkouts from client-side code.
+
+## Products to count
+
+If one Stripe account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Stripe:
+
+- **It needs a key**, also when you connect by hand. Stripe's events don't say what a checkout sold, so OpenRev asks Stripe for each one. The key needs **Checkout Sessions: Read**, **Invoices: Read** and **Charges and Refunds: Read**. OpenRev checks that when you save the list, and names what's missing. To pick products by name, also add **Products: Read**.
+- **If Stripe doesn't answer**, or the key stops working, OpenRev answers the webhook with an error. The connection shows it, and Stripe sends the sale again for up to three days, so fix the key by then. After that, **Import history** brings the sales in.
+- **Use a product from your catalog.** If your code makes up a product for each checkout (`price_data` with `product_data`), each one gets a new id, and none can be listed. Pass `price_data.product` instead.
+- **PaymentIntents** from your own payment form have no product. They count when they carry the visitor id of someone who has visited this website.
+- An id looks like `prod_NWjs8kKbJWmuuc`. You find it in Stripe under **Product catalog**, on the product's page. The id of a price (`price_…`) doesn't work.
 
 ## How payments are counted
 

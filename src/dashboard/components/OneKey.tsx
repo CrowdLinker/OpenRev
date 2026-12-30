@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { dateTime } from "../lib/format";
 import type { LastTestPayment } from "./TestPayments";
+import { ProductsInput } from "./Products";
 import { Badge, Button, cx, ErrorBox, Field, Modal } from "./ui";
 
 export interface OneKeyInfo {
@@ -32,6 +33,8 @@ export interface ProviderInfo {
   metadataHint: string | null;
   supportsImport: boolean;
   marksTests: boolean;
+  /** With a key, "Products to count" can be picked by name. */
+  listsProducts: boolean;
   /** How to connect it with one key, or null when it only works by hand. */
   oneKey: OneKeyInfo | null;
 }
@@ -66,6 +69,8 @@ export interface Integration {
   created_at: number;
   test_mode: boolean;
   last_test: LastTestPayment | null;
+  /** The last sale that "Products to count" left out. */
+  left_out?: { at: number; products: { id: string; name: string | null }[] } | null;
   managed: ManagedWebhook | null;
 }
 
@@ -133,17 +138,20 @@ export function useImport(siteId: string, integrationId: string, onDone?: () => 
     let cursor: string | null = null;
     let total: number | null = 0;
     let tests = 0;
+    let leftOut = 0;
     try {
       do {
         setStatus(total === null ? "Importing…" : `Importing… ${total} payments`);
         // Without "Can see revenue" the count is left out, and so is it here.
-        const r: { imported?: number; tests?: number; nextCursor: string | null } = await api(`/api/sites/${siteId}/integrations/${integrationId}/import`, { body: { cursor } });
+        const r: { imported?: number; tests?: number; left_out?: number; nextCursor: string | null } = await api(`/api/sites/${siteId}/integrations/${integrationId}/import`, { body: { cursor } });
         total = r.imported === undefined || total === null ? null : total + r.imported;
         tests += r.tests ?? 0;
+        leftOut += r.left_out ?? 0;
         cursor = r.nextCursor;
       } while (cursor);
       const left = tests ? ` ${tests} test ${tests === 1 ? "payment" : "payments"} left out.` : "";
-      setStatus(total === null ? "Imported ✓" : `Imported ${total} payments ✓${left}`);
+      const others = leftOut ? ` ${leftOut} of products you don't count left out.` : "";
+      setStatus(total === null ? "Imported ✓" : `Imported ${total} payments ✓${left}${others}`);
       onDone?.();
     } catch (err) {
       setError(err);
@@ -282,13 +290,18 @@ export function OneKeyForm({
           .map((f) => (
             <details key={f.key} className="text-sm">
               <summary className="cursor-pointer font-medium text-zinc-600 dark:text-zinc-400">{f.label} (optional)</summary>
-              <textarea
-                className="input mt-2 min-h-[64px] font-mono text-xs"
-                value={options[f.key] ?? ""}
-                placeholder={f.placeholder}
-                aria-label={f.label}
-                onChange={(e) => setOptions({ ...options, [f.key]: e.target.value })}
-              />
+              <div className="mt-2">
+                <ProductsInput
+                  siteId={siteId}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={options[f.key] ?? ""}
+                  onChange={(v) => setOptions({ ...options, [f.key]: v })}
+                  from={key.trim() ? { key: key.trim() } : null}
+                  keyHint="Paste the key above first, then pick your products by name."
+                />
+              </div>
               <p className="help">{f.help}</p>
             </details>
           ))}

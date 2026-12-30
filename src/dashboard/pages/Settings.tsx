@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
 import { AnswerAlert } from "../components/AnswerAlert";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
@@ -26,6 +27,7 @@ import {
   type ProviderInfo,
   type WebhookLeft,
 } from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -764,6 +766,7 @@ function IntegrationRow({
           </span>
         </div>
       )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -891,7 +894,20 @@ function ConnectModal({
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
@@ -1713,19 +1729,7 @@ function DataSettings({ site }: { site: Site }) {
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>
