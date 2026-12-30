@@ -349,7 +349,7 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
       // A try that nothing came of has no event, and the time can be a little in the past.
       const again = Math.max(next, now) + (looks < MAX_LOOKS ? HOUR : DAY);
       await db.run(`UPDATE failed_payments SET next_try_at = ?, look_at = ?, looks = ? WHERE ${same}`, [next, again, next > now ? 0 : looks, ...mine]);
-    } else if (owed && !next && !(next === undefined && row.next_try_at) && !row.alerted_at) await announceFailed(rt, site!, row.id, { sql: same, params: mine }, now);
+    } else if (provider?.saysLastTry && owed && !next && !(next === undefined && row.next_try_at) && !row.alerted_at) await announceFailed(rt, site!, row.id, { sql: same, params: mine }, now);
     else await db.run(`UPDATE failed_payments SET look_at = NULL WHERE ${same}`, mine);
   };
   const provider = getProvider(row.provider);

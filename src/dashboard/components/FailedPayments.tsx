@@ -95,7 +95,7 @@ export function FailedPayments() {
         <Empty title="No failed payments or refunds in this period">
           {!isPublic && canEdit(role) && (
             <>
-              Failed payments come from Stripe so far, once its webhook sends them.{" "}
+              Failed payments come from Stripe and Paddle so far, once the webhook sends them.{" "}
               <Link href="/settings/revenue" className="text-brand-600 hover:underline dark:text-brand-400">
                 Check yours in Settings
               </Link>

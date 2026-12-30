@@ -137,6 +137,8 @@ export interface PaymentProvider {
   events: string[];
   /** Which of `events` are only about failed payments: a webhook that was made by hand before may lack them. */
   failedEvents?: string[];
+  /** It says whether a bill that failed is tried again. Without that, nobody can be told that it failed for good. */
+  saysLastTry?: boolean;
   /** Metadata key(s) the developer should attach at checkout (shown in setup instructions). */
   metadataHint?: string;
   /** Its events say whether they're from its test mode. For the others, the owner says so of the whole connection. */

@@ -595,4 +595,29 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect((await call(`/api/sites/${siteId}/alerts`)).json).toMatchObject({ alerts: [{ id: alertId }], history: [] });
     });
   });
+
+  it("with Paddle: two tries are one problem, then paid later, and never an alert, as Paddle doesn't say when it stops", async () => {
+    await call(`/api/sites/${siteId}/alerts`, { body: { type: "failed_payment", channel: "slack", config: { url: "https://hooks.slack.com/services/T0/B0/xyz" } } });
+    const r = await call(`/api/sites/${siteId}/integrations`, { body: { provider: "paddle", config: { webhookSecret: "pdl_ntfset_x" } } });
+    const hook = r.json.integration.id;
+    const event = async (type: string, at: number, data: object) => {
+      const raw = JSON.stringify({ event_id: `evt_${++n}`, event_type: type, occurred_at: new Date(at).toISOString(), data: { id: "txn_1", origin: "subscription_recurring", customer_id: "ctm_1", subscription_id: "sub_1", currency_code: "USD", items: [], details: { totals: { grand_total: "2900" } }, billed_at: new Date(at).toISOString(), ...data } });
+      const ts = seconds(Date.now());
+      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("pdl_ntfset_x"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const h1 = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${ts}:${raw}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      expect((await call(`/api/webhooks/${hook}`, { raw, headers: { "Paddle-Signature": `ts=${ts};h1=${h1}` } })).status).toBe(200);
+    };
+    const tries = (k: number) => ({ status: "past_due", payments: Array.from({ length: k }, (_, i) => ({ status: "error", error_code: "not_enough_balance", created_at: new Date(T + i * MINUTE).toISOString() })) });
+    await event("transaction.payment_failed", T, tries(1));
+    await event("transaction.payment_failed", T + 80 * MINUTE, tries(2));
+    expect(await one()).toMatchObject({ provider: "paddle", status: "open", attempts: 2, reason: "insufficient_funds", counts: 1 });
+    // A request to Slack would throw here, and be in the log.
+    await look();
+    expect(await one()).toMatchObject({ look_at: null, alerted_at: null });
+    expect((await call(`/api/sites/${siteId}/alerts`)).json.history).toEqual([]);
+    expect(await revenue()).toBe(0);
+    await event("transaction.completed", T + 2 * HOUR, { status: "completed" });
+    expect(await one()).toMatchObject({ status: "paid" });
+    expect(await revenue()).toBe(2900);
+  });
 });

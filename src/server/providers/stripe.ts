@@ -698,6 +698,7 @@ export const stripe: PaymentProvider = {
     "customer.subscription.deleted",
   ],
   failedEvents: FAILED_EVENTS,
+  saysLastTry: true,
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
   marksTests: true,
