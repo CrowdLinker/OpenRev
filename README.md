@@ -12,7 +12,7 @@ See which channels, campaigns and pages make you money, and what's left after yo
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/CrowdLinker/OpenRev?color=5b4cf5)](https://github.com/CrowdLinker/OpenRev/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.7 kB gzipped](https://img.shields.io/badge/tracker-4.7%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Vercel, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Vercel%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -60,7 +60,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
       Broken, slow and lost pages, the worst first. Page speed, session replay and heatmaps are there when you turn them on.
     </td>
     <td valign="top">
-      <h4>🪶 A 4.5 kB script</h4>
+      <h4>🪶 A 4.7 kB script</h4>
       Cookies, cookieless, or cookieless until consent. No third-party trackers. Coming from DataFast? It understands your existing calls.
     </td>
   </tr>
@@ -353,7 +353,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.7 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     C["Google Ads, Meta Ads,<br/>Search Console"] -- "costs and keywords" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
