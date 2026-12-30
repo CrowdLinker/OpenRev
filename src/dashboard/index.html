@@ -13,6 +13,16 @@
         var t = localStorage.getItem("openrev_theme");
         if (t === "dark" || (!t && window.matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
       } catch (e) {}
+      // While a server is being updated, this page can be newer than the files it asks for. Then it's loaded once more
+      // (the same rule as in lib/renew.ts).
+      addEventListener("error", function (e) {
+        if (document.readyState === "complete" || (e.target.tagName !== "SCRIPT" && e.target.rel !== "stylesheet")) return;
+        try {
+          if (Math.abs(Date.now() - sessionStorage.getItem("openrev_reloaded")) < 600000) return;
+          sessionStorage.setItem("openrev_reloaded", Date.now());
+          setTimeout(function () { location.reload(); }, 3000);
+        } catch (e) {}
+      }, true);
     </script>
   </head>
   <body>
