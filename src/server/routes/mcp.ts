@@ -180,7 +180,7 @@ const TOOLS = [
   {
     name: "get_site_health",
     description:
-      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, errors on pages that several visitors had (and whether those visitors bought less than others who saw the same page: a link, not proof), and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
+      "What's wrong with the website now and how to fix it, worst first: it's down, no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, errors on pages that several visitors had (and whether those visitors bought less than others who saw the same page: a link, not proof), and payments that can't be linked to a visit; plus problems that ended in the last 30 days. `uptime` has the last outages and the share of time the website was up, of the time that was measured: always name both.",
     inputSchema: { type: "object", properties: { ...websiteProp } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
@@ -345,7 +345,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...report };
     }
     case "get_site_health":
-      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: errorAccess(role, site, true), checksOff: rt.config.siteChecksOff })) };
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: errorAccess(role, site, true), checksOff: rt.config.siteChecksOff, jobsWait: rt.config.jobsWait })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));

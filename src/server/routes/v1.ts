@@ -331,7 +331,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff, jobsWait: c.get("rt").config.jobsWait }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {

@@ -35,7 +35,7 @@ function counted(db: Database) {
 }
 
 async function fill(db: Database, websites: number) {
-  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true, errors: true });
+  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true, uptime: true, errors: true });
   for (let i = 0; i < websites; i++) {
     const s = `s${i}`;
     const rows: Statement[] = [
@@ -105,7 +105,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       const hours = websites === 1 ? 2 : 5;
       for (let i = 0; i < hours * 6; i++) await start(T + i * 10 * MIN);
       expect([...ran].sort()).toEqual(
-        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
+        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates", "uptime"].sort(),
       );
       for (let i = hours * 6; i < 144; i++) await start(T + i * 10 * MIN);
       expect(Math.max(...counts)).toBeLessThanOrEqual(50);
@@ -116,7 +116,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       expect(await left(`SELECT COUNT(*) AS n FROM sessions WHERE started_at < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM events WHERE ts < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM heat_views WHERE ts < ${T - 30 * DAY}`)).toBe(0);
-      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites + 2);
+      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(3 * websites + 3);
       // The one with the most queries of Site Health is among them: `with` is there once visitors were compared.
       expect(await left(`SELECT COUNT(*) AS n FROM health_problems WHERE kind = 'script_error' AND detail LIKE '%"with":%'`)).toBe(websites);
       expect(errors.mock.calls.filter(([m]) => String(m).startsWith("[openrev] scheduled job"))).toEqual([]);
@@ -352,9 +352,10 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       await runScheduled(await cloudflare(db, 50), T + i * 10 * MIN);
       if (i >= 144) trips.push(seen.n);
     }
-    // The second day: the digest, four health checks, the daily look, the clean-up.
+    // The second day: the digest, four health checks, the daily look, the clean-up. Asking whether the website is up is in
+    // each run, with a few queries.
     expect(Math.max(...trips)).toBeLessThanOrEqual(16);
-    expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(12);
+    expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(14);
     await base.close?.();
   }, 60_000);
 

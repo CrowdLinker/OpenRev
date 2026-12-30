@@ -262,7 +262,7 @@ describe.each([
 
   it("starts each job when there's something for it, and not without", async () => {
     quiet();
-    const all = ["ads", "explain-payments", "health", "heat-delete", "heatmaps", "installs", "replay", "replay-delete", "search-console", "site-check", "social"];
+    const all = ["ads", "explain-payments", "health", "heat-delete", "heatmaps", "installs", "replay", "replay-delete", "search-console", "site-check", "social", "uptime"];
     const started = async (at: number) => (await runScheduled({ ...(await testRuntime(db)), replay: { store: { delete: async () => {} } } as never }, at)).map((n) => n.replace(/:.*/, "")).filter((n) => all.includes(n)).sort();
     expect(await started(T)).toEqual([]);
     await giveWork(db);
@@ -270,7 +270,7 @@ describe.each([
     await db.run("INSERT INTO heat_pictures (id, site_id, path, device, session_id, visitor_id, asked_at, taken_at, deleted_at) VALUES ('p', 'work', '/', 'desktop', 'x', 'v', ?, ?, ?)", [T, T, T - HOUR]);
     expect(await started(T + MIN)).toEqual(all);
     // The files of the recording, the picture, the page view, the payment, the install and the looks at the website are done.
-    expect(await started(T + 11 * MIN)).toEqual(["ads", "replay", "replay-delete", "search-console", "social"]);
+    expect(await started(T + 11 * MIN)).toEqual(["ads", "replay", "replay-delete", "search-console", "social", "uptime"]); // Whether it's up is asked again.
     // An alert about Site Health that had to wait is work for that.
     await db.run("INSERT INTO instance (key, value) VALUES ('health-alerts-waiting', ?)", [JSON.stringify({ siteId: "gone", ids: [], msg: {}, at: T })]);
     expect(await started(T + 21 * MIN)).toContain("health");
