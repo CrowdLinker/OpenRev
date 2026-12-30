@@ -6,10 +6,12 @@ import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { installGroup, installReport } from "../services/installs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
+import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
 import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
@@ -102,6 +104,17 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "country"] } } },
   },
   {
+    name: "get_retention",
+    description:
+      "Whether customers stay: of the customers won in a period, by the channel, source or campaign that brought them, how many still pay 1, 2, 3, 6 and 12 months after their first subscription payment. " +
+      "share is still_paying ÷ asked (0 to 1), and null when fewer than min_asked were asked: don't compare those. not_asked_yet are people whose first payment still covers that month, such as a yearly one in month 3, and too_early those for whom the month isn't over: neither has stayed or left. canceled says how many of not_asked_yet won't renew: mention it, as the share leaves them out. customers includes one-time buyers, who are in no month. " +
+      "With costs, cost_per_customer, paid_back (a share) and payback_days say whether they have paid back what they cost.",
+    inputSchema: {
+      type: "object",
+      properties: { ...websiteProp, ...rangeProps, period: { ...rangeProps.period, description: "When the customers first paid (default all). They are followed up to today." }, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } },
+    },
+  },
+  {
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
@@ -179,7 +192,7 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
   "get_timing",
   "get_site_health",
@@ -222,7 +235,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -288,6 +301,11 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "get_mrr_breakdown": {
       const group = mrrGroup(args.group_by);
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
+    }
+    case "get_retention": {
+      const db = forReports(rt.db, site);
+      const since = await buildStatsQuery(db, site, { ...queryArgs(args), period: (args.period as string | undefined) ?? "all" }, { revenue: canSeeRevenue });
+      return { range: rangeInfo(since, "payments"), ...money, ...(await retentionReport(db, since, retentionGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     }
     case "get_profit":
       return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };

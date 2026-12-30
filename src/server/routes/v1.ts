@@ -12,6 +12,7 @@ import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
@@ -24,6 +25,7 @@ import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
+import { forReports } from "../services/rollup-reports";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Site } from "../services/sites";
@@ -329,6 +331,15 @@ export function v1Routes() {
     const q = await query(c, s);
     const group = mrrGroup(c.req.query("group"));
     return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q, "payments") });
+  });
+
+  app.get("/analytics/retention", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const db = forReports(c.get("rt").db, s);
+    const q = await buildStatsQuery(db, s, { period: "all", ...c.req.query() }, { revenue: true });
+    const { rows, ...report } = await retentionReport(db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/traced", async (c) => {

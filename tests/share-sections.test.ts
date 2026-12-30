@@ -87,6 +87,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/ltv?period=today", ["revenue"]],
     ["/mrr?period=today", ["mrr"]],
     ["/mrr/breakdown?period=today", ["mrr"]],
+    ["/retention?period=today", ["mrr"]],
     [`/funnels/${funnelId}?period=today`, ["funnels", "dashboard"]],
     ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
     ["/social?period=today", ["social"]],
