@@ -143,7 +143,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />
-        <Route path="/forms" component={FormsPage} />
+        <Route path="/forms">{() => <FormsPage key={siteId} />}</Route>
         <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
         <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
         <Route path="/social" component={SocialPage} />

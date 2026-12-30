@@ -44,12 +44,12 @@ describe("the files on a visitor's page", () => {
 });
 
 it("keeps the owner's colour, and makes it seen", () => {
-  for (const color of ["#ffffff", "#000000", "#facc15", "#1e3a8a", "#808080", "#4f46e5", "#1c1c1f"]) {
+  for (const color of ["#ffffff", "#000000", "#facc15", "#1e3a8a", "#808080", "#797979", "#4f46e5", "#1c1c1f"]) {
     const { light, dark } = paint(color);
     for (const [[line, area, ink], card] of [[light, "#ffffff"], [dark, "#1c1c1f"]] as const) {
       expect(contrast(line, card), `${color} on ${card}`).toBeGreaterThanOrEqual(3);
       expect(contrast(area, card)).toBeGreaterThanOrEqual(1.4);
-      expect(contrast(area, ink), `${ink} on ${area}`).toBeGreaterThanOrEqual(4.4);
+      expect(contrast(area, ink), `${ink} on ${area}`).toBeGreaterThanOrEqual(4.5);
     }
   }
   expect(paint("#4f46e5").light).toEqual(["#4f46e5", "#4f46e5", "#ffffff"]);
@@ -74,6 +74,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     load: [] as string[],
     /** How often an answer hears that there's no such visit yet. */
     early: 0,
+    /** How long that takes to say, in ms. */
+    slow: 0,
     /** The server knows of a sale. */
     bought: false,
     errors: [] as string[],
@@ -95,7 +97,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
         if (req.method === "GET") return json({ forms: v.forms });
         v.sent.push(JSON.parse(text));
         if (v.sent.at(-1)!.type === "sale" && !v.bought) return json({ ok: false, reason: "no_sale" });
-        if (v.early-- > 0) return json({ ok: false, reason: "no_visit" });
+        if (v.early-- > 0) return void setTimeout(() => json({ ok: false, reason: "no_visit" }), v.slow);
         return json({ ok: true });
       }
       if (url.pathname.startsWith("/api/")) v.rest.push(`${url.pathname} ${text}`);
@@ -185,7 +187,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     expect(answer).toMatchObject({ type: "answer", websiteId: "site", formId: "f1", version: 3, href: `${v.base}/pricing`, completed: true, answers: [{ q: "heard", choices: ["friend"] }] });
     expect([answer.visitorId, answer.sessionId]).toEqual(visit);
     expect(answer.ms).toBeGreaterThan(0);
-    expect(answer).not.toHaveProperty("website");
+    expect(answer.website).toBe("");
     // It goes away by itself, and doesn't come back on the next page or after a reload.
     await v.dialog().waitFor({ state: "detached", timeout: 6000 });
     await v.page.reload();
@@ -275,7 +277,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.page.evaluate("location.hash = '#/pricing?oppref=abc'");
     await v.page.reload();
     await v.shown();
-    expect(v.sent[0]).toMatchObject({ type: "shown", hash: true });
+    expect(v.sent[0]).toMatchObject({ type: "shown", href: expect.stringContaining("#/pricing") });
   });
 
   test.concurrent("doesn't ask about sales with Do Not Track", async ({ v }) => {
@@ -554,6 +556,51 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.page.goto("about:blank");
     await v.page.waitForTimeout(200);
     expect(v.sent).toEqual([]);
+  });
+
+  test.concurrent("what waits for another try isn't sent after consent is withdrawn", async ({ v }) => {
+    v.forms = [form("f1", { when: { on: "code" } })];
+    await v.open({ script: "/js/script.consent.js" });
+    await v.tell("consent", true);
+    await v.ready();
+    await v.page.waitForTimeout(100);
+    await v.tell("showForm", "f1");
+    await v.shown();
+    await vi.waitFor(() => expect(v.sent).toHaveLength(1));
+    v.early = 1;
+    // Withdrawn while the first try is on its way.
+    v.slow = 400;
+    await v.dialog().getByText("Secret podcast").click();
+    await v.button("Send").click();
+    await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
+    await v.tell("consent", false);
+    await v.page.waitForTimeout(3200);
+    expect(v.answers()).toHaveLength(1);
+  });
+
+  test.concurrent("two tabs know what was answered in the other", async ({ v }) => {
+    v.forms = [form("f1", { when: { on: "code" } }), form("f2", { when: { on: "code" } })];
+    await v.open();
+    await v.ready();
+    const other = await v.page.context().newPage();
+    await other.goto(v.base);
+    await vi.waitFor(() => expect(v.asked.filter((a) => a.startsWith("GET /api/forms"))).toHaveLength(2));
+    await other.waitForTimeout(100);
+    const card = other.locator("[data-openrev-form] dialog");
+    const tell = (id: string) => other.evaluate((f) => (window as unknown as { openrev: (...x: unknown[]) => void }).openrev("showForm", f), id);
+    // Open in both, answered in the first.
+    await tell("f1");
+    await card.waitFor();
+    await v.tell("showForm", "f1");
+    await v.shown();
+    await v.dialog().getByText("Secret podcast").click();
+    await v.button("Send").click();
+    await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
+    await card.getByRole("button", { name: "Close" }).click();
+    await tell("f2");
+    await card.waitFor();
+    const kept = JSON.parse((await v.stored())[0]!);
+    expect([kept.f1[0], kept.f2[0]]).toEqual(["a", "s"]);
   });
 
   test.concurrent("consent withdrawn where no form is loaded takes it away too", async ({ v }) => {

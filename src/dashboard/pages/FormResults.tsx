@@ -1,5 +1,5 @@
 import { ArrowLeft, Download, Info, MessageSquareText, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Badge, Button, Card, cx, Empty, ErrorBox, Loading, Modal, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -317,10 +317,13 @@ function Answers({ base, canEdit, onDeleted }: { base: string; canEdit: boolean;
   const [range, setRange] = useState(false);
   /** Goes up to load the list anew. */
   const [round, setRound] = useState(0);
+  /** The list on the screen: a next page that comes after another list was asked for isn't part of it. */
+  const list$ = useRef<AbortSignal>(undefined);
 
   const page = (before: string, signal?: AbortSignal) => api<{ responses: Given[]; next: string | null }>(`${base}/answers?${new URLSearchParams({ ...(before && { before }), ...(written && { written: "1" }) })}`, { signal });
   useEffect(() => {
     const stop = new AbortController();
+    list$.current = stop.signal;
     setBusy(true);
     setError(null);
     page("", stop.signal)
@@ -338,12 +341,14 @@ function Answers({ base, canEdit, onDeleted }: { base: string; canEdit: boolean;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, written, round]);
   const more = async () => {
+    const signal = list$.current;
     setBusy(true);
     try {
-      const got = await page(next!);
+      const got = await page(next!, signal);
       setList((l) => [...l, ...got.responses]);
       setNext(got.next);
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err);
     }
     setBusy(false);

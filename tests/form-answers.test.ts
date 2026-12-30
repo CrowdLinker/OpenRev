@@ -6,7 +6,7 @@ import { limitQueries } from "../src/server/db/query-budget";
 import type { Database } from "../src/server/db/types";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { erasePerson, previewErase } from "../src/server/services/erase";
-import { cleanAnswers, deleteOldAnswers, deleteResponse, deleteResponses, forgetPublished, recordAnswer, textCutoff } from "../src/server/services/form-answers";
+import { answersKept, cleanAnswers, deleteOldAnswers, deleteResponse, deleteResponses, forgetPublished, recordAnswer, textCutoff } from "../src/server/services/form-answers";
 import { createForm, deleteForm, getForm, updateForm } from "../src/server/services/forms";
 import { ingestEvent } from "../src/server/services/ingest";
 import { deleteSiteStatements } from "../src/server/routes/sites";
@@ -237,7 +237,7 @@ describe.each([
     ];
     for (const [reason, extra, headers] of refused) expect((await send(body("visitor-1", extra), headers)).json, `${reason} ${JSON.stringify(extra)}`).toEqual({ ok: false, reason });
     for (const bad of ["", "{", "null", "[]", '"x"', '{"type":"other"}']) expect((await send(bad)).status, bad).toBe(400);
-    expect((await send({ ...body("visitor-1"), answers: "x".repeat(17_000) })).status).toBe(413);
+    expect((await send({ ...body("visitor-1"), answers: "x".repeat(66_000) })).status).toBe(413);
     // An old visit, and one that was deleted.
     await db.run("UPDATE sessions SET last_seen_at = last_seen_at - ? WHERE id = 'session-visitor-1'", [2 * DAY]);
     expect((await send(body("visitor-1"))).json.reason).toBe("no_visit");
@@ -245,6 +245,29 @@ describe.each([
     // Someone who clicked to open it wants to answer.
     formId = await make({ when: { on: "click", selector: "#feedback" } });
     expect((await send(body("visitor-2"), { DNT: "1" })).json).toEqual({ ok: true });
+  });
+
+  it("can be ten long ones in any language", async () => {
+    await visit("visitor-1");
+    formId = await make({ questions: Array.from({ length: 10 }, (_, i) => ({ id: `q${i}`, type: "long", title: "What else?" })) });
+    expect((await send(body("visitor-1", { answers: Array.from({ length: 10 }, (_, i) => ({ q: `q${i}`, text: "語".repeat(2000) })) }))).json).toEqual({ ok: true });
+    expect((await rows("form_answers")).map((a) => a.text.length)).toEqual(Array(10).fill(2000));
+  });
+
+  it("keep the page of a website that has its pages in the hash", async () => {
+    await visit("visitor-1");
+    await visit("visitor-2");
+    await send(body("visitor-1", { href: "https://example.com/#/checkout" }));
+    await send(body("visitor-2", { href: "https://example.com/pricing#faq" }));
+    expect((await rows("form_responses")).map((r) => r.path).sort()).toEqual(["/#/checkout", "/pricing"]);
+  });
+
+  it("count a form as shown only for a visitor's own visit", async () => {
+    await visit("visitor-1");
+    await visit("visitor-2");
+    expect((await send(body("visitor-1", { type: "shown", sessionId: "session-visitor-2" }))).json).toEqual({ ok: false, reason: "no_visit" });
+    expect((await send(body("visitor-1", { type: "shown" }))).json).toEqual({ ok: true });
+    expect(await days()).toEqual([[1, 0]]);
   });
 
   it("can't break the address with names every object has", async () => {
@@ -503,6 +526,27 @@ describe.each([
     expect(await deleteOldAnswers(rt, now)).toBeUndefined();
     expect(await texts()).toEqual([]);
     expect(await rows("form_responses")).toHaveLength(1200);
+  });
+
+  it("lose their old text on every website, also when a run has few queries", async () => {
+    const now = Date.now();
+    const add = async (site: string, age: number) => {
+      await db.run("INSERT INTO sites (id, domain, name, created_at, timezone, settings) VALUES (?, ?, 'x', 0, 'UTC', '{}')", [site, `${site}.example`]);
+      await db.run("INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id) VALUES (?, ?, ?, 1, 'v', 's', ?, 1, 1, 'r')", [site, site, formId, now - age * DAY]);
+      await db.run("INSERT INTO form_answers (response_id, question_id, n, site_id, form_id, text) VALUES (?, 'more', 0, ?, ?, 'hello')", [site, site, formId]);
+    };
+    for (let i = 0; i < 12; i++) await add(`a${i}`, 10);
+    await add("z", 400);
+    expect(await deleteOldAnswers(limitQueries(rt, 9), now)).toBeUndefined();
+    expect((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM form_answers WHERE text IS NOT NULL"))!.n).toBe(12);
+    expect(await rows("form_answers", "z")).toMatchObject([{ text: null }]);
+  });
+
+  it("have a daily job as long as something is counted", async () => {
+    expect(await db.first(answersKept.sql)).toBeNull();
+    await visit("visitor-1");
+    await send(body("visitor-1", { type: "shown" }));
+    expect(await db.first(answersKept.sql)).not.toBeNull();
   });
 
   it("can be deleted one by one, for a time, with the form, and with a reset", async () => {

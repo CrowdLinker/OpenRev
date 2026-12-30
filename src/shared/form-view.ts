@@ -52,8 +52,8 @@ const CSS =
   "*{box-sizing:border-box;margin:0;font:inherit;color:inherit}" +
   "dialog{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;border:0;background:none;display:flex;align-items:flex-end;justify-content:flex-end;padding:20px;font:16px/1.45 system-ui,sans-serif;color:var(--t);color-scheme:var(--s)}" +
   ".left{justify-content:flex-start}" +
-  ".full{align-items:center;justify-content:center;background:rgba(0,0,0,.55);pointer-events:auto}" +
-  ".c{position:relative;display:flex;flex-direction:column;width:360px;max-width:100%;max-height:100%;background:var(--c);border:1px solid rgba(128,128,128,.3);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);pointer-events:auto;overflow:hidden;overflow-wrap:anywhere;text-align:start;outline:0!important}" +
+  ".full{align-items:center;justify-content:center;background:#0008;pointer-events:auto}" +
+  ".c{position:relative;display:flex;flex-direction:column;width:360px;max-width:100%;max-height:100%;background:var(--c);border:1px solid #8885;border-radius:16px;box-shadow:0 12px 40px #0004;pointer-events:auto;overflow:hidden;overflow-wrap:anywhere;text-align:start;outline:0!important}" +
   ".full .c{width:520px}" +
   ".p{height:4px;flex:none;background:var(--h)}.p i{display:block;height:100%;background:var(--b)}" +
   "form,.y{display:flex;flex-direction:column;gap:14px;padding:20px;overflow:auto;overscroll-behavior:contain}" +

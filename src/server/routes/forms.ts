@@ -35,7 +35,8 @@ const cors = {
   "Access-Control-Allow-Headers": "Content-Type",
   "Access-Control-Max-Age": "86400",
 };
-const MAX_BYTES = 16 * 1024;
+/** Ten long answers, in a language that takes three bytes a letter. Browsers send no more than this from a page that closes. */
+const MAX_BYTES = 64 * 1024;
 /** Answers per address in ten minutes, and how often forms may say they were shown, or ask about a sale. An office behind one address stays well under it. */
 const ANSWERS = 60;
 const SHOWN = 600;

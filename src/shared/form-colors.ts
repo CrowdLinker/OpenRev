@@ -23,7 +23,8 @@ function seen(color: string, card: string, enough: number): string {
 /** For lines and signs, for areas, and to write on those. A thin line needs more contrast than a button with a word on it. */
 function on(color: string, card: string): [string, string, string] {
   const area = seen(color, card, 1.4);
-  return [seen(color, card, 3), area, contrast(area, "#ffffff") >= 4.5 || contrast(area, "#ffffff") > contrast(area, "#111111") ? "#ffffff" : "#111111"];
+  // Where neither white nor nearly black can be read, black can.
+  return [seen(color, card, 3), area, ["#ffffff", "#111111"].find((ink) => contrast(area, ink) >= 4.5) ?? "#000000"];
 }
 
 export type Paint = { light: [string, string, string]; dark: [string, string, string] };

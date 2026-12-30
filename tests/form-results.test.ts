@@ -177,7 +177,7 @@ describe.each([
       expect(keys(open.json).filter((k) => (REVENUE_FIELDS as readonly string[]).includes(k))).toEqual([]);
       expect(open.json.totals.people).toBe(3);
       const hidden = await request(who, `${sale}/results?period=today`);
-      expect(keys(hidden.json).filter((k) => (REVENUE_FIELDS as readonly string[]).includes(k) || ["people", "written", "shown", "responses", "completed"].includes(k))).toEqual([]);
+      expect(keys(hidden.json).filter((k) => (REVENUE_FIELDS as readonly string[]).includes(k) || ["people", "written", "shown", "responses", "completed", "average"].includes(k))).toEqual([]);
       expect(hidden.json).toMatchObject({ hidden: true, totals: null, early: null, canRead: false, period: "all" });
       expect(hidden.json.questions[0].rows.map((r: any) => [r.id, r.share])).toEqual([["pod", 0.67], ["friend", 0.33], ["ad", 0], ["other", 0]]);
       const list = await request(who, "");

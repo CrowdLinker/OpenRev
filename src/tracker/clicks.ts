@@ -1,8 +1,8 @@
 /** What the recorder and the heatmap both need to know of a page: its path, and which clicks were in anger or in vain. */
 
 import { FORM_MARK } from "../shared/form-mark";
-import { hashWithoutClickIds } from "../shared/click-ids";
-import { hasRoute, pathOf } from "./page";
+import { hashWithoutClickIds, hasRoute } from "../shared/click-ids";
+import { pathOf } from "./page";
 
 /** A click without any effect for this long is a dead one. */
 const DEAD_MS = 2500;

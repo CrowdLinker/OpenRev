@@ -10,7 +10,7 @@ import type { FormConfig } from "../shared/forms";
 import { onPage } from "../shared/forms";
 import { FORM_MARK } from "../shared/form-mark";
 import { showForm, type FormView, type GivenAnswer, type ShownForm } from "../shared/form-view";
-import { hasRoute, optedOut, pathOf } from "./page";
+import { optedOut, pathOf } from "./page";
 
 interface OptionalApi {
   api: string;
@@ -65,32 +65,40 @@ const ASK_MS = 300_000;
   let onScroll: LiveForm[] = [];
   /** One form a page opens by itself is enough. */
   let opened = false;
+  /** How often consent was withdrawn here. What waits for another try to be sent isn't sent any more then. */
+  let refused = 0;
   /** Also when the browser keeps nothing. */
   let seen: Seen = {};
 
   // ---- what was seen --------------------------------------------------------------
 
   const storage = () => (tracker.visitorId() ? localStorage : sessionStorage);
-  try {
-    // Consent that was withdrawn on another part of the website, such as another subdomain.
-    if (!tracker.visitorId()) localStorage.removeItem(KEY);
-    seen = JSON.parse(storage().getItem(KEY) || "{}") || {};
-  } catch {
-    /* the browser keeps nothing */
-  }
-  function keep() {
+  /** Some browsers keep nothing. Then it's known on this page only. */
+  function quietly(run: () => void) {
     try {
-      storage().setItem(KEY, JSON.stringify(seen));
+      run();
     } catch {
-      /* the browser keeps nothing */
+      /* nothing to do */
     }
   }
+  /** Another tab may have shown or answered a form since. */
+  const load = () => quietly(() => (seen = JSON.parse(storage().getItem(KEY) || "0") || seen));
+  const keep = () => quietly(() => storage().setItem(KEY, JSON.stringify(seen)));
+  // Consent that was withdrawn on another part of the website, such as another subdomain.
+  if (!tracker.visitorId()) quietly(() => localStorage.removeItem(KEY));
+  /** What other tabs did since: they may have withdrawn consent too. */
+  function current() {
+    if (tracker!.check) tracker!.check();
+    load();
+  }
   function remember(id: string, state: "s" | "c" | "a", visit: string | number) {
+    load();
     seen[id] = [state, visit];
     keep();
   }
 
-  const visit = () => tracker.pages[tracker.pages.length - 1][2];
+  const page = () => tracker.pages[tracker.pages.length - 1];
+  const visit = () => page()[2];
   /** Consent was withdrawn on this page. The visit it was for is over, and the next one begins with the next page. */
   const stopped = () => tracker.dropped === tracker.pages.length;
   const answered = (form: LiveForm) => !!seen[form.id] && seen[form.id][0] === "a" && (form.repeat !== "visit" || seen[form.id][1] === visit());
@@ -104,6 +112,7 @@ const ASK_MS = 300_000;
 
   /** Tries a few times: the visit may not be stored yet, or the server busy. */
   async function send(body: Record<string, unknown>, attempt = 1): Promise<boolean | undefined> {
+    const before = refused;
     let answer: { ok?: boolean; reason?: string } = {};
     try {
       // Text is sent as text/plain, which needs no question to the server first.
@@ -113,16 +122,17 @@ const ASK_MS = 300_000;
     }
     if (answer.ok || attempt > 3 || (answer.reason && !/^(no_visit|busy)$/.test(answer.reason))) return answer.ok;
     await new Promise((go) => setTimeout(go, 2000 * attempt));
-    return send(body, attempt + 1);
+    current();
+    if (before === refused) return send(body, attempt + 1);
   }
   /** Some websites have their pages in the hash. A click id of an ad can come after its "?", so it counts without that too. */
   const here = (form: Pick<LiveForm, "include" | "exclude">) => {
     const path = pathOf(location.pathname);
     return onPage(form, path, path + location.hash, path + location.hash.split("?")[0]);
   };
-  const about = (o: Open) => ({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, hash: hasRoute(location.hash) || undefined, sessionId: o.visit, visitorId: tracker.visitorId() });
+  const about = (o: Open, more: Record<string, unknown>) => Object.assign({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, sessionId: o.visit, visitorId: tracker.visitorId() }, more);
   function answer(o: Open, answers: GivenAnswer[], completed: boolean, trap = "") {
-    return Object.assign(about(o), { type: "answer", ms: Math.round(performance.now() - o.at), website: trap || undefined, completed, answers });
+    return about(o, { type: "answer", ms: Math.round(performance.now() - o.at), website: trap, completed, answers });
   }
 
   const now = (form: LiveForm) => ({ form, visit: visit(), at: performance.now(), href: location.href.replace(/\?[^#]*/, "") }) as Open;
@@ -134,7 +144,7 @@ const ASK_MS = 300_000;
     const { pages } = form.when;
     if (tracker!.paid === tracker!.pages.length || (pages.length && here({ include: pages, exclude: [] }))) return true;
     if (seen[""] && Date.now() - (seen[""][1] as number) < ASK_MS) return;
-    const yes = await send(Object.assign(about(now(form)), { type: "sale" }));
+    const yes = await send(about(now(form), { type: "sale" }));
     if (!yes) remember("", "s", Date.now());
     return yes;
   }
@@ -143,7 +153,7 @@ const ASK_MS = 300_000;
 
   /** `asked`: the visitor clicked for it, or the website's code opened it. */
   function show(form: LiveForm, asked = false) {
-    tracker!.check?.();
+    current();
     if (isOpen() || stopped() || !d.body || (!asked && (opened || !wanted(form)))) return;
     opened = opened || !asked;
     const o = now(form);
@@ -161,7 +171,9 @@ const ASK_MS = 300_000;
       },
       closed: () => {
         if (o.sent || done) return;
-        remember(form.id, "c", o.visit);
+        load();
+        // It may have been answered in another tab meanwhile.
+        if (!answered(form)) remember(form.id, "c", o.visit);
         const answers = o.view.answers();
         // What's left of a form that somebody closed halfway.
         if (answers.length) void send(answer(o, answers, false));
@@ -170,7 +182,7 @@ const ASK_MS = 300_000;
     open = o;
     if (done) return;
     remember(form.id, "s", o.visit);
-    void send(Object.assign(about(o), { type: "shown" }));
+    void send(about(o, { type: "shown" }));
   }
 
   /** Whoever is writing something, perhaps their address at a checkout, isn't interrupted. Nor is a page nobody looks at. */
@@ -186,7 +198,7 @@ const ASK_MS = 300_000;
 
   const isBig = (el: Element) => el.clientHeight > w.innerHeight * 0.6;
   /** What scrolls: the page, or in some pages one big element in it. */
-  function page(): Element {
+  function scroller(): Element {
     let el = d.elementFromPoint(w.innerWidth / 2, w.innerHeight / 2);
     while (el && !(isBig(el) && el.scrollHeight > el.clientHeight + 1)) el = el.parentElement;
     return el || d.documentElement;
@@ -202,6 +214,7 @@ const ASK_MS = 300_000;
   /** What's to do on the page that's shown now. */
   function begin() {
     reset();
+    load();
     if (isOpen()) {
       // In a single-page app it stays while somebody answers it, or if it may be here too.
       if (open!.view.touched() || here(open!.form)) opened = true;
@@ -213,14 +226,14 @@ const ASK_MS = 300_000;
     for (const form of forms) {
       if (!here(form) || !wanted(form)) continue;
       const { on, seconds } = form.when;
-      const since = performance.now() - tracker!.pages[tracker!.pages.length - 1][1];
+      const since = performance.now() - page()[1];
       if (on === "seconds") setTimeout(() => soon(form, mine), Math.max(0, seconds * 1000 - since));
       if (on === "leave") setTimeout(() => mine === turn && onLeave.push(form), Math.max(0, LEAVE_MS - since));
       if (on === "scroll") onScroll.push(form);
       if (on === "sale") void bought(form).then((yes) => yes && setTimeout(() => soon(form, mine), seconds * 1000));
     }
     // The page may be at that place already, after "back" or on a short page. Later, when a new page has been drawn.
-    if (onScroll.length) setTimeout(() => mine === turn && scrolled(page()), 1000);
+    if (onScroll.length) setTimeout(() => mine === turn && scrolled(scroller()), 1000);
   }
 
   function scrolled(at: Element) {
@@ -269,10 +282,10 @@ const ASK_MS = 300_000;
 
   /** openrev("showForm", id): from the website's own code. */
   function byCode(id: unknown) {
-    const form = forms.filter((f) => f.id === id)[0];
+    const form = forms.find((f) => f.id === id);
     if (!form || !here(form)) return;
     // Who asked not to be tracked only gets a form they clicked for.
-    if (!optedOut() || (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive) show(form, true);
+    if (!optedOut() || ((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation || {}).isActive) show(form, true);
   }
 
   w.addEventListener("openrev", (e) => {
@@ -285,20 +298,17 @@ const ASK_MS = 300_000;
       if (!value) {
         if (open) open.view.close(true);
         seen = {};
+        refused++;
         reset();
       }
-      try {
-        sessionStorage.removeItem(KEY);
-      } catch {
-        /* the browser keeps nothing */
-      }
+      quietly(() => sessionStorage.removeItem(KEY));
       // With consent it's remembered for longer than the tab.
       if (value) keep();
     }
   });
   // Someone leaves with the form half answered. If they come back, they can finish it.
   w.addEventListener("pagehide", () => {
-    tracker.check?.();
+    current();
     if (!open || !isOpen() || open.sent) return;
     const answers = open.view.answers();
     if (answers.length) navigator.sendBeacon(url, JSON.stringify(answer(open, answers, false)));

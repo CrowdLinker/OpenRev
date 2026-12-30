@@ -170,7 +170,8 @@ export async function formResults(db: Database, site: Site, form: Form, range: P
       return {
         ...base,
         rows: scores.map((s) => row(String(s), String(s), false, mine.filter((r) => Number(r.score) === s))),
-        ...(people > 0 && { average: Math.round((mine.reduce((sum, r) => sum + Number(r.score) * Number(r.people), 0) / people) * 10) / 10 }),
+        // Whole percentages only, when it would tell of customers.
+        ...(people > 0 && !hidden && { average: Math.round((mine.reduce((sum, r) => sum + Number(r.score) * Number(r.people), 0) / people) * 10) / 10 }),
         ...(people > 0 && q.type === "score" && { nps: Math.round(((of((s) => s >= 9) - of((s) => s <= 6)) / people) * 100) }),
       };
     }

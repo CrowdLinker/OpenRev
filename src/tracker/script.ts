@@ -570,8 +570,8 @@ interface Payload {
           }
         }
         try {
-          sessionStorage.removeItem("openrev_cart");
           forgetForms!();
+          sessionStorage.removeItem("openrev_cart");
         } catch {
           /* storage unavailable */
         }

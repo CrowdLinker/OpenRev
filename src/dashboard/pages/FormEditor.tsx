@@ -86,10 +86,13 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
       // Pausing is only that: what isn't ready yet can wait.
       const body = status === "paused" ? { status } : { name, config, updated_at: stored.updated_at, ...(status && { status }) };
       const { form } = await api<{ form: StoredForm }>(path, { method: "PATCH", body });
-      setStored(form);
+      // Somebody else may have changed the form meanwhile. Then this page keeps its old version, and saving says so.
+      const mine = status !== "paused" || (form.name === stored.name && JSON.stringify(form.config) === JSON.stringify(stored.config));
+      setStored(mine ? form : { ...stored, status: form.status });
       if (status !== "paused") {
-        setName(form.name);
-        setConfig(form.config);
+        // What was typed meanwhile stays, and isn't saved yet.
+        setName((now) => (now === name ? form.name : now));
+        setConfig((now) => (now === config ? form.config : now));
       }
       setSaved(true);
     } catch (err) {

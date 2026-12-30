@@ -11,3 +11,6 @@ export const hashWithoutClickIds = (hash: string): string => {
   const rest = hash.replace(IN_HASH, "$1");
   return rest === hash ? hash : rest.replace(/&{2,}/g, "&").replace(/([#?])&/g, "$1").replace(/[#?&]+$/, "");
 };
+
+/** Whether the website has its pages in the hash: #/account. */
+export const hasRoute = (hash: string) => /^#!?\//.test(hash);

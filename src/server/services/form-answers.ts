@@ -1,3 +1,4 @@
+import { hasRoute } from "../../shared/click-ids";
 import { FORM_LIMITS, OTHER_OPTION, type FormConfig, type FormGone, type Question } from "../../shared/forms";
 import { paint, type Paint } from "../../shared/form-colors";
 import type { Runtime } from "../context";
@@ -65,7 +66,6 @@ export interface IncomingAnswer {
   version?: unknown;
   /** The page it was opened on. */
   href?: unknown;
-  hash?: unknown;
   visitorId?: unknown;
   sessionId?: unknown;
   /** How long the form was open, in ms. */
@@ -145,7 +145,7 @@ async function sender(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { o
     return { reason: "invalid" };
   }
   if (!/^https?:$/.test(url.protocol) || !hostAllowed(site, url.hostname)) return { reason: "hostname_not_allowed" };
-  const path = normalizePath(url, !!body.hash);
+  const path = normalizePath(url, hasRoute(url.hash));
   if (isExcluded(site, url.hostname.toLowerCase().replace(/^www\./, ""), path, meta, normalizeGeo(meta.geo).country)) return { reason: "excluded" };
   return { site, formId, path, sessionId };
 }
@@ -180,12 +180,14 @@ export async function recentBuyer(rt: Runtime, body: IncomingAnswer, meta: Reque
 export async function recordShown(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<AnswerResult> {
   const from = await sender(rt, body, meta);
   if ("reason" in from) return no(from.reason);
+  const visitor = await visitOf(rt, body, meta, from.site, from.sessionId, now);
+  if (!visitor) return no("no_visit");
   const { changes } = await rt.db.run(
     `INSERT INTO form_days (site_id, day, form_id, shown, responses)
      SELECT f.site_id, ?, f.id, 1, 0 FROM forms f WHERE f.id = ? AND f.site_id = ? AND f.status = 'live'
-        AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ? AND s.site_id = f.site_id AND s.last_seen_at > ?)
+        AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ? AND s.site_id = f.site_id AND s.visitor_id = ?)
      ON CONFLICT (site_id, day, form_id) DO UPDATE SET shown = form_days.shown + 1 WHERE form_days.shown < ${MAX_SHOWN}`,
-    [formatLocalDate(from.site.timezone, now), from.formId, from.site.id, from.sessionId, now - VISIT_MS],
+    [formatLocalDate(from.site.timezone, now), from.formId, from.site.id, from.sessionId, visitor],
   );
   return changes ? { ok: true } : no("no_visit");
 }
@@ -335,12 +337,18 @@ export async function deleteOldAnswers(rt: Runtime, now = Date.now()): Promise<t
     await db.run("DELETE FROM form_days WHERE day < ?", [new Date(cutoff - DAY).toISOString().slice(0, 10)]);
   }
   if (!(await all("r.ts > ? AND NOT EXISTS (SELECT 1 FROM forms f WHERE f.id = r.form_id)", [now - 7 * DAY]))) return UNFINISHED;
-  const sites = await db.all<{ id: string; settings: string }>("SELECT s.id, s.settings FROM sites s WHERE EXISTS (SELECT 1 FROM form_responses r WHERE r.site_id = s.id AND r.has_text = 1)");
-  for (const site of sites) if (!(await clearOldText(rt, site.id, parseSettings(site.settings), now))) return UNFINISHED;
+  // Only websites that have old text: a run with few queries gets to all of them in the end.
+  const sites = await db.all<{ id: string; settings: string; oldest: number }>(
+    "SELECT o.id, o.settings, o.oldest FROM (SELECT s.id, s.settings, (SELECT MIN(r.ts) FROM form_responses r WHERE r.site_id = s.id AND r.has_text = 1) AS oldest FROM sites s) o WHERE o.oldest IS NOT NULL",
+  );
+  for (const site of sites) {
+    const settings = parseSettings(site.settings);
+    if (Number(site.oldest) < textCutoff({ settings }, now) && !(await clearOldText(rt, site.id, settings, now))) return UNFINISHED;
+  }
 }
 
 /** Whether there's anything for that job. */
-export const answersKept: Statement = { sql: "SELECT 1 FROM form_responses" };
+export const answersKept: Statement = { sql: "SELECT 1 FROM form_responses UNION ALL SELECT 1 FROM form_days" };
 
 /** Deletes one answer. False when there's no such answer. */
 export async function deleteResponse(db: Database, form: Pick<Form, "id" | "site_id">, id: string): Promise<boolean> {

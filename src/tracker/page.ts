@@ -14,6 +14,3 @@ export function pathOf(path: string): string {
   }
   return path.length > 1 && path.slice(-1) === "/" ? path.slice(0, -1) : path;
 }
-
-/** Whether the website has its pages in the hash: #/account. */
-export const hasRoute = (hash: string) => /^#!?\//.test(hash);
