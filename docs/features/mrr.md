@@ -35,8 +35,7 @@ A cheap customer who leaves in the second month wasn't cheap. This table shows, 
 - **Subscribers:** those of them who subscribed. The months are about them.
 - **1 to 12 months:** the share still paying, with the numbers behind it.
 - **Cost per customer** and **Paid back:** when there are [costs](../revenue/costs.md), as in the Profit report. Paid back
-  is how long after their first payment these customers had paid what they cost. It includes renewals that only name
-  their subscription, which the Profit report can't assign to a customer, so it can be shorter here.
+  is how long after their first payment these customers had paid what they cost.
 
 The months start at someone's first subscription payment. Each month is checked a week later, as a renewal can be late.
 There, a subscriber is one of these:

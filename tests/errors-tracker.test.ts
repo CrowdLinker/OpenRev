@@ -141,12 +141,13 @@ describe.skipIf(!CHROME && !process.env.CI)("errors on a broken page", { timeout
   test.concurrent("takes personal data out before anything leaves the browser", async ({ v }) => {
     await v.open();
     await v.ready();
-    await v.run(`fail("No account for ann.lee@example.com, order 123456789, customer cus_Nabc123Xyz at /reset?token=abc")`);
+    await v.run(`fail("No account for ann.lee@example.com, order 123456789, customer cus_Nabc123Xyz at /reset?token=letmein")`);
     await v.run(`setTimeout(() => JSON.parse('{"name": John Smith}'))`);
     await v.arrived();
     const text = JSON.stringify(v.sent());
     expect(text).toContain("No account for [email], order [number], customer [id] at /reset");
-    expect(text).not.toMatch(/ann\.lee|123456789|cus_N|abc|John|Smith/);
+    // Not letters that a random session id can have.
+    expect(text).not.toMatch(/ann\.lee|123456789|cus_N|letmein|John|Smith/);
   });
 
   test.concurrent("sends ten per page load, and says how many more there were", async ({ v }) => {

@@ -405,7 +405,7 @@ export function HealthPage() {
 
       {(!isPublic || d.uptime.on) && <Uptime up={d.uptime} onChange={reload} />}
 
-      {d.page_errors && <PageErrors errors={d.page_errors} onChange={reload} />}
+      {d.page_errors && (!isPublic || d.page_errors.on) && <PageErrors errors={d.page_errors} onChange={reload} />}
 
       {!!d.ignored.length && (
         <details>
