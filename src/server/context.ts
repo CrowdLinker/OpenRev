@@ -11,7 +11,7 @@ import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
 import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
-import type { Site } from "./services/sites";
+import type { Role, Site } from "./services/sites";
 
 export const VERSION = "0.4.0";
 
@@ -167,6 +167,8 @@ export type AppEnv = {
     shareLinkId: string;
     /** False on share links that hide revenue and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
+    /** What the signed-in member, or the API key's creator, is on `site`. Not set on share links. */
+    role?: Role;
     /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
     basePath: string;
     /** When an event came in. It may wait for a busy database after that (app.ts). */
