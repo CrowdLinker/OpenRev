@@ -1,6 +1,7 @@
 import { Bot, Info } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
+import { AiPages } from "../components/AiPages";
 import { StackedBars, type StackedSeries } from "../components/Chart";
 import { PeriodPicker } from "../components/Filters";
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Spinner, Tabs } from "../components/ui";
@@ -24,7 +25,7 @@ interface CrawlerRow {
 interface CrawlerResponse {
   currency: string;
   range: { from: number; to: number; interval: string; estimated?: boolean };
-  summary: Record<Category, number> & { hits: number; crawlers: number; pages: number; ai_visitors: number; ai_sessions: number; ai_revenue: number };
+  summary: Record<Category, number> & { hits: number; crawlers: number; pages: number; ai_visitors: number; ai_sessions: number; ai_revenue?: number };
   timeseries: ({ date: string; start: number } & Record<Category, number>)[];
   crawlers: CrawlerRow[];
   pages: { path: string; hits: number; crawlers: string[] }[];
@@ -61,7 +62,13 @@ export function CrawlersPage() {
   const s = d?.summary;
   const cur = d?.currency ?? meta?.site.currency ?? "USD";
   const editor = !isPublic && canEdit(role);
-  const hideRevenue = !canSeeRevenue;
+  const fromAi = !!s && (s.ai_sessions > 0 || !!s.ai_revenue);
+  const aiTiles = s && d && (
+    <>
+      <Tile label={d.range.estimated ? "Visitors from AI (about)" : "Visitors from AI"} value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants, not from ads there" />
+      {canSeeRevenue && <Tile label="Revenue from AI" value={money(s.ai_revenue ?? 0, cur)} sub="from those visits" tone="money" />}
+    </>
+  );
 
   return (
     <div className="space-y-4">
@@ -79,7 +86,7 @@ export function CrawlersPage() {
         <ErrorBox error={report.error} />
       ) : s && d ? (
         <>
-          {!s.hits && (
+          {!s.hits && !fromAi && (
             <Card className="p-6">
               <Empty title="No crawler requests in this period" icon={<Bot className="h-6 w-6" />}>
                 AI crawlers don't run JavaScript, so the tracking script never sees them. Your website's server reports them instead.
@@ -87,7 +94,14 @@ export function CrawlersPage() {
               </Empty>
             </Card>
           )}
-          {editor && !s.hits && <CrawlerSetup pattern={d.pattern} open />}
+          {/* Websites that don't report crawlers still see the visits and the money. */}
+          {!s.hits && fromAi && (
+            <>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">{aiTiles}</div>
+              <AiPages reads={false} editor={editor} />
+            </>
+          )}
+          {editor && !s.hits && <CrawlerSetup pattern={d.pattern} open={!fromAi} />}
 
           {!!s.hits && (
             <>
@@ -95,8 +109,7 @@ export function CrawlersPage() {
                 {CATEGORIES.map((c) => (
                   <Tile key={c.key} label={c.label} value={num(s[c.key], false)} sub={c.sub} help={c.help} dot={c.dot} />
                 ))}
-                <Tile label={d.range.estimated ? "Visitors from AI (about)" : "Visitors from AI"} value={num(s.ai_visitors, false)} sub={`${num(s.ai_sessions, false)} visits`} help="People who came from ChatGPT, Claude, Perplexity and other AI assistants, not from ads there" />
-                {!hideRevenue && <Tile label="Revenue from AI" value={money(s.ai_revenue, cur)} sub="from those visits" tone="money" />}
+                {aiTiles}
               </div>
 
               <Card className="p-4">
@@ -113,6 +126,8 @@ export function CrawlersPage() {
                 </div>
                 <StackedBars points={d.timeseries} series={CATEGORIES} interval={d.range.interval === "hour" ? "day" : d.range.interval} />
               </Card>
+
+              <AiPages reads editor={editor} />
 
               <div className="flex justify-end">
                 <Tabs
@@ -242,7 +257,7 @@ const OPENREV_API_KEY = process.env.OPENREV_API_KEY;
 export function proxy(req: NextRequest, event: NextFetchEvent) {
   const ua = req.headers.get("user-agent") ?? "";
   if (OPENREV_API_KEY && CRAWLERS.test(ua)) {
-    event.waitUntil(${report("req.nextUrl.pathname", "    ")}.catch(() => {}));
+    event.waitUntil(${report("new URL(req.url).pathname", "    ")}.catch(() => {}));
   }
   return NextResponse.next();
 }
