@@ -1,5 +1,11 @@
 # Lemon Squeezy
 
+> **Lemon Squeezy is closing.** It takes no new sellers, and [stops processing payments on March 31, 2027](https://docs.lemonsqueezy.com/migration), renewals too. Sales that OpenRev has recorded stay in OpenRev.
+>
+> **Moving to another provider?** Connect that one too, and keep Lemon Squeezy connected until its last payment or refund. OpenRev counts the payments of both. In [MRR](../features/mrr.md), someone who moves shows up as one canceled and one new subscription, because the new provider gives the subscription a new id. The new one counts from its first payment there, and the old one until the period it was paid for ends, plus 7 days for a late renewal. So for a while, both can count.
+>
+> **Import your history before that day,** if you haven't yet: OpenRev reads past orders from Lemon Squeezy.
+
 OpenRev records Lemon Squeezy orders, subscription renewals and refunds, and attributes them to the visitor's traffic source.
 
 ## 1. Connect Lemon Squeezy in OpenRev

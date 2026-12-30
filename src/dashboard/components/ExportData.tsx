@@ -138,10 +138,10 @@ export function ExportForm({ tables }: { tables: What[] }) {
 }
 
 export function ExportData({ siteId, canSeeRevenue }: { siteId: string; canSeeRevenue: boolean }) {
-  const tables = ["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"];
+  const tables = ["sessions", "events", ...(canSeeRevenue ? ["payments", "failed_payments", "costs"] : []), "visitors"];
   return (
     <Section title="Export your data" description="Download your raw data, with every row. It's your data: take it anywhere.">
-      <ExportForm tables={tables.map((k) => ({ key: k, label: k[0].toUpperCase() + k.slice(1), path: `/api/sites/${siteId}/export/${k}` }))} />
+      <ExportForm tables={tables.map((k) => ({ key: k, label: k[0].toUpperCase() + k.slice(1).replace("_", " "), path: `/api/sites/${siteId}/export/${k}` }))} />
     </Section>
   );
 }

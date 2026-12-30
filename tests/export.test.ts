@@ -174,6 +174,24 @@ describe.each([
     }
   }, 60_000);
 
+  it("has the failed payments that are this website's, without what only OpenRev needs", async () => {
+    const add = (id: string, first: number, counts: number, site = "site") =>
+      db.run(`INSERT INTO failed_payments (id, site_id, integration_id, provider, payment_id, kind, status, counts, amount, currency, value, value_currency, reason, attempts, first_failed_at, last_failed_at, look_at, forget_at)
+              VALUES (?, ?, 'int', 'stripe', ?, 'renewal', 'open', ?, 2900, 'USD', 2900, 'USD', 'expired', 2, ?, ?, 1, 2)`, [id, site, `in_${id}`, counts, first, first + DAY]);
+    await add("f1", T0, 1);
+    await add("f2", T0 + DAY, 1);
+    await add("unsure", T0 + DAY, 0);
+    await add("theirs", T0 + DAY, 1, "other");
+    const res = await at.get("failed_payments", "format=json");
+    expect(res.headers.get("X-Total-Rows")).toBe("2");
+    const rows = (await res.json()) as Record<string, unknown>[];
+    expect(rows.map((r) => r.id)).toEqual(["f2", "f1"]);
+    expect(rows[0]).toMatchObject({ provider: "stripe", payment_id: "in_f2", status: "open", reason: "expired" });
+    for (const ours of ["integration_id", "counts", "look_at", "looks", "forget_at", "alerted_at"]) expect(rows[0]).not.toHaveProperty(ours);
+    expect(ids(await (await at.get("failed_payments", "from=2026-06-02&to=2026-06-02")).text())).toEqual(["f2"]);
+    expect(ids((await at.inParts("failed_payments", { format: "csv" })).text)).toEqual(["f2", "f1"]);
+  });
+
   it("refuses what it can't understand", async () => {
     for (const query of ["from=2026-02-30", "from=yesterday", "to=2026-1-1", "from=2026-06-02&to=2026-06-01", "format=xls", "after=1", "after=1,2,n,abc,x", "after=1,2,s,%25E0,x"]) expect((await at.get("sessions", query)).status, query).toBe(400);
     expect((await at.get("users")).status).toBe(404);
@@ -186,7 +204,7 @@ describe("who can download", () => {
     await fill(db);
     const { get } = await start(db);
     for (const kind of ["sessions", "visitors", "payments"]) expect((await get(kind, "part=1", "viewer")).status).toBe(403);
-    for (const kind of ["payments", "costs"]) {
+    for (const kind of ["payments", "failed_payments", "costs"]) {
       for (const query of ["", "part=1", "after=1,2,n,3,x"]) expect((await get(kind, query, "admin")).status).toBe(403);
     }
     expect((await get("visitors", "part=1", "admin")).status).toBe(200);
@@ -304,7 +322,7 @@ describe("while it runs", () => {
     const seen: [string, unknown[]][] = [];
     rt.db = { ...db, all: async (sql, params) => (/LIMIT \d+$/.test(sql) && seen.push([sql, params ?? []]), db.all(sql, params)), first: async (sql, params) => (/COUNT.*FROM visitors v/.test(sql) && counts.push([sql, params ?? []]), db.first(sql, params)) } as Database;
     const counts: [string, unknown[]][] = [];
-    for (const kind of ["sessions", "events", "payments", "costs", "visitors"]) await inParts(kind, { format: "csv" });
+    for (const kind of ["sessions", "events", "payments", "failed_payments", "costs", "visitors"]) await inParts(kind, { format: "csv" });
     expect(seen.length).toBeGreaterThan(8);
     for (const [sql, params] of seen) {
       const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join("; ");

@@ -57,7 +57,8 @@ function byTime(table: "sessions" | "events" | "payments", col: "started_at" | "
   return newestFirst(table, col, which, [site.id, range.from, range.to]);
 }
 
-function newestFirst(table: string, col: string, which: string, params: SqlValue[]): ExportSource {
+/** `ours`: columns that say nothing about the row, only what OpenRev still has to do with it. */
+function newestFirst(table: string, col: string, which: string, params: SqlValue[], ours: readonly string[] = []): ExportSource {
   return {
     count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${which}`, params))?.n ?? 0),
     page: async (db, at, short) => {
@@ -68,7 +69,7 @@ function newestFirst(table: string, col: string, which: string, params: SqlValue
         [...params, ...(at ? [at[0], at[0], at[1]] : [])],
       );
       const { rows, last } = pageOf(read, size);
-      const cols = Object.keys(withoutBefore(rows[0] ?? {}));
+      const cols = Object.keys(withoutBefore(rows[0] ?? {})).filter((k) => !ours.includes(k));
       return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last ? [last[col] as string | number, String(last.id)] : null };
     },
   };
@@ -79,6 +80,10 @@ function costs(site: Site, { fromDay, toDay }: ExportRange): ExportSource {
   const which = `site_id = ?${fromDay ? " AND (day_to IS NULL OR day_to >= ?)" : ""}${toDay ? " AND day_from <= ?" : ""}`;
   return newestFirst("costs", "day_from", which, [site.id, ...(fromDay ? [fromDay] : []), ...(toDay ? [toDay] : [])]);
 }
+
+/** By when they first failed. Without those that aren't known to be this website's, as in the report. */
+const failedPayments = (site: Site, range: ExportRange): ExportSource =>
+  newestFirst("failed_payments", "first_failed_at", "site_id = ? AND first_failed_at >= ? AND first_failed_at < ? AND counts = 1", [site.id, range.from, range.to], ["integration_id", "counts", "look_at", "looks", "forget_at", "alerted_at"]);
 
 const VISITOR_COLS = ["site_id", "id", "first_seen", "last_seen", "sessions", "user_id", "name", "email", "image", "props"];
 
@@ -126,11 +131,12 @@ function visitors(site: Site, range: ExportRange, started: number): ExportSource
   };
 }
 
-export const EXPORT_KINDS = ["sessions", "events", "payments", "costs", "visitors"] as const;
+export const EXPORT_KINDS = ["sessions", "events", "payments", "failed_payments", "costs", "visitors"] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
 
 export function tableSource(kind: ExportKind, site: Site, range: ExportRange, started: number): ExportSource {
   if (kind === "costs") return costs(site, range);
+  if (kind === "failed_payments") return failedPayments(site, range);
   if (kind === "visitors") return visitors(site, range, started);
   return byTime(kind, kind === "sessions" ? "started_at" : "ts", site, range);
 }

@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
-import { paced } from "../db/while-busy";
 import { withoutRevenue } from "../lib/revenue";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
 import { aiPages } from "../services/ai-pages";
@@ -10,8 +10,9 @@ import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
-import { isBusy } from "../services/rollup-reports";
+import { forReports, isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
 import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
@@ -19,7 +20,7 @@ import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
-import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
 
 // Hidden on public share links: personal data, plus identifiers that would let a viewer follow one
 // visitor or customer across responses (row ids stay, they're random and only used as list keys).
@@ -86,9 +87,6 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
  * Read-only analytics endpoints. Mounted for signed-in members (/api/sites/:siteId/stats)
  * and for public share links (/api/share/:token/stats). Expects `site` and `canSeeRevenue` to be set.
  */
-/** A report may keep D1 busy for this long before it rests, in milliseconds. */
-const FREE_WORK = 1500;
-
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -97,7 +95,7 @@ export function statsRoutes() {
   app.use("*", async (c, next) => {
     const rt = c.get("rt");
     if (!rt.db.limitedQueries || !isBusy(c.get("site"))) return next();
-    c.set("rt", { ...rt, db: paced(rt.db, { free: FREE_WORK, again: false }) });
+    c.set("rt", { ...rt, db: forReports(rt.db, c.get("site")) });
     await next();
     c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}`);
   });
@@ -299,12 +297,29 @@ export function statsRoutes() {
     return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 
+  app.get("/failed-payments", async (c) => {
+    shared(c, "revenue");
+    requireRevenue(c);
+    const q = await statsQuery(c, c.get("site"));
+    const report = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
+  });
+
   app.get("/mrr/breakdown", async (c) => {
     shared(c, "mrr");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = mrrGroup(c.req.query("group"));
     return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, group, rows: await mrrBreakdown(c.get("rt").db, q, group) });
+  });
+
+  /** How many customers of each channel still pay after some months. On share links it's a part of the MRR tab. */
+  app.get("/retention", async (c) => {
+    shared(c, "mrr");
+    requireRevenue(c);
+    const q = await buildStatsQuery(c.get("rt").db, c.get("site"), { period: "all", ...c.req.query() }, { revenue: true });
+    const report = await retentionReport(c.get("rt").db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, costs: showsCosts(c) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
 
   // The Dashboard shows a funnel too.

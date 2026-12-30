@@ -289,6 +289,18 @@ describe.each(DATABASES)("products to count (%s)", (_name, makeDb) => {
       expect((await send(paddle, id, paddle.refund("r3", "x", ""))).status).toBe(500);
     });
 
+    it("Paddle: keeps failed payments of listed products only, and a change that wasn't paid ends nothing", async () => {
+      const hook = (await connect(paddle, paddle.a)).json.integration.id;
+      await send(paddle, hook, paddle.renewal("1", paddle.a, 20));
+      const unpaid = (event: any, id: string, type = "transaction.payment_failed") => ({ ...event, event_type: type, data: { ...event.data, id, status: type.endsWith("canceled") ? "canceled" : "past_due", payments: [{ status: "error", error_code: "declined", created_at: event.occurred_at }] } });
+      await send(paddle, hook, unpaid(paddle.renewal("x", paddle.a, 2), "txn_mine"));
+      expect((await send(paddle, hook, unpaid(paddle.renewal("x", paddle.b, 2), "txn_theirs"))).json.ignored).toContain(paddle.b);
+      await send(paddle, hook, unpaid(paddle.moved!(paddle.a, paddle.b, 1), "txn_change"));
+      await send(paddle, hook, unpaid(paddle.moved!(paddle.a, paddle.b, 1), "txn_change", "transaction.canceled"));
+      expect((await rt.db.all<any>("SELECT payment_id, reason FROM failed_payments WHERE site_id = ? AND counts = 1", [siteId])).map((r) => [r.payment_id, r.reason])).toEqual([["txn_mine", "declined"]]);
+      expect(await rt.db.all("SELECT transaction_id FROM payment_links WHERE site_id = ? AND transaction_id LIKE 'moved_%'", [siteId])).toEqual([]);
+    });
+
     it("Paddle: takes ids in capitals, which mean the same there", async () => {
       expect((await connect(paddle, paddle.a.toUpperCase())).json.integration.config.productIds).toBe(paddle.a);
     });

@@ -5,11 +5,12 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
+import { boughtAfterAll, recordFailed, settleFailed } from "./failed-payments";
 import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, visitorOfUser, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { managedOf, publicManaged } from "./one-key";
-import { endSubscription, leftOutOf, onlyListed, rememberLeftOut } from "./products";
+import { endSubscription, failedSeenKey, leftOutOf, onlyListed, rememberLeftOut } from "./products";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -94,6 +95,8 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
     /** The webhook that OpenRev made with a key, or null when it was made by hand. */
     managed,
+    /** Events a webhook made by hand may lack, until one of them has come. */
+    add_events: !managed && provider?.failedEvents && row.last_event_at && !(await getInstanceValue(rt.db, failedSeenKey(row.id))) ? provider.failedEvents : null,
   };
 }
 
@@ -177,6 +180,13 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
   try {
     const parsed = await provider.parse(req, config);
     const test = !!row.test_mode || !!parsed.test;
+    // First, as finding out what was sold can fail.
+    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled, provider.askFailed ? undefined : row.id);
+    if (parsed.failed && !managedOf(config)) await db.run("INSERT INTO instance (key, value) SELECT ?, '1' FROM integrations WHERE id = ? ON CONFLICT (key) DO NOTHING", [failedSeenKey(row.id), row.id]);
+    if (parsed.failed && (!test || site.settings.countTestPayments)) {
+      const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
+      if (problem) parsed.ignored = problem;
+    }
     const out = await leftOutOf(db, site.id, provider.id, config, parsed);
     const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
     // Trials and subscriptions of a test account aren't real either.
@@ -198,6 +208,8 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       recorded.push(payment);
       // A refund of 0 was taken back before OpenRev heard of it.
       if (created && (payment.type !== "refund" || Number(payment.amount))) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // Also when the event comes again, as this may have failed the first time.
+      if (payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
     // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
     const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;

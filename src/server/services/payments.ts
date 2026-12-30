@@ -812,17 +812,17 @@ export async function deletePayment(db: Database, siteId: string, idOrTransactio
   return res.changes > 0;
 }
 
-/** Recomputes site-currency revenue for every payment (used when a site's currency changes). */
+/** Recomputes site-currency revenue for every payment, and for those that failed (used when a site's currency changes). */
 export async function recomputeRevenue(rt: Runtime, site: Site): Promise<void> {
   const rates = await getRates(rt.db);
   // Every payment of the website, in the background: no time limit.
-  const rows = await unlimitedReads(rt.db).all<{ id: string; amount: number; currency: string }>(
-    "SELECT id, amount, currency FROM payments WHERE site_id = ? AND revenue_currency <> ?",
-    [site.id, site.currency],
-  );
-  const statements: Statement[] = rows.map((r) => ({
-    sql: "UPDATE payments SET revenue = ?, revenue_currency = ? WHERE id = ?",
-    params: [convertMinor(Number(r.amount), r.currency, site.currency, rates), site.currency, r.id],
-  }));
-  for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
+  // Failed ones up to three times: another try can change the amount meanwhile, and is then converted anew.
+  for (const [table, value] of [["payments", "revenue"], ["failed_payments", "value"], ["failed_payments", "value"], ["failed_payments", "value"]]) {
+    const rows = await unlimitedReads(rt.db).all<{ id: string; amount: number; currency: string }>(`SELECT id, amount, currency FROM ${table} WHERE site_id = ? AND ${value}_currency <> ?`, [site.id, site.currency]);
+    const statements: Statement[] = rows.map((r) => ({
+      sql: `UPDATE ${table} SET ${value} = ?, ${value}_currency = ? WHERE id = ? AND amount = ? AND currency = ?`,
+      params: [convertMinor(Number(r.amount), r.currency, site.currency, rates), site.currency, r.id, r.amount, r.currency],
+    }));
+    for (let i = 0; i < statements.length; i += 50) await rt.db.batch(statements.slice(i, i + 50));
+  }
 }
