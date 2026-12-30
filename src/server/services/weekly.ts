@@ -161,7 +161,7 @@ async function healthLook(db: Database, site: Site, since: number, url?: string)
   const rows = await db.all<ProblemRow & { total: number }>(
     `SELECT h.*, COUNT(*) OVER () AS total FROM health_problems h
      WHERE h.site_id = ? AND h.ended_at IS NULL AND h.ignored = 0 AND h.started_at >= ? AND h.level <> 'low' AND h.kind <> 'payments_untraced'
-     ORDER BY CASE WHEN h.kind IN ('script_quiet', 'site_down') THEN 0 WHEN h.level = 'high' THEN 1 ELSE 2 END, h.visits DESC, h.kind, h.target LIMIT 1`,
+     ORDER BY CASE WHEN h.kind IN ('script_quiet', 'site_down', 'offline') THEN 0 WHEN h.level = 'high' THEN 1 ELSE 2 END, h.visits DESC, h.kind, h.target LIMIT 1`,
     [site.id, since],
   );
   const row = rows[0];

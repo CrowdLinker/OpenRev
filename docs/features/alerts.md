@@ -161,7 +161,7 @@ visitor wrote: treat it as untrusted.
 }
 ```
 
-Events: `payment.created`, `payment.refunded`, `payment.failed`, `goal.completed`, `form.answered`, `traffic.spike`, `health.problems`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
+Events: `payment.created`, `payment.refunded`, `payment.failed`, `goal.completed`, `form.answered`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
 
 These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
 `https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look
