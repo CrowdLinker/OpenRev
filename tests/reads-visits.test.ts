@@ -17,9 +17,10 @@ import { describe, expect, it } from "vitest";
  * Beware of comparing buyers with all visitors over old days: the buyers' visits are there, and the others' aren't.
  */
 const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
-  "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
+  "routes/sites.ts": [["recent", "totals"], "visitors online, and the install check (also takes a day with totals)"],
   "routes/stats.ts": [["recent"], "visitors online"],
   "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
+  "services/ai-pages.ts": [["from", "paid"], "visits and revenue from AI per landing page, with the reads of the same days"],
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
   "services/archive.ts": [["job"], "copies a day before it's deleted"],
   "services/badge.ts": [["recent"], "visitors today and online"],
@@ -27,6 +28,8 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/error-health.ts": [["recent"], "who saw a page in the last 7 days, with an error on it and without: when some are deleted, fewer are compared"],
+  "services/export.ts": [["from"], "downloads of visits and events: what is left, and from which day that is"],
   "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
   "services/form-results.ts": [["paid"], "which source the sales of people who answered are credited to"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
@@ -38,6 +41,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/installs.ts": [["recent"], "which visit led to an install, once, when the app is first opened: what is left; the report reads installs and payments only"],
   "services/match.ts": [["totals", "paid"], "why a payment has no source: the first day comes from the totals too"],
   "services/mrr.ts": [["paid"], "the visits of subscribers"],
+  "services/page-errors.ts": [["recent"], "the visit that an error comes from"],
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
   "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
   "services/raw-rows.ts": [["job"], "deletes a day's rows"],

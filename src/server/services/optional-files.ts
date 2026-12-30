@@ -37,6 +37,8 @@ export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: 
   let wanted = false;
   // Decided per pageview: a visit is measured from its start or not at all.
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
+  // From the start of a visit or not: an error counts on the page it happens on.
+  if (!optedOut && site.settings.errors && (body.type ?? "pageview") === "pageview") load.push("errors");
   if (!optedOut) {
     // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
     const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch((err) => (log(err), { heat: false, picture: false }));
