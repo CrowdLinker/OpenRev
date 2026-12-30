@@ -1,6 +1,6 @@
 # Changelog of openrev-react-native
 
-## Unreleased
+## 0.3.2
 
 - Google Play's install referrer, which can have a click's ids in it, is deleted from the phone once OpenRev has the
   install. Where an older version left it, it's deleted at the next start.
