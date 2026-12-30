@@ -130,6 +130,13 @@ The list shows how often each link was opened, and when last. That's all OpenRev
 own visits count too, and loading the page again is another opening. The public dashboard's link has the same count, which
 starts when you update to a version that has it.
 
+A link keeps working when the person who shared it leaves the team or loses **Can see revenue**, so a client's report
+doesn't disappear. The list says who shared each link, and says so when that person is gone or can't see revenue anymore.
+Switch the link off if it shouldn't work without them.
+
+When a link is closed, or its password changes, pages that are already open get no more data. They close with their next
+request, on the Dashboard within 15 seconds while it's in view.
+
 Links for clients follow the same rules as the public dashboard: they only read, and never show names, emails, visitors,
 recordings or what people answered in [forms](forms.md). Links that show revenue are for members who can see revenue: other
 admins see that there is one, without its address, and can only switch it off or delete it.

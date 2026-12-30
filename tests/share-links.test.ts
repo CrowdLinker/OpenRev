@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { tryLinkPassword } from "../src/server/lib/link-password";
 import { CACHE_STATUS_HEADER } from "../src/server/lib/share-cache";
 import { badgeData, clearBadgeCache } from "../src/server/services/badge";
 import { ingestEvent } from "../src/server/services/ingest";
@@ -249,13 +250,61 @@ describe.each([
     vi.spyOn(Date, "now").mockReturnValue(Number(until) + 1);
     expect((await visit(link.token, "stats/meta", { key })).status).toBe(403);
     vi.restoreAllMocks();
+    expect((await db.first<{ password_hash: string }>("SELECT password_hash FROM share_links WHERE id = ?", [link.id]))!.password_hash).toMatch(/^pbkdf2\$100000\$/);
     // It has no live badge, which would show counts without the password.
     expect((await client(app)(`/api/badge/${link.token}`)).status).toBe(404);
     // Another password makes the old key worthless, and none opens the link.
     await change(link.id, { password: "another horse" });
     expect((await visit(link.token, "stats/meta", { key })).status).toBe(403);
+    const again = (await visit(link.token, "unlock", { body: { password: "another horse" } })).json.key;
+    expect((await visit(link.token, "stats/meta", { key: again })).status).toBe(200);
     await change(link.id, { password: null });
     expect((await visit(link.token)).status).toBe(200);
+    // Deleting a link ends the views that are open.
+    const { key: open } = (await visit(other.token, "unlock", { body: { password: "correct horse" } })).json;
+    expect((await visit(other.token, "stats/live", { key: open })).status).toBe(200);
+    await owner(`${base}/${other.id}`, { method: "DELETE" });
+    expect((await visit(other.token, "stats/live", { key: open })).status).toBe(404);
+  });
+
+  it("takes no filter, export or live view as a way to a person", async () => {
+    const link = await make({ sections: TABS });
+    const all = (await visit(link.token, "stats/overview?period=today")).json.current;
+    // A filter on a person's details isn't a filter: it changes nothing, so its result tells nothing.
+    for (const field of ["email", "name", "user_id", "visitor", "visitor_id", "customer", "form", "answer"]) {
+      for (const query of [`filter_${field}=buyer@customer.example`, `filters=${encodeURIComponent(JSON.stringify([{ dim: field, op: "contains", values: ["buyer"] }]))}`]) {
+        expect((await visit(link.token, `stats/overview?period=today&${query}`)).json.current, query).toEqual(all);
+      }
+    }
+    for (const path of ["export/visitors", "export/payments", "export/costs", "export/events", "costs", "forms", "stats/export", "stats/costs"]) expect((await visit(link.token, path)).status, path).toBe(404);
+    const live = await visit(link.token, "stats/realtime");
+    expect(live.json.sessions).toHaveLength(1);
+    expect(live.text).not.toMatch(/buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|4900/);
+  });
+
+  it("keeps working when its maker loses revenue or leaves, and says so to the team", async () => {
+    const by = async (id: string) => (await row(id)).shared_by;
+    const revenue = (on: boolean) => owner(`/api/sites/${siteId}/members/${adminId}`, { method: "PATCH", body: { can_see_revenue: on } });
+    await revenue(true);
+    const link = await make({ revenue: true }, admin);
+    expect(await by(link.id)).toEqual({ name: "admin@example.com", on_team: true, sees_revenue: true });
+    const shown = async () => (await visit(link.token, "stats/overview?period=today")).json.current.revenue;
+    expect(await shown()).toBe(4900);
+    await revenue(false);
+    expect(await by(link.id)).toEqual({ name: "admin@example.com", on_team: true, sees_revenue: false });
+    expect(await shown()).toBe(4900);
+    // Whoever turns revenue on answers for it.
+    const plain = await make({}, admin);
+    await change(plain.id, { revenue: true });
+    expect(await by(plain.id)).toEqual({ name: "owner@example.com", on_team: true, sees_revenue: true });
+    await db.run("DELETE FROM site_members WHERE site_id = ? AND user_id = ?", [siteId, adminId]);
+    expect(await by(link.id)).toEqual({ name: "admin@example.com", on_team: false, sees_revenue: false });
+    expect(await shown()).toBe(4900);
+    await db.run("UPDATE share_links SET created_by = 'deleted-account' WHERE id = ?", [link.id]);
+    expect(await by(link.id)).toEqual({ name: null, on_team: false, sees_revenue: false });
+    // None of it goes to the link.
+    expect((await visit(link.token)).text).not.toContain("@example.com");
+    await db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'admin', 0, 1)", [siteId, adminId]);
   });
 
   it("stops someone who guesses passwords", async () => {
@@ -266,6 +315,11 @@ describe.each([
     expect((await guess("correct horse")).status).toBe(429);
     // Someone else still gets in.
     expect((await visit(link.token, "unlock", { body: { password: "correct horse" } })).status).toBe(200);
+    // Neither do many addresses together: a link takes 60 wrong tries in 15 minutes.
+    const { password_hash: hash } = (await db.first<{ password_hash: string }>("SELECT password_hash FROM share_links WHERE id = ?", [link.id]))!;
+    for (let i = 0; i < 49; i++) await tryLinkPassword(link.id, `address ${i}`, "x".repeat(201), hash);
+    expect((await visit(link.token, "unlock", { body: { password: "wrong again" } })).status).toBe(403);
+    expect((await visit(link.token, "unlock", { body: { password: "correct horse" } })).status).toBe(429);
   }, 30_000);
 
   it("counts openings for each link, and keeps nothing about who opened it", async () => {

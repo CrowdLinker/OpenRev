@@ -24,6 +24,8 @@ interface ShareLink {
   token: string | null;
   /** It shows revenue, which this member can't see: no address, and nothing to change but switching it off. */
   hidden: boolean;
+  /** Who made it, or turned revenue on. The link works on without them. */
+  shared_by: { name: string | null; on_team: boolean; sees_revenue: boolean };
 }
 export interface ShareLinkList {
   links: ShareLink[];
@@ -103,6 +105,17 @@ function Status({ link }: { link: ShareLink }) {
   return <Badge color="green">On</Badge>;
 }
 
+function SharedBy({ link }: { link: ShareLink }) {
+  const { name, on_team, sees_revenue } = link.shared_by;
+  const gone = !on_team ? "isn't on the team anymore" : link.revenue && !sees_revenue ? "can't see revenue anymore" : null;
+  if (!gone) return <p className="text-xs text-zinc-500">Shared by {name}</p>;
+  return (
+    <p className="text-xs text-amber-600">
+      Shared by {name ? `${name}, who ${gone}` : "someone whose account was deleted"}.{link.active && ` The link still works${link.revenue ? " and shows revenue" : ""}. Switch it off if it shouldn't.`}
+    </p>
+  );
+}
+
 const shows = (link: ShareLink, demo: boolean) =>
   [
     ...link.sections.filter((s) => (demo || !DEMO_SECTIONS.includes(s)) && (link.revenue || (s !== "revenue" && s !== "mrr"))).map((s) => SECTION_LABELS[s].label),
@@ -177,6 +190,7 @@ function LinkRow({ base, link, demo, onEdit, onChange }: { base: string; link: S
         </span>
       </div>
       <p className="text-xs text-zinc-500">{shows(link, demo)}</p>
+      <SharedBy link={link} />
       {link.url ? (
         <div className="flex flex-wrap items-center gap-2">
           <code className="code min-w-0 flex-1 basis-60 truncate">{link.url}</code>

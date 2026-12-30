@@ -82,6 +82,13 @@ function AskPassword({ token, onOpen }: { token: string; onOpen: () => void }) {
 export function SharePage({ token }: { token: string }) {
   const meta = useApi<SiteMeta>(`/api/share/${token}/stats/meta`);
   const [dark, toggle] = useTheme();
+  const { reload } = meta;
+  useEffect(() => {
+    // A report was refused as if the link didn't exist: asks for the page's own data again, which shows what it is now.
+    if (meta.error) return;
+    window.addEventListener("openrev:share-closed", reload);
+    return () => window.removeEventListener("openrev:share-closed", reload);
+  }, [reload, meta.error]);
   const counted = useRef(false);
   const loaded = !!meta.data;
   useEffect(() => {

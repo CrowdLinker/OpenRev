@@ -56,6 +56,8 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     if (res.status === 401 && !path.startsWith("/api/auth") && !path.startsWith("/api/share")) {
       window.dispatchEvent(new CustomEvent("openrev:unauthorized"));
     }
+    // The link was closed, or its password changed, while its page was open: the page checks and closes (pages/Share.tsx).
+    if (path.startsWith("/api/share/") && (res.status === 404 || (data as { password?: boolean })?.password)) window.dispatchEvent(new CustomEvent("openrev:share-closed"));
     throw new ApiError(message, res.status, data);
   }
   return data as T;

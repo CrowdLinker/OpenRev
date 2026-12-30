@@ -3,17 +3,36 @@ import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { randomId, uuid } from "../lib/ids";
 import { goodLinkPassword, hashLinkPassword, PASSWORD_RULE, tryLinkPassword } from "../lib/link-password";
+import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
 import { REVENUE_LINK } from "../lib/revenue";
 import { cachedShareStats } from "../lib/share-cache";
 import { clearBadgeCache } from "../services/badge";
 import { countOpen, openLink, SHARE_KEY_HEADER, shareKey, shareKeyFits, siteThroughLink, type OpenLink, type ShareLinkRow } from "../services/share-links";
-import { DEMO_ONLY, SHARE_SECTIONS, sharedSections, type Site } from "../services/sites";
+import { DEMO_ONLY, effectiveAccess, SHARE_SECTIONS, sharedSections, type AccessProfile, type Site } from "../services/sites";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
 
 /** Links for clients per website. */
 const MAX_LINKS = 200;
 const MAX_NAME = 80;
+
+/** Who shared a link, and what they may do today. A link keeps working without them, so the list says when they're gone. */
+interface Maker {
+  maker_name: string | null;
+  maker_email: string | null;
+  is_admin: number | null;
+  proxy_role: string | null;
+  proxy_revenue: number | null;
+  role: string | null;
+  can_see_revenue: number | null;
+}
+const WITH_MAKER = `SELECT l.*, u.name AS maker_name, u.email AS maker_email, u.is_admin, u.proxy_role, u.proxy_revenue, m.role, m.can_see_revenue
+  FROM share_links l LEFT JOIN users u ON u.id = l.created_by LEFT JOIN site_members m ON m.site_id = l.site_id AND m.user_id = l.created_by`;
+
+function makerOf(row: Maker, proxyAuth: boolean) {
+  const access = row.maker_email === null ? null : effectiveAccess(row, row as AccessProfile, proxyAuth);
+  return { name: row.maker_name || row.maker_email, on_team: !!access, sees_revenue: !!access?.canSeeRevenue };
+}
 
 interface Opens {
   link_id: string;
@@ -22,7 +41,7 @@ interface Opens {
 }
 
 /** A link as an admin sees it. Whoever can't see revenue doesn't get the address of a link that shows it. */
-function publicRow(row: ShareLinkRow, opened: Opens | undefined, canSeeRevenue: boolean, base: string) {
+function publicRow(row: ShareLinkRow & Maker, opened: Opens | undefined, canSeeRevenue: boolean, c: Context<AppEnv>) {
   const revenue = !!Number(row.show_revenue);
   const hidden = revenue && !canSeeRevenue;
   return {
@@ -38,8 +57,9 @@ function publicRow(row: ShareLinkRow, opened: Opens | undefined, canSeeRevenue: 
     last_opened_at: opened ? Number(opened.last_opened_at) : null,
     created_at: Number(row.created_at),
     token: hidden ? null : row.token,
-    url: hidden ? null : `${base}/share/${row.token}`,
+    url: hidden ? null : `${publicUrl(c)}/share/${row.token}`,
     hidden,
+    shared_by: makerOf(row, proxyAuthEnabled(c.get("rt").config)),
   };
 }
 
@@ -90,8 +110,9 @@ export function shareLinkRoutes() {
   const opensOf = (db: Database, siteId: string) => db.all<Opens>("SELECT link_id, opens, last_opened_at FROM share_opens WHERE site_id = ?", [siteId]);
   const answer = async (c: Context<AppEnv>, siteId: string, id: string, canSeeRevenue: boolean) => {
     const db = c.get("rt").db;
-    const row = await load(db, siteId, id);
-    return { link: publicRow(row, (await opensOf(db, siteId)).find((o) => o.link_id === id), canSeeRevenue, publicUrl(c)) };
+    const row = await db.first<ShareLinkRow & Maker>(`${WITH_MAKER} WHERE l.id = ? AND l.site_id = ?`, [id, siteId]);
+    if (!row) fail(404, "Link not found");
+    return { link: publicRow(row, (await opensOf(db, siteId)).find((o) => o.link_id === id), canSeeRevenue, c) };
   };
   /** A link that shows nothing helps nobody. */
   const checkTabs = (c: Context<AppEnv>, site: Site, row: Pick<ShareLinkRow, "sections" | "show_revenue" | "show_costs">) => {
@@ -101,10 +122,10 @@ export function shareLinkRoutes() {
   app.get("/", async (c) => {
     const { site, canSeeRevenue } = await access(c);
     const db = c.get("rt").db;
-    const [rows, opens] = await Promise.all([db.all<ShareLinkRow>("SELECT * FROM share_links WHERE site_id = ? ORDER BY created_at DESC, id", [site.id]), opensOf(db, site.id)]);
+    const [rows, opens] = await Promise.all([db.all<ShareLinkRow & Maker>(`${WITH_MAKER} WHERE l.site_id = ? ORDER BY l.created_at DESC, l.id`, [site.id]), opensOf(db, site.id)]);
     const own = opens.find((o) => o.link_id === "");
     return c.json({
-      links: rows.map((r) => publicRow(r, opens.find((o) => o.link_id === r.id), canSeeRevenue, publicUrl(c))),
+      links: rows.map((r) => publicRow(r, opens.find((o) => o.link_id === r.id), canSeeRevenue, c)),
       /** The website's own link, whose choices are in its settings. */
       own: { opens: Number(own?.opens ?? 0), last_opened_at: own ? Number(own.last_opened_at) : null },
     });
@@ -133,6 +154,8 @@ export function shareLinkRoutes() {
     const body = await readJson(c);
     const next = await columnsFrom(body, !!c.get("rt").config.demoMode);
     const row = await load(db, site.id, c.req.param("id"));
+    // Whoever turns revenue on is the one who shares it from then on.
+    if (next.show_revenue && !Number(row.show_revenue)) next.created_by = requireUser(c).id;
     const columns = Object.keys(next) as (keyof ShareLinkRow)[];
     // Switching a link off is always allowed. Anything else on a link that shows revenue is for members who see it.
     const onlyOff = columns.length === 1 && next.active === 0;
