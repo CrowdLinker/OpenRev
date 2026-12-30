@@ -1,3 +1,4 @@
+import type { FailedAnswer, FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink, PaymentRef } from "../services/payments";
 import type { Product, Sold } from "./products";
 
@@ -94,6 +95,10 @@ export interface ProviderResult {
   links?: PaymentLink[];
   /** Other ids of payments, when refunds name a payment by one that the payment itself doesn't carry. */
   refs?: PaymentRef[];
+  /** A payment that failed. Never revenue: it's kept apart (services/failed-payments.ts). */
+  failed?: FailedPayment;
+  /** What became of a payment that may have failed before. */
+  settled?: Settled;
   /** What was sold, for "Products to count". Without it, the event counts whatever that setting says. */
   sold?: Sold;
   /** Set when the event was valid but not relevant (the answer to the webhook says it). */
@@ -153,6 +158,8 @@ export interface PaymentProvider {
   listProducts?(config: ProviderConfig): Promise<{ products: (Product & { archived?: boolean })[]; more: boolean }>;
   /** Optional: refuses "Products to count" with settings it can't work with, such as without a key when events don't say what was sold. */
   checkProducts?(config: ProviderConfig): Promise<void>;
+  /** Optional: asks what the event of a failed payment leaves out. Throws when there's no answer. */
+  askFailed?(config: ProviderConfig, paymentId: string): Promise<FailedAnswer>;
   /** Optional: the last checkout opened since a time (ms), paid or not, with the API key in field `apiKey`. For trying the checkout. */
   lastCheckout?(config: ProviderConfig, since: number): Promise<NormalizedPayment | null>;
 }

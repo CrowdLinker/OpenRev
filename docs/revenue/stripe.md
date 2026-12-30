@@ -14,7 +14,7 @@ Paste one key, and OpenRev makes the webhook in Stripe itself, with the right ev
    | **Webhook Endpoints: Write** | `webhook_write` | Making the webhook |
    | **Checkout Sessions: Read** | `checkout_session_read` | Past payments, and [testing your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) |
    | **Invoices: Read** | `invoice_read` | Past subscription payments |
-   | **Charges and Refunds: Read** | `charge_read` | Past refunds |
+   | **Charges and Refunds: Read** | `charge_read` | Past refunds, and why a payment failed |
    | **Products: Read** | `product_read` | Picking the [products to count](#products-to-count) by name |
 
    Only the first one is required. Without the others, new sales still come in.
@@ -58,6 +58,8 @@ You add the webhook in Stripe yourself, and OpenRev needs no key. This way works
    | `invoice_payment.paid` | Credits a subscription's refund to the visit that made the sale. Without it, on API version 2025-03-31 or later, the refund is credited to the customer's latest visit |
    | `payment_intent.succeeded` | Custom flows (Elements / PaymentIntents API), only when you pass a visitor id |
    | `charge.refunded` | Refunds (full and partial) |
+   | `invoice.payment_failed`<br>`payment_intent.payment_failed`<br>`checkout.session.async_payment_failed` | [Failed payments](#failed-payments) |
+   | `invoice.voided`<br>`invoice.marked_uncollectible` | Failed payments that you canceled or gave up |
    | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended`. `updated` also tells which charge ends a trial, and the plan's price after an upgrade |
 
 5. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the connection).
@@ -140,6 +142,23 @@ If one Stripe account sells for several websites, tell each website which produc
 - With Managed Payments, Stripe sends the same events, and the amount includes the tax that Stripe adds.
 - Renewals without metadata are attributed through the Stripe customer id of the first payment.
 - Zero-amount subscription checkouts (free trials) record a `free_trial` goal instead of a payment.
+
+## Failed payments
+
+OpenRev keeps payments that failed apart from sales. They never count in revenue, MRR or customers.
+
+**Connected with one key?** OpenRev adds the events to its webhook the next time someone opens **Settings → Revenue**. **By hand?** Add the five events for failed payments from [the table above](#connect-by-hand) to your endpoint in Stripe. Without them, sales come in as before.
+
+- **One bill, one problem.** Stripe tries a failed bill again. A try that fails too is the same problem, not a new one.
+- **Paid within an hour is no problem.** Someone who mistypes a card number and gets it right two minutes later isn't kept, also when they opened a new checkout for it.
+- **Paid later** means that this same bill was paid, or that you marked it as paid in Stripe. When a newer bill of the subscription is paid, the old one stays open. A failed first purchase also counts as paid when the same visitor buys with a new checkout.
+- **The reason** is in Stripe's events for one-time payments, but not for a subscription's bills. An hour later, OpenRev asks Stripe for it with the key, if there is one with **Invoices: Read** and **Charges and Refunds: Read**.
+- **Checkout** doesn't say in this event which visitor it was. OpenRev asks for that too, with **Checkout Sessions: Read**. Without a key, a failed one-time payment is only kept when it carries the visitor id in its own metadata (`payment_intent_data.metadata` for Checkout).
+- **[Products to count](#products-to-count)** applies here too. If the event doesn't say what it was for, OpenRev waits until Stripe has said it.
+- **Many at once:** when someone tries out stolen cards, hundreds of payments can fail in minutes. OpenRev keeps up to 200 failed first purchases per website and day, and only counts the rest. Failed bills have no limit.
+- Test payments are left out where [test sales](README.md#test-payments) are.
+
+[What is kept about someone who never paid](../tracking/privacy-and-cookies.md#failed-payments) is little, and it goes after 30 days.
 
 ## Troubleshooting
 

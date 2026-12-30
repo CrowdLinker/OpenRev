@@ -5,6 +5,7 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
+import { boughtAfterAll, recordFailed, settleFailed } from "./failed-payments";
 import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
@@ -175,6 +176,12 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
   try {
     const parsed = await provider.parse(req, config);
     const test = !!row.test_mode || !!parsed.test;
+    // First, as finding out what was sold can fail.
+    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled);
+    if (parsed.failed && (!test || site.settings.countTestPayments)) {
+      const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
+      if (problem) parsed.ignored = problem;
+    }
     const out = await leftOutOf(db, site.id, provider.id, config, parsed);
     const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
     if (out && parsed.sold?.subscription && out.products.length) await endSubscription(db, site.id, provider.id, parsed.sold.subscription);
@@ -193,6 +200,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      if (created && payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
     // Trials and subscriptions of a test account aren't real either.
     const counted = !test || !!site.settings.countTestPayments;

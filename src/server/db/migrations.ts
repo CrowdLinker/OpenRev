@@ -1330,6 +1330,67 @@ CREATE TABLE IF NOT EXISTS form_days (
 );
 `,
   },
+  {
+    id: 43,
+    name: "failed payments",
+    // Payments that failed (services/failed-payments.ts), one row for each invoice or one-time payment, however often it
+    // was tried. Never in `payments`: they aren't revenue.
+    // payment_id: the provider's id, which a later payment is recognized by. kind: 'renewal' or 'first'. status: 'open',
+    // 'paid', 'voided' or 'given_up'. counts: 0 until it's known that the payment is this website's.
+    // customer_id and subscription_id: only of someone who has paid here before. For anyone else, forget_at is when
+    // payment_id, visitor_id and the visits go. channel, source and campaign stay, as the visit they come from can be
+    // deleted before the row. look_at: when to look whether it's still a problem. alerted_at: when an alert was sent.
+    // failed_payment_days: how many failed first purchases came in on a day (UTC), for the limit on their rows.
+    sql: `
+CREATE TABLE IF NOT EXISTS failed_payments (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  integration_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  payment_id TEXT,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  counts INTEGER NOT NULL,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  value BIGINT NOT NULL,
+  value_currency TEXT NOT NULL,
+  reason TEXT,
+  attempts INTEGER NOT NULL,
+  first_failed_at BIGINT NOT NULL,
+  last_failed_at BIGINT NOT NULL,
+  next_try_at BIGINT,
+  closed_at BIGINT,
+  customer_id TEXT,
+  subscription_id TEXT,
+  visitor_id TEXT,
+  first_session_id TEXT,
+  last_session_id TEXT,
+  touch_session_id TEXT,
+  channel TEXT,
+  source TEXT,
+  campaign TEXT,
+  look_at BIGINT,
+  looks INTEGER NOT NULL DEFAULT 0,
+  forget_at BIGINT,
+  alerted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS failed_payments_payment ON failed_payments (site_id, provider, payment_id);
+CREATE INDEX IF NOT EXISTS failed_payments_ts ON failed_payments (site_id, first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_visitor ON failed_payments (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS failed_payments_customer ON failed_payments (site_id, customer_id);
+CREATE INDEX IF NOT EXISTS failed_payments_old ON failed_payments (first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_look ON failed_payments (look_at) WHERE look_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS failed_payments_forget ON failed_payments (forget_at) WHERE forget_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS failed_payment_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

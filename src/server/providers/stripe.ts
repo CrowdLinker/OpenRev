@@ -1,6 +1,7 @@
 import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
+import type { FailedAnswer, FailedPayment, FailedReason, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
 import { isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
@@ -283,10 +284,161 @@ export function parseStripeEvent(event: Obj): ProviderResult {
       goals.push({ name: "subscription_ended", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
       break;
     }
+    case "invoice.payment_failed":
+    case "payment_intent.payment_failed":
+    case "checkout.session.async_payment_failed": {
+      const failed = failedPayment(event);
+      return failed ? { payments, failed } : { payments, ignored: "failed payment that wouldn't count as a sale" };
+    }
+    case "invoice.voided":
+    case "invoice.marked_uncollectible":
+      return { payments };
     default:
       return { payments, ignored: `unhandled event ${type}` };
   }
   return { payments, goals, links };
+}
+
+// ---- payments that failed ---------------------------------------------------------------------------------------
+
+/** Stripe's decline codes, and the error codes that come without one: https://docs.stripe.com/declines/codes. */
+const REASONS: Record<FailedReason, string> = {
+  insufficient_funds: "insufficient_funds card_velocity_exceeded withdrawal_count_limit_exceeded payment_limit_exceeded",
+  expired: "expired_card invalid_expiry_month invalid_expiry_year expired_payment_information",
+  declined:
+    "generic_decline do_not_honor call_issuer card_declined do_not_try_again no_action_taken not_permitted transaction_not_allowed try_again_later approve_with_id partner_generic_decline klarna_payment_declined payment_method_provider_decline",
+  authentication: "authentication_required authentication_not_handled mobile_device_authentication_required payment_intent_authentication_failure",
+  wrong_details:
+    "incorrect_address incorrect_cvc incorrect_number incorrect_pin incorrect_zip invalid_cvc invalid_number invalid_pin pin_try_exceeded offline_pin_required online_or_offline_pin_required code_invalid code_expired invalid_payment_information",
+  card_unusable:
+    "lost_card stolen_card lost_or_stolen_card pickup_card restricted_card invalid_account new_account_information_available invalid_customer_account account_closed bank_account_restricted bank_account_unusable debit_not_authorized",
+  suspected_fraud: "fraudulent merchant_blacklist security_violation partner_high_risk_customer",
+  not_supported: "card_not_supported currency_not_supported service_not_allowed invalid_amount recurring_not_supported_by_bank partner_action_not_supported testmode_decline",
+  canceled: "customer_declined stop_payment_order revocation_of_authorization revocation_of_all_authorizations invalid_authorization invalid_billing_agreement payment_disputed",
+  no_method: "payment_method_missing missing",
+  processing: "processing_error issuer_not_available reenter_transaction duplicate_transaction payment_intent_payment_attempt_expired payment_method_provider_timeout",
+};
+const REASON_OF = new Map(Object.entries(REASONS).flatMap(([reason, codes]) => codes.split(" ").map((code) => [code, reason as FailedReason])));
+
+/** The first code we know. Stripe gives a general one along with a precise one. */
+const reasonOf = (...codes: unknown[]): FailedReason | null => codes.map((c) => REASON_OF.get(String(c))).find(Boolean) ?? null;
+
+/** An invoice's own events don't say why. Those of a PaymentIntent do, but not which invoice they're for. */
+function failedPayment(event: Obj): FailedPayment | null {
+  const obj: Obj = event.data?.object ?? {};
+  const at = toMs(event.created) ?? Date.now();
+  const type = String(event.type);
+  if (type === "invoice.payment_failed") {
+    const subscriptionId = invoiceSubscription(obj);
+    if (!subscriptionId || !obj.id) return null;
+    const meta = invoiceMetadata(obj);
+    const reason = String(obj.billing_reason || "");
+    return {
+      paymentId: String(obj.id),
+      kind: reason === "subscription_create" || reason === "manual" ? "first" : "renewal",
+      amount: num(obj.amount_remaining) ?? num(obj.amount_due) ?? 0,
+      currency: String(obj.currency || "usd"),
+      at,
+      attempts: num(obj.attempt_count),
+      nextTryAt: toMs(obj.next_payment_attempt),
+      visitorId: pickVisitorId(...meta),
+      sessionId: pickSessionId(...meta),
+      customerId: str(obj.customer),
+      subscriptionId,
+      email: obj.customer_email ?? null,
+    };
+  }
+  if (!obj.id) return null;
+  if (type === "payment_intent.payment_failed") {
+    // Before API version 2025-03-31 it names its invoice, which has an event of its own.
+    if (obj.invoice) return null;
+    const error: Obj = obj.last_payment_error ?? {};
+    const visitorId = pickVisitorId(obj.metadata);
+    return {
+      paymentId: String(obj.id),
+      kind: "first",
+      amount: num(obj.amount) ?? 0,
+      currency: String(obj.currency || "usd"),
+      at,
+      reason: reasonOf(error.decline_code, error.code),
+      visitorId,
+      sessionId: pickSessionId(obj.metadata),
+      customerId: str(obj.customer),
+      email: obj.receipt_email ?? null,
+      // Checkout's own, a subscription's, or of something else that isn't counted here at all.
+      unsure: !visitorId,
+    };
+  }
+  const p = checkoutSession(obj);
+  return { paymentId: p.transactionId, kind: "first", amount: p.amount, currency: p.currency, at, visitorId: p.visitorId, sessionId: p.sessionId, customerId: p.customerId, subscriptionId: p.subscriptionId, email: p.email, ref: p.ref };
+}
+
+/** What an event says about a payment that may have failed before. */
+function settledIn(event: Obj): Settled | undefined {
+  const obj: Obj = event.data?.object ?? {};
+  const at = toMs(event.created) ?? Date.now();
+  if (!obj.id) return undefined;
+  switch (event.type) {
+    case "invoice.paid":
+    case "invoice.payment_succeeded":
+    case "payment_intent.succeeded":
+      return { paymentId: String(obj.id), as: "paid", at };
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+      return obj.payment_status === "paid" ? { paymentId: checkoutSession(obj).transactionId, as: "paid", at } : undefined;
+    case "invoice.voided":
+      return { paymentId: String(obj.id), as: "voided", at };
+    case "invoice.marked_uncollectible":
+      return { paymentId: String(obj.id), as: "given_up", at };
+    default:
+      return undefined;
+  }
+}
+
+/** Why the last charge failed. Null without that, or without the permission to read charges. */
+async function chargeReason(config: ProviderConfig, path: string): Promise<FailedReason | null> {
+  try {
+    const answer = await ask(config, path, READ_CHARGES);
+    const charge: Obj = Array.isArray(answer.data) ? (answer.data[0] ?? {}) : answer;
+    return charge.status === "failed" ? reasonOf(charge.outcome?.reason, charge.failure_code) : null;
+  } catch (err) {
+    if (err instanceof KeyError && err.problem === "permission") return null;
+    throw err;
+  }
+}
+
+const sessionOf = async (config: ProviderConfig, which: string): Promise<Obj | undefined> => ((await ask(config, `checkout/sessions?limit=1&${which}`, READ_CHECKOUTS)).data ?? [])[0];
+
+async function askFailed(config: ProviderConfig, paymentId: string): Promise<FailedAnswer> {
+  if (paymentId.startsWith("in_")) {
+    const invoice = await ask(config, `invoices/${encodeURIComponent(paymentId)}`, READ_INVOICES);
+    const as = ({ paid: "paid", void: "voided", uncollectible: "given_up" } as const)[String(invoice.status)];
+    const times: Obj = invoice.status_transitions ?? {};
+    // A subscription's first bill doesn't say which checkout it came from.
+    const subscription = invoice.billing_reason === "subscription_create" && !pickVisitorId(...invoiceMetadata(invoice)) ? invoiceSubscription(invoice) : null;
+    const session = subscription ? await sessionOf(config, `subscription=${encodeURIComponent(subscription)}`) : null;
+    const from = session && checkoutSession(session);
+    return {
+      sale: true,
+      ...(as ? { settled: { as, at: toMs(times.paid_at ?? times.voided_at ?? times.marked_uncollectible_at) ?? Date.now() } } : {}),
+      reason: str(invoice.charge) ? await chargeReason(config, `charges/${encodeURIComponent(str(invoice.charge)!)}`) : null,
+      products: () => allInvoiceProducts(config, paymentId),
+      ...(from ? { visitorId: from.visitorId, sessionId: from.sessionId, ref: from.ref } : {}),
+    };
+  }
+  const session = await sessionOf(config, `payment_intent=${encodeURIComponent(paymentId)}`);
+  if (!session) return { sale: false, products: [] };
+  const p = checkoutSession(session);
+  return {
+    sale: true,
+    // Paid means that its own event is late or got lost.
+    ...(session.payment_status === "paid" ? { settled: { as: "paid" as const, at: Date.now() } } : {}),
+    reason: await chargeReason(config, `charges?limit=1&payment_intent=${encodeURIComponent(paymentId)}`),
+    products: () => sessionProducts(config, String(session.id)),
+    visitorId: p.visitorId,
+    sessionId: p.sessionId,
+    ref: p.ref,
+  };
 }
 
 // ---- what was sold ----------------------------------------------------------------------------------------------
@@ -370,8 +522,8 @@ function soldIn(event: Obj, config: ProviderConfig): Sold | undefined {
   const type = String(event.type || "");
   const obj: Obj = event.data?.object ?? {};
   if (type.startsWith("checkout.session.")) return { what: "payment", products: () => sessionProducts(config, String(obj.id)) };
-  if (type === "invoice.paid" || type === "invoice.payment_succeeded") return invoiceSold(config, obj);
-  if (type === "payment_intent.succeeded") return { what: "payment", products: () => intentProducts(config, String(obj.id)) };
+  if (type === "invoice.paid" || type === "invoice.payment_succeeded" || type === "invoice.payment_failed") return invoiceSold(config, obj);
+  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") return { what: "payment", products: () => intentProducts(config, String(obj.id)) };
   if (type === "charge.refunded") return { what: "refund", products: () => chargeProducts(config, obj) };
   if (type.startsWith("customer.subscription.")) {
     const items = obj.items ?? {};
@@ -535,6 +687,11 @@ export const stripe: PaymentProvider = {
     "invoice_payment.paid",
     "payment_intent.succeeded",
     "charge.refunded",
+    "invoice.payment_failed",
+    "payment_intent.payment_failed",
+    "checkout.session.async_payment_failed",
+    "invoice.voided",
+    "invoice.marked_uncollectible",
     "customer.subscription.created",
     "customer.subscription.updated",
     "customer.subscription.deleted",
@@ -551,7 +708,9 @@ export const stripe: PaymentProvider = {
   async parse(req: WebhookRequest, config) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parseStripeEvent(event), sold: soldIn(event, config), test: event.livemode === false, sentAt: toMs(event.created) };
+    const { failed, ...result } = parseStripeEvent(event);
+    const sold = soldIn(event, config);
+    return { ...result, ...(failed ? { failed: { ...failed, sold } } : {}), settled: settledIn(event), sold, test: event.livemode === false, sentAt: toMs(event.created) };
   },
 
   async listProducts(config) {
@@ -581,6 +740,8 @@ export const stripe: PaymentProvider = {
     for (const id of (config.productIds ?? "").split("\n").filter((x) => x && !/^prod_[A-Za-z0-9]+$/.test(x)))
       if (!(await webhookCall(config, `products/${encodeURIComponent(id)}`, { permission: READ_PRODUCTS }))) throw new KeyError("refused", `Products to count: ${notAProduct(id, "Stripe", PRODUCT_ID)}`);
   },
+
+  askFailed,
 
   async lastCheckout(config, since) {
     if (!config.apiKey) throw new Error("A Stripe API key is required to look for checkouts.");

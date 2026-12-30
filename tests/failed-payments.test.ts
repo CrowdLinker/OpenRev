@@ -1,0 +1,344 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Runtime } from "../src/server/context";
+import type { Database } from "../src/server/db/types";
+import { erasePerson } from "../src/server/services/erase";
+import { ASKS_PER_RUN, failedDue, FIRST_PER_DAY, FORGET_MS, lookAtFailedPayments } from "../src/server/services/failed-payments";
+import { getSite } from "../src/server/services/sites";
+import { d1Db } from "./d1";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { pgliteDb } from "./pglite";
+import { ALL, FakeStripe, signed } from "./providers/fake-stripe";
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ["d1", d1Db],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+
+const BASE = "https://stats.example.com";
+const KEY = "rk_live_AbCdEfGh1234KeyEnd";
+const ANNA = "3f1c2a9e-1b2c-4d5e-8f90-123456789abc";
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const seconds = (ms: number) => Math.floor(ms / 1000);
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => {
+  let rt: Runtime;
+  let app: ReturnType<typeof createApp>;
+  let owner = "";
+  let siteId = "";
+  let id = "";
+  let secret = "";
+  let stripe: FakeStripe;
+  let n = 0;
+  /** When the story begins: three hours ago, so that everything in it has happened. */
+  let T = 0;
+
+  const call = async (path: string, init: { method?: string; body?: unknown; raw?: string; headers?: Record<string, string> } = {}) => {
+    const body = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
+    const res = await app.request(BASE + path, { method: init.method ?? (body === undefined ? "GET" : "POST"), headers: { "Content-Type": "application/json", Cookie: owner, ...init.headers }, body });
+    return { status: res.status, json: JSON.parse(await res.text()) as any, cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "" };
+  };
+  const connect = async (productIds = "") => {
+    const r = await call(`/api/sites/${siteId}/integrations/one-key`, { body: { provider: "stripe", key: KEY, config: { productIds } } });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    id = r.json.integration.id;
+    secret = stripe.webhooks.find((w) => w.url.endsWith(id))!.secret;
+    stripe.calls = [];
+  };
+  /** Connected by hand, without a key. */
+  const byHand = async () => {
+    secret = "whsec_hand";
+    const r = await call(`/api/sites/${siteId}/integrations`, { body: { provider: "stripe", config: { webhookSecret: secret } } });
+    expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+    id = r.json.integration.id;
+  };
+  const send = async (type: string, object: object, at: number, extra: object = {}) => {
+    const { raw, headers } = await signed(secret, { id: `evt_${++n}`, type, created: seconds(at), livemode: true, data: { object }, ...extra });
+    const r = await call(`/api/webhooks/${id}`, { raw, headers });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    return r.json;
+  };
+  const bill = (name: string, extra: any = {}) => ({
+    id: `in_${name}`, amount_due: 2900, amount_remaining: 2900, currency: "usd", customer: "cus_1", customer_email: "anna@example.com", billing_reason: "subscription_cycle", attempt_count: 1, next_payment_attempt: null,
+    parent: { subscription_details: { subscription: "sub_1", metadata: {} } }, lines: { data: [{ amount: 2900, pricing: { price_details: { product: "prod_A" } } }], has_more: false }, ...extra,
+  });
+  const billFailed = (name: string, at: number, extra: object = {}) => send("invoice.payment_failed", bill(name, extra), at);
+  const billPaid = (name: string, at: number, extra: object = {}) => send("invoice.paid", bill(name, { amount_paid: 2900, status_transitions: { paid_at: seconds(at) }, ...extra }), at);
+  const intent = (name: string, code: string, extra: object = {}) => ({ id: `pi_${name}`, amount: 4900, currency: "usd", metadata: {}, last_payment_error: { code: "card_declined", decline_code: code }, ...extra });
+  const checkout = (name: string, extra: object = {}) => ({ id: `cs_${name}`, mode: "payment", status: "complete", payment_status: "paid", amount_total: 4900, currency: "usd", payment_intent: `pi_${name}`, client_reference_id: ANNA, created: seconds(T), ...extra });
+  const rows = () => rt.db.all<any>("SELECT * FROM failed_payments WHERE site_id = ? ORDER BY payment_id", [siteId]);
+  const one = async () => {
+    const all = await rows();
+    expect(all).toHaveLength(1);
+    return all[0];
+  };
+  const look = (at = Date.now()) => lookAtFailedPayments(rt, at);
+  const visit = async (visitorId = ANNA, at = T - HOUR) => {
+    await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen) VALUES (?, ?, ?, ?)", [siteId, visitorId, at, at]);
+    await rt.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, source, utm_campaign) VALUES (?, ?, ?, ?, ?, 'Paid search', 'google', 'spring')", [`s-${siteId}-${visitorId}`, siteId, visitorId, at, at]);
+  };
+  /** Anna has paid before, a month ago. */
+  const customer = async () => {
+    await visit(ANNA, T - 31 * DAY);
+    await billPaid("first", T - 30 * DAY, { billing_reason: "subscription_create", parent: { subscription_details: { subscription: "sub_1", metadata: { openrev_visitor_id: ANNA } } } });
+  };
+  const revenue = async () => Number((await rt.db.first<{ n: number }>("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE site_id = ?", [siteId]))!.n);
+
+  beforeAll(async () => {
+    rt = { ...(await testRuntime(await makeDb())), waitUntil: (p) => void p.catch(() => {}) };
+    app = createApp(() => rt);
+    owner = (await call("/api/auth/signup", { body: { email: "owner@example.com", password: "supersecret" } })).cookie;
+  }, 60_000);
+  afterAll(async () => rt.db.close?.());
+  beforeEach(async () => {
+    T = Date.now() - 3 * HOUR;
+    await rt.db.run("DELETE FROM failed_payments");
+    siteId = (await call("/api/sites", { body: { domain: `shop${++n}.example.com`, timezone: "UTC", currency: "USD" } })).json.site.id;
+    stripe = new FakeStripe();
+    stripe.keys = { [KEY]: [...ALL, "product_read"] };
+    stripe.products = [{ id: "prod_A", name: "App A" }, { id: "prod_B", name: "App B" }];
+    vi.stubGlobal("fetch", stripe.fetch);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps one row for a bill that fails again and again, then says it was paid later", async () => {
+    await connect();
+    await customer();
+    const before = await revenue();
+    const next = T + 2 * DAY;
+    await billFailed("renewal", T, { next_payment_attempt: seconds(next) });
+    expect(stripe.calls).toEqual([]);
+    expect(await one()).toMatchObject({ kind: "renewal", status: "open", customer_id: "cus_1", subscription_id: "sub_1", visitor_id: ANNA, channel: "Paid search", source: "google", campaign: "spring", forget_at: null });
+    const second = T + 90 * MINUTE;
+    await billFailed("renewal", second, { attempt_count: 2 });
+    // The first event again, late.
+    await billFailed("renewal", T, { next_payment_attempt: seconds(next) });
+    const row = await one();
+    expect([row.attempts, row.next_try_at, row.first_failed_at, row.last_failed_at].map((x) => (x === null ? null : Number(x)))).toEqual([2, null, seconds(T) * 1000, seconds(second) * 1000]);
+    expect(await revenue()).toBe(before);
+    await billPaid("renewal", T + 2 * HOUR);
+    expect(await one()).toMatchObject({ status: "paid", customer_id: "cus_1" });
+    expect(await revenue()).toBe(before + 2900);
+  });
+
+  it("says a bill is paid when it was marked as paid by hand, and not because a newer bill was", async () => {
+    await connect();
+    await customer();
+    await billFailed("may", T);
+    await billPaid("june", T + 2 * HOUR);
+    expect(await one()).toMatchObject({ payment_id: "in_may", status: "open" });
+    await billPaid("may", T + 2 * HOUR, { amount_paid: 0 });
+    expect((await one()).status).toBe("paid");
+  });
+
+  it("tells bills that were canceled from those that were given up, and a late payment still counts", async () => {
+    await connect();
+    await customer();
+    for (const name of ["a", "b"]) await billFailed(name, T);
+    await send("invoice.voided", bill("a"), T + 2 * HOUR);
+    await send("invoice.marked_uncollectible", bill("b"), T + 2 * HOUR);
+    expect((await rows()).map((r) => r.status)).toEqual(["voided", "given_up"]);
+    await billPaid("b", Date.now());
+    expect((await rows()).map((r) => r.status)).toEqual(["voided", "paid"]);
+  });
+
+  it("is no problem when it's paid within the hour, in whatever order the events come", async () => {
+    await connect();
+    await visit();
+    await send("payment_intent.payment_failed", intent("quick", "insufficient_funds"), T);
+    await send("checkout.session.completed", checkout("quick"), T + 2 * MINUTE);
+    expect(await rows()).toEqual([]);
+    await send("payment_intent.payment_failed", intent("quick", "insufficient_funds"), T);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("is no problem either when the buyer opens a new checkout", async () => {
+    await connect();
+    await visit();
+    await send("payment_intent.payment_failed", intent("one", "incorrect_cvc", { metadata: { openrev_visitor_id: ANNA } }), T);
+    expect(await rows()).toHaveLength(1);
+    await send("checkout.session.completed", checkout("two", { created: seconds(T + 2 * MINUTE) }), T + 2 * MINUTE);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("asks an hour later who it was, and stores nothing that names someone who never paid", async () => {
+    await connect();
+    await visit();
+    stripe.sessions.cs_x = { ...checkout("x", { payment_status: "unpaid", status: "open" }), lines: [{ product: "prod_A" }] };
+    await send("payment_intent.payment_failed", intent("x", "expired_card", { customer: "cus_new", receipt_email: "ben@example.com" }), T);
+    expect(stripe.calls).toEqual([]);
+    expect(await one()).toMatchObject({ counts: 0, visitor_id: null });
+    await look(T + 30 * MINUTE);
+    expect(stripe.calls).toEqual([]);
+    await look();
+    const row = await one();
+    expect(row).toMatchObject({ counts: 1, kind: "first", reason: "expired", visitor_id: ANNA, source: "google", look_at: null, customer_id: null, subscription_id: null });
+    expect(JSON.stringify(row)).not.toMatch(/ben@|cus_new/);
+    // And 30 days after the last try, not who it was either.
+    await look(T + FORGET_MS + MINUTE);
+    expect(await one()).toMatchObject({ payment_id: null, visitor_id: null, first_session_id: null, last_session_id: null, touch_session_id: null, forget_at: null, status: "given_up", source: "google", channel: "Paid search", campaign: "spring" });
+  });
+
+  it("leaves out payments that wouldn't be sales here", async () => {
+    await connect();
+    // A subscription's own, or one of another system in the same account.
+    await send("payment_intent.payment_failed", intent("other", "do_not_honor"), T);
+    await look();
+    expect(await rows()).toEqual([]);
+    await send("invoice.payment_failed", bill("oneoff", { parent: null }), T);
+    await send("payment_intent.payment_failed", intent("old", "do_not_honor", { invoice: "in_1", metadata: { openrev_visitor_id: ANNA } }), T);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("keeps one from your own form that Stripe gives an unknown reason for", async () => {
+    await connect();
+    await visit();
+    await send("payment_intent.payment_failed", intent("form", "something_new", { metadata: { openrev_visitor_id: ANNA }, last_payment_error: { code: "something_new" } }), T);
+    await look();
+    expect(await one()).toMatchObject({ counts: 1, reason: null, visitor_id: ANNA, look_at: null });
+  });
+
+  it("takes the visitor from whichever event of a bank debit has it", async () => {
+    await connect();
+    await visit();
+    await send("payment_intent.payment_failed", intent("debit", "insufficient_funds"), T);
+    await send("checkout.session.async_payment_failed", checkout("debit", { payment_status: "unpaid" }), T);
+    expect(await one()).toMatchObject({ payment_id: "pi_debit", counts: 1, attempts: 1, reason: "insufficient_funds", visitor_id: ANNA });
+  });
+
+  it("asks for the reason of a bill, and for the checkout of a subscription's first one", async () => {
+    await connect();
+    await visit();
+    stripe.invoices.in_start = { ...bill("start", { billing_reason: "subscription_create", status: "open", charge: "ch_1", subscription: "sub_new" }), lines: [{ product: "prod_A" }] };
+    stripe.charges.ch_1 = { status: "failed", failure_code: "card_declined", outcome: { reason: "insufficient_funds" } };
+    stripe.sessions.cs_start = { subscription: "sub_new", client_reference_id: ANNA, lines: [] };
+    await billFailed("start", T, { billing_reason: "subscription_create" });
+    await look();
+    expect(await one()).toMatchObject({ kind: "first", reason: "insufficient_funds", visitor_id: ANNA, customer_id: null });
+  });
+
+  it("believes Stripe when the event of the payment never came", async () => {
+    await connect();
+    await customer();
+    for (const [name, paid] of [["soon", T + MINUTE], ["late", T + 2 * HOUR]] as const) {
+      stripe.invoices[`in_${name}`] = { ...bill(name, { status: "paid", status_transitions: { paid_at: seconds(paid) } }), lines: [] };
+      await billFailed(name, T);
+    }
+    await look();
+    expect(await one()).toMatchObject({ payment_id: "in_late", status: "paid" });
+  });
+
+  it("works without a key: bills are kept without a reason, and checkouts only with a visitor id", async () => {
+    await byHand();
+    await customer();
+    await send("payment_intent.payment_failed", intent("nobody", "insufficient_funds"), T);
+    await billFailed("renewal", T);
+    await look();
+    expect(await one()).toMatchObject({ payment_id: "in_renewal", counts: 1, reason: null, look_at: null });
+    expect(stripe.calls).toEqual([]);
+  });
+
+  it("goes by Products to count, and never shows one before that's known", async () => {
+    await connect("prod_A");
+    await visit();
+    const lines = (product: string) => ({ lines: { data: [{ amount: 2900, pricing: { price_details: { product } } }], has_more: false } });
+    expect((await billFailed("b", T, lines("prod_B"))).ignored).toContain("prod_B");
+    expect(await rows()).toEqual([]);
+    await billFailed("a", T, lines("prod_A"));
+    expect((await one()).counts).toBe(1);
+    await rt.db.run("DELETE FROM failed_payments");
+    for (const [name, product] of [["mine", "prod_A"], ["theirs", "prod_B"]]) {
+      stripe.sessions[`cs_${name}`] = { ...checkout(name, { payment_status: "unpaid" }), lines: [{ product }] };
+      await send("payment_intent.payment_failed", intent(name, "do_not_honor"), T);
+    }
+    expect((await rows()).map((r) => Number(r.counts))).toEqual([0, 0]);
+    expect(stripe.calls).toEqual([]);
+    await look();
+    expect(await one()).toMatchObject({ payment_id: "pi_mine", counts: 1, reason: "declined" });
+  });
+
+  it("asks again when Stripe doesn't answer, and in the end keeps only what it knows is a sale", async () => {
+    await connect();
+    await customer();
+    await billFailed("renewal", T);
+    await send("payment_intent.payment_failed", intent("x", "do_not_honor"), T);
+    stripe.before = () => new Response("{}", { status: 500 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await look();
+    expect((await rows()).map((r) => [r.payment_id, r.looks, r.look_at !== null])).toEqual([["in_renewal", 1, true], ["pi_x", 1, true]]);
+    for (let i = 2; i <= 5; i++) await look(Date.now() + i * HOUR);
+    expect(await one()).toMatchObject({ payment_id: "in_renewal", counts: 1, look_at: null, status: "open" });
+    vi.restoreAllMocks();
+  });
+
+  it("stores a limited number of failed first purchases a day, and asks about a few at a time", async () => {
+    await connect();
+    await visit();
+    const day = new Date(T).toISOString().slice(0, 10);
+    await rt.db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, ?)", [siteId, day, FIRST_PER_DAY - ASKS_PER_RUN - 5]);
+    for (let i = 0; i < ASKS_PER_RUN + 8; i++) await send("payment_intent.payment_failed", intent(`card${i}`, "do_not_honor"), T);
+    expect(await rows()).toHaveLength(ASKS_PER_RUN + 5);
+    // Bills of customers have no limit.
+    await billFailed("renewal", T + MINUTE);
+    expect(await rows()).toHaveLength(ASKS_PER_RUN + 6);
+    expect(Number((await rt.db.first<any>("SELECT seen FROM failed_payment_days WHERE site_id = ? AND day = ?", [siteId, day])).seen)).toBe(FIRST_PER_DAY + 3);
+    await look();
+    expect(stripe.calls.length).toBe(ASKS_PER_RUN);
+  });
+
+  it("leaves test payments out where sales do", async () => {
+    await connect();
+    await customer();
+    await send("invoice.payment_failed", bill("test"), T, { livemode: false });
+    expect(await rows()).toEqual([]);
+    await call(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { countTestPayments: true } } });
+    await send("invoice.payment_failed", bill("test"), T, { livemode: false });
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it("goes with an erased person, and doesn't come back", async () => {
+    await connect();
+    await visit();
+    const fails = () => send("payment_intent.payment_failed", intent("form", "expired_card", { metadata: { openrev_visitor_id: ANNA } }), T);
+    await fails();
+    // Also when nothing else about them is left.
+    for (const t of ["sessions", "visitors"]) await rt.db.run(`DELETE FROM ${t} WHERE site_id = ?`, [siteId]);
+    expect(await erasePerson(rt, (await getSite(rt.db, siteId))!, { visitorId: ANNA })).not.toBeNull();
+    expect(await rows()).toEqual([]);
+    await fails();
+    expect(await rows()).toEqual([]);
+  });
+
+  it("goes with an erased customer", async () => {
+    await connect();
+    await customer();
+    await billFailed("renewal", T);
+    await erasePerson(rt, (await getSite(rt.db, siteId))!, { email: "anna@example.com" });
+    expect(await rows()).toEqual([]);
+    await billFailed("renewal", T + MINUTE);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("goes with RETENTION_DAYS, a reset and the website", async () => {
+    await connect();
+    await customer();
+    await billFailed("old", T);
+    const old = { ...rt, config: { ...rt.config, retentionDays: 10 } };
+    const due = async (r: Runtime, now: number) => { const q = failedDue(r, now); return !!(await rt.db.first(q.sql, q.params)); };
+    await look();
+    expect(await due(old, Date.now())).toBe(false);
+    expect(await due(old, T + 11 * DAY)).toBe(true);
+    await lookAtFailedPayments(old, T + 11 * DAY);
+    expect(await rows()).toEqual([]);
+    await billFailed("new", T);
+    await rt.db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, '2026-01-01', 1)", [siteId]);
+    expect((await call(`/api/sites/${siteId}/reset`, { method: "POST", body: {} })).status).toBe(200);
+    expect(await rows()).toEqual([]);
+    expect(await rt.db.first("SELECT 1 AS yes FROM failed_payment_days WHERE site_id = ?", [siteId])).toBeNull();
+  });
+});
