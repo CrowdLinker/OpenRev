@@ -129,9 +129,17 @@ private actor Clock {
         #expect(pace.rest(at: 100) == 60)
         #expect(pace.rest(at: 130) == 30)
         // Or a server that says anything at all.
-        pace.worked(try #require(Turns.databaseTime("db;dur=" + String(repeating: "9", count: 400))), at: 200)
+        let endless = try #require(Turns.databaseTime("db;dur=" + String(repeating: "9", count: 400)))
+        #expect(endless == .infinity)
+        pace.worked(endless, at: 200)
         #expect(pace.rest(at: 200) == 60)
         #expect(pace.rest(at: 260) == 0)
+        // Also as its very first answer, and it goes on normally after that.
+        var fresh = Pace()
+        fresh.worked(endless, at: 5)
+        #expect(fresh.rest(at: 5) == 60)
+        fresh.worked(3, at: 200)
+        #expect(fresh.rest(at: 200) == 2)
     }
 
     /// Time that has passed, not the time of day, which people can set.

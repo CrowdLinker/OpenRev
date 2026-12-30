@@ -97,7 +97,9 @@ struct Pace: Sendable {
 
     /// Adds work that was done just now. Only the time in between was a rest.
     mutating func worked(_ seconds: Double, at now: Double) {
-        rested = max(rested, now - seconds) + min(seconds, max(0, now - last)) + seconds * Self.rest
+        // More makes no difference, and an endless number would spoil the calculation for good.
+        let work = min(seconds, Self.free * Self.rest + Self.longest)
+        rested = max(rested, now - work) + min(work, max(0, now - last)) + work * Self.rest
         rested = min(rested, now + Self.free * Self.rest + Self.longest)
         last = now
     }
