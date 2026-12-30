@@ -64,6 +64,8 @@ export interface IncomingEvent {
   ref?: string;
   /** hash-based routing: include location.hash in the path */
   hash?: boolean;
+  /** They came back to a tab that was open: whatever brought them there did so before. */
+  back?: boolean;
   /** Sent by the app SDKs with app://<app id>/<screen> URLs. */
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
   /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
@@ -346,7 +348,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     const clickIds = CLICK_ID_PARAMS.filter((p) => params?.has(p));
     const attr = meta.trusted && !body.referrer
       ? classify({ utm, ref })
-      : classify({ referrer: body.referrer, ownHosts: siteHosts(site), utm, clickIds, inApp: ua.inApp, ref });
+      : classify({ referrer: body.referrer, ownHosts: siteHosts(site), utm, clickIds, inApp: body.back ? null : ua.inApp, ref });
     statements.push({
       sql: `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, duration, pageviews, goals, is_new,
               entry_page, exit_page, hostname, referrer, referrer_domain, source, channel,
