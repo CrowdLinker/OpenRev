@@ -56,8 +56,10 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/realtime", ["realtime"]],
   ["stats/payments?period=today", ["revenue"]],
   ["stats/ltv?period=today", ["revenue"]],
+  ["stats/failed-payments?period=today", ["revenue"]],
   ["stats/mrr?period=today", ["mrr"]],
   ["stats/mrr/breakdown?period=today", ["mrr"]],
+  ["stats/retention?period=today", ["mrr"]],
   ["stats/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
   ["stats/social?period=today", ["social"]],
   ["stats/crawlers?period=today", ["crawlers"]],
@@ -146,7 +148,7 @@ describe.each([
     expect(hidden.visitors).toBe(1);
     expect(hidden.revenue).toBeUndefined();
     expect(hidden.customers).toBeUndefined();
-    for (const path of ["payments", "ltv", "mrr", "mrr/breakdown"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
+    for (const path of ["payments", "ltv", "mrr", "mrr/breakdown", "failed-payments", "retention"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
     expect((await visit(without.token, "stats/realtime")).text).not.toContain("4900");
     // When people buy is about buyers: only with revenue.
     const [blind, full] = [await visit(without.token, "stats/timing?period=today"), await visit(withIt.token, "stats/timing?period=today")];
@@ -172,13 +174,16 @@ describe.each([
     expect((await owner(`/api/sites/${siteId}/costs`, { body: { amount: 7, date: today, source: "google" } })).status).toBeLessThan(300);
     await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { shareCosts: true } } });
     const profit = "stats/profit?period=today&group=channel";
-    const link = await make({ sections: ["dashboard", "revenue"], revenue: true });
+    const link = await make({ sections: ["dashboard", "revenue", "mrr"], revenue: true });
+    const retention = async (token: string) => (await visit(token, "stats/retention?period=today")).json.costs_included;
+    expect([await retention(own), await retention(link.token)]).toEqual([true, false]);
     expect((await visit(own)).json.showCosts).toBe(true);
     expect((await visit(link.token)).json.showCosts).toBe(false);
     expect((await visit(link.token, profit)).status).not.toBe(200);
     await change(link.id, { costs: true });
     expect((await visit(link.token)).json.showCosts).toBe(true);
     expect((await visit(link.token, profit)).status).toBe(200);
+    expect(await retention(link.token)).toBe(true);
     await change(link.id, { revenue: false });
     expect((await visit(link.token)).json.showCosts).toBe(false);
     expect((await visit(link.token, profit)).status).not.toBe(200);

@@ -86,9 +86,9 @@ export class FakeStripe {
       if (!one) return missing();
       return Response.json(rest ? paged(lines(one.lines as Line[])) : { id, ...one });
     }
-    const intent = url.searchParams.get("payment_intent");
+    const [intent, subscription] = [url.searchParams.get("payment_intent"), url.searchParams.get("subscription")];
     const all = Object.entries(from)
-      .filter(([, o]) => !intent || o.payment_intent === intent)
+      .filter(([, o]) => (!intent || o.payment_intent === intent) && (!subscription || o.subscription === subscription))
       .map(([x, o]) => {
         const { lines: sold, ...shown } = o as { lines?: Line[] };
         const inside = { data: lines(sold ?? []).slice(0, 10), has_more: (sold?.length ?? 0) > 10 };
