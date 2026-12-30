@@ -653,6 +653,44 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect(stripe.webhooks).toHaveLength(1);
   });
 
+  it("gives the old settings back after a refusal, and leaves test mode as someone just set it", async () => {
+    const hand = await byHand();
+    const refuse = (then: () => Promise<unknown>) => {
+      stripe.before = async (what) => {
+        if (what !== "POST webhook_endpoints") return;
+        await then();
+        return Response.json({ error: { message: "The provided key does not have the required permissions for this endpoint. Having the 'rak_webhook_write' permission would allow this request to continue." } }, { status: 403 });
+      };
+    };
+    const patch = () => call(at(`/${hand.id}`), { method: "PATCH", body: { test_mode: true } });
+    // Nobody changed anything: also the test mode of the refused key is gone.
+    refuse(async () => {});
+    expect((await connect(TEST, { integration_id: hand.id })).status).toBe(400);
+    expect((await list())[0]).toMatchObject({ test_mode: false, managed: null, config: { apiKey: null } });
+    refuse(async () => expect((await patch()).status).toBe(200));
+    const r = await connect(LIVE, { integration_id: hand.id });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/permission|Webhook/);
+    expect((await list())[0]).toMatchObject({ test_mode: true, managed: null, config: { apiKey: null } });
+    expect((await send(hand.id, "whsec_hand", sale("still"))).json.received).toBe(true);
+  });
+
+  it("finishes at the next try when test mode was changed while the webhook was made", async () => {
+    const hand = await byHand();
+    let changed = 0;
+    stripe.after = async (what) => {
+      if (what === "POST webhook_endpoints" && !changed++) expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { test_mode: true } })).status).toBe(200);
+    };
+    expect((await connect(LIVE, { integration_id: hand.id })).status).toBe(409);
+    // Only the one by hand is left, and it still works.
+    expect(stripe.webhooks.map((w) => w.id)).toEqual([hand.webhook.id]);
+    expect((await send(hand.id, "whsec_hand", sale("still"))).json.received).toBe(true);
+    expect((await list())[0]).toMatchObject({ test_mode: true, managed: { unfinished: true, has_key: true } });
+    expect((await connect(null, { integration_id: hand.id })).status).toBe(200);
+    expect((await list())[0]).toMatchObject({ test_mode: true, managed: { unfinished: false } });
+    expect(stripe.webhooks).toHaveLength(2);
+  });
+
   it("keeps a signing secret that's saved while it connects", async () => {
     const hand = await byHand();
     const all = rt.db.all.bind(rt.db);

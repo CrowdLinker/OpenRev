@@ -169,12 +169,22 @@ const needOneKey = (provider: PaymentProvider | undefined): PaymentProvider & { 
 
 const mode = (one: OneKey, test: boolean) => (test ? (one.testName ? `the ${one.testName}` : "test mode") : "live mode");
 
+const CHANGED = "This connection was changed or removed meanwhile. Reload the page and try again.";
+
 /** Stores new settings, unless someone changed them since they were read. Clears an error, which belonged to the old ones. */
 async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, testMode = row.test_mode): Promise<IntegrationRow> {
   const sealed = await encryptConfig(rt, config);
   const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = ?, last_error = NULL WHERE id = ? AND config = ? AND test_mode = ?", [sealed, testMode, row.id, row.config, row.test_mode]);
-  if (!res.changes) throw new OneKeyError(409, "This connection was changed or removed meanwhile. Reload the page and try again.");
+  if (!res.changes) throw new OneKeyError(409, CHANGED);
   return { ...row, config: sealed, test_mode: testMode, last_error: null };
+}
+
+/** Puts the settings back that a refused key took the place of. Test mode too, unless someone changed it meanwhile. */
+async function putBack(rt: Runtime, draft: IntegrationRow, original: IntegrationRow, config: ProviderConfig): Promise<void> {
+  const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = CASE WHEN test_mode = ? THEN ? ELSE test_mode END, last_error = NULL WHERE id = ? AND config = ?", [
+    await encryptConfig(rt, config), draft.test_mode, original.test_mode, draft.id, draft.config,
+  ]);
+  if (!res.changes) throw new OneKeyError(409, CHANGED);
 }
 
 /** The row with its settings, both from the same moment: store() only writes over the settings that were read. */
@@ -319,7 +329,7 @@ async function setUp(
       if (err instanceof KeyError && err.problem === "down")
         throw new OneKeyError(400, `${provider.name} didn't answer, so OpenRev can't tell whether the webhook was made. Try again: OpenRev looks for it first, and never makes a second one.`, true);
       // It said no, so there's nothing to find. A connection from before gets its settings back.
-      if (original) await store(rt, row, own!.config ?? {}, original.test_mode);
+      if (original) await putBack(rt, row, original, own!.config ?? {});
       else await rt.db.run("DELETE FROM integrations WHERE id = ? AND config = ?", [row.id, row.config]);
       throw err;
     }
