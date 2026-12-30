@@ -217,8 +217,11 @@ sends the address of each request as `ip` (IPv4 or IPv6), OpenRev compares the t
 | | When | Counted |
 | --- | --- | --- |
 | Real | The address is on the operator's list | Yes |
-| Not real | The operator has a list, and the address isn't on it | Apart, under **Not real**, and in no other number |
+| Not real | The operator has a list, the address isn't on it, and your website had a real crawler in the last 7 days | Apart, under **Not real**, and in no other number |
 | Unknown | No address was sent, the operator has no list, or OpenRev can't tell | Yes, as before |
+
+The 7 days are there because a server behind a CDN often sends the CDN's address: then no crawler is ever real, and
+OpenRev calls none fake. The first real one shows that your addresses are right.
 
 So nothing changes for a website that doesn't send addresses. OpenRev uses the address for this comparison only. It
 doesn't store it.
@@ -257,7 +260,7 @@ website of yours sends the first address. The lists are there some minutes later
 ### Send the right address
 
 The address has to be the crawler's. If a proxy, load balancer or CDN is in front of your server, the connection comes
-from there, and with that address **real crawlers look fake**. If you aren't sure, leave `ip` out.
+from there, and with that address OpenRev **can't tell real from fake**.
 
 | Your server | Where the crawler's address is |
 | --- | --- |
@@ -272,10 +275,10 @@ from there, and with that address **real crawlers look fake**. If you aren't sur
   anyone can write a crawler's address in it.
 - `X-Forwarded-For` can have several addresses. The first ones can be made up by the visitor, so don't take the first.
   Take the one your own proxy added: with one proxy, that's the last.
-- A private address such as `10.0.0.5` or `127.0.0.1` is never a crawler's, so OpenRev counts it as unknown. The public
-  address of a CDN can't be told apart from a fake crawler's.
-- To check it, look at **Not real** after a day. If Googlebot is there with most of its requests, the address is wrong.
-  Requests that were already counted there don't move back.
+- A private address such as `10.0.0.5` or `127.0.0.1` is never a crawler's, so OpenRev counts it as unknown. If you put
+  a CDN in front later and forget to change the address, real crawlers can be counted as not real for up to 7 days.
+- To check it, look at **Real** after a few days. If Googlebot or GPTBot came and none was real, the address is wrong.
+- Requests that were already counted don't move between real, not real and unknown.
 
 ## What OpenRev counts
 

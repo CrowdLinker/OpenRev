@@ -1,5 +1,5 @@
 import type { Database, SqlValue, Statement } from "../db/types";
-import { CRAWLER_CATEGORIES, CRAWLER_PATTERN, CRAWLERS, crawlerByName, matchCrawler, type CrawlerCategory } from "../lib/crawlers";
+import { CRAWLER_CATEGORIES, CRAWLER_PATTERN, CRAWLERS, crawlerByName, matchCrawler, type Crawler, type CrawlerCategory } from "../lib/crawlers";
 import { localParts, planBuckets, startOfLocalDay, zonedTime, type Interval } from "../lib/time";
 import { checkCrawler, type CrawlerLists } from "./crawler-lists";
 import { splitRange, valueTotals, type Split } from "./rollup-reports";
@@ -35,16 +35,26 @@ export function crawlPath(input: string): string {
 
 const ROWS_PER_INSERT = 14; // 7 parameters each: D1 allows 100 per statement
 const MAX_FUTURE_MS = 5 * 60_000;
+/** A website whose last real crawler is longer ago than this may be sending the wrong address. */
+const PROVEN_MS = 7 * 86_400_000;
+
+/** The last day on which a crawler's address was real, or null. One row of an index of only those. */
+const lastVerified = async (db: Database, siteId: string) =>
+  (await db.first<{ ts: number }>("SELECT ts FROM crawler_stats WHERE site_id = ? AND verified_hits > 0 ORDER BY ts DESC LIMIT 1", [siteId]))?.ts ?? null;
 
 /**
  * Counts the hits from known crawlers, per day, crawler and path. Others are ignored. With `lists`, hits that say their
  * address are checked: one that isn't real is counted apart. Without an address they count as before.
+ *
+ * Behind a CDN, a server often sends the CDN's address, and then every crawler would look fake. Such a website never has
+ * a real one. So a hit is only called fake when the website had a real one in the 7 days before it, or later.
  */
 export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], now = Date.now(), lists: CrawlerLists | null = null) {
   const counts = new Map<string, { ts: number; bot: string; path: string; hits: number; verified: number; fake: number }>();
   let ignored = 0;
   let verified = 0;
   let fake = 0;
+  const known: { crawler: Crawler; path: string; at: number; real: boolean | null }[] = [];
   for (const h of hits) {
     const crawler = matchCrawler(h.userAgent);
     if (!crawler) {
@@ -52,12 +62,19 @@ export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], n
       continue;
     }
     const at = h.timestamp && Number.isFinite(h.timestamp) && h.timestamp <= now + MAX_FUTURE_MS ? h.timestamp : now;
+    known.push({ crawler, path: crawlPath(h.path), at, real: lists && h.ip ? checkCrawler(crawler, h.ip, at, lists) : null });
+  }
+  let proven = -Infinity;
+  if (known.some((k) => k.real === false)) {
+    proven = Number((await lastVerified(db, site.id)) ?? -Infinity);
+    for (const k of known) if (k.real) proven = Math.max(proven, startOfLocalDay(site.timezone, k.at));
+  }
+  for (const { crawler, path, at, real } of known) {
     const ts = startOfLocalDay(site.timezone, at);
-    const path = crawlPath(h.path);
     const key = `${ts}\u0000${crawler.name}\u0000${path}`;
     const c = counts.get(key) ?? { ts, bot: crawler.name, path, hits: 0, verified: 0, fake: 0 };
-    const real = lists && h.ip ? checkCrawler(crawler, h.ip, at, lists) : null;
-    if (real === false) {
+    // Whole days, as they're stored.
+    if (real === false && proven >= startOfLocalDay(site.timezone, at - PROVEN_MS)) {
       c.fake++;
       fake++;
     } else c.hits++;

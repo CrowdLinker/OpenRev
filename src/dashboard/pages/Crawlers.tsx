@@ -230,7 +230,6 @@ export function CrawlersPage() {
                   <h3 className="text-sm font-semibold">Not real</h3>
                   <p className="mt-1 mb-3 max-w-2xl text-xs text-zinc-500">
                     These requests used a crawler's name, but came from an address its operator doesn't list. They aren't in any other number on this page.
-                    {editor && " If almost everything is here, your server may be sending the address of a proxy instead of the crawler's."}
                   </p>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm [&_td+td]:pl-4 [&_th+th]:pl-4">
@@ -401,7 +400,7 @@ app.use((req, res, next) => {
         />
         <CodeBlock code={g.code} />
         <p className="text-xs text-zinc-500">
-          With <code className="font-mono">ip</code>, OpenRev can tell real crawlers from fake ones. It compares the address and doesn't store it. {g.address} The wrong address makes real crawlers look fake.
+          With <code className="font-mono">ip</code>, OpenRev can tell real crawlers from fake ones. It compares the address and doesn't store it. {g.address} With the wrong address it can't, and counts them as before.
         </p>
         <p className="text-xs text-zinc-500">
           OpenRev counts only the crawlers it knows and ignores other requests, so a loose filter does no harm. The full list is in{" "}

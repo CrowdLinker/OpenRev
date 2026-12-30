@@ -1376,6 +1376,8 @@ CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
     sql: `
 ALTER TABLE crawler_stats ADD COLUMN verified_hits INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE crawler_stats ADD COLUMN fake_hits INTEGER NOT NULL DEFAULT 0;
+-- When a website last had a real one, before another is called fake.
+CREATE INDEX IF NOT EXISTS crawler_stats_verified ON crawler_stats (site_id, ts) WHERE verified_hits > 0;
 `,
   },
 ];

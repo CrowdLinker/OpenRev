@@ -935,7 +935,7 @@ async function cmdCrawlsSend(ctx) {
         const hit = parseLogLine(line);
         if (!hit || !pattern.test(hit.user_agent)) continue;
         matched++;
-        // Only on request: behind a proxy, many logs have the proxy's address, and then real crawlers would look fake.
+        // Only on request: behind a proxy, many logs have the proxy's address, which says nothing.
         if (!ctx.values.ip) delete hit.ip;
         batch.push(hit);
         if (batch.length === 1000) await flush();

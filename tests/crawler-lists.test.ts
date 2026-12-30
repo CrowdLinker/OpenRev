@@ -162,6 +162,51 @@ describe.each([
     expect(stored).not.toContain("20.171.206.7");
   });
 
+  it("calls nothing fake on a website that sends the wrong address, until a real one shows that it's right", async () => {
+    operators({ gptbot: file("20.171.206.0/24"), google: file("66.249.64.0/27") });
+    await refreshCrawlerLists(rt);
+    // The address of a CDN, for all of them.
+    const wrong = (more = {}) => ({ path: "/", user_agent: ua("GPTBot"), ip: "104.16.1.1", ...more });
+    expect(await send({ hits: [wrong(), wrong({ user_agent: ua("Googlebot") })] })).toEqual({ recorded: 2, ignored: 0, verified: 0, fake: 0 });
+    let d = await report();
+    expect(d.summary).toMatchObject({ hits: 2, verified: 0, fake: 0 });
+    expect([d.fake, d.ai_pages.rows[0].reads]).toEqual([[], 1]);
+
+    // A real one 8 days ago doesn't show anything about today, one 6 days ago does. It can be another crawler.
+    const day = Math.floor(Date.now() / DAY) * DAY + 3_600_000;
+    const real = (days: number) => ({ path: "/", user_agent: ua("Googlebot"), ip: "66.249.64.5", timestamp: day - days * DAY });
+    const today = Date.now();
+    expect(await send({ hits: [wrong({ timestamp: today }), real(8)] })).toMatchObject({ verified: 1, fake: 0 });
+    expect(await send(wrong())).toMatchObject({ fake: 0 });
+    expect(await send(real(6))).toMatchObject({ verified: 1 });
+    expect(await send(wrong())).toMatchObject({ verified: 0, fake: 1 });
+    // The order in a request doesn't matter.
+    await rt.db.run("DELETE FROM crawler_stats");
+    expect(await send({ hits: [wrong(), real(0)] })).toMatchObject({ verified: 1, fake: 1 });
+    // Another website's real ones say nothing about this one.
+    await rt.db.run("UPDATE crawler_stats SET site_id = 'other'");
+    expect(await send(wrong())).toMatchObject({ fake: 0 });
+    d = await report();
+    expect(d.summary).toMatchObject({ hits: 1, fake: 0 });
+  });
+
+  it("asks when the last real one came only before it calls one fake, and reads one row for it", async () => {
+    operators({ gptbot: file("20.171.206.0/24") });
+    await refreshCrawlerLists(rt);
+    const asked: [string, unknown[]][] = [];
+    const db = rt.db;
+    rt.db = { ...db, first: async (sql, params) => (/verified_hits > 0/.test(sql) && asked.push([sql, params ?? []]), db.first(sql, params)) } as Database;
+    await send([{ path: "/", user_agent: ua("GPTBot"), ip: "20.171.206.7" }, { path: "/", user_agent: ua("Bytespider"), ip: "9.9.9.9" }, { path: "/", user_agent: ua("GPTBot") }]);
+    expect(asked).toHaveLength(0);
+    await send({ hits: Array.from({ length: 50 }, () => ({ path: "/", user_agent: ua("GPTBot"), ip: "9.9.9.9" })) });
+    expect(asked).toHaveLength(1);
+    rt.db = db;
+    if (db.dialect === "postgres") return;
+    const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${asked[0][0]}`, asked[0][1] as never)).map((r) => r.detail).join("; ");
+    expect(plan).toMatch(/crawler_stats_verified \(site_id=\?\)/);
+    expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+  });
+
   it("writes many pages at once, and adds up what comes later", async () => {
     operators({ gptbot: file("20.171.206.0/24") });
     await refreshCrawlerLists(rt);

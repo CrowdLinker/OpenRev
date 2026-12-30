@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -196,13 +196,16 @@ describe("openrev CLI", () => {
       await refreshCrawlerLists(rt);
       await cli(["crawls", "send", log, "--ip"]);
       expect(sentIps()).toEqual(["1.2.3.4", "1.2.3.4"]);
+      // Now with a real one in it: that shows that the log has the right addresses.
+      await appendFile(log, `\n20.171.206.7 - - [${stamp}] "GET /docs HTTP/1.1" 200 512 "-" "${GPTBOT}"`);
+      await cli(["crawls", "send", log, "--ip"]);
     } finally {
       request.mockRestore();
       vi.unstubAllGlobals();
     }
     const checked = await cli(["crawlers", "-p", "today"]);
     expect(checked.stdout).toMatch(/Not real, and not counted\s+2\s+GPTBot 2/);
-    expect(checked.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+4\s+0\s+2/);
+    expect(checked.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+7\s+1\s+2/);
   });
 
   it("leaves revenue out for a member who can't see it", async () => {
