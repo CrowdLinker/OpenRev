@@ -1,6 +1,6 @@
 import type { Runtime } from "../context";
 import { UNFINISHED } from "../db/query-budget";
-import type { Statement } from "../db/types";
+import type { Database, Statement } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
 import { convertMinor, getRates } from "../lib/currency";
 import { DEFAULT_SETTINGS, MIN_CUSTOMERS, MIN_LINKED, scaleOf, type Look, type LookProblem, type NumberSettings } from "../lib/public-numbers";
@@ -81,14 +81,23 @@ async function marksOf(ids: string[]): Promise<string[]> {
   return hashes.map((h) => h.slice(0, 16)).sort().slice(0, MARKS);
 }
 
-/** Of rows in the order they were turned on: the websites that show the sales of an earlier one again. */
+/**
+ * Of rows in the order they were turned on: the websites that show the sales of an earlier one again. Two websites that
+ * each count their own products can share a few sales, of several products at once. For those it takes half of the marks.
+ */
 export function repeatedNumbers(rows: Pick<NumbersRow, "site_id" | "look">[]): Set<string> {
-  const seen = new Set<string>();
+  const first: { marks: Set<string>; chosen: boolean }[] = [];
   const repeated = new Set<string>();
   for (const row of rows) {
-    const marks = lookOf(row)?.marks ?? [];
-    if (marks.some((m) => seen.has(m))) repeated.add(row.site_id);
-    else for (const m of marks) seen.add(m);
+    const found = lookOf(row);
+    if (!found?.marks.length) continue;
+    const { marks, chosen } = found;
+    const same = first.some((f) => {
+      const both = marks.filter((m) => f.marks.has(m)).length;
+      return chosen && f.chosen ? both * 2 >= Math.min(marks.length, f.marks.size) : both > 0;
+    });
+    if (same) repeated.add(row.site_id);
+    else first.push({ marks: new Set(marks), chosen });
   }
   return repeated;
 }
@@ -98,6 +107,7 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
   const read = new Set<string>();
   const leftOut: Look["leftOut"] = [];
   const marks: string[] = [];
+  let chosen = false;
   // By id: one account can be connected twice, and a sale made meanwhile moves the pages on.
   const sales = new Map<string, ListedSale & { provider: string }>();
   const until = Date.now() + LOOK_TIME;
@@ -122,6 +132,7 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
     if (config.productIds?.trim() && !provider.recentSales.byProduct) {
       throw new LookError("products", `${name} counts only some products here, and OpenRev can't read public numbers for those yet.`);
     }
+    if (config.productIds?.trim()) chosen = true;
     const ids: string[] = [];
     let cursor: string | null = null;
     do {
@@ -139,7 +150,7 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
     marks.push(...(await marksOf(ids)));
   }
   if (!read.size) throw new LookError("no_provider", "No connected provider can be read. It needs Stripe, Polar or Paddle with an API key, and not in test mode.");
-  return { read: [...read], leftOut, marks, sales: [...sales.values()] };
+  return { read: [...read], leftOut, marks, chosen, sales: [...sales.values()] };
 }
 
 /** The channel of each stored payment since a time, by every id its provider may list it under. Not what a person set by hand. */
@@ -159,7 +170,7 @@ async function channelsOf(rt: Runtime, site: Site, since: number): Promise<Map<s
 
 export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRow[], now: number): Promise<Look> {
   const month = now - 30 * DAY;
-  const { sales, read, leftOut, marks } = await readSales(rt, connections, now - 60 * DAY);
+  const { sales, read, leftOut, marks, chosen } = await readSales(rt, connections, now - 60 * DAY);
   const rates = await getRates(rt.db);
   const channels = await channelsOf(rt, site, month - SLACK);
   const sums = { revenue: 0, before: 0, linked: 0 };
@@ -201,6 +212,7 @@ export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRo
     read,
     leftOut,
     marks,
+    chosen,
   };
 }
 
@@ -228,11 +240,17 @@ export async function look(rt: Runtime, row: NumbersRow, now = Date.now()): Prom
           ? { code: err.problem === "slow" || err.problem === "down" ? "no_answer" : "key", message: err.message }
           : { code: "no_answer", message: "Something went wrong while reading the numbers. OpenRev tries again tomorrow." };
     if (!(err instanceof LookError || err instanceof KeyError)) console.error(`[openrev] public numbers of ${site.id} failed:`, err);
-    // Without a provider to read, the old numbers have nothing behind them any more.
-    await rt.db.run(`UPDATE public_numbers SET problem = ?${problem.code === "no_provider" ? ", look = NULL" : ""} WHERE site_id = ? AND tried_at = ?`, [JSON.stringify(problem), site.id, now]);
+    // Without a provider to read, the old numbers have nothing behind them any more. Nor with a list that can't be read by.
+    await rt.db.run(`UPDATE public_numbers SET problem = ?${problem.code === "no_provider" || problem.code === "products" ? ", look = NULL" : ""} WHERE site_id = ? AND tried_at = ?`, [JSON.stringify(problem), site.id, now]);
   }
   return true;
 }
+
+/**
+ * After a change of Products to count: what was read before is of other products, so it's gone at once, and the numbers
+ * are read again within minutes. A look that's under way doesn't store what it found.
+ */
+export const forgetLook = (db: Database, siteId: string) => db.run("UPDATE public_numbers SET look = NULL, problem = NULL, tried_at = NULL WHERE site_id = ?", [siteId]);
 
 export const numbersDue = (now: number): Statement => ({ sql: "SELECT 1 FROM public_numbers WHERE enabled = 1 AND (tried_at IS NULL OR tried_at <= ?)", params: [now - LOOK_EVERY] });
 

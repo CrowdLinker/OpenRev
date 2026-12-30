@@ -40,6 +40,8 @@ export interface Look {
   leftOut: { name: string; why: "unsupported" | "no_key" | "test" }[];
   /** Hashes of a few sales, to tell when two websites show the same account. */
   marks: string[];
+  /** Products to count is set, so they are only some of the account's sales. */
+  chosen: boolean;
 }
 
 /** Why the last look brought nothing. */

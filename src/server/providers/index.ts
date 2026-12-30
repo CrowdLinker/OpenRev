@@ -7,6 +7,7 @@ import { paddle } from "./paddle";
 import { paystack } from "./paystack";
 import { polar } from "./polar";
 import { razorpay } from "./razorpay";
+import { revenuecat } from "./revenuecat";
 import { shopify } from "./shopify";
 import { stripe } from "./stripe";
 import type { PaymentProvider } from "./types";
@@ -28,6 +29,7 @@ export const PROVIDERS: PaymentProvider[] = [
   gumroad,
   paystack,
   razorpay,
+  revenuecat,
   custom,
 ];
 
@@ -41,11 +43,14 @@ export function providerCatalog() {
     id: p.id,
     name: p.name,
     website: p.website,
+    beta: !!p.beta,
     description: p.description,
     fields: p.fields,
     events: p.events,
     metadataHint: p.metadataHint ?? null,
     marksTests: !!p.marksTests,
+    /** Its products can be picked by name, with a key in the field `oneKey.field`. */
+    listsProducts: typeof p.listProducts === "function",
     supportsImport: typeof p.importHistory === "function",
     oneKey: p.oneKey
       ? {

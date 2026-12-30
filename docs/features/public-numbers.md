@@ -33,8 +33,10 @@ Turn **Public** off, and the link stops working. Copies of the image can live on
 - **What customers paid and you kept**, tax included and before the provider's fees. A refund comes off the sale it
   belongs to. So does a chargeback at Paddle and any dispute at Stripe, also one you may still win. Polar doesn't list
   disputes with its orders, so those aren't taken off.
-- **Everything in the provider's account.** With several websites on one Stripe account, each shows the account's total.
-  At Polar, [Products to count](../revenue/polar.md) picks what belongs to this website.
+- **Everything in the provider's account**, unless you set
+  [Products to count](../revenue/README.md#several-products-in-one-account). At Polar and Paddle, only sales of those
+  products count then. A sale without a product doesn't. Stripe doesn't say in its list what was sold, so with products
+  set there, no number is shown. When you change the products, the old number is gone at once.
 - **Only real sales.** Test payments and test accounts don't count.
 - **Other currencies** at today's rate.
 
@@ -94,6 +96,7 @@ where the range starts, in US dollars. Use it to put websites with different cur
 
 Websites that show the same payment account would show the same money twice. The list then has only the one that was
 turned on first, and the settings of the others say so. OpenRev tells by a few of the sales it read, kept as hashes.
+Websites that each count their own products of one account are all listed.
 
 No names, emails, customers or single payments leave OpenRev.
 

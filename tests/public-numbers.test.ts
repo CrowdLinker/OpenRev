@@ -4,7 +4,7 @@ import type { Database } from "../src/server/db/types";
 import { inDollars, publicNumbers, rangeOf, revenueText, scaleOf, type Look } from "../src/server/lib/public-numbers";
 import { getProvider } from "../src/server/providers";
 import { encryptConfig } from "../src/server/services/integrations";
-import { readDueNumbers } from "../src/server/services/public-numbers";
+import { readDueNumbers, repeatedNumbers } from "../src/server/services/public-numbers";
 import { scheduledWork } from "../src/server/services/scheduled-work";
 import { d1Db } from "./d1";
 import { pgliteDb } from "./pglite";
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 const settings = { exact: false, growth: true, channel: true };
-const found = (o: Partial<Look> = {}): Look => ({ at: 0, currency: "USD", scale: 1, revenue: 1_234_567, customers: 9, before: 1_000_000, customersBefore: 9, channel: "Email", linked: 1, read: ["Stripe"], leftOut: [], marks: [], ...o });
+const found = (o: Partial<Look> = {}): Look => ({ at: 0, currency: "USD", scale: 1, revenue: 1_234_567, customers: 9, before: 1_000_000, customersBefore: 9, channel: "Email", linked: 1, read: ["Stripe"], leftOut: [], marks: [], chosen: false, ...o });
 
 describe("what is shown", () => {
   it("shows a range, or two digits", () => {
@@ -239,6 +239,45 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     vi.stubGlobal("fetch", async () => Response.json({}, { status: 500 }));
     await readDueNumbers(s.rt, Date.now() + DAY + 1);
     expect((await s.owner(s.path)).json).toMatchObject({ problem: { code: "no_answer" }, public: { status: "ok", read_today: false } });
+  });
+
+  it("counts only the chosen products, and shows nothing of the others once the list changes", async () => {
+    const s = await setup();
+    await s.connect("i1", "paddle", { apiKey: "pdl_live_apikey_x", webhookSecret: "pdl_ntfset_x" });
+    const [ours, theirs] = ["pro_01h1vjes1y163xfj1rh1tkfb65", "pro_01h1vjes1y163xfj1rh1tkfb66"];
+    const sale = (n: number, amount: string, product: string | null) => ({
+      id: `txn_${n}`, status: "completed", customer_id: `ctm_${n}`, currency_code: "USD", billed_at: new Date(Date.now() - DAY).toISOString(), items: [],
+      details: { totals: { grand_total: amount }, line_items: [{ price_id: "pri_1", quantity: 1, totals: { total: amount }, ...(product ? { product: { id: product } } : {}) }] },
+    });
+    const data = [...[1, 2, 3, 4, 5].map((n) => sale(n, "10000", ours)), ...[6, 7, 8, 9].map((n) => sale(n, "900000", theirs)), sale(10, "900000", null), { ...sale(11, "900000", ours), status: "past_due" }];
+    vi.stubGlobal("fetch", async () => Response.json({ data, meta: { pagination: { has_more: false } } }));
+    await s.owner(s.path, { on: true, exact: true }, "PATCH");
+    expect((await s.owner(`${s.path}/read`, {})).json.public.revenue).toEqual({ about: 46_000 });
+    const { url } = (await s.owner(s.path, { shared: true }, "PATCH")).json;
+    const open = async () => (await s.owner(new URL(url).pathname)).json;
+
+    const connection = `/api/sites/${s.site}/integrations/i1`;
+    expect((await s.owner(connection, { name: "Mine" }, "PATCH")).status).toBe(200);
+    expect((await open()).status).toBe("ok");
+    expect((await s.owner(connection, { config: { productIds: ours } }, "PATCH")).status).toBe(200);
+    expect(await open()).toMatchObject({ status: "not_read", revenue: null });
+    await readDueNumbers(s.rt, Date.now());
+    expect((await open()).revenue).toEqual({ about: 500 });
+
+    // Stripe's list of charges doesn't say what was sold: no number, and not the old one either.
+    await s.db.run("DELETE FROM integrations");
+    await s.connect("i2", "stripe", { apiKey: "rk_live_x", productIds: "prod_1" });
+    await readDueNumbers(s.rt, Date.now() + DAY + 1);
+    expect((await s.owner(s.path)).json).toMatchObject({ problem: { code: "products" }, public: { status: "not_read", revenue: null } });
+  });
+
+  it("lists websites that share a few sales, but not one that shows another's again", () => {
+    const row = (site_id: string, marks: string[], chosen: boolean) => ({ site_id, look: JSON.stringify(found({ marks, chosen })) });
+    const [a, b] = [["1", "2", "3", "4", "5"], ["5", "6", "7", "8", "9"]];
+    expect([...repeatedNumbers([row("a", a, true), row("b", b, true)])]).toEqual([]);
+    expect([...repeatedNumbers([row("a", a, true), row("b", ["2", "3", "4", "5", "6"], true)])]).toEqual(["b"]);
+    // One of them shows the whole account.
+    expect([...repeatedNumbers([row("a", a, false), row("b", b, true)])]).toEqual(["b"]);
   });
 
   it("doesn't count one account twice, and names no channel that is only a guess", async () => {

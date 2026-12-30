@@ -7,7 +7,7 @@ import { runScheduledAlerts, type AlertRow } from "../src/server/services/alerts
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { getSite } from "../src/server/services/sites";
 import { startWeekly } from "../src/server/services/weekly-email";
-import { d1Db } from "./d1";
+import { sharedD1 } from "./d1";
 import { pgliteDb } from "./pglite";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { makeWeeks, MONDAY } from "./weekly-data";
@@ -15,7 +15,7 @@ import { makeWeeks, MONDAY } from "./weekly-data";
 type Mail = { to: string[]; subject: string; html: string; text: string };
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-describe.each([["sqlite", testDb], ["pglite", pgliteDb], ["d1", d1Db], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("the weekly email for yourself (%s)", (_name, makeDb) => {
+describe.each([["sqlite", testDb], ["pglite", pgliteDb], ["d1", sharedD1()], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("the weekly email for yourself (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let path: string;
   let siteId: string;

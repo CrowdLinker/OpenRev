@@ -7,6 +7,8 @@ import { KeyError, keyError } from "../providers/one-key";
 import type { OneKey, PaymentProvider, ProviderConfig, RemoteWebhook } from "../providers/types";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { decryptConfig, encryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
+import { forgetLook } from "./public-numbers";
+import { forgetAllLeftOut, forgetLeftOut } from "./products";
 import type { Site } from "./sites";
 
 /**
@@ -145,6 +147,7 @@ const saveSeen = (db: Database, integrationId: string, seen: Seen) => setInstanc
 /** What's kept outside a website's connections. Has to run before they're deleted. */
 export const deleteOneKeyStatements = (siteId: string): Statement[] => [
   { sql: "DELETE FROM instance WHERE key IN (SELECT 'webhook-state:' || id FROM integrations WHERE site_id = ?)", params: [siteId] },
+  forgetAllLeftOut(siteId),
   { sql: "DELETE FROM instance WHERE key = ?", params: [lockKey(siteId)] },
 ];
 
@@ -285,8 +288,12 @@ async function setUp(
   const before = own?.config ?? {};
   let managed = managedOf(before);
   const others = own ? madeByHand(remote, own.row.id, managed) : [];
+  const settings = { ...before, ...fromKey };
+  // Before anything changes: with a key that can't tell what was sold, no sale would come in.
+  if (settings.productIds && (settings.productIds !== before.productIds || settings[one.field] !== before[one.field])) await provider.checkProducts?.(settings);
   const existing = !asked && !!own && (!managed || !!managed.id);
   if (own) await assertSameAccount(provider, own, managed, test, remote, others.length > 0, (await lastSeen(rt.db, own.row.id))?.state === "gone");
+  if (own && (settings.productIds ?? "") !== (before.productIds ?? "")) await forgetLook(rt.db, site.id);
 
   if (managed && before[one.field] && before[one.field] !== fromKey[one.field]) await clearWithOldKey(provider, before, managed, remote);
 
@@ -447,6 +454,8 @@ export async function removeKey(rt: Runtime, site: Site, integrationId: string):
     if (!config) throw new OneKeyError(400, UNREADABLE_CONFIG_ERROR);
     let managed = managedOf(config);
     if (!managed || !config[one.field]) return row;
+    if (config.productIds && provider.checkProducts)
+      throw new OneKeyError(400, `Products to count needs this key: ${provider.name}'s events don't say what was sold. Empty that list first, and every product counts again.`);
     if (!managed.id && !config.webhookSecret) throw new OneKeyError(400, "The set-up isn't finished, and OpenRev needs the key for that. Finish it first, or disconnect.");
     // Without the key, nobody could look for these any more.
     if (managed.pending?.length) managed = { ...managed, pending: await clearPending(one, config, managed, await one.list(config)) };
@@ -497,6 +506,7 @@ export async function disconnect(rt: Runtime, site: Site, integrationId: string)
     await rt.db.batch([
       { sql: "DELETE FROM integrations WHERE id = ? AND site_id = ?", params: [row.id, site.id] },
       { sql: "DELETE FROM instance WHERE key = ?", params: [seenKey(row.id)] },
+      forgetLeftOut(row.id),
     ]);
     return left;
   });

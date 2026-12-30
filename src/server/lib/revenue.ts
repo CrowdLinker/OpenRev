@@ -1,5 +1,5 @@
 /**
- * Who sees revenue. A public share link with "Hide revenue on share links" turned on, and a member without "Can see
+ * Who sees revenue. A public share link with "Hide revenue on the public dashboard" turned on, and a member without "Can see
  * revenue", get every response with the revenue data left out: the server removes it, like personal data on share
  * links, and the dashboard only stops showing what isn't there. Customer and payment counts are revenue data too.
  */
@@ -65,8 +65,10 @@ export const REVENUE_GRANT = "Only members who can see revenue can change who se
 /** Why a member without "Can see revenue" can't set up an alert that sends revenue. */
 export const REVENUE_ALERT = "Only members who can see revenue can set up payment alerts and digests";
 /** A share link that shows revenue publishes it, so only members who can see revenue may create one or unhide it. */
-export const REVENUE_SHARE = "Only members who can see revenue can share revenue: turn on “Hide revenue on share links” first, or ask an owner";
-/** The same, on a public share link with "Hide revenue on share links". */
+export const REVENUE_SHARE = "Only members who can see revenue can share revenue: turn on “Hide revenue on the public dashboard” first, or ask an owner";
+/** A link for a client that shows revenue, for the same reason: only members who can see revenue may make, change or read it. */
+export const REVENUE_LINK = "Only members who can see revenue can make or change a link that shows revenue";
+/** Why a revenue report is refused on a share link that hides revenue. */
 export const REVENUE_HIDDEN_PUBLIC = "Revenue is hidden on this dashboard";
 
 /**
