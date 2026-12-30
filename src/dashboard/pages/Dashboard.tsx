@@ -299,17 +299,23 @@ export function FunnelBars({ results, currency, showRevenue, funnelId }: { resul
 }
 
 /** The room a funnel takes, until its numbers are there. */
-export function FunnelWait({ steps }: { steps: unknown[] }) {
+export function FunnelWait({ steps }: { steps: { type: string }[] }) {
+  const { canSeeRevenue } = useSite();
+  const payment = canSeeRevenue ? -1 : steps.findIndex((s) => s.type === "payment");
+  const shown = payment < 0 ? steps : steps.slice(0, payment);
   return (
-    <div className="space-y-2.5" aria-hidden>
-      {steps.map((_, i) => (
-        <div key={i}>
-          <div className="mb-1 h-5" />
-          <div className="h-6 rounded-md bg-zinc-100 dark:bg-zinc-800" />
-          {i > 0 && <div className="mt-0.5 h-[16.5px]" />}
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="space-y-2.5" aria-hidden>
+        {shown.map((_, i) => (
+          <div key={i}>
+            <div className="mb-1 h-5" />
+            <div className="h-6 rounded-md bg-zinc-100 dark:bg-zinc-800" />
+            {i > 0 && <div className="mt-0.5 h-[16.5px]" />}
+          </div>
+        ))}
+      </div>
+      <PaymentStepsHidden steps={steps} />
+    </>
   );
 }
 

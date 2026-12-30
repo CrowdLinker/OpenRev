@@ -7,7 +7,7 @@ const SCREENS = { desktop: [1440, 900], mobile: [390, 844], tablet: [820, 1180] 
 export function PictureWait({ device }: { device: keyof typeof SCREENS }) {
   const [w, h] = SCREENS[device];
   return (
-    <div className="mx-auto flex items-center justify-center" style={{ maxWidth: w, aspectRatio: `${w} / ${h}`, maxHeight: `calc(max(320px, 72vh) * ${(h / Math.min(h, w * 1.6)).toFixed(3)})` }}>
+    <div className="mx-auto flex w-full items-center justify-center" style={{ maxWidth: w, aspectRatio: `${w} / ${h}`, maxHeight: `calc(max(320px, 72vh) * ${(h / Math.min(h, w * 1.6)).toFixed(3)})` }}>
       <Spinner />
     </div>
   );

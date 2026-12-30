@@ -142,7 +142,11 @@ export function HeatmapsPage() {
           <WatchLink find={{ page: path }} label="Watch visits to this page" className="ml-auto" />
         </div>
         <ErrorBox error={error ?? failed} />
-        {!data && !error && <PictureWait device={device} />}
+        {!data && !error && (
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] lg:gap-4">
+            <PictureWait device={device} />
+          </div>
+        )}
         {data && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
             <div className="min-w-0">
