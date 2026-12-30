@@ -18,6 +18,7 @@ import { tracedRevenue } from "../services/traced";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
@@ -169,7 +170,8 @@ export function v1Routes() {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
-    const { site, canSeeRevenue } = await siteForUser(c, id, min);
+    const { site, role, canSeeRevenue } = await siteForUser(c, id, min);
+    c.set("role", role);
     c.set("canSeeRevenue", canSeeRevenue);
     return site;
   };
@@ -304,7 +306,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {

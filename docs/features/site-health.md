@@ -4,7 +4,8 @@ The **Health** tab says what's wrong with your website and what to do about it, 
 problem shows how many visits met it and, if you can see revenue, what visitors who saw the page paid.
 
 Most of it works from what OpenRev already has, and there's nothing to turn on. A
-[daily look at the website itself](#a-daily-look-at-your-website) finds more; it's off until you turn it on.
+[daily look at the website itself](#a-daily-look-at-your-website) and [errors on your pages](#errors-on-your-pages) find
+more; both are off until you turn them on.
 
 ## From your visits
 
@@ -84,6 +85,52 @@ with large pages. Cloudflare's Free plan gives a scheduled run 10 ms, so there a
 all the same, it's tried once more that day, about 20 minutes later. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
+## Errors on your pages
+
+A script that fails on the checkout page can cost sales without anyone telling you. Turn on **Find errors on your pages**
+on the Health page (owners and admins), and OpenRev lists the errors that several visitors had, with the message, the page,
+the browser and how many visitors it was. This is not an error tracker: there are no stack traces, source maps or
+releases.
+
+**What's collected:** errors that no code caught, promises that were rejected and not caught, and scripts and stylesheets
+that didn't load. Of each the message, the file and the line. Not what your pages write to the console.
+
+**When it's listed:** at least 3 visitors had it in the last 7 days, and the last one within 3 days. Once nobody has had it
+for 3 days, it goes by itself. The 20 with the most visitors are listed. One error is one problem, also when it has
+another number in its message, or your files got new names in a release.
+
+**Whether it costs sales:** OpenRev takes the page where most visitors had the error. It compares those visitors with the
+others who saw the same page in the same days without it: how many of each bought afterwards. You need **Can see revenue**
+for this part. It only says that an error probably costs you sales, and marks it **Fix now**, when
+
+- at least 30 visitors had it on that page,
+- at least 10 of the others bought, and at least 5 sales were to be expected from those who had it, and
+- the difference is too large to be chance: the 95% ranges of both shares don't overlap.
+
+With less, it says that it's too early to say, or that there's no clear difference. It shows both counts and never an
+amount, because nobody can know what was lost. The difference is a link, not proof: when an error only happens in one
+browser, and people with that browser buy less anyway, it looks the same. Visitors who came in the last hour are left
+out, since they may still buy. The 10 errors with the most visitors are compared, by the latest 100,000 pageviews of the
+week.
+
+If [recordings](session-replay.md) are on and one was running when the error happened, there's a link to it.
+
+**What it misses**
+
+- The file that collects errors loads after your page, so that it doesn't slow it down. Errors from before that aren't seen.
+- A script from another server only says "Script error." unless it's loaded with `crossorigin` and that server allows it.
+  Those are left out, as they can't be told apart. So are errors of browser extensions.
+- Ad blockers stop many ad and analytics scripts on purpose. OpenRev leaves out the best known ones; **Ignore** any other.
+- Screens of [mobile apps](../tracking/mobile-apps.md).
+
+**Limits:** 10 errors per page load, and 50 different errors and 2,000 page loads with one per website and day. What's
+beyond that is left out, and the page says how many.
+
+**Personal data:** a message can have a visitor's data in it. The browser takes out emails, long numbers, ids, quoted data
+and what follows a `?` or `#` in addresses before it sends anything, and the server does so again. A name in a sentence
+can't be recognized, so [who sees the texts](#who-sees-it) is limited too. How long it's kept, and what consent and Do Not Track do:
+[Privacy](../tracking/privacy-and-cookies.md#errors-on-pages).
+
 ## What it can't see
 
 - **Not every browser tells whether a page exists.** Chrome and browsers built on it do; others may not. The page says
@@ -104,7 +151,8 @@ all the same, it's tried once more that day, about 20 minutes later. Turning it 
 Add an alert of the type **New problem (Site Health)** under **Settings → Alerts** to hear about new problems on Slack,
 Discord, Telegram, email or a webhook. What was already wrong when OpenRev first saw a page isn't sent, and neither is a
 problem that comes back within 3 days or one marked **Nice to have**. Alerts never mention payments or revenue, and web addresses in
-them can't be clicked, since anyone's browser can send them. So payments that aren't linked to visits only show on the
+them can't be clicked, since anyone's browser can send them. Of an error on your pages they say that a script fails,
+where, in which browser and for how many visitors, but not the message. So payments that aren't linked to visits only show on the
 page.
 
 A webhook gets `"event": "health.problems"`, with `kind`, `target`, `level`, `visits`, `title`, `text` and `fix` for up
@@ -112,7 +160,12 @@ to 5 problems in `data.problems`, and how many there are in `data.total`.
 
 ## Who sees it
 
-Members of the website. Share links don't show it (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only). Members without **Can see revenue** see no revenue and no problems
-with payments.
+Members of the website. Share links don't show it (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only). Members without **Can see revenue** see no revenue, no problems
+with payments, and not whether an error costs sales.
+
+Only owners and admins see the message, file and line of an [error on your pages](#errors-on-your-pages), because there can be
+personal data in it that OpenRev doesn't recognize. Viewers see the rest: that a script fails, on which pages, in which
+browsers and for how many visitors. API keys and assistants see what the person who made them sees. The link to a
+recording is there for those who may [watch recordings](session-replay.md). Share links show nothing of errors, also on a demo instance.
 
 The API has it as `GET /api/v1/analytics/health`, and the MCP server as `get_site_health`.

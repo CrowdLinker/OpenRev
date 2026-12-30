@@ -175,6 +175,16 @@ export async function recordErrors(
 
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
+/**
+ * Site Health keeps an error's text with its problem (error-health.ts), for longer than it's kept here. Once it's gone
+ * here it goes there too: only that there was one stays.
+ */
+const forgetTexts = (siteId?: string): Statement => ({
+  sql: `UPDATE health_problems SET detail = '{}' WHERE kind = 'script_error' AND detail <> '{}'${siteId ? " AND site_id = ?" : ""}
+          AND NOT EXISTS (SELECT 1 FROM error_days d WHERE d.site_id = health_problems.site_id AND d.error = health_problems.target)`,
+  params: siteId ? [siteId] : [],
+});
+
 /** Deletes which errors these visitors had, and the texts that only they had. After their visits: an error that's being stored holds on to its visit. */
 export function eraseErrors(siteId: string, visitors: string[]): Statement[] {
   const theirs = `visitor_id IN (${marks(visitors)})`;
@@ -185,11 +195,15 @@ export function eraseErrors(siteId: string, visitors: string[]): Statement[] {
       params: [siteId, siteId, ...visitors, ...visitors],
     },
     { sql: `DELETE FROM error_visits WHERE site_id = ? AND ${theirs}`, params: [siteId, ...visitors] },
+    forgetTexts(siteId),
   ];
 }
 
 /** Everything a website has of errors, when it's turned off. */
-export const deleteErrors = (siteId: string): Statement[] => ["error_visits", "error_days"].map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id = ?`, params: [siteId] }));
+export const deleteErrors = (siteId: string): Statement[] => [
+  ...["error_visits", "error_days"].map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id = ?`, params: [siteId] })),
+  { sql: "DELETE FROM health_problems WHERE site_id = ? AND kind = 'script_error'", params: [siteId] },
+];
 
 /**
  * The daily job. Which visits had an error is known for a week, and the counts are kept for a month, or both as long as
@@ -215,6 +229,7 @@ export async function deleteOldErrors(rt: Runtime, now = Date.now()): Promise<ty
     { sql: "DELETE FROM error_visits WHERE ts < ?", params: [visits] },
     // In the same step: without the visit, erasing its visitor wouldn't find the text any more.
     { sql: "DELETE FROM error_days WHERE day < ? OR (shared = 0 AND NOT EXISTS (SELECT 1 FROM error_visits v WHERE v.site_id = error_days.site_id AND v.error = error_days.error))", params: [dayOf(now - Math.min(DAYS_KEPT_MS, most))] },
+    forgetTexts(),
   ]);
 }
 
@@ -227,8 +242,8 @@ export const adoptErrors = (siteId: string, sessionId: string, from: string, to:
   params: [to, siteId, from, sessionId],
 });
 
-/** How many errors were left out since a day. */
-export async function errorsLeftOut(db: Database, siteId: string, since: string): Promise<number> {
-  const row = await db.first<{ n: number }>("SELECT COALESCE(SUM(left_out), 0) AS n FROM error_days WHERE site_id = ? AND day >= ? AND error = ''", [siteId, since]);
+/** How many errors were left out on these days. */
+export async function errorsLeftOut(db: Database, siteId: string, days: string[]): Promise<number> {
+  const row = await db.first<{ n: number }>(`SELECT COALESCE(SUM(left_out), 0) AS n FROM error_days WHERE site_id = ? AND day IN (${marks(days)}) AND error = ''`, [siteId, ...days]);
   return Number(row?.n ?? 0);
 }

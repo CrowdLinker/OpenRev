@@ -35,7 +35,7 @@ function counted(db: Database) {
 }
 
 async function fill(db: Database, websites: number) {
-  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true });
+  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true, errors: true });
   for (let i = 0; i < websites; i++) {
     const s = `s${i}`;
     const rows: Statement[] = [
@@ -53,6 +53,8 @@ async function fill(db: Database, websites: number) {
         { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path, status, hostname) VALUES (?, ?, ?, ?, ?, 'pageview', ?, ?, ?)", params: [id, s, id, `v${k}`, at, `/p${k % 6}`, k % 6 < 2 ? 404 : 200, `shop${i}.test`] },
         { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at) VALUES (?, ?, 'stripe', ?, ?, 'new', 100, 'USD', 100, 'USD', 0)", params: [id, s, id, T - HOUR] },
       );
+      // An error that half of them had: then Site Health compares who bought.
+      rows.push({ sql: "INSERT INTO error_visits (site_id, error, session_id, page, visitor_id, ts) VALUES (?, 'e', ?, '/p1', ?, ?)", params: [s, id, `v${k}`, at] });
       rows.push({ sql: "INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES (?, 'view-1', ?, ?, ?, 'desktop', ?, ?, '{\"depth\":3}')", params: [id, s, `v${k}`, `/p${k}`, Math.floor(at / DAY) * DAY, at] });
       // A success page that said who paid, after the payment came in.
       if (k % 10 === 1) {
@@ -60,6 +62,7 @@ async function fill(db: Database, websites: number) {
         rows.push({ sql: "UPDATE payments SET ref = ? WHERE id = ?", params: [`ref-${id}`, id] });
       }
     }
+    rows.push({ sql: "INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, loads, left_out, different, shared) VALUES (?, ?, 'e', '/p1', '', 'error', 'x', '', 15, 0, 0, 1)", params: [s, new Date(T).toISOString().slice(0, 10)] });
     await db.batch(rows);
   }
 }

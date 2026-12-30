@@ -402,8 +402,9 @@ export function siteRoutes() {
 
   const statsApp = statsRoutes();
   app.use("/sites/:siteId/stats/*", async (c, next) => {
-    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
+    const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
     c.set("site", site);
+    c.set("role", role);
     c.set("isPublic", false);
     // Members follow their own "Can see revenue"; "Hide revenue on share links" doesn't apply here.
     c.set("canSeeRevenue", canSeeRevenue);

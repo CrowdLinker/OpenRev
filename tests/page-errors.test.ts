@@ -250,8 +250,8 @@ describe.each([
     await send("bob", [ERROR, other(1)]);
     expect(await total()).toEqual([MAX_DAILY, MAX_DIFFERENT, 107]);
     expect(await rows("error_visits")).toHaveLength(visits + 1);
-    expect(await errorsLeftOut(db, "site", "2000-01-01")).toBe(107);
-    expect(await errorsLeftOut(db, "another", "2000-01-01")).toBe(0);
+    expect(await errorsLeftOut(db, "site", [new Date().toISOString().slice(0, 10)])).toBe(107);
+    expect(await errorsLeftOut(db, "another", [new Date().toISOString().slice(0, 10)])).toBe(0);
   });
 
   it("can't use up the day from one visit", async () => {
