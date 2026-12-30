@@ -143,6 +143,8 @@ describe.each([
     const erase = () => erasePerson(rt, site, { visitorId: VISITOR });
     // It does store something, or this would prove nothing.
     const before = JSON.stringify(await rows());
+    // For some, only a time changes: not within the same millisecond.
+    for (const now = Date.now(); Date.now() <= now; ) await new Promise((resolve) => setTimeout(resolve, 1));
     await store();
     while (later.length) await Promise.all(later.splice(0));
     if (!SAME.includes(name)) expect(JSON.stringify(await rows())).not.toBe(before);
