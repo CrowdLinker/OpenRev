@@ -366,27 +366,28 @@ export function HealthPage() {
         {d.checked_at && <p className="text-xs text-zinc-500">Checked {timeAgo(d.checked_at)}, every 6 hours</p>}
       </div>
 
-      {!d.checked_at ? (
+      {/* First: a website can be down before its visits were ever checked. */}
+      {d.problems.length ? (
+        d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
+      ) : !d.checked_at ? (
         <Card className="p-4">
           <Empty title="Not checked yet" icon={<HeartPulse className="h-6 w-6" />}>
             OpenRev checks your website from its own visits, a few hours after the first ones come in.
           </Empty>
         </Card>
-      ) : !d.problems.length && !d.enough ? (
+      ) : !d.enough ? (
         <Card className="p-4">
           <Empty title="Too few visits to tell" icon={<HeartPulse className="h-6 w-6" />}>
             {d.pageviews ? `Your website had ${num(d.pageviews)} ${d.pageviews === 1 ? "pageview" : "pageviews"} in the last 7 days.` : d.last_pageview ? `The last pageview came in on ${day(d.last_pageview)}.` : "No pageviews of your website came in yet."} OpenRev needs more to tell
             what's normal.
           </Empty>
         </Card>
-      ) : !d.problems.length ? (
+      ) : (
         <Card className="p-4">
           <Empty title="No problems found" icon={<CheckCircle2 className="h-6 w-6 text-money-500" />}>
             OpenRev found nothing wrong in your visits. The last pageview came in {timeAgo(d.last_pageview!)}.
           </Empty>
         </Card>
-      ) : (
-        d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
       )}
 
       {/* A share link has nothing to turn on. */}
