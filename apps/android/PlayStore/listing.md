@@ -49,7 +49,7 @@ The app talks only to your OpenRev. No tracking, no ads, no analytics in the app
 NO OPENREV YET?
 Choose the demo and look around. It works without an account and without a connection.
 
-OpenRev is open source: github.com/CrowdLinker/OpenRev
+OpenRev, the web analytics this app connects to, is open source: github.com/CrowdLinker/OpenRev
 
 The app needs OpenRev 0.2.0 or later. Signing in with a code needs 0.3.0; before that, enter the address and a token.
 ```
