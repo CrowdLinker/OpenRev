@@ -38,16 +38,31 @@ const MAX_FUTURE_MS = 5 * 60_000;
 /** A website whose last real crawler is longer ago than this may be sending the wrong address. */
 const PROVEN_MS = 7 * 86_400_000;
 
-/** The last day on which a crawler's address was real, or null. One row of an index of only those. */
-const lastVerified = async (db: Database, siteId: string) =>
-  (await db.first<{ ts: number }>("SELECT ts FROM crawler_stats WHERE site_id = ? AND verified_hits > 0 ORDER BY ts DESC LIMIT 1", [siteId]))?.ts ?? null;
+/**
+ * For each day, the last one up to it on which a crawler's address was real, or null. Each is one row of an index that
+ * has only those. A list is only trusted for a few days around a request, so there are few days to ask about.
+ */
+async function lastVerified(db: Database, siteId: string, days: number[]): Promise<Map<number, number | null>> {
+  const found = new Map<number, number | null>();
+  // 2 parameters each: D1 allows 100 per statement.
+  for (let i = 0; i < days.length; i += 40) {
+    const part = days.slice(i, i + 40);
+    const row = await db.first<Record<string, number | null>>(
+      `SELECT ${part.map((_, n) => `(SELECT MAX(ts) FROM crawler_stats WHERE site_id = ? AND verified_hits > 0 AND ts <= ?) AS d${n}`).join(", ")}`,
+      part.flatMap((day) => [siteId, day]),
+    );
+    part.forEach((day, n) => found.set(day, row?.[`d${n}`] == null ? null : Number(row[`d${n}`])));
+  }
+  return found;
+}
 
 /**
  * Counts the hits from known crawlers, per day, crawler and path. Others are ignored. With `lists`, hits that say their
  * address are checked: one that isn't real is counted apart. Without an address they count as before.
  *
  * Behind a CDN, a server often sends the CDN's address, and then every crawler would look fake. Such a website never has
- * a real one. So a hit is only called fake when the website had a real one in the 7 days before it, or later.
+ * a real one. So a hit is only called fake when the website had a real one on its day or in the 7 days before. One that
+ * came later says nothing about it: the address may have been put right in between.
  */
 export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], now = Date.now(), lists: CrawlerLists | null = null) {
   const counts = new Map<string, { ts: number; bot: string; path: string; hits: number; verified: number; fake: number }>();
@@ -64,17 +79,22 @@ export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], n
     const at = h.timestamp && Number.isFinite(h.timestamp) && h.timestamp <= now + MAX_FUTURE_MS ? h.timestamp : now;
     known.push({ crawler, path: crawlPath(h.path), at, real: lists && h.ip ? checkCrawler(crawler, h.ip, at, lists) : null });
   }
-  let proven = -Infinity;
-  if (known.some((k) => k.real === false)) {
-    proven = Number((await lastVerified(db, site.id)) ?? -Infinity);
-    for (const k of known) if (k.real) proven = Math.max(proven, startOfLocalDay(site.timezone, k.at));
-  }
+  // Whole days, as they're stored.
+  const dayOf = (at: number) => startOfLocalDay(site.timezone, at);
+  const suspects = [...new Set(known.filter((k) => k.real === false).map((k) => dayOf(k.at)))];
+  const stored = await lastVerified(db, site.id, suspects);
+  const sent = suspects.length ? [...new Set(known.filter((k) => k.real).map((k) => dayOf(k.at)))] : [];
+  const proven = new Set(
+    suspects.filter((day) => {
+      const since = dayOf(day - PROVEN_MS);
+      return (stored.get(day) ?? -Infinity) >= since || sent.some((d) => d >= since && d <= day);
+    }),
+  );
   for (const { crawler, path, at, real } of known) {
-    const ts = startOfLocalDay(site.timezone, at);
+    const ts = dayOf(at);
     const key = `${ts}\u0000${crawler.name}\u0000${path}`;
     const c = counts.get(key) ?? { ts, bot: crawler.name, path, hits: 0, verified: 0, fake: 0 };
-    // Whole days, as they're stored.
-    if (real === false && proven >= startOfLocalDay(site.timezone, at - PROVEN_MS)) {
+    if (real === false && proven.has(ts)) {
       c.fake++;
       fake++;
     } else c.hits++;

@@ -359,7 +359,7 @@ app.use((req, res, next) => {
     },
     curl: {
       step: "From access logs or any other server, send up to 1,000 requests per call. timestamp (milliseconds or ISO 8601) and ip are optional.",
-      address: "Behind a proxy, many logs have the proxy's address. Leave ip out if you aren't sure.",
+      address: "Behind a proxy, many logs have the proxy's address.",
       code: `curl -X POST ${endpoint} \\
   -H "Authorization: Bearer $OPENREV_API_KEY" \\
   -H "Content-Type: application/json" \\
@@ -400,7 +400,7 @@ app.use((req, res, next) => {
         />
         <CodeBlock code={g.code} />
         <p className="text-xs text-zinc-500">
-          With <code className="font-mono">ip</code>, OpenRev can tell real crawlers from fake ones. It compares the address and doesn't store it. {g.address} With the wrong address it can't, and counts them as before.
+          With <code className="font-mono">ip</code>, OpenRev can tell real crawlers from fake ones. It compares the address and doesn't store it. {g.address} With the wrong address it can't, and may count real crawlers as not real. If you aren't sure, leave it out.
         </p>
         <p className="text-xs text-zinc-500">
           OpenRev counts only the crawlers it knows and ignores other requests, so a loose filter does no harm. The full list is in{" "}

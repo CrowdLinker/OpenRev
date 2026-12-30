@@ -217,7 +217,7 @@ sends the address of each request as `ip` (IPv4 or IPv6), OpenRev compares the t
 | | When | Counted |
 | --- | --- | --- |
 | Real | The address is on the operator's list | Yes |
-| Not real | The operator has a list, the address isn't on it, and your website had a real crawler in the last 7 days | Apart, under **Not real**, and in no other number |
+| Not real | The operator has a list, the address isn't on it, and your website had a real crawler that day or in the 7 days before | Apart, under **Not real**, and in no other number |
 | Unknown | No address was sent, the operator has no list, or OpenRev can't tell | Yes, as before |
 
 The 7 days are there because a server behind a CDN often sends the CDN's address: then no crawler is ever real, and
@@ -260,7 +260,7 @@ website of yours sends the first address. The lists are there some minutes later
 ### Send the right address
 
 The address has to be the crawler's. If a proxy, load balancer or CDN is in front of your server, the connection comes
-from there, and with that address OpenRev **can't tell real from fake**.
+from there, and with that address OpenRev **can't tell real from fake**. If you aren't sure, leave `ip` out.
 
 | Your server | Where the crawler's address is |
 | --- | --- |

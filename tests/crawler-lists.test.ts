@@ -195,21 +195,34 @@ describe.each([
     expect(d.summary).toMatchObject({ hits: 1, fake: 0 });
   });
 
+  it("doesn't call an older one fake because of a real one that came later", async () => {
+    operators({ gptbot: file("20.171.206.0/24") });
+    await refreshCrawlerLists(rt);
+    const noon = Math.floor(Date.now() / DAY) * DAY - DAY / 2;
+    const hit = (ip: string, days: number) => ({ path: "/", user_agent: ua("GPTBot"), ip, timestamp: noon - days * DAY });
+    const [real, wrong] = ["20.171.206.7", "104.16.1.1"];
+    // The address was put right two days ago. In one request or in two, what came before stays unknown.
+    expect(await send({ hits: [hit(wrong, 3), hit(real, 2), hit(wrong, 2), hit(wrong, 0)] })).toMatchObject({ verified: 1, fake: 2 });
+    expect(await send({ hits: [hit(wrong, 4), hit(wrong, 3), hit(wrong, 1)] })).toMatchObject({ recorded: 3, fake: 1 });
+  });
+
   it("asks when the last real one came only before it calls one fake, and reads one row for it", async () => {
     operators({ gptbot: file("20.171.206.0/24") });
     await refreshCrawlerLists(rt);
     const asked: [string, unknown[]][] = [];
     const db = rt.db;
     rt.db = { ...db, first: async (sql, params) => (/verified_hits > 0/.test(sql) && asked.push([sql, params ?? []]), db.first(sql, params)) } as Database;
-    await send([{ path: "/", user_agent: ua("GPTBot"), ip: "20.171.206.7" }, { path: "/", user_agent: ua("Bytespider"), ip: "9.9.9.9" }, { path: "/", user_agent: ua("GPTBot") }]);
+    const hits = [{ path: "/", user_agent: ua("GPTBot"), ip: "20.171.206.7" }, { path: "/", user_agent: ua("Bytespider"), ip: "9.9.9.9" }, { path: "/", user_agent: ua("GPTBot") }];
+    expect(await send({ hits })).toEqual({ recorded: 3, ignored: 0, verified: 1, fake: 0 });
     expect(asked).toHaveLength(0);
-    await send({ hits: Array.from({ length: 50 }, () => ({ path: "/", user_agent: ua("GPTBot"), ip: "9.9.9.9" })) });
+    const now = Date.now();
+    expect(await send({ hits: Array.from({ length: 50 }, (_, i) => ({ path: "/", user_agent: ua("GPTBot"), ip: "9.9.9.9", timestamp: now - (i % 5) * DAY })) })).toMatchObject({ recorded: 50, fake: 10 });
     expect(asked).toHaveLength(1);
     rt.db = db;
     if (db.dialect === "postgres") return;
     const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${asked[0][0]}`, asked[0][1] as never)).map((r) => r.detail).join("; ");
-    expect(plan).toMatch(/crawler_stats_verified \(site_id=\?\)/);
-    expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+    expect(plan).toMatch(/crawler_stats_verified \(site_id=\? AND ts<\?\)/);
+    expect(plan.replaceAll("SCAN CONSTANT ROW", "")).not.toMatch(/SCAN|TEMP B-TREE/);
   });
 
   it("adds its counters to a database that already has later migrations", async () => {
