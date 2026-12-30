@@ -85,7 +85,7 @@ extension Endpoint {
     }
 
     public static func funnel(_ id: String, _ scope: Scope) -> Endpoint where Value == Rows<FunnelResult> {
-        .init("funnels/\(id)", scope.parameters)
+        .init("funnels/\(segment(id))", scope.parameters)
     }
 
     public static func visitors(
@@ -99,7 +99,7 @@ extension Endpoint {
     }
 
     public static func visitor(_ id: String, websiteID: String?) -> Endpoint where Value == VisitorProfile {
-        .init("visitors/\(id)", item("websiteId", websiteID))
+        .init("visitors/\(segment(id))", item("websiteId", websiteID))
     }
 
     public static func payments(_ scope: Scope, limit: Int = 50, offset: Int = 0) -> Endpoint where Value == Rows<Payment> {
@@ -117,7 +117,7 @@ extension Endpoint {
 
     /// What was sent with a goal. Older servers only have it in the dashboard, and answer 404.
     public static func goalProperties(_ goal: String, _ scope: Scope) -> Endpoint where Value == Rows<GoalProperty> {
-        .init("goals/\(Self.segment(goal))/properties", scope.parameters)
+        .init("goals/\(segment(goal))/properties", scope.parameters)
     }
 
     /// Searches on Google that brought people, for websites connected to Search Console.

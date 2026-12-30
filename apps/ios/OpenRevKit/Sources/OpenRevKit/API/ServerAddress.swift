@@ -28,9 +28,10 @@ public struct ServerAddress: Hashable, Codable, Sendable {
 
     public var isLocal: Bool { Self.isLocal(host: url.host() ?? "") }
 
+    /// `path` as it goes out: names in it are escaped already (`Endpoint.segment`), and escaping them again would change them.
     func appending(_ path: String, query: [URLQueryItem] = []) -> URL {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) ?? URLComponents()
-        parts.percentEncodedPath += "/" + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)
+        parts.percentEncodedPath += "/" + path
         if !query.isEmpty {
             parts.queryItems = query
             // `+` means a space to servers, and URLComponents leaves it as it is.

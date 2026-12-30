@@ -192,6 +192,12 @@ for (let day = 0; day < 60; day++) {
   const payment = { id: `huge-${day}`, site_id: "test-huge", provider: "api", transaction_id: `huge-${day}`, type: "new", amount: 987_654_321_012, currency: "JPY" };
   insert({ table: "payments", row: { ...payment, revenue: 987_654_321_012, revenue_currency: "JPY", ts: Math.min(ts + 3_600_000, now), created_at: now } });
 }
+// A goal with a colon in its name, which addresses have to escape.
+insert({ table: "sessions", row: { id: "named", site_id: "test-huge", visitor_id: "named", started_at: now, last_seen_at: now, channel: "Direct", goals: 1 } });
+insert({
+  table: "events",
+  row: { id: "named", site_id: "test-huge", session_id: "named", visitor_id: "named", ts: now, type: "goal", name: "trial:pro", props: JSON.stringify({ plan: "pro" }) },
+});
 for (const { id } of db.prepare("SELECT id FROM sites").all()) {
   insert({ table: "site_members", row: { site_id: id, user_id: ownerID, role: "owner", can_see_revenue: 1, created_at: now } });
 }

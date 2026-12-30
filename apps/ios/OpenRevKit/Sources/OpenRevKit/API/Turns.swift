@@ -15,10 +15,16 @@ public actor Turns {
         var isResting = false
     }
     private var lines: [ServerAddress: Line] = [:]
-    private let now: @Sendable () -> Date
+    private let now: @Sendable () -> Double
     private let sleep: @Sendable (Double) async -> Void
 
-    init(now: @escaping @Sendable () -> Date = { .now }, sleep: @escaping @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
+    /// Seconds on a clock that nobody can set. With the time of day, setting that back would make a rest longer.
+    static func stopwatch() -> @Sendable () -> Double {
+        let start = ContinuousClock.now
+        return { start.duration(to: .now) / .seconds(1) }
+    }
+
+    init(now: @escaping @Sendable () -> Double = stopwatch(), sleep: @escaping @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.now = now
         self.sleep = sleep
     }
@@ -78,23 +84,23 @@ public actor Turns {
     /// `db;dur=1840`: how long the server's database worked for an answer, in seconds.
     static func databaseTime(_ timing: String?) -> Double? {
         guard let match = timing?.firstMatch(of: /(?:^|,)\s*db;dur=(\d+)/), let milliseconds = Double(match.1) else { return nil }
-        // Whatever a server says, nobody waits longer than a minute.
-        return min(milliseconds, 30_000) / 1000
+        return milliseconds / 1000
     }
 }
 
 /// How long to leave a database alone: twice as long as it worked, once that's more than 2 seconds. The same rule as in
-/// src/shared/pace.ts.
+/// src/shared/pace.ts, but never longer than a minute, whatever a server says: someone is waiting. Times are in seconds.
 struct Pace: Sendable {
-    static let free = 2.0, rest = 2.0
+    static let free = 2.0, rest = 2.0, longest = 60.0
     /// When the database has had its rest for everything so far, and when the last work was done.
-    private var rested = Date.distantPast, last = Date.distantPast
+    private var rested = -Double.infinity, last = -Double.infinity
 
     /// Adds work that was done just now. Only the time in between was a rest.
-    mutating func worked(_ seconds: Double, at now: Date) {
-        rested = max(rested, now - seconds) + min(seconds, max(0, now.timeIntervalSince(last))) + seconds * Self.rest
+    mutating func worked(_ seconds: Double, at now: Double) {
+        rested = max(rested, now - seconds) + min(seconds, max(0, now - last)) + seconds * Self.rest
+        rested = min(rested, now + Self.free * Self.rest + Self.longest)
         last = now
     }
 
-    func rest(at now: Date) -> Double { max(0, rested.timeIntervalSince(now) - Self.free * Self.rest) }
+    func rest(at now: Double) -> Double { max(0, rested - now - Self.free * Self.rest) }
 }

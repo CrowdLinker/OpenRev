@@ -28,8 +28,8 @@ private actor Clock {
     /// Only the test writes it, and never while something else reads it.
     final class Time: @unchecked Sendable {
         private let lock = NSLock()
-        private var value = Date(timeIntervalSince1970: 1_000_000)
-        var now: Date { lock.withLock { value } }
+        private var value = 0.0
+        var now: Double { lock.withLock { value } }
         func pass(_ seconds: Double) { lock.withLock { value += seconds } }
     }
     func sleep(_ seconds: Double) async {
@@ -119,7 +119,28 @@ private actor Clock {
         #expect(Turns.databaseTime("cdn;dur=9") == nil)
         #expect(Turns.databaseTime("db;dur=1840") == 1.84)
         #expect(Turns.databaseTime("cdn;dur=9, db;dur=20") == 0.02)
-        #expect(Turns.databaseTime("db;dur=99999999") == 30)
+    }
+
+    @Test func neverRestsLongerThanAMinute() throws {
+        var pace = Pace()
+        // Two long answers that come together.
+        pace.worked(30, at: 100)
+        pace.worked(30, at: 100)
+        #expect(pace.rest(at: 100) == 60)
+        #expect(pace.rest(at: 130) == 30)
+        // Or a server that says anything at all.
+        pace.worked(try #require(Turns.databaseTime("db;dur=" + String(repeating: "9", count: 400))), at: 200)
+        #expect(pace.rest(at: 200) == 60)
+        #expect(pace.rest(at: 260) == 0)
+    }
+
+    /// Time that has passed, not the time of day, which people can set.
+    @Test func measuresRestsWithAStopwatch() async throws {
+        let now = Turns.stopwatch()
+        let first = now()
+        #expect(first >= 0 && first < 60)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(now() - first >= 0.02)
     }
 }
 

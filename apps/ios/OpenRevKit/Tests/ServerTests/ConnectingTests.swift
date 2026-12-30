@@ -107,6 +107,9 @@ struct ConnectingTests {
         #expect(crawlers.summary.hits > 0 && crawlers.summary.revenueFromAI ?? 0 == 0)
         #expect(try await viewer.load(.notes(scope)).value.items.count >= 3)
         #expect(try await viewer.load(.goalProperties("signup", scope)).value.items.first?.key == "placement")
+        // A name that has to be escaped in the address.
+        let named = try await owner.load(.goalProperties("trial:pro", Scope(websiteID: "test-huge", period: .last7Days))).value.items
+        #expect(named.map(\.key) == ["plan"])
         // A website without any of it.
         let empty = Scope(websiteID: "test-empty", period: .last90Days)
         #expect(try await owner.load(.searchKeywords(empty)).value.items.isEmpty)

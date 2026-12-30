@@ -37,6 +37,9 @@ import Testing
         let address = try #require(try ServerAddress.candidates(for: "https://example.com/a").first)
         let url = address.appending("api/v1/visitors", query: [URLQueryItem(name: "search", value: "a+b&c=d é")])
         #expect(url.absoluteString == "https://example.com/a/api/v1/visitors?search=a%2Bb%26c%3Dd%20%C3%A9")
+        // A name in a path is escaped once: the server reads it once.
+        let scope = Scope(websiteID: "w", period: .today)
+        #expect(address.appending("api/v1/" + Endpoint<Rows<GoalProperty>>.goalProperties("trial:pro/ä b", scope).path).absoluteString == "https://example.com/a/api/v1/goals/trial%3Apro%2F%C3%A4%20b/properties")
         #expect(address.favicon(for: "News.Example.com")?.absoluteString == "https://example.com/a/api/favicon/news.example.com")
         #expect(address.favicon(for: "../etc") == nil && address.favicon(for: "a.b/c") == nil)
     }
