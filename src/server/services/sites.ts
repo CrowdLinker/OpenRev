@@ -12,11 +12,10 @@ export type ShareSection = (typeof SHARE_SECTIONS)[number];
  * Tabs about real people's visits, or about what's wrong with the website. Share links have them on a demo instance only
  * (`DEMO_MODE`, made-up data), whatever a website's settings say.
  */
-const DEMO_ONLY: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
+export const DEMO_ONLY: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
 
 /**
- * The tabs a website's share link shows: the ones picked in Settings (all by default), without Revenue and MRR while
- * "Hide revenue on share links" is on, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
+ * The tabs a share link shows: the ones picked for it (all by default), without Revenue and MRR while it hides revenue, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
  */
 export function sharedSections(settings: SiteSettings, demoMode: boolean): ShareSection[] {
   const picked: readonly string[] = settings.shareSections ?? SHARE_SECTIONS;
@@ -51,9 +50,9 @@ export interface SiteSettings {
   /** "#1 KPI": a goal shown as the main conversion metric next to revenue. */
   kpiGoal?: string | null;
   attribution?: AttributionModel;
-  /** "Hide revenue on share links": public share links leave revenue out. Members follow their own "Can see revenue". */
+  /** "Hide revenue on the public dashboard": its link leaves revenue out. Members follow their own "Can see revenue", and links for clients have a choice of their own (services/share-links.ts). */
   hideRevenue?: boolean;
-  /** "Show costs on share links": off unless someone who sees revenue turns it on. Never without revenue. */
+  /** "Show costs and profit" on the public dashboard: off unless someone who sees revenue turns it on. Never without revenue. */
   shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];

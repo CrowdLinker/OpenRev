@@ -13,7 +13,7 @@ Click **Add a cost** and fill in:
 - **Channel.** Left open, OpenRev takes the paid channel most visits from that source or campaign came through in the last 30 days.
 - **What was it?** A name such as "Agency fee". Costs with different names are never taken for the same one.
 
-A cost needs a source, a campaign or a channel. Admins add, change and delete costs. Everyone who can see revenue sees them, and people who can't see revenue don't. Share links don't show costs, unless you turn on **Show costs and profit** in Settings → General → Public dashboard. They then show the totals and the profit table, never the single costs.
+A cost needs a source, a campaign or a channel. Admins add, change and delete costs. Everyone who can see revenue sees them, and people who can't see revenue don't. Share links don't show costs, unless you turn on **Show costs and profit** in Settings → General → Public dashboard, or on a [link for a client](../features/team-and-sharing.md#links-for-clients). They then show the totals and the profit table, never the single costs.
 
 ## Upload a file
 

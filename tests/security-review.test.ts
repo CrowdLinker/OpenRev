@@ -115,7 +115,7 @@ describe("share links and 'Can see revenue'", () => {
     expect((await admin(`/api/sites/${siteId}/stats/payments`)).status).toBe(403);
     const create = await admin(`/api/sites/${siteId}/share`, { body: { enabled: true } });
     expect(create.status).toBe(403);
-    expect(create.json.error).toMatch(/Hide revenue on share links/);
+    expect(create.json.error).toMatch(/Hide revenue on the public dashboard/);
 
     // Hiding revenue is always allowed, and then a link can be created: it shows no revenue.
     expect((await admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
