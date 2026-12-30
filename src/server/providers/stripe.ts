@@ -5,7 +5,7 @@ import type { FailedReason } from "../../shared/failed-reasons";
 import type { FailedAnswer, FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import { IMPORT_PAGE, isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
 
@@ -767,11 +767,12 @@ export const stripe: PaymentProvider = {
     // cursor format: "<phase>:<starting_after>" where phase is sessions | invoices | charges
     const [phase = "sessions", after] = (cursor ?? "sessions:").split(":");
     if (!["sessions", "invoices", "charges"].includes(phase)) throw new Error("Invalid import cursor");
-    const qs = `limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
+    const only = productFilter(config);
+    // With a list, the lines of a long sale may have to be asked for.
+    const qs = `limit=${only ? IMPORT_PAGE : 100}${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
     const payments: NormalizedPayment[] = [];
     const links: PaymentLink[] = [];
     const sold = new Map<string, Sold>();
-    const only = productFilter(config);
     let list: Obj;
     if (phase === "sessions") {
       list = await stripeGet(key, `checkout/sessions?${qs}&status=complete${only ? "&expand[]=data.line_items" : ""}`);

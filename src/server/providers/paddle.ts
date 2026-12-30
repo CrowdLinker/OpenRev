@@ -3,6 +3,7 @@ import type { FailedReason } from "../../shared/failed-reasons";
 import type { FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
+import { isListed, normalizeProducts, PRODUCT_PAGES, productField, productFilter, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -266,6 +267,64 @@ function adjustmentRefund(adj: Obj, occurredAt?: unknown): NormalizedPayment | n
   };
 }
 
+const PRODUCT_ID = "pro_01h1vjes1y163xfj1rh1tkfb65";
+
+/** The products of a transaction's lines, or of its items when it has no lines. */
+function linesOf(t: Obj): { product: Product; takenBack: boolean }[] {
+  const items = ((t.items ?? []) as Obj[]).filter(Boolean);
+  const byPrice = new Map(items.map((i) => [i.price?.id, i.price?.product_id]));
+  const lines = ((t.details?.line_items ?? []) as Obj[]).filter(Boolean);
+  const all = lines.length
+    ? lines.map((l) => ({ id: l.product?.id ?? byPrice.get(l.price_id), name: l.product?.name, takenBack: (num(l.quantity) ?? 1) < 0 || (num(l.totals?.total) ?? 0) < 0 }))
+    : items.map((i) => ({ id: i.price?.product_id, name: i.price?.name, takenBack: false }));
+  return all.flatMap(({ id, name, takenBack }) => (str(id) ? [{ product: { id: String(id), name: str(name) }, takenBack }] : []));
+}
+
+/**
+ * What a transaction is for. A change of plan takes the rest of the old one back in a line below zero: the money is for
+ * the new one, so only that counts.
+ */
+function transactionSold(t: Obj, config: ProviderConfig, eventTime?: unknown): Sold {
+  const lines = linesOf(t);
+  const billed = lines.filter((l) => !l.takenBack);
+  const id = str(t.subscription_id);
+  const at = toMs(t.billed_at) ?? toMs(eventTime);
+  const list = productFilter(config);
+  // A normal bill lists the whole subscription. A change lists only what changed: when that takes a listed product back,
+  // the subscription is for the new ones.
+  const whole = t.origin === "subscription_recurring" || (t.origin === "subscription_update" && !!list && isListed(list, lines.filter((l) => l.takenBack).map((l) => l.product)));
+  return { what: "payment", products: (billed.length ? billed : lines).map((l) => l.product), ...(id && at && whole ? { subscription: { id, at } } : {}) };
+}
+
+/** A refund names only its transaction. That's enough when it's stored here. Otherwise a key can tell what was sold. */
+async function refundedProducts(config: ProviderConfig, transaction: string | null): Promise<Product[]> {
+  if (!config.apiKey || !transaction) return [];
+  try {
+    const t = (await paddleCall(config, `transactions/${encodeURIComponent(transaction)}`, { permission: "Transactions: Read" }))?.data;
+    return t ? linesOf(t).filter((l) => !l.takenBack).map((l) => l.product) : [];
+  } catch (err) {
+    // Nobody needs a key for this, so one that can't tell is like none. No answer at all is worth another try.
+    if (err instanceof KeyError && !["down", "slow"].includes(err.problem)) return [];
+    throw err;
+  }
+}
+
+/** What an event is for. */
+function soldIn(event: Obj, config: ProviderConfig): Sold | undefined {
+  const type = String(event.event_type || "");
+  const data: Obj = event.data ?? {};
+  if (type.startsWith("transaction.")) {
+    const sold = transactionSold(data, config, event.occurred_at);
+    // A bill that nobody paid doesn't move a subscription: a change of plan may not have happened.
+    return FAILED_EVENTS.includes(type) ? { what: sold.what, products: sold.products } : sold;
+  }
+  if (type.startsWith("adjustment.")) return { what: "refund", products: () => refundedProducts(config, str(data.transaction_id)) };
+  if (!type.startsWith("subscription.")) return undefined;
+  const at = toMs(event.occurred_at);
+  const products = ((data.items ?? []) as Obj[]).flatMap((i) => (str(i?.price?.product_id) ? [{ id: String(i.price.product_id), name: str(i.product?.name) }] : []));
+  return { what: "subscription", products, ...(data.id && at ? { subscription: { id: String(data.id), at } } : {}) };
+}
+
 export function parsePaddleEvent(event: Obj): ProviderResult {
   const type = String(event.event_type || "");
   const data: Obj = event.data ?? {};
@@ -316,6 +375,7 @@ const isSandbox = (key: string) => /_sdbx_/.test(key);
 const apiBase = (key: string) => (isSandbox(key) ? "https://sandbox-api.paddle.com" : "https://api.paddle.com");
 
 const WEBHOOK_WRITE = "Notification settings: Write";
+const PRODUCTS_READ = "Products: Read";
 /** What OpenRev reads with the key apart from webhooks. Each one is tried with the smallest request there is. */
 const READS = [
   { label: "Transactions: Read", code: "transaction.read", why: "past payments", path: "transactions" },
@@ -354,6 +414,7 @@ const oneKey: OneKey = {
   placeholder: "pdl_live_apikey_...",
   testName: "sandbox",
   uniqueUrls: true,
+  options: ["productIds"],
   keyPage: "https://vendors.paddle.com",
   steps: [
     "Open Paddle, go to Settings → Authentication → API keys and click New API key.",
@@ -363,6 +424,7 @@ const oneKey: OneKey = {
   permissions: [
     { label: WEBHOOK_WRITE, code: "notification_setting.write", why: "making the webhook that tells OpenRev about sales", required: true },
     ...READS.map(({ label, code, why }) => ({ label, code, why })),
+    { label: PRODUCTS_READ, code: "product.read", why: "picking the products to count by name" },
   ],
   webhooksPage: "https://vendors.paddle.com",
 
@@ -434,6 +496,7 @@ export const paddle: PaymentProvider = {
       secret: true,
       help: "Paddle → Developer tools → Notifications → your destination → Secret key.",
     },
+    productField("Paddle", PRODUCT_ID, (value) => normalizeProducts(value.toLowerCase(), "Paddle", PRODUCT_ID, /^pro_[a-z0-9]{26}$/), "You find the ids in Paddle under Catalog → Products."),
     {
       key: "apiKey",
       label: "API key for importing past transactions",
@@ -452,10 +515,27 @@ export const paddle: PaymentProvider = {
     return verifyPaddleSignature(req.rawBody, req.headers.get("paddle-signature"), config.webhookSecret);
   },
 
-  async parse(req: WebhookRequest) {
+  async parse(req: WebhookRequest, config) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parsePaddleEvent(event), settled: settledIn(String(event.event_type || ""), event.data ?? {}, event.occurred_at), sentAt: toMs(event.occurred_at) };
+    const settled = settledIn(String(event.event_type || ""), event.data ?? {}, event.occurred_at);
+    const { failed, ...result } = parsePaddleEvent(event);
+    const sold = soldIn(event, config);
+    return { ...result, ...(failed ? { failed: { ...failed, sold } } : {}), settled, sold, sentAt: toMs(event.occurred_at) };
+  },
+
+  async listProducts(config) {
+    const products: (Product & { archived?: boolean })[] = [];
+    let after = "";
+    for (let page = 0; page < PRODUCT_PAGES; page++) {
+      const list = await paddleCall(config, `products?per_page=200&status=active,archived${after}`, { permission: PRODUCTS_READ });
+      if (!Array.isArray(list?.data)) throw keyError("Paddle", "down");
+      const data = list.data as Obj[];
+      for (const p of data) products.push({ id: String(p.id), name: str(p.name), archived: p.status === "archived" });
+      if (!list.meta?.pagination?.has_more || !data.length) return { products, more: false };
+      after = `&after=${encodeURIComponent(String(data[data.length - 1].id))}`;
+    }
+    return { products, more: true };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
@@ -473,8 +553,10 @@ export const paddle: PaymentProvider = {
         : await apiGet<Obj>("Paddle", `${base}/adjustments?action=refund,chargeback&status=approved&per_page=50&order_by=id%5BASC%5D${from}`, key);
     const payments: NormalizedPayment[] = [];
     const links: PaymentLink[] = [];
+    const sold = new Map<string, Sold>();
     for (const item of (list.data ?? []) as Obj[]) {
       const p = phase === "transactions" ? transactionPayment(item) : adjustmentRefund(item);
+      if (phase === "transactions") sold.set(String(item.id), transactionSold(item, config));
       if (p) payments.push(p);
       const link = phase === "transactions" && (trialLink(item) ?? planLink(item, !!p));
       if (link) links.push({ ...link, test });
@@ -484,6 +566,6 @@ export const paddle: PaymentProvider = {
     let next: string | null = null;
     if (list.meta?.pagination?.has_more && last) next = `${phase}:${last}`;
     else if (phase === "transactions") next = "adjustments:";
-    return { payments: payments.map((p) => ({ ...p, test })), links, nextCursor: next };
+    return { payments: payments.map((p) => ({ ...p, test })), links, sold, nextCursor: next };
   },
 };

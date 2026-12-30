@@ -7,6 +7,7 @@ import { splitSql, unlimitedReads, type Database } from "./types";
  * Migrations are applied automatically on startup (or on the first request on
  * Cloudflare Workers) so self-hosters never have to run a migration command.
  * Never edit a migration that has shipped: append a new one instead.
+ * On D1 they run in batches, sometimes several in one, so each is only SQL that can run in a transaction.
  */
 export const migrations: { id: number; name: string; sql: string }[] = [
   {
@@ -1547,7 +1548,7 @@ export const MIGRATION_LOCK = 4_170_301_990;
  * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
  * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
  * Elsewhere `fn` runs directly: SQLite has one writer. D1 can't hold a transaction open across calls, so there `migrate`
- * sends each migration as one batch.
+ * sends migrations as batches.
  */
 function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
   if (db.dialect !== "postgres" || !db.transaction) return fn(db);
@@ -1556,6 +1557,13 @@ function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promi
     return fn(tx);
   });
 }
+
+/**
+ * How many batches `migrate` plans on D1 at most. The Free plan allows 50 queries per request, a batch counts as one, and
+ * the request needs some for itself. A batch has several migrations only when more than these are missing, so that a big
+ * database has little to do in each.
+ */
+const MAX_BATCHES = 30;
 
 export async function migrate(db: Database): Promise<void> {
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
@@ -1574,23 +1582,30 @@ export async function migrate(db: Database): Promise<void> {
     await create();
     applied = await readApplied();
   }
-  for (const m of migrations) {
-    if (applied.has(m.id)) continue;
-    if (db.limitedQueries) {
-      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
-      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
+  const missing = () => migrations.filter((m) => !applied.has(m.id));
+  if (db.limitedQueries) {
+    const size = Math.ceil(missing().length / MAX_BATCHES);
+    for (let next = missing().slice(0, size); next.length; next = missing().slice(0, size)) {
+      // Each change and its row together or not at all. If only the change was saved, every later start would fail on it.
+      // A query above D1's limit, a busy D1 or a lost connection could do that.
       try {
         // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
-        await db.batch([
-          { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
-          ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
-        ]);
+        await db.batch(
+          next.flatMap((m) => [
+            { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
+            ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
+          ]),
+        );
+        for (const m of next) applied.add(m.id);
       } catch (err) {
         applied = await readApplied().catch(() => applied);
-        if (!applied.has(m.id)) throw err;
+        // Another isolate may have applied only some of them. Then the others are still missing, and come next.
+        if (!next.some((m) => applied.has(m.id))) throw err;
       }
-      continue;
     }
+    return;
+  }
+  for (const m of missing()) {
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;
