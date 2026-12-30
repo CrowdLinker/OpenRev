@@ -184,7 +184,9 @@ The SDK reports each install once, with what Google Play says about it, and Open
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
 that brought the visitor.
 
-**In-app purchases.** After a purchase, send the visitor id to your backend with the purchase token:
+**With RevenueCat**, connect its webhook and add one line to your app: see [RevenueCat](../revenue/revenuecat.md) (beta).
+
+**In-app purchases without it.** After a purchase, send the visitor id to your backend with the purchase token:
 
 ```kotlin
 override fun onPurchasesUpdated(result: BillingResult, purchases: List<Purchase>?) {

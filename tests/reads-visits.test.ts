@@ -30,6 +30,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
   "services/failed-payments.ts": [["recent"], "the visit that a failed payment comes from, when it fails. The row copies its source, so it stays whole when the visit goes"],
   "services/failed-report.ts": [["paid", "recent"], "where people whose payment failed came from: a deleted visit's source is in the row. Sales and refunds by source"],
+  "services/customer-retention.ts": [["paid"], "the visits behind first payments, and cancellations of people who paid"],
   "services/error-health.ts": [["recent"], "who saw a page in the last 7 days, with an error on it and without: when some are deleted, fewer are compared"],
   "services/export.ts": [["from"], "downloads of visits and events: what is left, and from which day that is"],
   "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
