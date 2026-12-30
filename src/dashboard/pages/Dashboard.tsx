@@ -143,15 +143,16 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
           <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{num(online ?? 0)}</span>
           <span className="h-4 text-xs text-zinc-400">View live →</span>
         </Link>
-      ) : online !== undefined ? (
-        // A share link without the Realtime tab: the count, with nowhere to go.
+      ) : (
+        // A share link without the Realtime tab: the count, with nowhere to go. It keeps its place until the count is there.
         <div className="flex min-w-0 flex-col items-start rounded-xl px-4 py-3">
           <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
             <span className="live-dot relative h-2 w-2 rounded-full bg-money-500 text-money-500" /> Online now
           </span>
-          <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{num(online)}</span>
+          <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{online === undefined ? "–" : num(online)}</span>
+          <span className="h-4" />
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
