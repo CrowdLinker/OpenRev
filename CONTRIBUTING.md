@@ -97,7 +97,7 @@ publishes its first version once by hand (`npm publish` in its folder, with 2FA)
 The Swift SDK isn't published anywhere: Swift Package Manager reads `Package.swift` at the root of this repository, and
 its versions are OpenRev's release tags. Its own version, `OpenRev.version`, is what it sends in the user agent.
 
-The Android library is made for Maven Central, as `io.github.crowdlinker:openrev-android`:
+The Android library is `io.github.crowdlinker:openrev-android` in our own Maven repository, `https://openrev.si/maven`:
 [packages/android](packages/android/README.md#releasing) says how a maintainer releases it.
 
 The installer clones `main`, so most changes to OpenRev reach users without a new installer release. Release it only
