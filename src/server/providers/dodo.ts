@@ -1,7 +1,7 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedPayment } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { IMPORT_PAGE, normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import { IMPORT_PAGE, isListed, normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
@@ -337,10 +337,21 @@ export const dodo: PaymentProvider = {
     const payments: NormalizedPayment[] = [];
     // Listed payments don't carry the billing interval, so it's read from each subscription (once per page).
     const subscriptions = new Map<string, Obj | null>();
+    const subscription = async (id: string): Promise<Obj | null> => {
+      if (!subscriptions.has(id)) {
+        const answer = await apiGet<Obj>("Dodo Payments", `${base}/subscriptions/${encodeURIComponent(id)}`, key).catch((err) => {
+          if ((err as { status?: number }).status === 404) return null;
+          throw err;
+        });
+        subscriptions.set(id, answer);
+      }
+      return subscriptions.get(id) ?? null;
+    };
+    const wanted = productFilter(config);
     const sold = new Map<string, Sold>();
     // Nor do they say what was sold once. Ten at a time, so that a page doesn't take a minute.
     const once = new Map<string, Product[]>();
-    if (phase === "payments" && productFilter(config)) {
+    if (phase === "payments" && wanted) {
       const ids = items.filter((d) => !subscriptionsOf(d).length && (num(d.total_amount) ?? 0) > 0).map((d) => String(d.payment_id));
       for (let i = 0; i < ids.length; i += 10)
         await Promise.all(ids.slice(i, i + 10).map(async (id) => once.set(id, inCart(await apiGet<Obj>("Dodo Payments", `${base}/payments/${encodeURIComponent(id)}`, key)))));
@@ -349,19 +360,20 @@ export const dodo: PaymentProvider = {
       if (phase === "payments") {
         const p = paymentFrom(d);
         if (!p) continue;
-        if (p.subscriptionId && (!p.interval || productFilter(config))) {
-          if (!subscriptions.has(p.subscriptionId)) {
-            const url = `${base}/subscriptions/${encodeURIComponent(p.subscriptionId)}`;
-            const sub = await apiGet<Obj>("Dodo Payments", url, key).catch((err) => {
-              if ((err as { status?: number }).status === 404) return null;
-              throw err;
-            });
-            subscriptions.set(p.subscriptionId, sub);
-          }
-          const sub = subscriptions.get(p.subscriptionId);
+        let products = once.get(p.transactionId) ?? [];
+        if (p.subscriptionId && (!p.interval || wanted)) {
+          const sub = await subscription(p.subscriptionId);
           p.interval ??= parseInterval(sub?.payment_frequency_interval, sub?.payment_frequency_count);
+          products = productsOf(sub?.product_id);
+          // A payment can be for several subscriptions. The others are only read while none of its products is listed,
+          // as a Worker on the free plan has few requests left for them.
+          if (wanted)
+            for (const id of subscriptionsOf(d).slice(1)) {
+              if (isListed(wanted, products)) break;
+              products = [...products, ...productsOf((await subscription(id))?.product_id)];
+            }
         }
-        sold.set(p.transactionId, { what: "payment", products: p.subscriptionId ? productsOf(subscriptions.get(p.subscriptionId)?.product_id) : (once.get(p.transactionId) ?? []) });
+        sold.set(p.transactionId, { what: "payment", products });
         payments.push(p);
       } else {
         payments.push(...parseDodoEvent({ type: "refund.succeeded", data: d }).payments);

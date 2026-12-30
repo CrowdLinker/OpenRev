@@ -369,6 +369,11 @@ describe.each(DATABASES)("products to count (%s)", (_name, makeDb) => {
       api["/payments"] = { items: listed };
       api["/refunds"] = { items: [dodo.refund("ra", "a", ""), dodo.refund("rb", "b", "")].map((e: any) => e.data) };
       expect(await importAll(id)).toEqual({ left: 2, sales: ["pay_a", "pay_ren", "ref_ra"] });
+      // One payment for several subscriptions counts if any of them is listed.
+      const several = (n: string, ids: string[]) => ({ ...listed[2], payment_id: `pay_${n}`, subscription_id: null, subscription_ids: ids });
+      for (const [sub, product] of [["sub_b", dodo.b], ["sub_b2", dodo.b], ["sub_a", dodo.a]]) api[`/subscriptions/${sub}`] = { subscription_id: sub, product_id: product };
+      Object.assign(api, { "/payments": { items: [several("mixed", ["sub_b", "sub_a"]), several("theirs", ["sub_b", "sub_b2"]), several("ours", ["sub_a", "sub_b2"])] }, "/refunds": { items: [] } });
+      expect(await importAll(id)).toEqual({ left: 1, sales: ["pay_a", "pay_mixed", "pay_ours", "pay_ren", "ref_ra"] });
       api["/products?page_size=100&page_number=0&archived=false"] = { items: [{ product_id: dodo.a, name: "A" }] };
       api["/products?page_size=100&page_number=0&archived=true"] = { items: [{ product_id: dodo.b, name: "B" }] };
       expect((await call(at("/products"), { body: { provider: "dodo", integration_id: id } })).json).toEqual({ products: [{ id: dodo.a, name: "A", archived: false }, { id: dodo.b, name: "B", archived: true }], more: false });

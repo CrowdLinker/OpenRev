@@ -128,6 +128,7 @@ If one Paddle account sells for several websites, tell each website which produc
 - Paddle's sales name their products, so you don't need a key. With one, you can pick products by name.
 - A refund names only its sale. If that sale isn't stored here, OpenRev looks it up with your key. Without a key, such a refund is left out.
 - A subscription that moves to a product of another website ends here as soon as Paddle bills the change. If you don't bill it at once, that's the next renewal.
+- Paddle's change lists only what changed. If a subscription has several of this website's products, and one of them is replaced by a product of another website, its [MRR](../features/mrr.md) ends here too. It's back with the next renewal. Revenue isn't affected.
 - Something extra on a subscription, such as an add-on, is a product of its own. List it too.
 - An id looks like `pro_01h1vjes1y163xfj1rh1tkfb65`. In Paddle, open **Catalog → Products**. The id of a price (`pri_…`) doesn't work.
 
