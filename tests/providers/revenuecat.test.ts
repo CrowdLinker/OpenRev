@@ -382,6 +382,24 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     expect(await r.goals()).toEqual([]);
   });
 
+  it("counts a sale whose first tries failed, once and on the day it was made", async () => {
+    // Each try has its own time and signature, and the same event.
+    for (const late of [80 * 60_000, 3 * DAY]) {
+      const r = await setUp();
+      const sale = event("INITIAL_PURCHASE");
+      const raw = json(sale);
+      const first = Math.floor(START / 1000);
+      const old = { "x-revenuecat-webhook-signature": `t=${first},v1=${await signHex("SHA-256", "replay-signing-secret", `${first}.${raw}`)}` };
+      // The first try's own signature is too old by then.
+      await expect(r.raw(START + late, raw, old)).rejects.toThrow("401");
+      expect(await r.payments()).toEqual([]);
+      for (let i = 0; i < 2; i++) await r.send(sale, START + late + i * 60_000);
+      const payments = await r.payments();
+      expect(payments).toHaveLength(1);
+      expect(Number(payments[0].ts)).toBe(START);
+    }
+  });
+
   it("stores nothing from a request that isn't signed right", async () => {
     const r = await setUp();
     const raw = json(event("INITIAL_PURCHASE"));

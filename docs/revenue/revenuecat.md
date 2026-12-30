@@ -7,7 +7,7 @@ OpenRev records what your app earns through [RevenueCat](https://www.revenuecat.
 You need:
 
 - OpenRev's SDK in your app: [React Native](../tracking/mobile-apps.md), [Swift](../tracking/ios-and-mac.md) or [Android](../tracking/android.md).
-- A RevenueCat plan with webhooks. RevenueCat's documentation says that's its Pro plan.
+- A RevenueCat plan with webhooks. This may be a paid plan: RevenueCat's documentation says webhooks need its Pro plan.
 
 ## 1. Connect the webhook
 
@@ -103,7 +103,7 @@ A change only applies to later sales. A refund always takes back the same part t
 ### What RevenueCat doesn't tell
 
 - For subscriptions, RevenueCat only reports a refund of the **latest** period.
-- If a webhook is switched off, its events are lost. RevenueCat tries again for about 80 minutes when OpenRev can't be reached.
+- If a webhook is switched off, its events are lost. RevenueCat tries again for about 80 minutes when OpenRev can't be reached. After that, click **Retry** on the event in RevenueCat.
 
 ## What isn't there
 

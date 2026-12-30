@@ -22,6 +22,11 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  *   which were refunded, were trials or were renewals.
  */
 
+/**
+ * RevenueCat tries again for about 80 minutes, but signs every try anew with the time of that try, also when someone
+ * clicks Retry: https://www.revenuecat.com/docs/integrations/webhooks ("Signature timestamp on retries"). So this only
+ * has to cover clocks that are off, and a late try isn't refused.
+ */
 const TOLERANCE_SECONDS = 600;
 
 /** Events that can change something here, to select on the webhook. */
