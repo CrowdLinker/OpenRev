@@ -767,6 +767,19 @@ function IntegrationRow({
         </div>
       )}
       {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
+      {i.add_events && i.enabled && (
+        <details className="mt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer">OpenRev can also show failed payments. For that, add {i.add_events.length} events to your webhook in {provider?.name ?? i.provider}.</summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {i.add_events.map((e) => (
+              <code key={e} className="code">
+                {e}
+              </code>
+            ))}
+          </div>
+          <p className="mt-1.5">Sales come in with or without them. Added them already? This note goes away with the first payment that fails.</p>
+        </details>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -1426,6 +1439,7 @@ function ApiSettings({ site }: { site: Site }) {
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
   payment: "New sale / refund",
+  failed_payment: "Payment failed for good",
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
@@ -1434,7 +1448,7 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
-const REVENUE_ALERT_TYPES = ["payment", "digest"];
+const REVENUE_ALERT_TYPES = ["payment", "failed_payment", "digest"];
 /** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
 const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
@@ -1452,7 +1466,7 @@ function AlertSettings({ site }: { site: Site }) {
       </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, answers to forms, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), bills that stay unpaid, goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1644,6 +1658,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
               <Toggle checked={config.includeRefunds !== false} onChange={(v) => set("includeRefunds", v)} label="Include refunds" />
             </div>
           </div>
+        )}
+        {type === "failed_payment" && (
+          <p className="text-sm text-zinc-500">Once for each bill of a subscription that failed, when your payment provider has stopped trying. Works with Stripe so far. Your customers get nothing from OpenRev.</p>
         )}
         {type === "goal" && (
           <Field label="Goal">

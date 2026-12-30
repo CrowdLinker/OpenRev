@@ -10,6 +10,7 @@ import { retentionGroup, retentionReport } from "../services/customer-retention"
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { installGroup, installReport } from "../services/installs";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
@@ -122,6 +123,12 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
   },
   {
+    name: "get_failed_payments",
+    description:
+      "Payments that failed and refunds in a period, by channel, source or campaign: people with a subscription bill that failed (bill_people), how many of them paid since (bill_paid_later), how many still owe one (open_people) and how much (open_amount); apart from that, people whose first purchase failed (first_people) and how many bought after all (first_paid_later); the most common reason of each, and refunds as a share of sales (refunded_share). Never add up bills and first purchases: nobody owes a first purchase. reasons has the reasons of everyone. A payment that was paid within an hour isn't in here. None of this is part of revenue, so never subtract it. Only Stripe and Paddle report failed payments so far, from when the webhook got the events. above_limit are failed first purchases that were only counted, usually someone trying out stolen cards.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
+  },
+  {
     name: "get_revenue_traced",
     description:
       "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
@@ -192,7 +199,7 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
   "get_timing",
   "get_site_health",
@@ -235,7 +242,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -309,6 +316,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_profit":
       return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
+    case "get_failed_payments":
+      return { range: rangeInfo(q, "payments"), ...money, ...(await failedReport(rt.db, q, failedGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":

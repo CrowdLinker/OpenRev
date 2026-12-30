@@ -15,7 +15,7 @@ import { memberAlertScope, removeWithAlerts } from "../services/account-email";
 import { asksBuyers } from "../../shared/forms";
 import { getForm } from "../services/forms";
 import { answerAlertProblem, BUYERS_ONLY, cleanAnswerAlert, leftOutJobs, takeLeftOut } from "../services/answer-alerts";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, PAYMENT_ALERT_TYPES, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
@@ -1021,7 +1021,7 @@ export function siteRoutes() {
     ]);
     // Payment alerts are logged with their amount, and alerts about answers from buyers tell how many there are: without
     // revenue, the history only keeps the other alerts.
-    const others = new Set(alerts.filter((a) => a.type !== "payment" && !(a.type === "answer" && needsRevenue(a.type, JSON.parse(a.config || "{}")))).map((a) => a.id));
+    const others = new Set(alerts.filter((a) => !PAYMENT_ALERT_TYPES.includes(a.type) && !(a.type === "answer" && needsRevenue(a.type, JSON.parse(a.config || "{}")))).map((a) => a.id));
     const keys = alertKeys(c.get("rt"));
     return c.json({
       alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),
@@ -1229,7 +1229,7 @@ export function siteRoutes() {
   app.get("/sites/:siteId/export/:kind", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
-    if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
+    if (["payments", "failed_payments", "costs"].includes(kind) && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
     if (!(EXPORT_KINDS as readonly string[]).includes(kind)) fail(404, "Unknown export");
     const range = exportRange(site, c.req.query("from"), c.req.query("to"));
     const days = `${range.fromDay ? `-from-${range.fromDay}` : ""}${range.toDay ? `-to-${range.toDay}` : ""}`;
@@ -1240,7 +1240,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
+  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
