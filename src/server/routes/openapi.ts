@@ -184,6 +184,15 @@ export function openApiSpec(base: string) {
           responses: ok("Rows, with their totals in `totals`"),
         },
       },
+      "/analytics/timing": {
+        get: {
+          summary: "Visitors and purchases by weekday and hour, and new against returning visitors",
+          description:
+            "Hours are in the website's timezone. Each grid has 24 numbers per weekday, `times` says how often each hour was in the range, and `enough` is false while it's too early to read a pattern.",
+          parameters: rangeParams,
+          responses: ok("New and returning visitors, and the grids"),
+        },
+      },
       "/analytics/traced": {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",

@@ -143,6 +143,45 @@ Each row: `value`, `meta` (favicon domain for sources, country code for regions/
 
 DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/analytics/countries`, `/analytics/regions`, `/analytics/cities`, `/analytics/devices`, `/analytics/browsers`, `/analytics/operating-systems`, `/analytics/campaigns`, `/analytics/hostnames`, `/analytics/exit-clicks`, `/analytics/channels`, `/analytics/goals`.
 
+### `GET /analytics/timing`
+
+[Who comes back, and when people come and buy](../features/dashboard.md#who-comes-back-and-when-people-buy).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "new": { "visitors": 1290, "revenue": 214000, "payments": 21, "customers": 21, "conversion_rate": 0.016, "revenue_per_visitor": 165.9 },
+    "returning": { "visitors": 242, "revenue": 84000, "payments": 9, "customers": 8, "conversion_rate": 0.033, "revenue_per_visitor": 347.1 },
+    "unknown": { "revenue": 0, "payments": 0, "customers": 0 },
+    "renewal_revenue": 119200, "refunds": 4900,
+    "hours": {
+      "visitors": {
+        "from": 1790395200000, "from_date": "2026-09-26", "enough": true, "missing": null, "total": 1904,
+        "times": { "monday": [4, 4, "..."], "...": "..." },
+        "visitors": { "monday": [11, 5, "..."], "...": "..." }
+      },
+      "payments": {
+        "from": 1790395200000, "from_date": "2026-09-26", "enough": false, "missing": "amount", "total": 30,
+        "times": { "...": "..." }, "payments": { "...": "..." }, "revenue": { "...": "..." }
+      }
+    }
+  },
+  "currency": "USD",
+  "range": { "...": "as in /analytics/overview" }
+}
+```
+
+- `new` and `returning`: a visitor is new when their first visit was in the range. With a filter that's still their first visit to the website, not the first one that matches, so `new.visitors` can differ a little from `new_visitors` in the overview. Both are `null` in [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode).
+- Their `revenue` is purchases only. `new` + `returning` + `unknown` (sales without a known visitor) + `renewal_revenue` − `refunds` is the revenue of the overview. In cookieless mode all purchases are in `unknown`.
+- Each grid has 24 numbers per weekday, from midnight to 11 pm on the clock of the website's timezone.
+- `times` says how often that hour was in the range. Divide by it before you compare hours. A day when the clocks change has one hour more or one less.
+- `total` is the sum of the grid. Someone who comes at two different hours counts in both, so it's more than the visitors. `hours.visitors.people` counts each visitor once, and is an estimate when old days are read from their totals.
+- `enough` is `false` while it's too early to read a pattern, and `missing` says why: `amount` (fewer than 500 visitors, each counted once, or 100 purchases) or `days` (less than 2 weeks).
+- `from` and `from_date` say where the counting starts: at the start of the range, or at the first visit or purchase that OpenRev has. They're `null` when there's none.
+- Imported history isn't included: it has no hours. If you changed the website's timezone to one that differs by half an hour, older days with only hourly totals can be off by that half hour.
+- Keys that can't see revenue get the visitors only.
+
 ### `GET /analytics/mrr`
 
 Monthly recurring revenue for the range, from subscription payments ([how it's computed](../features/mrr.md)). `data.summary` has:
@@ -511,6 +550,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

@@ -129,10 +129,10 @@ export const isDashboardRoute = (path: string) => !/\.[a-z0-9]{2,5}$/i.test(path
 
 /**
  * Serves a static file from an assets binding (Cloudflare Workers Static Assets), with the dashboard's HTML rewritten
- * for the prefix. Dashboard routes get the HTML of "/" directly, so this works whatever the binding does for paths it
+ * for the prefix, after `page` has. Dashboard routes get the HTML of "/" directly, so this works whatever the binding does for paths it
  * doesn't have.
  */
-export async function serveAsset(assets: AssetsBinding, request: Request, basePath: string): Promise<Response> {
+export async function serveAsset(assets: AssetsBinding, request: Request, basePath: string, page: (html: string) => string = (html) => html): Promise<Response> {
   const url = new URL(request.url);
   let target = request;
   if (isDashboardRoute(url.pathname)) {
@@ -149,6 +149,6 @@ export async function serveAsset(assets: AssetsBinding, request: Request, basePa
   headers.delete("etag");
   const html = request.method === "HEAD" ? null : await res.text();
   if (html !== null) headers.set("Content-Security-Policy", await pagePolicy(html, url.pathname));
-  const body = html === null ? null : withBaseHref(html, basePath);
+  const body = html === null ? null : withBaseHref(page(html), basePath);
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }
