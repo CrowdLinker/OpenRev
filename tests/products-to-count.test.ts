@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { countsHere } from "../src/server/providers/products";
 import { d1Db } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -360,4 +361,14 @@ describe.each(DATABASES)("products to count with Stripe (%s)", (_name, makeDb) =
     await call(at(`/${id}`), { method: "DELETE" });
     expect(await kept()).toBeNull();
   });
+});
+
+it("answers for a list of products: yes, no with the reason, or unknown", () => {
+  const config = { productIds: "prod_A" };
+  const [a, b] = [{ id: "prod_a" }, { id: "prod_B" }];
+  expect(countsHere({}, { what: "payment", products: [] })).toEqual({ counts: true });
+  expect(countsHere(config, { what: "payment", products: [b, a] })).toEqual({ counts: true });
+  expect(countsHere(config, { what: "payment", products: [b] })).toEqual({ counts: false, reason: "payment for product prod_B, which isn't in Products to count" });
+  expect(countsHere(config, { what: "payment", products: [] })).toEqual({ counts: "unknown", reason: "payment has no product, and Products to count is set" });
+  expect(countsHere(config, { what: "payment", products: [b], more: true })).toMatchObject({ counts: "unknown" });
 });

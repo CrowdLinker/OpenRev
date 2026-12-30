@@ -53,9 +53,20 @@ export function withProduct(productIds: string | undefined, id: string): string 
 }
 
 /** Why a sale isn't counted. It goes into the answer to the webhook, which the provider shows in its list of deliveries. */
-export function whyNot(what: string, products: Product[]): string {
+function whyNot(what: string, products: Product[]): string {
   if (!products.length) return `${what} has no product, and Products to count is set`;
   return `${what} for product ${[...new Set(products.map((p) => p.id))].join(", ")}, which isn't in Products to count`;
+}
+
+/**
+ * What the list says about these products: yes, no with the reason, or "unknown" when it can't tell. That's a sale
+ * without a product, or with `more` than are given: services/products.ts then looks for other signs. Without a list
+ * everything counts.
+ */
+export function countsHere(config: ProviderConfig, { what, products, more }: { what: string; products: Product[]; more?: boolean }): { counts: true } | { counts: false | "unknown"; reason: string } {
+  const list = productFilter(config);
+  if (!list || isListed(list, products)) return { counts: true };
+  return { counts: products.length && !more ? false : "unknown", reason: whyNot(what, products) };
 }
 
 /** Products from ids as they come in payloads, without what's missing. */
