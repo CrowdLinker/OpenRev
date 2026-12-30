@@ -139,7 +139,8 @@ describe.each([
       const [a, b] = [query(raw, from, to), query(rolled, from, to)];
       expect(splitRange(b.site, b.range.from, b.range.to)).not.toBeNull();
       const [x, y] = [await timingReport(db, a, NOW), await timingReport(db, b, NOW)];
-      expect(y.hours).toEqual(x.hours);
+      expect({ ...y.hours, visitors: { ...y.hours.visitors, people: 0 } }).toEqual({ ...x.hours, visitors: { ...x.hours.visitors, people: 0 } });
+      expect(Math.abs(y.hours.visitors.people - x.hours.visitors.people)).toBeLessThanOrEqual(Math.max(2, x.hours.visitors.people * 0.05));
       expect(y.new).toEqual(x.new);
       // All visitors are an estimate over many days, and the returning ones are what's left without the new ones.
       const visitors = x.new!.visitors + x.returning!.visitors;
@@ -229,16 +230,38 @@ describe.each([
 
   it("says when it's too early to read a pattern", async () => {
     const whole = (await timingReport(db, query(raw, "2026-09-07", "2026-11-20"), NOW)).hours;
-    expect(whole.visitors.total).toBeGreaterThan(MIN_VISITORS);
+    expect(whole.visitors.people).toBeGreaterThanOrEqual(MIN_VISITORS);
     expect([whole.visitors.enough, whole.visitors.missing]).toEqual([true, null]);
     expect(whole.payments!.total).toBeLessThan(MIN_PURCHASES);
     expect([whole.payments!.enough, whole.payments!.missing]).toEqual([false, "amount"]);
     const week = (await timingReport(db, query(raw, "2026-11-01", "2026-11-07"), NOW)).hours;
     expect(week.visitors.enough).toBe(false);
     // Plenty of visitors in one week still is one week.
-    const busy = { ...db, all: (async (sql: string, params?: never[]) => (await db.all(sql, params)).map((r) => ("cell" in r && "visitors" in r ? { ...r, visitors: Number(r.visitors) * 100 } : r))) as Database["all"] };
+    const busy = { ...db, all: (async (sql: string, params?: never[]) => (await db.all(sql, params)).map((r) => ("cell" in r && "visitors" in r ? { ...r, visitors: Number(r.visitors) * 100 } : r))) as Database["all"], first: (async (sql: string, params?: never[]) => {
+      const r = await db.first<Record<string, unknown>>(sql, params);
+      return r && "new_visitors" in r ? { ...r, visitors: Number(r.visitors) * 100 } : r;
+    }) as Database["first"] };
     expect((await timingReport(busy, query(raw, "2026-11-01", "2026-11-07"), NOW)).hours.visitors.missing).toBe("days");
     expect((await timingReport(busy, query(raw, "2026-11-01", "2026-11-14"), NOW)).hours.visitors.enough).toBe(true);
+  });
+
+  it("counts regulars once when it says whether there's enough, also in cookieless mode", async () => {
+    await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES ('regulars', 'r.com', 'R', 'Asia/Kolkata', 'USD', '{}', 0)");
+    // 40 people who come at the same hour on each of 20 days. The first is there at 06:15 in Kolkata.
+    const first = Date.UTC(2026, 9, 1, 0, 45);
+    for (let d = 0; d < 20; d++)
+      await db.run(
+        `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, is_new) VALUES ${Array.from({ length: 40 }, (_, i) => `('r${d}-${i}', 'regulars', 'r${i}', ${first + d * DAY}, ${first + d * DAY}, 'Direct', ${d ? 0 : 1})`).join(", ")}`,
+      );
+    const site = (await getSite(db, "regulars"))!;
+    for (const cookieless of [false, true]) {
+      const q = query({ ...site, settings: { ...site.settings, cookieless } }, "2026-10-01", "2026-10-20", { timezone: "Asia/Kolkata" });
+      const { visitors } = (await timingReport(db, q, NOW)).hours;
+      expect(visitors).toMatchObject({ total: 800, people: 40, enough: false, missing: "amount" });
+      // The hour on their clock: from 06:00, so the hour from 5 on that Thursday isn't in it.
+      expect(visitors.from).toBe(Date.UTC(2026, 9, 1, 0, 30));
+      expect(visitors.times.thursday.slice(4, 8)).toEqual([2, 2, 3, 3]);
+    }
   });
 
   it("doesn't count hours that are still to come", async () => {

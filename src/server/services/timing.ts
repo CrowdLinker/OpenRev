@@ -62,7 +62,8 @@ export interface TimingReport {
   renewal_revenue: number;
   refunds: number;
   hours: {
-    visitors: Grid & { total: number; visitors: Week };
+    /** `total` adds up the hours, so who came in two of them is in it twice. `people` counts them once: that's what `enough` goes by. */
+    visitors: Grid & { total: number; people: number; visitors: Week };
     /** Purchases, without renewals. The whole of it is revenue data (lib/revenue.ts). */
     payments: (Grid & { total: number; payments: Week; revenue: Week }) | null;
   };
@@ -104,8 +105,8 @@ function grid(tz: string, first: number | null, from: number, to: number, total:
   return { from: start, from_date: formatLocalDate(tz, start), enough: !missing, missing, times: week(hoursOfWeek(tz, start, to)) };
 }
 
-/** The hours of the first visit that OpenRev counted itself and of the first purchase. */
-async function firstTimes(db: Database, siteId: string, revenue: boolean): Promise<{ visit: number | null; purchase: number | null }> {
+/** The hours, on the website's clock, of the first visit that OpenRev counted itself and of the first purchase. */
+async function firstTimes(db: Database, siteId: string, tz: string, revenue: boolean): Promise<{ visit: number | null; purchase: number | null }> {
   const purchase = revenue ? "(SELECT MIN(ts) FROM payments WHERE site_id = ? AND type = 'new')" : "NULL";
   const row = await db.first<Record<"visit" | "hour" | "purchase", number | null>>(
     `SELECT (SELECT MIN(started_at) FROM sessions WHERE site_id = ?) AS visit,
@@ -114,7 +115,10 @@ async function firstTimes(db: Database, siteId: string, revenue: boolean): Promi
   );
   const hour = (...times: (number | null | undefined)[]) => {
     const known = times.filter((t) => t !== null && t !== undefined).map(Number);
-    return known.length ? Math.floor(Math.min(...known) / HOUR) * HOUR : null;
+    if (!known.length) return null;
+    const time = Math.min(...known);
+    const { offset } = offsetSegments(tz, time, time + 1)[0];
+    return Math.floor((time + offset) / HOUR) * HOUR - offset;
   };
   return { visit: hour(row?.visit, row?.hour), purchase: hour(row?.purchase) };
 }
@@ -153,17 +157,15 @@ export async function timingReport(db: Database, q: StatsQuery, now = Date.now()
   const credited = hasFilters ? `JOIN sessions s ON s.id = p.${attributionColumn(site, q.attribution)}` : "";
 
   const [first, who, rolled, raw, buyers, bought] = await Promise.all([
-    firstTimes(db, site.id, withRevenue),
-    !comesBack
-      ? null
-      : split
-        ? periodTotals(db, site, split)
-        : db.first<Record<string, number>>(
-            `SELECT COUNT(*) AS visitors, SUM(CASE WHEN d.is_new = 1 THEN 1 ${hasFilters ? `WHEN ${firstVisit("d.visitor_id")} THEN 1 ` : ""}ELSE 0 END) AS new_visitors
-             FROM (SELECT s.visitor_id AS visitor_id, MAX(s.is_new) AS is_new FROM sessions s
-                   WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ?${f.sql} GROUP BY s.visitor_id) d`,
-            [...(hasFilters ? [site.id] : []), site.id, from, q.range.to, ...f.params],
-          ),
+    firstTimes(db, site.id, tz, withRevenue),
+    split
+      ? periodTotals(db, site, split)
+      : db.first<Record<string, number>>(
+          `SELECT COUNT(*) AS visitors, SUM(CASE WHEN d.is_new = 1 THEN 1 ${hasFilters ? `WHEN ${firstVisit("d.visitor_id")} THEN 1 ` : ""}ELSE 0 END) AS new_visitors
+           FROM (SELECT s.visitor_id AS visitor_id, MAX(s.is_new) AS is_new FROM sessions s
+                 WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ?${f.sql} GROUP BY s.visitor_id) d`,
+          [...(hasFilters ? [site.id] : []), site.id, from, q.range.to, ...f.params],
+        ),
     split
       ? db.all<Record<string, unknown>>(
           `SELECT ${cellSql("r.ts", segments)} AS cell, SUM(r.visitors) AS visitors FROM rollup_hours r
@@ -206,18 +208,19 @@ export async function timingReport(db: Database, q: StatsQuery, now = Date.now()
     const b = purchases(name);
     return { visitors, ...b, conversion_rate: visitors ? Math.min(1, b.customers / visitors) : 0, revenue_per_visitor: visitors ? b.revenue / visitors : 0 };
   };
+  const people = num(who?.visitors);
   const newVisitors = num(who?.new_visitors);
   const visitors = cells([...rolled, ...raw], "visitors");
   const payments = cells(bought, "payments");
   const [came, paid] = [sum(visitors), sum(payments)];
   return {
     new: comesBack ? group("new", newVisitors) : null,
-    returning: comesBack ? group("returning", Math.max(0, num(who?.visitors) - newVisitors)) : null,
+    returning: comesBack ? group("returning", Math.max(0, people - newVisitors)) : null,
     unknown: withRevenue ? purchases("unknown") : null,
     renewal_revenue: revenueOf("renewal"),
     refunds: -revenueOf("refund") || 0,
     hours: {
-      visitors: { ...grid(tz, first.visit, from, to, came, MIN_VISITORS), total: came, visitors: week(visitors) },
+      visitors: { ...grid(tz, first.visit, from, to, people, MIN_VISITORS), total: came, people, visitors: week(visitors) },
       payments: withRevenue ? { ...grid(tz, first.purchase, from, to, paid, MIN_PURCHASES), total: paid, payments: week(payments), revenue: week(cells(bought, "revenue")) } : null,
     },
   };

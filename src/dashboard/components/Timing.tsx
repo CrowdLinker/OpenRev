@@ -1,5 +1,5 @@
 import { CalendarClock, History } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
@@ -38,7 +38,7 @@ interface TimingReport {
   unknown: Buyers | null;
   renewal_revenue?: number;
   refunds?: number;
-  hours: { visitors: Grid & { visitors: Week }; payments?: (Grid & { payments: Week; revenue: Week }) | null };
+  hours: { visitors: Grid & { people: number; visitors: Week }; payments?: (Grid & { payments: Week; revenue: Week }) | null };
 }
 
 /** True once the element is close to the screen. These reports are at the bottom, and read all visits of the period. */
@@ -143,6 +143,8 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
   const [q] = useDashQuery();
   const [picked, setPicked] = useState<"visitors" | "revenue">("visitors");
   const [at, setAt] = useState<{ day: (typeof DAYS)[number]; hour: number } | null>(null);
+  /** Where the Tab key gets into the grid. From there the arrow keys go on, so it isn't 168 stops. */
+  const [stop, setStop] = useState<{ day: (typeof DAYS)[number]; hour: number }>({ day: DAYS[0], hour: 0 });
   const sales = canSeeRevenue ? d.hours.payments : null;
   const what = sales && picked === "revenue" ? "revenue" : "visitors";
   const grid = what === "revenue" ? sales! : d.hours.visitors;
@@ -152,16 +154,32 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
   const show = (n: number) => (what === "revenue" ? money(n, d.currency) : n > 0 && n < 10 ? String(Number(n.toFixed(1))) : num(n));
   const imported = !q.filters.length && (meta?.imports ?? []).some((i) => i.date_from <= d.range.toDate && d.range.fromDate <= i.date_to);
 
+  const soFar = what === "revenue" ? sales!.total : d.hours.visitors.people;
+  /** All about an hour, after its name. */
+  const about = (day: (typeof DAYS)[number], h: number) => {
+    const times = grid.times[day][h];
+    if (!times) return "not in this period.";
+    const n = sales?.payments[day][h] ?? 0;
+    return `${show(per(day, h))} ${what === "revenue" ? "on average" : "visitors on average"}, ${show(amount[day][h])} in all${what === "revenue" ? ` from ${num(n, false)} ${n === 1 ? "sale" : "sales"}` : ""}. This hour was in here ${times === 1 ? "once" : `${times} times`}.`;
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTableElement>) => {
+    const by = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0], Home: [0, -24], End: [0, 24] }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const row = Math.min(6, Math.max(0, DAYS.indexOf(stop.day) + by[0]));
+    const col = Math.min(23, Math.max(0, stop.hour + by[1]));
+    e.currentTarget.querySelector<HTMLElement>(`[data-hour="${row}-${col}"]`)?.focus();
+  };
+
   let summary: ReactNode;
   if (!grid.total) summary = what === "revenue" ? "No sales in this period." : "No visitors in this period.";
   else if (grid.missing === "amount")
-    summary = `Too early to read a pattern: ${num(grid.total, false)} ${what === "revenue" ? (grid.total === 1 ? "sale" : "sales") : grid.total === 1 ? "visitor" : "visitors"} so far. Wait for about ${what === "revenue" ? 100 : 500}, or pick a longer period.`;
+    summary = `Too early to read a pattern: ${num(soFar, false)} ${what === "revenue" ? (soFar === 1 ? "sale" : "sales") : soFar === 1 ? "visitor" : "visitors"} so far. Wait for about ${what === "revenue" ? 100 : 500}, or pick a longer period.`;
   else if (grid.missing === "days") summary = "Too early to read a pattern: every weekday should be in here at least twice. Pick 2 weeks or more.";
   else {
     const top = busiest(amount, grid.times);
     summary = `${what === "revenue" ? "Most revenue comes" : "Most visitors come"} on ${dayName(top.day)}s, and between ${hour(top.hour)} and ${hour(top.hour + 1)}.`;
   }
-  const times = at ? grid.times[at.day][at.hour] : 0;
   return (
     <>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -180,9 +198,9 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
         )}
       </div>
       <p className={cx("mb-3 text-xs", grid.enough ? "text-zinc-500" : "text-amber-700 dark:text-amber-400")}>{summary}</p>
-      <table className="w-full table-fixed border-separate border-spacing-px sm:border-spacing-0.5" onPointerLeave={() => setAt(null)}>
+      <table className="w-full table-fixed border-separate border-spacing-px sm:border-spacing-0.5" role="grid" onPointerLeave={() => setAt(null)} onKeyDown={onKeyDown}>
         <caption className="sr-only">
-          {what === "revenue" ? "Revenue" : "Visitors"} per weekday and hour, on average, in the timezone {d.range.timezone}
+          {what === "revenue" ? "Revenue" : "Visitors"} per weekday and hour, on average, in the timezone {d.range.timezone}. The arrow keys go from hour to hour.
         </caption>
         <thead>
           <tr>
@@ -199,7 +217,7 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
           </tr>
         </thead>
         <tbody>
-          {DAYS.map((day) => (
+          {DAYS.map((day, row) => (
             <tr key={day}>
               <th scope="row" className="p-0 text-left text-[11px] font-normal text-zinc-500">
                 {dayName(day).slice(0, 3)}
@@ -210,13 +228,21 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
                 return (
                   <td
                     key={h}
-                    className={cx("relative h-6 overflow-hidden rounded-[3px] p-0 sm:h-7", grid.times[day][h] ? "bg-zinc-100 dark:bg-zinc-800" : "bg-transparent", here && "ring-2 ring-zinc-900 dark:ring-white")}
+                    role="gridcell"
+                    data-hour={`${row}-${h}`}
+                    tabIndex={stop.day === day && stop.hour === h ? 0 : -1}
+                    className={cx("relative h-6 outline-none overflow-hidden rounded-[3px] p-0 sm:h-7", grid.times[day][h] ? "bg-zinc-100 dark:bg-zinc-800" : "bg-transparent", here && "ring-2 ring-zinc-900 dark:ring-white")}
                     onPointerEnter={() => setAt({ day, hour: h })}
                     onClick={() => setAt({ day, hour: h })}
+                    onFocus={() => {
+                      setStop({ day, hour: h });
+                      setAt({ day, hour: h });
+                    }}
+                    onBlur={() => setAt(null)}
                   >
                     {/* From 0.15 on, so that a little can be told from nothing. */}
                     {n > 0 && <span className={cx("absolute inset-0", what === "revenue" ? "bg-money-500" : "bg-brand-500")} style={{ opacity: 0.15 + 0.85 * (n / max) }} />}
-                    <span className="sr-only">{show(n)}</span>
+                    <span className="sr-only">{about(day, h)}</span>
                   </td>
                 );
               })}
@@ -230,14 +256,7 @@ function Hours({ d, loading }: { d: TimingReport; loading: boolean }) {
             <span className="font-medium text-zinc-700 dark:text-zinc-300">
               {dayName(at.day)}, {hour(at.hour)} to {hour(at.hour + 1)}:
             </span>{" "}
-            {times ? (
-              <>
-                {show(per(at.day, at.hour))} {what === "revenue" ? "on average" : "visitors on average"}, {show(amount[at.day][at.hour])} in all
-                {what === "revenue" && ` from ${num(sales!.payments[at.day][at.hour], false)} ${sales!.payments[at.day][at.hour] === 1 ? "sale" : "sales"}`}. This hour was in here {times === 1 ? "once" : `${times} times`}.
-              </>
-            ) : (
-              "not in this period."
-            )}
+            {about(at.day, at.hour)}
           </>
         ) : (
           <>

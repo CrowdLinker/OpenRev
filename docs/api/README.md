@@ -176,8 +176,8 @@ DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/
 - Their `revenue` is purchases only. `new` + `returning` + `unknown` (sales without a known visitor) + `renewal_revenue` − `refunds` is the revenue of the overview. In cookieless mode all purchases are in `unknown`.
 - Each grid has 24 numbers per weekday, from midnight to 11 pm on the clock of the website's timezone.
 - `times` says how often that hour was in the range. Divide by it before you compare hours. A day when the clocks change has one hour more or one less.
-- `total` is the sum of the grid. Someone who comes at two different hours counts in both, so it's more than the visitors.
-- `enough` is `false` while it's too early to read a pattern, and `missing` says why: `amount` (fewer than 500 visitors or 100 purchases) or `days` (less than 2 weeks).
+- `total` is the sum of the grid. Someone who comes at two different hours counts in both, so it's more than the visitors. `hours.visitors.people` counts each visitor once, and is an estimate when old days are read from their totals.
+- `enough` is `false` while it's too early to read a pattern, and `missing` says why: `amount` (fewer than 500 visitors, each counted once, or 100 purchases) or `days` (less than 2 weeks).
 - `from` and `from_date` say where the counting starts: at the start of the range, or at the first visit or purchase that OpenRev has. They're `null` when there's none.
 - Imported history isn't included: it has no hours. If you changed the website's timezone to one that differs by half an hour, older days with only hourly totals can be off by that half hour.
 - Keys that can't see revenue get the visitors only.
