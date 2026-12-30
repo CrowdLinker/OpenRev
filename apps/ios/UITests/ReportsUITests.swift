@@ -215,16 +215,23 @@ final class ReportsUITests: AppTestCase {
         // The sheet is half a screen at first.
         app.navigationBars["Cities"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
         let list = app.collectionViews.containing(NSPredicate(format: "identifier == 'value'")).firstMatch
+        // On iPhones the search field lies over the end of the list. A tap on it opens the keyboard, and then nothing scrolls.
+        let search = app.searchFields.firstMatch
+        let end = search.exists && search.frame.minY > app.frame.midY ? search.frame.minY - 12 : app.frame.maxY
         var chosen: Set<String> = []
         for _ in 0..<12 where chosen.count < 20 {
             for value in values.allElementsBoundByIndex where chosen.count < 20 {
-                guard value.exists, value.isHittable, !value.isSelected, !chosen.contains(value.label) else { continue }
+                guard value.exists, value.frame.maxY < end, value.isHittable, !value.isSelected, !chosen.contains(value.label) else { continue }
                 let label = value.label
                 value.tap()
-                // A tap at the list's edge can land on the search field.
+                // The list may still move, and then the tap lands on another one.
                 if values.matching(NSPredicate(format: "label == %@ AND selected == true", label)).firstMatch.exists { chosen.insert(label) }
             }
-            if chosen.count < 20 { list.swipeUp(velocity: .slow) }
+            // Less than a screen, without a swing: there are hardly more than twenty, so none may be skipped.
+            if chosen.count < 20 {
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)), to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
         }
         XCTAssertEqual(chosen.count, 20)
         let off = values.matching(NSPredicate(format: "selected == false")).firstMatch
