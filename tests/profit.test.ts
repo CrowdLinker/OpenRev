@@ -155,6 +155,37 @@ describe.each(DATABASES)("profit (%s)", (_name, makeDb) => {
     expect(await on("2026-07-03")).toMatchObject({ new_customers_revenue: 2000, payback_days: 30 });
   });
 
+  it.each([["since the first payment", false], ["with older payments", true]])("gives a renewal and a refund that only name their subscription to who started it (%s)", async (_when, older) => {
+    const plan = (visitor: string, sub: string) => rt.db.run("UPDATE payments SET subscription_id = ? WHERE visitor_id = ?", [sub, visitor]);
+    /** These only say which subscription they're for. */
+    const nameless = (visitor: string) => rt.db.run("UPDATE payments SET visitor_id = NULL, first_session_id = NULL, last_session_id = NULL, touch_session_id = NULL WHERE visitor_id = ? AND type <> 'new'", [visitor]);
+    const [a, b] = [await visit("a", "2026-06-02"), await visit("b", "2026-06-03", { channel: "Email" })];
+    await pay("a", "2026-06-02", 1000, a);
+    await pay("a", "2026-07-02", 1000, a, "renewal");
+    await pay("a", "2026-08-01", 1000, a, "renewal");
+    await pay("b", "2026-06-03", 1000, b);
+    await pay("b", "2026-07-03", 1000, b, "renewal");
+    await pay("b", "2026-07-04", -1000, b, "refund");
+    await plan("a", "sub_a");
+    await plan("b", "sub_b");
+    if (older) {
+      // Started before the period: what it pays in it is nobody's who was won in it.
+      await pay("old", "2026-05-01", 9000, await visit("old", "2026-05-01"));
+      await pay("old", "2026-06-05", 9000, null, "renewal");
+      await plan("old", "sub_old");
+    }
+    await cost({ amount: 25, date: "2026-06-02", channel: "Paid Search", source: "Google" });
+    await cost({ amount: 15, date: "2026-06-02", channel: "Email" });
+    const back = async () => (await report("channel")).rows.filter((r) => r.cost).map((r) => [r.value, r.new_customers, r.new_customers_revenue, r.paid_back, r.payback_days]).sort();
+    const known = await back();
+    expect(known).toEqual([["Email", 1, 1000, 1000 / 1500, null], ["Paid Search", 1, 3000, 1.2, 60]]);
+    for (const v of ["a", "b", "old"]) await nameless(v);
+    expect(await back()).toEqual(known);
+    // Another provider can have the same id.
+    await rt.db.run("UPDATE payments SET provider = 'stripe' WHERE visitor_id IS NULL AND subscription_id = 'sub_a'");
+    expect(await back()).toEqual([known[0], ["Paid Search", 1, 1000, 0.4, null]]);
+  });
+
   it("isn't paid back when refunds took the money away again", async () => {
     const a = await visit("a", "2026-06-02");
     await pay("a", "2026-06-02", 3000, a);
