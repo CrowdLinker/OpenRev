@@ -152,12 +152,12 @@ export function LeftOutSale({ siteId, integration: i, provider, onChange }: { si
         <PackageX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
         <div className="min-w-0 space-y-1.5">
           <p className="break-words">
-            Last sale left out: {products.length ? products.map((p) => p.name || p.id).join(", ") : "a sale without a product"}, {timeAgo(at)}.{" "}
+            Last sale left out: {products.length ? <b className="font-medium">{products.map((p) => p.name || p.id).join(" + ")}</b> : "one without a product"} ({timeAgo(at)}).{" "}
             {products.length ? "It isn't in Products to count." : "Nothing shows that it was sold on this website."}
           </p>
           {products.map((p) => (
             <Button key={p.id} size="sm" loading={busy === p.id} disabled={!!busy} onClick={() => add(p.id)}>
-              Count {p.name || p.id} from now on
+              {products.length > 1 ? `Count ${p.name || p.id}` : "Count this product"}
             </Button>
           ))}
           {products.length > 0 && provider.supportsImport && <p className="text-zinc-500">To add this sale too, import your history afterwards.</p>}

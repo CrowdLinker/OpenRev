@@ -250,6 +250,6 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   }
   if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
-  return { imported, tests, left_out: page.left, nextCursor: page.nextCursor };
+  return { imported, tests, ...(page.left ? { left_out: page.left } : {}), nextCursor: page.nextCursor };
 }
 

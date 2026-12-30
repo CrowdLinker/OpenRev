@@ -339,7 +339,7 @@ describe.each(DATABASES)("products to count with Stripe (%s)", (_name, makeDb) =
     do {
       const r: any = await call(at(`/${id}/import`), { body: { cursor } });
       expect(r.status, JSON.stringify(r.json)).toBe(200);
-      left += r.json.left_out;
+      left += r.json.left_out ?? 0;
       cursor = r.json.nextCursor;
     } while (cursor);
     expect(await sales()).toEqual(["in_a 1000", "in_long 1000", "pi_a 700", "pi_long 700", "pi_mine 700", "refund_ch_a -100", "refund_ch_in -100"]);

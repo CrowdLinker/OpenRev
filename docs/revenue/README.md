@@ -68,6 +68,24 @@ Some sales don't say how well your set-up works, so the share leaves them out an
 
 Members who can't see revenue don't see it, and neither do share links.
 
+## Several products in one account
+
+One account at your payment provider can sell for several websites, two apps for example. Each website that's connected to it then gets the sales of both. **Products to count** tells a website which products are its own. It works with [Stripe](stripe.md#products-to-count) and [Polar](polar.md#several-products-in-one-organization).
+
+Connect each website, and set its products under **Settings → Revenue**, while you connect or later with **Edit**. If OpenRev has a key, click **Pick from your products** and choose them by name. You can also paste their ids, one per line or separated by commas. List every product of the website, up to 50: monthly and yearly plans, one-time offers, add-ons. Leave the list empty to count everything.
+
+With a list set:
+
+- **A sale counts when one of its products is listed, and then in full.** OpenRev doesn't split a sale, because its tax, discounts and refunds belong to all of it. So if one checkout sells a product of each of your websites, both count the whole amount.
+- **A renewal goes by its own product.** When a subscription moves to a product of another website, it ends here at that moment, also in [MRR](../features/mrr.md), and starts there.
+- **A refund follows its sale.** If the sale is stored here, so is its refund, even if you changed the list since. If it isn't, the refund goes by its product.
+- **A sale without a product** counts only if something else shows that it's yours: it carries the visitor id of someone who has visited this website, or it belongs to a subscription with a payment here. With [cross-domain tracking](../tracking/cross-domain.md), one visitor has the same id on both websites, and both count such a sale.
+- **Import history** follows the same rules, and says how many payments it left out.
+
+**When you change the list**, it counts from then on. Sales that are stored already stay as they are. To add past sales of a product you added, click **Import history**.
+
+**Nothing is left out without a word.** **Settings → Revenue** shows the last sale that was left out, with a button that adds its product to the list. Only people who can see revenue see it. For each sale, OpenRev's answer to the webhook gives the reason, such as `payment for product prod_…, which isn't in Products to count`. Your provider shows it in its list of webhook deliveries.
+
 ## Test payments
 
 Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.

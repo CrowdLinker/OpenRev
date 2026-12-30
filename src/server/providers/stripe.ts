@@ -517,7 +517,7 @@ export const stripe: PaymentProvider = {
       "Stripe",
       PRODUCT_ID,
       (value) => normalizeProducts(value, "Stripe", PRODUCT_ID, /^(?!(price|plan|sub|si|cus|pi|ch|in|cs|sk|rk|pk|whsec)_)[^\s,]{1,255}$/),
-      "It needs the API key below, because Stripe's events don't say what was sold. To copy an id: Stripe → Product catalog → the product → its id at the top right.",
+      "It needs a key that can read Checkout Sessions, Invoices, and Charges and Refunds, because Stripe's events don't say what was sold. To copy an id: Stripe → Product catalog → the product → its id at the top right.",
     ),
     {
       key: "apiKey",
