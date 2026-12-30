@@ -8,6 +8,7 @@ import { REVENUE_FIELDS } from "../src/server/lib/revenue";
 import { resolveRange } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { createForm, getForm, updateForm } from "../src/server/services/forms";
+import { exportResponses } from "../src/server/services/form-results";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { overview } from "../src/server/services/stats";
@@ -295,5 +296,10 @@ describe.each([
       "2026-01-03T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-bob,Podcast,,,",
       "2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),Price; Speed,7,'=1+1",
     ]);
+    // One that doesn't have all of them says so.
+    const form = (await getForm(db, "site", id))!;
+    const cut = await exportResponses(db, form, 1);
+    expect([cut.cut, cut.csv.split("\n").length, cut.csv]).toEqual([true, 2, expect.stringContaining("visitor-bob")]);
+    expect((await exportResponses(db, form, 2)).cut).toBe(false);
   });
 });

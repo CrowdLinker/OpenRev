@@ -145,7 +145,7 @@ If OpenRev made the webhook with your key, the badge can also say:
 - **Set-up not finished:** press **Finish set-up**. OpenRev never makes a second webhook.
 - **Switched off in …:** your provider stops sending when OpenRev couldn't be reached for a while. Press **Turn it on again**, then **Import history** for the sales in between.
 - **Webhook deleted in …:** press **Make it again**, then **Import history**.
-- **Key no longer works:** sales still come in as long as the webhook is on at your provider. OpenRev can't check that without a key. Press **Change key** to import and to look after the webhook again.
+- **Key no longer works:** sales still come in as long as the webhook is on at your provider. OpenRev can't check that without a key. Press **Change key** to import and to look after the webhook again. If the webhook had already stopped, OpenRev keeps saying so, and a new key turns it on or makes it again.
 
 Provider-specific steps are in [Revenue](../revenue/README.md).
 

@@ -1,5 +1,5 @@
 import { hasRoute } from "../../shared/click-ids";
-import { FORM_LIMITS, OTHER_OPTION, type FormConfig, type FormGone, type Question } from "../../shared/forms";
+import { askedFor, FORM_LIMITS, OTHER_OPTION, type FormConfig, type FormGone, type Question } from "../../shared/forms";
 import { paint, type Paint } from "../../shared/form-colors";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
@@ -205,8 +205,8 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
   const { db } = rt;
   const [form, owner] = await Promise.all([getForm(db, site.id, formId), visitOf(rt, body, meta, site, sessionId, now)]);
   if (form?.status !== "live") return no("not_live");
-  // With Do Not Track or Global Privacy Control, no form opens by itself.
-  if (meta.optedOut && !["click", "code"].includes(form.config.when.on)) return no("opted_out");
+  // With Do Not Track or Global Privacy Control, the browser doesn't open the others either.
+  if (meta.optedOut && !askedFor(form.config.when.on)) return no("opted_out");
   if (!owner) return no("no_visit");
 
   const rows = cleanAnswers(form, body.answers);

@@ -2,13 +2,23 @@ import { Monitor, RotateCcw, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { paint } from "../../shared/form-colors";
 import { PHONE, showForm } from "../../shared/form-view";
-import type { FormConfig } from "../../shared/forms";
+import { cleanForm, type FormConfig } from "../../shared/forms";
 import { Button, cx } from "./ui";
 
 /** Inside its frame instead of over the page, and without moving in again after every key. */
 const INSIDE = ":host{position:absolute!important;z-index:1!important}.c{animation:none!important}";
 /** On a wide frame, also when the dashboard itself is open on a phone. */
 const WIDE = "@media(max-width:520px){dialog{padding:20px}.full{align-items:center}.c,.full .c{width:360px;border-radius:16px;padding-bottom:0}.k{grid-template-columns:repeat(11,1fr)}}";
+
+/** Without what's left of another kind of question, as it's stored. While something in them can't be stored, as they are. */
+function asStored(questions: FormConfig["questions"]) {
+  let n = 0;
+  try {
+    return cleanForm({ questions }, () => `new${++n}`).questions;
+  } catch {
+    return questions;
+  }
+}
 
 /** The form as visitors see it, drawn by the same code. Nothing that's answered here is stored. */
 export function FormPreview({ config, step }: { config: FormConfig; step: number }) {
@@ -21,7 +31,7 @@ export function FormPreview({ config, step }: { config: FormConfig; step: number
   useEffect(() => {
     setClosed(false);
     if (!frame.current || !config.questions.length) return;
-    const view = showForm({ ...config, paint: paint(config.look.color) }, { parent: frame.current, step: Math.min(step, config.questions.length - 1), preview: INSIDE + (phone ? PHONE : WIDE), done: () => {}, closed: () => setClosed(true) });
+    const view = showForm({ ...config, questions: asStored(config.questions), paint: paint(config.look.color) }, { parent: frame.current, step: Math.min(step, config.questions.length - 1), preview: INSIDE + (phone ? PHONE : WIDE), done: () => {}, closed: () => setClosed(true) });
     return () => view.close(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn, step, phone, round]);
