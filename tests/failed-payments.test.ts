@@ -301,6 +301,18 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await rows()).toHaveLength(1);
   });
 
+  it("follows the website's currency, like sales", async () => {
+    await connect();
+    await customer();
+    await billFailed("renewal", T, { currency: "eur" });
+    const before = await one();
+    expect(before).toMatchObject({ currency: "EUR", value_currency: "USD" });
+    expect(Number(before.value)).not.toBe(2900);
+    await call(`/api/sites/${siteId}`, { method: "PATCH", body: { currency: "EUR" } });
+    await vi.waitFor(async () => expect(await one()).toMatchObject({ value_currency: "EUR" }));
+    expect(Number((await one()).value)).toBe(2900);
+  });
+
   it("goes with an erased person, and doesn't come back", async () => {
     await connect();
     await visit();
