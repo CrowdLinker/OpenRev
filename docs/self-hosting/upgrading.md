@@ -14,6 +14,14 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.4.0: what assistants can read
+
+- When you connect an assistant, names and emails now have a box of their own. What people wrote in your forms
+  has one too. Both are off until you tick them. Assistants you connected before still read names and emails, and don't read written answers. To change
+  that, disconnect the assistant and connect it again ([more](../guides/assistants.md#what-an-assistant-can-read)).
+- API keys stay as they are. With the new [form addresses](../api/README.md#forms), a key also reads written answers if the
+  person who made it may.
+
 ### After 0.4.0: tabs that stay open, and "Paid back"
 
 **Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a

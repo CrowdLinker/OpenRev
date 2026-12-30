@@ -24,6 +24,8 @@ interface Consent {
   };
   user: { id: string; email: string };
   sites: { id: string; name: string; domain: string; revenue: boolean }[];
+  /** What the two boxes are called. An assistant without one is told this name too. */
+  names: { people: string; answers: string };
   cancel: string;
 }
 
@@ -71,6 +73,7 @@ export function AuthorizePage() {
   const [consent, setConsent] = useState<Consent | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const [extras, setExtras] = useState({ people: false, answers: false });
   const [failed, setFailed] = useState<unknown>(null);
   const [leaving, setLeaving] = useState<"allow" | "cancel" | null>(null);
 
@@ -110,13 +113,13 @@ export function AuthorizePage() {
   }
   if (!consent) return <Loading className="min-h-screen" />;
 
-  const { app, user, sites } = consent;
+  const { app, user, sites, names } = consent;
   const all = picked.length === sites.length;
   const allow = async () => {
     setLeaving("allow");
     setFailed(null);
     try {
-      const { url } = await api<{ url: string }>("/api/assistants/allow", { body: { query, sites: picked, user: user.id } });
+      const { url } = await api<{ url: string }>("/api/assistants/allow", { body: { query, sites: picked, user: user.id, ...extras } });
       leave(url);
     } catch (err) {
       setFailed(err);
@@ -148,16 +151,41 @@ export function AuthorizePage() {
         <div>
           <h2 className="text-sm font-medium">It can read</h2>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
-            <li>visitors, where they come from and what they do</li>
+            <li>how many people visit, where they come from and what they do</li>
             {sites.some((site) => site.revenue) && (
               <li>
-                <b className="font-medium text-zinc-900 dark:text-zinc-100">revenue</b>, payments and customers
+                <b className="font-medium text-zinc-900 dark:text-zinc-100">revenue</b>, payments and how many customers you have
               </li>
             )}
-            <li>names and emails of visitors, where your website sends them</li>
+            <li>how many people picked each answer in your forms</li>
           </ul>
           <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">It can't change anything.</p>
         </div>
+
+        <fieldset>
+          <legend className="text-sm font-medium">Also let it read</legend>
+          <div className="mt-2 divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {(
+              [
+                ["people", "Who visited and who paid, and what each of them did."],
+                ["answers", "What people wrote in your forms, word for word."],
+              ] as const
+            ).map(([key, help]) => (
+              <label key={key} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
+                  checked={extras[key]}
+                  onChange={(e) => setExtras({ ...extras, [key]: e.target.checked })}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{names[key]}</span>
+                  <span className="block text-xs text-zinc-500">{help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
         <fieldset>
           <div className="flex items-baseline justify-between gap-3">
