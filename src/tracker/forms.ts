@@ -7,8 +7,7 @@
  * visitor consents, it's in the tab only. script.ts deletes it when consent is withdrawn.
  */
 import type { FormConfig } from "../shared/forms";
-import { onPage } from "../shared/forms";
-import { FORM_MARK } from "../shared/form-mark";
+import { askedFor, onPage } from "../shared/forms";
 import { showForm, type FormView, type GivenAnswer, type ShownForm } from "../shared/form-view";
 import { optedOut, pathOf } from "./page";
 
@@ -94,7 +93,7 @@ const ASK_MS = 300_000;
   if (!tracker.visitorId()) quietly(() => localStorage.removeItem(KEY));
   /** What other tabs did since: they may have withdrawn consent too. */
   function current() {
-    if (tracker!.check) tracker!.check();
+    tracker!.check?.();
     load();
   }
   function remember(id: string, state: "s" | "c" | "a", visit: string | number) {
@@ -269,18 +268,19 @@ const ASK_MS = 300_000;
     "click",
     (e) => {
       const at = e.composedPath()[0];
-      if (!(at instanceof Element) || (e.target instanceof Element && e.target.hasAttribute(FORM_MARK))) return;
+      // Not a click in the form itself. And with an opt-out, a script that clicks isn't the visitor.
+      if (!(at instanceof Element) || e.target === open?.view.host || (optedOut() && !e.isTrusted)) return;
       for (const form of forms) {
         if (form.when.on !== "click" || !here(form)) continue;
         let hit: Element | null = null;
         try {
-          hit = Element.prototype.closest.call(at, form.when.selector);
+          hit = at.closest(form.when.selector);
         } catch {
           /* not a selector */
         }
         if (!hit) continue;
         // A link to "#" only stands for a button: the page mustn't jump to the top.
-        if (/^#/.test(hit.getAttribute("href") || "")) e.preventDefault();
+        if (/^#/.test(hit.getAttribute("href")!)) e.preventDefault();
         return show(form, true);
       }
     },
@@ -290,8 +290,8 @@ const ASK_MS = 300_000;
   /** openrev("showForm", id): from the website's own code. */
   function byCode(id: unknown) {
     const form = forms.find((f) => f.id === id);
-    // Who asked not to be tracked only gets a form they clicked for.
-    if (form && here(form) && (!optedOut() || ((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation || {}).isActive)) show(form, true);
+    // Who asked not to be tracked only gets a form that's meant to be asked for, and only after a click of theirs.
+    if (form && here(form) && (!optedOut() || (askedFor(form.when.on) && ((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation || {}).isActive))) show(form, true);
   }
 
   w.addEventListener("openrev", (e) => {
@@ -325,7 +325,7 @@ const ASK_MS = 300_000;
 
   void (async () => {
     try {
-      const list = (await (await fetch(`${url}?website=${encodeURIComponent(tracker.site)}`)).json()).forms;
+      const list = (await (await fetch(url + "?website=" + encodeURIComponent(tracker.site))).json()).forms;
       if (Array.isArray(list)) forms = list;
     } catch {
       return;
@@ -333,6 +333,6 @@ const ASK_MS = 300_000;
     if (!forms.length) return;
     begin();
     // What the page asked for before the forms were here.
-    (tracker.forms || []).forEach(byCode);
+    tracker.forms?.forEach(byCode);
   })();
 })();

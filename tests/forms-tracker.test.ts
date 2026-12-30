@@ -19,7 +19,8 @@ const build = (file: string, consent = false) =>
     bundle: true,
     write: false,
     format: "iife",
-    target: ["es2017"],
+    // As scripts/build-tracker.mjs does.
+    target: [file === "forms" ? "es2020" : "es2017"],
     minify: true,
     legalComments: "none",
     define: file === "script" ? { __HASH_MODE__: "false", __COOKIELESS__: "false", __CONSENT__: String(consent) } : {},
@@ -518,15 +519,20 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
   });
 
   test.concurrent.for([["Do Not Track", { doNotTrack: "1" }], ["Global Privacy Control", { globalPrivacyControl: true }]] as const)("with %s nothing opens by itself, only with a click", async ([, signal], { v }) => {
-    v.forms = [form("f1"), form("f2", { when: { on: "code" } })];
+    v.forms = [form("f1"), form("f2", { when: { on: "code" } }), form("f3", { when: { on: "click", selector: "#ask" } })];
     const [[name, value]] = Object.entries(signal);
-    await v.open({ body: `<button onclick="openrev('showForm', 'f2')">Feedback</button>`, init: `Object.defineProperty(navigator, "${name}", { value: ${JSON.stringify(value)} }); addEventListener("load", () => setTimeout(() => openrev("showForm", "f2"), 600));` });
+    await v.open({ body: `<button id="own" onclick="openrev('showForm', 'f1'); openrev('showForm', 'f2')">Feedback</button><button id="ask">Ask</button>`, init: `Object.defineProperty(navigator, "${name}", { value: ${JSON.stringify(value)} }); addEventListener("load", () => setTimeout(() => (openrev("showForm", "f2"), document.getElementById("ask").click()), 600));` });
     // Nothing is run in the page meanwhile: for the browser that would be the visitor.
     await v.ready();
     await v.hidden(1500);
-    await v.page.click("button");
+    await v.page.click("#own");
     await v.shown();
+    // Not "f1": the server would refuse the answer.
     expect(v.sent.map((s) => s.formId)).toEqual(["f2"]);
+    await v.button("Close").click();
+    await v.page.click("#ask");
+    await v.shown();
+    expect(v.sent.map((s) => s.formId)).toEqual(["f2", "f3"]);
   });
 
   // ---- what the browser keeps ----------------------------------------------------------

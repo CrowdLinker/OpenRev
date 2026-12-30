@@ -10,7 +10,7 @@ import { RateLimiter } from "../lib/rate-limit";
 import { csvHeaders } from "../lib/csv";
 import { REVENUE_HIDDEN } from "../lib/revenue";
 import { resolveRange } from "../lib/time";
-import { answersOf, exportResponses, formResults, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
+import { answersOf, EXPORT_MAX, exportResponses, formResults, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
 import { clearOldText, deleteResponse, deleteResponses, publicForms, recentBuyer, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
 import { fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
@@ -179,7 +179,9 @@ export function formRoutes() {
   app.get("/:formId/export", async (c) => {
     const { site, form, hidden } = await answered(c, "admin");
     if (hidden) fail(403, REVENUE_HIDDEN);
-    return new Response(await exportResponses(unlimitedReads(c.get("rt").db), form), { headers: csvHeaders(`openrev-${site.domain}-form-${form.id}.csv`) });
+    const { csv, cut } = await exportResponses(unlimitedReads(c.get("rt").db), form);
+    // In the name: a line in the file would look like an answer to a program.
+    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-form-${form.id}${cut ? `-newest-${EXPORT_MAX}` : ""}.csv`) });
   });
 
   app.delete("/:formId/answers/:id", async (c) => {

@@ -270,6 +270,9 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
   };
 }
 
+/** Someone who asked not to be tracked only gets these: the visitor has to click for them. The browser and the server go by it. */
+export const askedFor = (on: Trigger) => on === "click" || on === "code";
+
 /** Why a form can't go live yet, or null when it can. */
 export function notReady(form: FormConfig): string | null {
   if (!form.questions.length) return "Add a question first";
