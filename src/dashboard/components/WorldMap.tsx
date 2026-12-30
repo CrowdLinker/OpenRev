@@ -21,9 +21,10 @@ function loadWorld(): Promise<Geo[]> {
 
 export function WorldMap({ data, onSelect }: { data: { country: string; visitors: number; revenue?: number }[]; onSelect?: (country: string) => void }) {
   const [features, setFeatures] = useState<Geo[] | null>(null);
+  const [failed, setFailed] = useState<unknown>(null);
   const [hover, setHover] = useState<{ code: string; x: number; y: number } | null>(null);
   useEffect(() => {
-    loadWorld().then(setFeatures).catch(() => setFeatures([]));
+    loadWorld().then(setFeatures, setFailed);
   }, []);
 
   const byCountry = useMemo(() => new Map(data.filter((d) => d.country).map((d) => [d.country, d])), [data]);
@@ -35,6 +36,8 @@ export function WorldMap({ data, onSelect }: { data: { country: string; visitors
     return geoPath(projection);
   }, []);
 
+  // For the boundary around the map.
+  if (failed) throw failed;
   if (!features) return <div className="aspect-[2/1] animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800/50" />;
   const hovered = hover ? byCountry.get(hover.code) : null;
 
