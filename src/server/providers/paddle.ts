@@ -356,7 +356,20 @@ const recentSales: RecentSales = {
   field: "apiKey",
   async read(config, since, cursor) {
     const query = `status=completed,paid&include=adjustments_totals&per_page=30&order_by=id%5BDESC%5D&billed_at%5BGTE%5D=${encodeURIComponent(new Date(since).toISOString())}`;
-    const list = await paddleCall(config, `transactions?${query}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`, { permission: "Transactions: Read" });
+    let answer = "";
+    const list = await paddleCall(config, `transactions?${query}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`, {
+      problem: (_status, body) => {
+        const code = String(parseJson<Obj>(body)?.error?.code);
+        // Only a code we know: anything else could have a part of the key in it.
+        if (Object.hasOwn(PROBLEMS, code)) answer = code;
+        return PROBLEMS[code];
+      },
+    }).catch((err) => {
+      if (!(err instanceof KeyError) || err.problem !== "permission") throw err;
+      // Paddle doesn't say which one is missing. `include` needs the permission of what it includes.
+      const needs = "Transactions: Read and Adjustments: Read";
+      throw new KeyError("permission", `Paddle refused the key${answer && ` ("${answer}")`}. It needs two permissions: ${needs}. Edit the key in Paddle, then try again.`, needs);
+    });
     if (!Array.isArray(list?.data)) throw keyError("Paddle", "down");
     const items = list.data as Obj[];
     const sales = items.flatMap((t) => {

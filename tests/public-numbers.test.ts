@@ -302,4 +302,14 @@ describe("recent sales at the other providers", () => {
     expect(page).toEqual({ sales: [{ ids: ["txn_1"], amount: 3500, currency: "EUR", at: Date.parse("2026-02-01T00:00:00Z"), customer: "ctm_1", test: false }], nextCursor: "txn_1" });
     expect(decodeURIComponent(asked)).toContain("billed_at[GTE]=2026-01-01T00:00:00.000Z");
   });
+
+  it("names both permissions when Paddle refuses the key, and never what else Paddle wrote", async () => {
+    const read = async (code: string) => {
+      vi.stubGlobal("fetch", async () => Response.json({ error: { code, detail: "pdl_live_apikey_x can't" } }, { status: 403 }));
+      return getProvider("paddle")!.recentSales!.read({ apiKey: "pdl_live_apikey_x" }, since, null).catch((err) => err);
+    };
+    expect(await read("forbidden")).toMatchObject({ problem: "permission", message: 'Paddle refused the key ("forbidden"). It needs two permissions: Transactions: Read and Adjustments: Read. Edit the key in Paddle, then try again.' });
+    expect((await read("pdl_live_apikey_x")).message).toMatch(/^Paddle refused the key\. It needs/);
+    expect(await read("invalid_token")).toMatchObject({ problem: "key" });
+  });
 });

@@ -14,7 +14,10 @@ You need Stripe, Polar or Paddle in **Settings → Revenue**, with an API key:
 | --- | --- |
 | Stripe | Charges and Refunds: Read |
 | Polar | `orders:read` |
-| Paddle | Transactions: Read |
+| Paddle | Transactions: Read and Adjustments: Read |
+
+Paddle's second permission is for refunds and chargebacks. It follows from
+[Paddle's docs](https://developer.paddle.com/api-reference/about/permissions). We haven't tried it with a real key yet.
 
 1. Open **Settings → General → Public numbers** and click **Read my numbers**. Only you see them.
 2. Choose what to show:
