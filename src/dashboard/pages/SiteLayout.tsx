@@ -124,7 +124,7 @@ export function SiteLayout({ siteId }: { siteId: string }) {
     meta: meta.data ?? null,
     role: site.data?.role ?? null,
     isPublic: false,
-    // The member's own "Can see revenue" (always on for owners); "Hide revenue on share links" doesn't apply here.
+    // The member's own "Can see revenue" (always on for owners); what a share link hides doesn't apply here.
     canSeeRevenue: !!site.data?.canSeeRevenue,
     reloadSite: site.reload,
     reloadMeta: meta.reload,

@@ -172,9 +172,9 @@ Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored paymen
 
 ## Exporting data
 
-Owners and admins can download the raw sessions, events, payments, costs and visitors of a website from **Settings → Data**, as CSV or JSON. Payments and costs are only there for people who can see revenue. [Errors on your pages](../features/site-health.md#errors-on-your-pages) aren't in these downloads. The [API](../api/README.md) has visitors, payments and costs too, a page at a time.
+Owners and admins can download the raw sessions, events, payments, failed payments, costs and visitors of a website from **Settings → Data**, as CSV or JSON. Payments, failed payments and costs are only there for people who can see revenue. [Errors on your pages](../features/site-health.md#errors-on-your-pages) aren't in these downloads. The [API](../api/README.md) has visitors, payments and costs too, a page at a time.
 
-- **There's no limit on rows.** Pick the first and the last day, or leave them empty to get everything. Days are in the website's timezone. For visitors, it's everyone who was first seen before the end of the period and last seen after its start. For costs, it's every cost with a day in the period.
+- **There's no limit on rows.** Pick the first and the last day, or leave them empty to get everything. Days are in the website's timezone. For visitors, it's everyone who was first seen before the end of the period and last seen after its start. For costs, it's every cost with a day in the period. For failed payments, it's the day they first failed.
 - **You get the whole file or none.** The page shows how many rows there are and how many it has. It saves the file once it has all of them. If the connection breaks, **Continue** goes on where it stopped. If someone adds, removes or moves a form's questions during a CSV download, it has to start again. Keep the page open until then.
 - **It doesn't slow down counting visits.** Rows are read a few thousand at a time. On Cloudflare D1, it rests in between, so a big table takes some minutes.
 - **Excel** shows 1,048,576 rows of a file at most. Pick a shorter period, or open the file with another program.

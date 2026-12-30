@@ -25,6 +25,8 @@ export interface SetupStep {
   provider?: string;
   /** OpenRev made the webhook itself, so there's nothing to add by hand. */
   managed?: boolean;
+  /** Events for failed payments, which its webhook may lack. The step is done without them. */
+  addEvents?: string[];
   /** Only a payment made in the provider's test mode shows it so far. */
   test?: boolean;
 }
@@ -121,7 +123,7 @@ async function salesEvidence(rt: Runtime, site: Site, integrations: IntegrationR
 function providerStep(integrations: Awaited<ReturnType<typeof publicIntegration>>[], viaApi: boolean): SetupStep {
   const stopped = (i: (typeof integrations)[number]) => i.managed?.state === "off" || i.managed?.state === "gone";
   const working = integrations.find((i) => i.enabled && i.last_event_at && !i.last_error && !stopped(i));
-  if (working) return { id: "provider", state: "done", provider: working.provider };
+  if (working) return { id: "provider", state: "done", provider: working.provider, ...(working.add_events ? { addEvents: working.add_events } : {}) };
   const i = integrations.at(-1);
   const api: SetupStep = { id: "provider", state: "done", provider: "api" };
   if (!i) return viaApi ? api : { id: "provider", state: "todo" };
