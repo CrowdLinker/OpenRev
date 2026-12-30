@@ -15,7 +15,7 @@ const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/
 );
 const build = (file: string, define: Record<string, string> = {}) =>
   buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: [file === "forms" ? "es2020" : "es2017"], minify: true, define }).outputFiles[0].text;
-const FILES = ["speed", "heatmap", "replay", "forms"];
+const FILES = ["speed", "heatmap", "replay", "forms", "errors"];
 const MINUTE = 60_000;
 const AD = "/?utm_source=google&gclid=x";
 const RULES = { maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [] };
@@ -143,6 +143,9 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
         const [first, ...later] = v.events().filter((e) => e.type !== "engagement");
         expect(first.referrer).toBe("https://www.google.com/");
         expect(later.map((e) => e.referrer)).toEqual([null, null]);
+        // Nothing was loaded, so there's no status either: uptime goes by it.
+        expect(first.status).toBe(200);
+        expect(later[0]).not.toHaveProperty("status");
       });
 
       test.concurrent("begins it before what the visitor does", async ({ v }) => {
@@ -258,7 +261,7 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
     await vi.waitFor(() => expect(read()).toEqual([`1 goal ${AD}`, "2 goal /"]), soon);
   });
 
-  test.concurrent("recordings, heatmaps, forms and speed go on in the new visit, and nothing is mixed", async ({ v }) => {
+  test.concurrent("recordings, heatmaps, forms, speed and errors go on in the new visit, and nothing is mixed", async ({ v }) => {
     v.load.push(...FILES);
     await v.open("", "/");
     const to = (name: string) => v.got.filter((g) => g.to === name);
@@ -272,11 +275,15 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
     const old = v.events()[0].sessionId;
     expect(v.got.filter((g) => g.sessionId && g.sessionId !== old)).toEqual([]);
 
-    // Passing by changes nothing for them either.
+    // Passing by changes nothing for them either, and what fails meanwhile belongs to the page view before.
+    const errors = () => v.events().filter((e) => e.type === "errors").map((e) => [e.sessionId, (e.errors as { message: string }[]).map((x) => x.message)]);
+    const fail = (text: string) => v.run(`void setTimeout(() => { throw new Error("${text}"); })`);
     await v.wait(60);
     await v.run("show(true)");
+    await fail("Early");
     await v.page().waitForTimeout(500);
     await v.run("show(false)");
+    await vi.waitFor(() => expect(errors()).toEqual([[old, [expect.stringContaining("Early")]]]), soon);
     expect(v.got.filter((g) => g.sessionId && g.sessionId !== old)).toEqual([]);
 
     const before = v.got.length;
@@ -285,6 +292,8 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
     await vi.waitFor(() => expect(v.views()).toHaveLength(2), soon);
     const visit = v.events().filter((e) => e.type === "pageview")[1].sessionId;
     expect(visit).not.toBe(old);
+    await fail("Late");
+    await vi.waitFor(() => expect(errors()[1]).toEqual([visit, [expect.stringContaining("Late")]]), soon);
     // The recorder starts another recording, for the new visit.
     await vi.waitFor(() => expect(to("replay").map((g) => g.sessionId)).toEqual([old, visit]), { timeout: 15_000 });
     await v.page().waitForTimeout(2500);
