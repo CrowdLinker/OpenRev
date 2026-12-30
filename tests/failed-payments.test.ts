@@ -353,4 +353,101 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
     expect(await rows()).toEqual([]);
     expect(await rt.db.first("SELECT 1 AS yes FROM failed_payment_days WHERE site_id = ?", [siteId])).toBeNull();
   });
+
+  describe("the report", () => {
+    const DAY_BACK = 20 * DAY;
+    let k = 0;
+    /** A failed payment as it's stored, 20 days ago unless said otherwise. */
+    const failed = async (who: string | null, channel: string | null, o: Record<string, unknown> = {}) => {
+      const row: Record<string, unknown> = {
+        id: `f-${siteId}-${++k}`, site_id: siteId, integration_id: "i", provider: "stripe", payment_id: `in_${siteId}_${k}`, kind: "renewal", status: "open", counts: 1, amount: 2900, currency: "USD", value: 2900, value_currency: "USD",
+        reason: "insufficient_funds", attempts: 1, first_failed_at: Date.now() - DAY_BACK, last_failed_at: Date.now() - DAY_BACK, visitor_id: who, channel, source: channel && "google", campaign: null, ...o,
+      };
+      await rt.db.run(`INSERT INTO failed_payments (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, Object.values(row) as never[]);
+    };
+    const sale = async (visitorId: string, amount: number, type = "new") => {
+      k++;
+      await rt.db.run(
+        `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, touch_session_id, first_session_id, last_session_id, created_at)
+         VALUES (?, ?, 'stripe', ?, ?, ?, 'USD', ?, 'USD', ?, ?, ?, ?, ?, 0)`,
+        [`p-${siteId}-${k}`, siteId, `t${k}`, type, amount, amount, Date.now() - DAY_BACK, visitorId, ...Array(3).fill(`s-${siteId}-${visitorId}`)],
+      );
+    };
+    const report = async (query = "", period = "30d") => {
+      const r = await call(`/api/sites/${siteId}/stats/failed-payments?period=${period}${query}`);
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      return r.json;
+    };
+
+    it("counts people and not tries, and only bills as open", async () => {
+      // Two open bills of one person, a paid one of another, and a first purchase that nobody finished.
+      for (let i = 0; i < 2; i++) await failed("ann", "Paid Search");
+      await failed("bob", "Paid Search", { status: "paid", reason: "expired" });
+      await failed(null, "Email", { kind: "first", reason: null, amount: 9900, value: 9900 });
+      await failed("eve", null, { status: "given_up" });
+      // One paid and one open: not everything was paid.
+      await failed("joe", "Email", { status: "paid" });
+      await failed("joe", "Email");
+      // Not known to be of this website, or failed just now.
+      await failed("dan", "Email", { counts: 0 });
+      await failed("fay", "Email", { first_failed_at: Date.now() - 10 * MINUTE });
+      const r = await report();
+      expect(r.total).toMatchObject({ people: 5, first_purchase: 1, paid_later: 1, open_people: 2, open_amount: 8700 });
+      expect(r.rows.map((x: any) => [x.value, x.people, x.first_purchase, x.paid_later, x.open_people, x.open_amount, x.reason])).toEqual([
+        ["Email", 2, 1, 0, 1, 2900, "insufficient_funds"],
+        ["Paid Search", 2, 0, 1, 1, 5800, "expired"],
+        ["__unattributed__", 1, 0, 0, 0, 0, "insufficient_funds"],
+      ]);
+      expect(r.reasons).toEqual([
+        { reason: "insufficient_funds", text: "Not enough money on the card or account", people: 3 },
+        { reason: "expired", text: "The card has expired", people: 1 },
+        { reason: null, text: "Not known", people: 1 },
+      ]);
+      expect((await call(`/api/sites/${siteId}/stats/overview?period=30d`)).json.current).toMatchObject({ revenue: 0, payments: 0, customers: 0 });
+      expect((await report("", "7d")).rows).toEqual([]);
+    });
+
+    it("has the share of refunds next to it, and leaves out sources without either", async () => {
+      await visit(ANNA, Date.now() - 21 * DAY);
+      await visit("visitor-email-1", Date.now() - 21 * DAY);
+      await rt.db.run("UPDATE sessions SET channel = 'Email', source = 'news', utm_campaign = NULL WHERE id = ?", [`s-${siteId}-visitor-email-1`]);
+      await sale(ANNA, 8000);
+      await sale(ANNA, -2000, "refund");
+      await sale("visitor-email-1", 2000);
+      const r = await report();
+      expect(r.rows.map((x: any) => [x.value, x.people, x.sales, x.refunds, x.refunded_share])).toEqual([["Paid search", 0, 8000, 2000, 0.25]]);
+      expect(r.total).toMatchObject({ sales: 10000, refunds: 2000, refunded_share: 0.2 });
+      expect((await report("&group=utm_campaign")).rows[0].value).toBe("spring");
+    });
+
+    it("follows filters, and the visit's own source while the visit is there", async () => {
+      await visit(ANNA, Date.now() - 21 * DAY);
+      await failed(ANNA, "Direct", { touch_session_id: `s-${siteId}-${ANNA}` });
+      await failed("gone", "Email");
+      expect((await report()).rows.map((x: any) => x.value).sort()).toEqual(["Email", "Paid search"]);
+      const filters = encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", value: "google" }]));
+      expect((await report(`&filters=${filters}`)).rows.map((x: any) => x.value)).toEqual(["Paid search"]);
+    });
+
+    it("says how many were only counted", async () => {
+      const day = new Date(Date.now() - DAY_BACK).toISOString().slice(0, 10);
+      await rt.db.run("INSERT INTO failed_payment_days (site_id, day, seen) VALUES (?, ?, ?)", [siteId, day, FIRST_PER_DAY + 340]);
+      expect((await report()).above_limit).toBe(340);
+    });
+
+    it("asks for the events of a webhook made by hand until one has come, and never of its own", async () => {
+      await byHand();
+      const shown = async () => (await call(`/api/sites/${siteId}/integrations`)).json.integrations.find((i: any) => i.id === id).add_events;
+      expect(await shown()).toBeNull();
+      await customer();
+      expect(await shown()).toContain("invoice.payment_failed");
+      await billFailed("renewal", T);
+      expect(await shown()).toBeNull();
+      await call(`/api/sites/${siteId}/integrations/${id}`, { method: "DELETE" });
+      expect(await rt.db.first("SELECT 1 AS yes FROM instance WHERE key = ?", [`failed-seen:${id}`])).toBeNull();
+      await connect();
+      await billPaid("other", T);
+      expect(await shown()).toBeNull();
+    });
+  });
 });

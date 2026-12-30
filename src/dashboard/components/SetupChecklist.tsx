@@ -19,6 +19,8 @@ interface Step {
   reason?: string;
   detail?: string;
   provider?: string;
+  /** Events for failed payments that its webhook may lack. */
+  addEvents?: string[];
   /** OpenRev made the webhook itself. */
   managed?: boolean;
   test?: boolean;
@@ -119,7 +121,23 @@ function help(s: Step, steps: Step[], site: { id: string; domain: string; settin
       if (s.state === "problem") return <Refused reason={s.reason} host={s.detail} domain={site.domain} />;
       return <p>Open your website in a new tab. The visit shows here within a few seconds. An ad blocker can stop it: try a private window, or your phone.</p>;
     case "provider":
-      if (s.state === "done") return <p>{provider} sends OpenRev your payments.</p>;
+      if (s.state === "done")
+        return (
+          <>
+            <p>{provider} sends OpenRev your payments.</p>
+            {s.addEvents && (
+              <p>
+                To see failed payments too, add these events to your webhook in {provider}, if it doesn't have them yet:{" "}
+                {s.addEvents.map((e, i) => (
+                  <span key={e}>
+                    {i > 0 && ", "}
+                    <code className="code">{e}</code>
+                  </span>
+                ))}
+              </p>
+            )}
+          </>
+        );
       return <Provider s={s} name={provider} />;
     case "checkout":
       if (!s.provider) return <p>Connect your payment provider first.</p>;

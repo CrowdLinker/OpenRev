@@ -1,0 +1,151 @@
+import { failedReason } from "../../shared/failed-reasons";
+import type { Database, SqlValue } from "../db/types";
+import { handSiteId } from "./by-hand";
+import { FIRST_PER_DAY, SETTLES_MS } from "./failed-payments";
+import type { AttributionModel } from "./sites";
+import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
+
+/**
+ * Failed payments and refunds by where the customers came from: how many people's payment failed, how many of them paid
+ * later, what's still open, why, and how much of the sales was given back. None of it is revenue.
+ *
+ * A person counts once in a row, however many of their payments failed, and has paid later when all of those were paid.
+ * Only bills can be open: someone who gave up at their first purchase owes nothing.
+ */
+
+const GROUPS = { channel: "channel", source: "source", utm_campaign: "campaign" } as const;
+export type FailedGroup = keyof typeof GROUPS;
+export const FAILED_GROUPS = Object.keys(GROUPS) as FailedGroup[];
+export const failedGroup = (v: unknown): FailedGroup => (FAILED_GROUPS.includes(v as FailedGroup) ? (v as FailedGroup) : "channel");
+
+interface Numbers {
+  /** People with a failed payment that wasn't paid within an hour. */
+  people: number;
+  /** Of those, the ones whose first purchase failed, and no bill. */
+  first_purchase: number;
+  paid_later: number;
+  /** People with a bill that's still open, and what they owe. */
+  open_people: number;
+  open_amount: number;
+  /** Sales and refunds of the period, apart from failed payments. */
+  sales: number;
+  refunds: number;
+  /** refunds ÷ sales. Null without sales. */
+  refunded_share: number | null;
+}
+
+export interface FailedRow extends Numbers {
+  /** The channel, source or campaign; "" for none, `__unattributed__` without a visit. */
+  value: string;
+  meta: string | null;
+  /** The reason most of them have. */
+  reason: string | null;
+  reason_text: string | null;
+}
+
+export interface FailedReport {
+  group: FailedGroup;
+  attribution: AttributionModel;
+  total: Numbers;
+  rows: FailedRow[];
+  /** Rows before `limit`. */
+  count: number;
+  /** Why, for everyone. `reason` is null when the provider didn't say. */
+  reasons: { reason: string | null; text: string; people: number }[];
+  /** Failed first purchases that were only counted: they were above the limit of their day. In no other number. */
+  above_limit: number;
+}
+
+const none = (): Numbers => ({ people: 0, first_purchase: 0, paid_later: 0, open_people: 0, open_amount: 0, sales: 0, refunds: 0, refunded_share: null });
+const FAILED = ["people", "first_purchase", "paid_later", "open_people", "open_amount"] as const;
+const share = <T extends Numbers>(n: T): T => ({ ...n, refunded_share: n.sales > 0 ? n.refunds / n.sales : null });
+
+export async function failedReport(db: Database, q: StatsQuery, group: FailedGroup, opts: { limit?: number; now?: number } = {}): Promise<FailedReport> {
+  if (!includesRevenue(q)) throw new Error("This report is only for viewers who see revenue");
+  const now = opts.now ?? Date.now();
+  const attr = attributionColumn(q.site, q.attribution);
+  const f = sessionFilterSql(q.filters);
+  const column = group;
+  const sites: SqlValue[] = [q.site.id, handSiteId(q.site.id)];
+
+  // The visit can be gone: the row then still says where it came from, unless a filter asks for more than that.
+  const from = `FROM failed_payments x LEFT JOIN sessions s ON s.id = x.${attr} AND s.site_id = x.site_id
+     WHERE x.site_id = ? AND x.first_failed_at >= ? AND x.first_failed_at < ? AND x.first_failed_at <= ? AND x.counts = 1${f.sql}`;
+  const params: SqlValue[] = [q.site.id, q.range.from, q.range.to, now - SETTLES_MS, ...f.params];
+  const value = `CASE WHEN s.id IS NOT NULL THEN COALESCE(s.${column}, '') WHEN x.channel IS NOT NULL THEN COALESCE(x.${GROUPS[group]}, '') ELSE '${UNATTRIBUTED}' END`;
+  const person = "COALESCE(x.visitor_id, x.customer_id, x.id)";
+  /** One row per person first, so that nobody counts twice. */
+  const perPerson = (key: string) => `SELECT ${key} AS value, MAX(s.referrer_domain) AS meta, ${person} AS who, MAX(CASE WHEN x.kind = 'renewal' THEN 1 ELSE 0 END) AS billed,
+       MIN(CASE WHEN x.status = 'paid' THEN 1 ELSE 0 END) AS paid, SUM(CASE WHEN x.status = 'open' AND x.kind = 'renewal' THEN x.value ELSE 0 END) AS owed ${from} GROUP BY 1, 3`;
+  const count = (key: string) => `SELECT value, MAX(meta) AS meta, COUNT(*) AS people, SUM(1 - billed) AS first_purchase, SUM(paid) AS paid_later, SUM(CASE WHEN owed > 0 THEN 1 ELSE 0 END) AS open_people, SUM(owed) AS open_amount
+       FROM (${perPerson(key)}) p GROUP BY value`;
+  type Counted = Record<(typeof FAILED)[number], number> & { value: string; meta: string | null };
+
+  const [byGroup, everyone, reasonRows, money, days] = await Promise.all([
+    db.all<Counted>(count(value), params),
+    db.all<Counted>(count("'all'"), params),
+    db.all<{ value: string; reason: string | null; people: number }>(`SELECT ${value} AS value, x.reason, COUNT(DISTINCT ${person}) AS people ${from} GROUP BY 1, 2`, params),
+    // Like every report about revenue: credited to a visit of the website, or to a source that was named by hand.
+    db.all<{ value: string; meta: string | null; sales: number; refunds: number }>(
+      `SELECT CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(s.${column}, '') END AS value, MAX(s.referrer_domain) AS meta,
+              SUM(CASE WHEN p.type <> 'refund' THEN p.revenue ELSE 0 END) AS sales, SUM(CASE WHEN p.type = 'refund' THEN -p.revenue ELSE 0 END) AS refunds
+         FROM payments p LEFT JOIN sessions s ON s.id = p.${attr} AND s.site_id IN (?, ?)
+        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql} GROUP BY 1`,
+      [...sites, q.site.id, q.range.from, q.range.to, ...f.params],
+    ),
+    // A day's count can't be split by source, so filters leave it out.
+    q.filters.length
+      ? []
+      : db.all<{ n: number }>("SELECT seen - ? AS n FROM failed_payment_days WHERE site_id = ? AND day >= ? AND day <= ? AND seen > ?", [FIRST_PER_DAY, q.site.id, dayOf(q.range.from), dayOf(q.range.to - 1), FIRST_PER_DAY]),
+  ]);
+
+  const rows = new Map<string, FailedRow>();
+  const rowOf = (key: string, meta: string | null) => {
+    let row = rows.get(key);
+    if (!row) rows.set(key, (row = { value: key, meta: null, reason: null, reason_text: null, ...none() }));
+    row.meta ??= meta;
+    return row;
+  };
+  for (const r of byGroup) {
+    const row = rowOf(r.value, r.meta);
+    for (const k of FAILED) row[k] = Number(r[k]);
+  }
+  const total = none();
+  for (const k of FAILED) total[k] = Number(everyone[0]?.[k] ?? 0);
+  for (const r of money) {
+    const [sales, refunds] = [Number(r.sales), Number(r.refunds)];
+    total.sales += sales;
+    total.refunds += refunds;
+    // A source without either has nothing to say here.
+    if (!refunds && !rows.has(r.value)) continue;
+    Object.assign(rowOf(r.value, r.meta), { sales, refunds });
+  }
+
+  const reasons = new Map<string | null, number>();
+  const most = new Map<string, number>();
+  // Of two that are as common, always the same one.
+  for (const r of reasonRows.sort((a, b) => (a.reason ?? "").localeCompare(b.reason ?? ""))) {
+    const people = Number(r.people);
+    reasons.set(r.reason, (reasons.get(r.reason) ?? 0) + people);
+    const row = rows.get(r.value);
+    if (row && r.reason && people > (most.get(r.value) ?? 0)) {
+      most.set(r.value, people);
+      Object.assign(row, { reason: r.reason, reason_text: failedReason(r.reason) });
+    }
+  }
+
+  const sorted = [...rows.values()].sort((a, b) => Number(a.value === UNATTRIBUTED) - Number(b.value === UNATTRIBUTED) || b.people - a.people || b.refunds - a.refunds || a.value.localeCompare(b.value));
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 1000);
+  return {
+    group,
+    attribution: attr === "first_session_id" ? "first_touch" : attr === "last_session_id" ? "last_touch" : "last_non_direct",
+    total: share(total),
+    rows: sorted.slice(0, limit).map(share),
+    count: sorted.length,
+    reasons: [...reasons].map(([reason, people]) => ({ reason, text: failedReason(reason), people })).sort((a, b) => Number(a.reason === null) - Number(b.reason === null) || b.people - a.people),
+    above_limit: days.reduce((n, d) => n + Number(d.n), 0),
+  };
+}
+
+/** Counted by UTC day, as the limit is. */
+const dayOf = (ts: number) => new Date(ts).toISOString().slice(0, 10);

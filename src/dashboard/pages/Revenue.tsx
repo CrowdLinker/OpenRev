@@ -7,6 +7,7 @@ import { SetByHand, type Sale } from "../components/ByHand";
 import { SaidLine, useSaid } from "../components/Said";
 import { ErasePerson } from "../components/ErasePerson";
 import { Costs } from "../components/Costs";
+import { FailedPayments } from "../components/FailedPayments";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { NoSource, TracedCard } from "../components/Traced";
@@ -145,6 +146,8 @@ export function RevenuePage() {
           )}
         </Card>
       </div>
+
+      <FailedPayments key={`failed-${version}`} />
 
       <Costs
         key={site?.id}

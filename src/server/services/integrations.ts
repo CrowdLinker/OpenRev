@@ -10,7 +10,7 @@ import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials,
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { managedOf, publicManaged } from "./one-key";
-import { endSubscription, leftOutOf, onlyListed, rememberLeftOut } from "./products";
+import { endSubscription, failedSeenKey, leftOutOf, onlyListed, rememberLeftOut } from "./products";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -95,6 +95,8 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
     /** The webhook that OpenRev made with a key, or null when it was made by hand. */
     managed,
+    /** Events a webhook made by hand may lack, until one of them has come. */
+    add_events: !managed && provider?.failedEvents && row.last_event_at && !(await getInstanceValue(rt.db, failedSeenKey(row.id))) ? provider.failedEvents : null,
   };
 }
 
@@ -178,6 +180,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     const test = !!row.test_mode || !!parsed.test;
     // First, as finding out what was sold can fail.
     if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled);
+    if (parsed.failed && !managedOf(config)) await db.run("INSERT INTO instance (key, value) SELECT ?, '1' FROM integrations WHERE id = ? ON CONFLICT (key) DO NOTHING", [failedSeenKey(row.id), row.id]);
     if (parsed.failed && (!test || site.settings.countTestPayments)) {
       const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
       if (problem) parsed.ignored = problem;

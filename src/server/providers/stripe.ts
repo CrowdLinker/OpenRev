@@ -1,7 +1,8 @@
 import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
-import type { FailedAnswer, FailedPayment, FailedReason, Settled } from "../services/failed-payments";
+import type { FailedReason } from "../../shared/failed-reasons";
+import type { FailedAnswer, FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
 import { isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
@@ -298,6 +299,8 @@ export function parseStripeEvent(event: Obj): ProviderResult {
   }
   return { payments, goals, links };
 }
+
+const FAILED_EVENTS = ["invoice.payment_failed", "payment_intent.payment_failed", "checkout.session.async_payment_failed", "invoice.voided", "invoice.marked_uncollectible"];
 
 // ---- payments that failed ---------------------------------------------------------------------------------------
 
@@ -687,15 +690,12 @@ export const stripe: PaymentProvider = {
     "invoice_payment.paid",
     "payment_intent.succeeded",
     "charge.refunded",
-    "invoice.payment_failed",
-    "payment_intent.payment_failed",
-    "checkout.session.async_payment_failed",
-    "invoice.voided",
-    "invoice.marked_uncollectible",
+    ...FAILED_EVENTS,
     "customer.subscription.created",
     "customer.subscription.updated",
     "customer.subscription.deleted",
   ],
+  failedEvents: FAILED_EVENTS,
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
   marksTests: true,

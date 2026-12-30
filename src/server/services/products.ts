@@ -144,6 +144,8 @@ export interface LastLeftOut {
 }
 
 const key = (integrationId: string) => `left-out:${integrationId}`;
+/** Set once a connection sent an event about a failed payment, so its webhook has them. */
+export const failedSeenKey = (integrationId: string) => `failed-seen:${integrationId}`;
 
 /** Kept apart from the connection's settings, which someone may be saving right now. */
 export async function rememberLeftOut(db: Database, integrationId: string, products: Product[]): Promise<void> {
@@ -160,6 +162,6 @@ export async function lastLeftOut(db: Database, integrationId: string, productId
   return isListed(list, last.products) ? null : last;
 }
 
-export const forgetLeftOut = (integrationId: string): Statement => ({ sql: "DELETE FROM instance WHERE key = ?", params: [key(integrationId)] });
+export const forgetLeftOut = (integrationId: string): Statement => ({ sql: "DELETE FROM instance WHERE key IN (?, ?)", params: [key(integrationId), failedSeenKey(integrationId)] });
 /** Has to run before the website's connections are deleted. */
-export const forgetAllLeftOut = (siteId: string): Statement => ({ sql: "DELETE FROM instance WHERE key IN (SELECT 'left-out:' || id FROM integrations WHERE site_id = ?)", params: [siteId] });
+export const forgetAllLeftOut = (siteId: string): Statement => ({ sql: "DELETE FROM instance WHERE key IN (SELECT 'left-out:' || id FROM integrations WHERE site_id = ? UNION ALL SELECT 'failed-seen:' || id FROM integrations WHERE site_id = ?)", params: [siteId, siteId] });

@@ -20,6 +20,7 @@ import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
@@ -268,6 +269,14 @@ export function v1Routes() {
     const q = await query(c, s);
     const { rows, ...report } = await profitReport(c.get("rt").db, q, profitGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, installs: true });
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
+  });
+
+  app.get("/analytics/failed-payments", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    const { rows, ...report } = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/search-keywords", async (c) => {

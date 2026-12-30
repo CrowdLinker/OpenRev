@@ -145,9 +145,9 @@ If one Stripe account sells for several websites, tell each website which produc
 
 ## Failed payments
 
-OpenRev keeps payments that failed apart from sales. They never count in revenue, MRR or customers.
+OpenRev keeps payments that failed apart from sales, and [the Revenue page shows them](README.md#failed-payments-and-refunds). They never count in revenue, MRR or customers.
 
-**Connected with one key?** OpenRev adds the events to its webhook the next time someone opens **Settings → Revenue**. **By hand?** Add the five events for failed payments from [the table above](#connect-by-hand) to your endpoint in Stripe. Without them, sales come in as before.
+**Connected with one key?** OpenRev adds the events to its webhook the next time someone opens **Settings → Revenue**. **By hand?** Add the five events for failed payments from [the table above](#connect-by-hand) to your endpoint in Stripe. **Settings → Revenue** lists them too, until the first one has come. Without them, sales come in as before.
 
 - **One bill, one problem.** Stripe tries a failed bill again. A try that fails too is the same problem, not a new one.
 - **Paid within an hour is no problem.** Someone who mistypes a card number and gets it right two minutes later isn't kept, also when they opened a new checkout for it.

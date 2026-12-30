@@ -743,6 +743,19 @@ function IntegrationRow({
         </div>
       )}
       {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
+      {i.add_events && i.enabled && (
+        <details className="mt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer">OpenRev can also show failed payments. For that, add {i.add_events.length} events to your webhook in {provider?.name ?? i.provider}.</summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {i.add_events.map((e) => (
+              <code key={e} className="code">
+                {e}
+              </code>
+            ))}
+          </div>
+          <p className="mt-1.5">Sales come in with or without them. Added them already? This note goes away with the first payment that fails.</p>
+        </details>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
