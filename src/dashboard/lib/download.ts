@@ -46,8 +46,9 @@ export async function download(d: Download, get: (after: string | null) => Promi
     const { headers } = part.res;
     const next = headers.get("X-Next");
     const rows = Number(headers.get("X-Rows") ?? NaN);
-    // A proxy that takes headers away would make the first part look like all of it.
-    if (!Number.isInteger(rows) || (d.after === null && !headers.has("X-Total-Rows"))) throw new Error("The answer has no number of rows. If OpenRev is behind a proxy, it has to pass on the X-Rows, X-Next and X-Total-Rows headers");
+    // A proxy that takes headers away would make a part look like the last one.
+    if (!Number.isInteger(rows) || (d.after === null && !headers.has("X-Total-Rows")) || (!next && !headers.has("X-Last")))
+      throw new Error("The answer doesn't say whether it's complete. If OpenRev is behind a proxy, it has to pass on the X-Rows, X-Next, X-Last and X-Total-Rows headers");
     if (d.after === null) {
       d.total = Number(headers.get("X-Total-Rows"));
       d.file = /filename="([^"]+)"/.exec(headers.get("Content-Disposition") ?? "")?.[1] ?? d.file;
@@ -82,7 +83,7 @@ async function onePart(get: () => Promise<Response>, signal: AbortSignal | undef
       }
       problem = new Error(message.slice(0, 300) || `The server answered ${res.status}`);
       // Asking again helps when the server is busy or restarting, not when it says no.
-      if (res.status < 500 && res.status !== 429) throw Object.assign(problem, { final: true });
+      if (res.status < 500 && res.status !== 429) throw Object.assign(problem, { final: true, startAgain: res.status === 409 });
       retryAfter = res.headers.get("Retry-After");
     } catch (err) {
       if (signal?.aborted || (err as { final?: boolean }).final) throw err;

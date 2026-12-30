@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../context";
 import { unlimitedReads } from "../db/types";
 import { inBackground } from "../db/while-busy";
+import { sha256Hex } from "../lib/crypto";
 import { csvHeaders, csvRow } from "../lib/csv";
 import { formatLocalDate, zonedTime } from "../lib/time";
 import type { At, ExportPage, ExportRange, ExportSource } from "../services/export";
@@ -13,7 +14,7 @@ import { fail } from "./helpers";
  *
  * A download comes whole, or in parts (`?part=1`). The dashboard asks for parts: a Worker may only work so long and send
  * so many queries per request, and Vercel ends a request after some minutes. The parts one after another are the file.
- * Each says where the next one starts (X-Next); the last one doesn't. The first says how many rows there are
+ * Each says where the next one starts (X-Next), and the last one that it's the last (X-Last). The first says how many rows there are
  * (X-Total-Rows), and so does the name of a whole file. One that breaks half way ends with an error, not like a file
  * that's complete.
  *
@@ -47,19 +48,20 @@ export function exportRange(site: Site, from: string | undefined, to: string | u
   return range;
 }
 
-/** Where a part starts: when the download began, how many rows came before, and the last of them. */
+/** Where a part starts: when the download began, how many rows came before, the last of them, and which columns there were. */
 interface Position {
   started: number;
   before: number;
   at: At | null;
+  columns: string;
 }
 
-const writePosition = ({ started, before, at }: Position) => [started, before, typeof at![0] === "number" ? "n" : "s", ...at!].map((v) => encodeURIComponent(v)).join(",");
+const writePosition = ({ started, before, at, columns }: Position) => [started, before, typeof at![0] === "number" ? "n" : "s", ...at!, columns].map((v) => encodeURIComponent(v)).join(",");
 
 function readPosition(after: string): Position {
-  const m = /^(\d{1,16}),(\d{1,12}),([ns]),([^,]*),([^,]+)$/.exec(after);
+  const m = /^(\d{1,16}),(\d{1,12}),([ns]),([^,]*),([^,]+),([0-9a-f]*)$/.exec(after);
   try {
-    if (m && (m[3] === "s" || /^-?\d{1,16}$/.test(m[4]))) return { started: Number(m[1]), before: Number(m[2]), at: [m[3] === "n" ? Number(m[4]) : decodeURIComponent(m[4]), decodeURIComponent(m[5])] };
+    if (m && (m[3] === "s" || /^-?\d{1,16}$/.test(m[4]))) return { started: Number(m[1]), before: Number(m[2]), at: [m[3] === "n" ? Number(m[4]) : decodeURIComponent(m[4]), decodeURIComponent(m[5])], columns: m[6] };
   } catch {
     // Not encoded as above.
   }
@@ -87,8 +89,12 @@ export async function sendExport(c: Context<AppEnv>, name: string, source: (star
   const json = format === "json";
   const after = c.req.query("after");
   const part = !!after || c.req.query("part") === "1";
-  const pos: Position = after ? readPosition(after) : { started: Date.now(), before: 0, at: null };
+  const pos: Position = after ? readPosition(after) : { started: Date.now(), before: 0, at: null, columns: "" };
   const from = source(pos.started);
+  // Only the first part has the names of the columns. JSON has them in every row.
+  const columns = part && !json && from.columns ? (await sha256Hex(from.columns)).slice(0, 16) : "";
+  if (after && columns !== pos.columns) fail(409, "The form was changed during the download. Start again.");
+  pos.columns = columns;
   const { db: asked, paidPlan } = c.get("rt");
   const short = !!asked.limitedQueries && !paidPlan;
   // An export can take longer than the read limit for the dashboard. The dashboard rests between parts by itself.
@@ -121,6 +127,7 @@ export async function sendExport(c: Context<AppEnv>, name: string, source: (star
     for (let i = 1; i < PART_PAGES && pos.at && !db.limitedQueries; i++) text += await next();
     headers["X-Rows"] = String(pos.before);
     if (pos.at) headers["X-Next"] = writePosition(pos);
+    else headers["X-Last"] = "1";
     if (db.busyMs) headers["Server-Timing"] = `db;dur=${Math.round(db.busyMs())}`;
     return new Response(text, { headers });
   }

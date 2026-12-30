@@ -107,9 +107,15 @@ export function ExportForm({ tables }: { tables: What[] }) {
               </p>
               <ErrorBox error={run.error} />
               <div className="flex gap-2">
-                <Button size="sm" onClick={() => go(run)}>
-                  {d.rows ? "Continue" : "Try again"}
-                </Button>
+                {(run.error as { startAgain?: boolean }).startAgain ? (
+                  <Button size="sm" onClick={() => go({ ...run, d: newDownload() })}>
+                    Start again
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={() => go(run)}>
+                    {d.rows ? "Continue" : "Try again"}
+                  </Button>
+                )}
                 <Button size="sm" onClick={cancel}>
                   Cancel
                 </Button>

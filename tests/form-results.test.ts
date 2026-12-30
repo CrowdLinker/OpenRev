@@ -301,6 +301,38 @@ describe.each([
     expect(rows.every((r) => Number(r[8]) === r[5].length)).toBe(true);
   });
 
+  it("stops a CSV download when the questions change, so that no answer lands under another question", async () => {
+    await db.run(
+      `INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id)
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 51)
+       SELECT 'r' || i, 'site', ?, 1, 'v' || i, 's', 1000000 + i, 1, 0, 'q' FROM n`,
+      [id],
+    );
+    // Parts of 50 answers, as on Cloudflare's Free plan.
+    rt.db = { ...db, limitedQueries: true } as Database;
+    const get = (query: string) => app.request(`http://openrev.test/api/sites/site/forms/${id}/export?${query}`, { headers: { Cookie: cookies.admin } });
+    expect((await get("")).status).toBe(422);
+    const next = async (format: string) => {
+      const res = await get(`part=1&format=${format}`);
+      expect(res.headers.get("X-Last")).toBeNull();
+      return `format=${format}&after=${encodeURIComponent(res.headers.get("X-Next")!)}`;
+    };
+    const [csv, json] = [await next("csv"), await next("json")];
+    // Another wording keeps its column.
+    const change = async (questions: unknown[]) => expect(await updateForm(db, "site", id, { config: { questions, when: { on: "seconds" } } } as never)).not.toBeNull();
+    await change(QUESTIONS.map((q) => (q.id === "more" ? { ...q, title: "Anything to add?" } : q)));
+    const same = await get(csv);
+    expect([same.status, same.headers.get("X-Last"), same.headers.get("X-Next"), (await same.text()).trim().split("\n").length]).toEqual([200, "1", null, 1]);
+    await change([...QUESTIONS].reverse());
+    const changed = await get(csv);
+    expect([changed.status, (await changed.json()).error]).toEqual([409, "The form was changed during the download. Start again."]);
+    // In JSON each answer has its question.
+    expect((await get(json)).status).toBe(200);
+    // Exactly one full part is a whole file.
+    await db.run("DELETE FROM form_responses WHERE id = 'r51'");
+    expect((await get("")).status).toBe(200);
+  });
+
   it("can be saved as a file", async () => {
     await answer("ann", { heard: ["other:=HYPERLINK(1)"], why: ["price", "speed"], score: 7, more: "=1+1" }, Date.UTC(2026, 0, 2));
     await answer("bob", { heard: ["pod"] }, Date.UTC(2026, 0, 3));

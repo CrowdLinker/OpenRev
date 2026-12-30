@@ -1,6 +1,6 @@
 import { asksBuyers, OTHER_OPTION, type Question, type QuestionType } from "../../shared/forms";
 import type { Database } from "../db/types";
-import type { ExportSource } from "./export";
+import { pageOf, type ExportSource } from "./export";
 import type { ResolvedRange } from "../lib/time";
 import type { Form } from "./forms";
 import { SET_BY_HAND } from "./match";
@@ -292,22 +292,24 @@ export function responsesSource(form: Form, range: { from: number; to: number })
   const which = "r.site_id = ? AND r.form_id = ? AND r.ts >= ? AND r.ts < ?";
   const params = [form.site_id, form.id, range.from, range.to];
   return {
+    columns: questions.map((q) => q.id).join(" "),
     count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM form_responses r WHERE ${which}`, params))?.n ?? 0),
     page: async (db, at, short) => {
       const size = short ? SHORT_EXPORT_PAGE : EXPORT_PAGE;
       // Both have the same range of answers, so the second needs no list of ids.
       const here = `${which}${at ? " AND r.ts <= ? AND (r.ts < ? OR r.id < ?)" : ""}`;
       const values = [...params, ...(at ? [at[0], at[0], at[1]] : [])];
-      const rows = await db.all<{ id: string; ts: number; completed: number; path: string | null; source: string | null; channel: string | null; visitor_id: string }>(
-        `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${here} ORDER BY r.ts DESC, r.id DESC LIMIT ${size}`,
+      const read = await db.all<{ id: string; ts: number; completed: number; path: string | null; source: string | null; channel: string | null; visitor_id: string }>(
+        `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${here} ORDER BY r.ts DESC, r.id DESC LIMIT ${size + 1}`,
         values,
       );
-      const last = rows.at(-1);
-      const answers = last
+      const { rows, last } = pageOf(read, size);
+      const oldest = rows.at(-1);
+      const answers = oldest
         ? await db.all<{ response_id: string; question_id: string; choice: string | null; score: number | null; text: string | null }>(
             `SELECT a.response_id, a.question_id, a.choice, a.score, a.text FROM form_responses r JOIN form_answers a ON a.response_id = r.id
               WHERE ${here} AND r.ts >= ? ORDER BY a.response_id, a.question_id, a.n`,
-            [...values, Number(last.ts)],
+            [...values, Number(oldest.ts)],
           )
         : [];
       const cells = new Map<string, string | number>();
@@ -325,7 +327,7 @@ export function responsesSource(form: Form, range: { from: number; to: number })
         rows: facts.map((f, i) => [...Object.values({ ...f, finished: f.finished ? "yes" : "no" }), ...questions.map((q) => answer(i, q))]),
         // Two questions can have the same title, so they aren't names here.
         json: facts.map((f, i) => ({ ...f, answers: questions.flatMap((q) => (answer(i, q) === undefined ? [] : [{ question: q.title, answer: answer(i, q) }])) })),
-        next: last && rows.length === size ? [Number(last.ts), last.id] : null,
+        next: last ? [Number(last.ts), last.id] : null,
       };
     },
   };

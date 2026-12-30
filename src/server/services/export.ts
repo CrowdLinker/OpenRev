@@ -30,6 +30,8 @@ export interface ExportPage {
 }
 
 export interface ExportSource {
+  /** Tells the columns apart from others, when they can change while a download runs. */
+  columns?: string;
   count(db: Database): Promise<number>;
   /** `short`: a smaller page, for a request that may only compute for a moment. */
   page(db: Database, at: At | null, short: boolean): Promise<ExportPage>;
@@ -44,6 +46,11 @@ export interface ExportRange {
   to: number;
 }
 
+/** Reads one row more than fits: that's how a page knows whether it's the last. */
+export function pageOf<T>(rows: T[], size: number): { rows: T[]; last: T | null } {
+  return rows.length > size ? { rows: rows.slice(0, size), last: rows[size - 1] } : { rows, last: null };
+}
+
 /** Tables with a time, the newest rows first: what comes in during a download is before its first row. */
 function byTime(table: "sessions" | "events" | "payments", col: "started_at" | "ts", site: Site, range: ExportRange): ExportSource {
   const which = `site_id = ? AND ${col} >= ? AND ${col} < ?`;
@@ -55,14 +62,14 @@ function newestFirst(table: string, col: string, which: string, params: SqlValue
     count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${which}`, params))?.n ?? 0),
     page: async (db, at, short) => {
       const size = short ? SHORT_PAGE : PAGE;
-      const rows = await db.all<Record<string, unknown>>(
+      const read = await db.all<Record<string, unknown>>(
         // `col <= ?` on its own, so the index is used up to there.
-        `SELECT * FROM ${table} WHERE ${which}${at ? ` AND ${col} <= ? AND (${col} < ? OR id < ?)` : ""} ORDER BY ${col} DESC, id DESC LIMIT ${size}`,
+        `SELECT * FROM ${table} WHERE ${which}${at ? ` AND ${col} <= ? AND (${col} < ? OR id < ?)` : ""} ORDER BY ${col} DESC, id DESC LIMIT ${size + 1}`,
         [...params, ...(at ? [at[0], at[0], at[1]] : [])],
       );
-      const last = rows.at(-1);
+      const { rows, last } = pageOf(read, size);
       const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-      return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last && rows.length === size ? [last[col] as string | number, String(last.id)] : null };
+      return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last ? [last[col] as string | number, String(last.id)] : null };
     },
   };
 }
@@ -75,28 +82,42 @@ function costs(site: Site, { fromDay, toDay }: ExportRange): ExportSource {
 
 const VISITOR_COLS = ["site_id", "id", "first_seen", "last_seen", "sessions", "user_id", "name", "email", "image", "props"];
 
+/** How long before the period a visit may have begun that went on into it. */
+const GOES_ON = 86_400_000;
+
 /**
  * Visitors who were first seen before the end of the range and last seen after its start. By id: when they were last
  * seen changes while the download runs, and someone could then be skipped. `started`: who comes later isn't in it.
+ *
+ * A visitor's row moves last_seen when a visit begins, and the visit has the last activity. So those last seen in the day
+ * before the period are looked up in their visits.
  */
 function visitors(site: Site, range: ExportRange, started: number): ExportSource {
   const to = Math.min(range.to, started);
   return {
-    count: async (db) => Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM visitors WHERE site_id = ? AND last_seen >= ? AND first_seen < ?", [site.id, range.from, to]))?.n ?? 0),
+    // MAX rather than EXISTS: SQLite then goes by the visitor, not through all visits of the period.
+    count: async (db) => Number((await db.first<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM visitors v WHERE v.site_id = ? AND v.last_seen >= ? AND v.first_seen < ? AND (v.last_seen >= ?
+         OR (SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id) >= ?)`,
+      [site.id, range.from - GOES_ON, to, range.from, range.from],
+    ))?.n ?? 0),
     page: async (db, at, short) => {
       const size = short ? SHORT_PAGE : PAGE;
       // All visitors in turn, and which are in the range: a short range of a big website would otherwise read all of
-      // them in one query. A visitor's row moves last_seen once per session; the sessions have the last activity.
-      const rows = await db.all<Record<string, unknown>>(
+      // them in one query.
+      const read = await db.all<Record<string, unknown>>(
         `SELECT v.site_id, v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image, v.props,
                 CASE WHEN v.last_seen >= ? AND v.first_seen < ?
                      THEN COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id), v.last_seen) END AS active
-         FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${size}`,
-        [range.from, to, site.id, ...(at ? [at[1]] : [])],
+         FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${size + 1}`,
+        [range.from - GOES_ON, to, site.id, ...(at ? [at[1]] : [])],
       );
-      const last = rows.at(-1);
-      const wanted = rows.filter((r) => r.active !== null).map((r) => ({ ...r, last_seen: Math.max(Number(r.last_seen), Number(r.active)) }) as Record<string, unknown>);
-      return { cols: wanted.length ? VISITOR_COLS : [], rows: wanted.map((r) => VISITOR_COLS.map((k) => r[k])), next: last && rows.length === size ? ["", String(last.id)] : null };
+      const { rows, last } = pageOf(read, size);
+      const wanted = rows
+        .filter((r) => r.active !== null)
+        .map((r) => ({ ...r, last_seen: Math.max(Number(r.last_seen), Number(r.active)) }) as Record<string, unknown>)
+        .filter((r) => Number(r.last_seen) >= range.from);
+      return { cols: wanted.length ? VISITOR_COLS : [], rows: wanted.map((r) => VISITOR_COLS.map((k) => r[k])), next: last ? ["", String(last.id)] : null };
     },
   };
 }

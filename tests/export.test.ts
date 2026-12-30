@@ -109,6 +109,16 @@ describe.each([
         expect(new Set(ids(text)).size).toBe(MANY);
       }
       expect(ids(await (await at.get("payments")).text())).toHaveLength(12);
+      // Exactly one full part is all there is, and one more isn't.
+      const day = async (n: number) => {
+        await db.run("DELETE FROM events WHERE site_id = 'site'");
+        await db.run(`INSERT INTO events (site_id, visitor_id, session_id, name, type, ts) WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${n - 1}) SELECT 'site', 'v', 's', 'e', 'goal', ${T0} + i FROM n`);
+        return at.get("events");
+      };
+      const full = await day(SHORT_PAGE);
+      expect([full.status, ids(await full.text()).length]).toEqual([200, SHORT_PAGE]);
+      expect((await day(SHORT_PAGE + 1)).status).toBe(422);
+      await db.run("DELETE FROM events WHERE site_id = 'site'");
       // Few are in the range, but finding them takes many pages.
       expect((await at.get("visitors", "from=2026-06-03&to=2026-06-03")).status).toBe(422);
     } finally {
@@ -143,6 +153,25 @@ describe.each([
     const visitors = await at.inParts("visitors", { format: "json", from: "2026-06-03", to: "2026-06-03" });
     expect(JSON.parse(visitors.text)).toHaveLength(MANY - 3600);
     expect([visitors.d.total, visitors.d.rows]).toEqual([MANY - 3600, MANY - 3600]);
+  }, 60_000);
+
+  it("has visitors whose visit began before the period and went on into it", async () => {
+    const midnight = T0 + 40 * DAY;
+    // [id, when the visit began, when it ended], in minutes from midnight.
+    for (const [id, began, ended] of [["on", -20, 15], ["before", -20, -5], ["long-ago", -3000, -2990], ["in", 10, 20]] as const) {
+      const [a, b] = [midnight + began * 60_000, midnight + ended * 60_000];
+      await db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES ('site', ?, ?, ?, 1)", [id, a, a]);
+      await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, 'site', ?, ?, ?, 'Direct')", [`visit-${id}`, id, a, b]);
+    }
+    try {
+      const { d, text } = await at.inParts("visitors", { format: "json", from: "2026-07-11" });
+      const rows = JSON.parse(text) as { id: string; last_seen: number }[];
+      expect(rows.map((r) => r.id)).toEqual(["in", "on"]);
+      expect(Number(rows[1].last_seen)).toBe(midnight + 15 * 60_000);
+      expect([d.total, d.rows]).toEqual([2, 2]);
+    } finally {
+      for (const table of ["visitors", "sessions"]) await db.run(`DELETE FROM ${table} WHERE ${table === "visitors" ? "id" : "visitor_id"} IN ('on', 'before', 'long-ago', 'in')`);
+    }
   }, 60_000);
 
   it("refuses what it can't understand", async () => {
@@ -273,19 +302,23 @@ describe("while it runs", () => {
     await fill(db);
     const { inParts, rt } = await start(db);
     const seen: [string, unknown[]][] = [];
-    rt.db = { ...db, all: async (sql, params) => (/LIMIT \d+$/.test(sql) && seen.push([sql, params ?? []]), db.all(sql, params)) } as Database;
+    rt.db = { ...db, all: async (sql, params) => (/LIMIT \d+$/.test(sql) && seen.push([sql, params ?? []]), db.all(sql, params)), first: async (sql, params) => (/COUNT.*FROM visitors v/.test(sql) && counts.push([sql, params ?? []]), db.first(sql, params)) } as Database;
+    const counts: [string, unknown[]][] = [];
     for (const kind of ["sessions", "events", "payments", "costs", "visitors"]) await inParts(kind, { format: "csv" });
     expect(seen.length).toBeGreaterThan(8);
     for (const [sql, params] of seen) {
       const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join("; ");
       expect(plan, sql).not.toMatch(/SCAN|TEMP B-TREE FOR ORDER BY/);
     }
+    // Of the visitors last seen just before the period, it reads their own visits.
+    const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${counts[0][0]}`, counts[0][1] as never)).map((r) => r.detail).join("; ");
+    expect(plan).toMatch(/visitors_last_seen .*sessions_visitor /);
     invalidateSite("site");
   });
 });
 
 describe("the dashboard's download", () => {
-  const part = (rows: number, next: string | null, more: Record<string, string> = {}) => new Response("x".repeat(rows), { headers: { "X-Rows": String(rows), ...(next ? { "X-Next": next } : {}), ...more } });
+  const part = (rows: number, next: string | null, more: Record<string, string> = {}) => new Response("x".repeat(rows), { headers: { "X-Rows": String(rows), ...(next ? { "X-Next": next } : { "X-Last": "1" }), ...more } });
   const first = { "X-Total-Rows": "9", "Content-Disposition": 'attachment; filename="a.csv"' };
 
   it("asks again when the server is busy or the connection breaks, and goes on from the last part", async () => {
@@ -333,5 +366,13 @@ describe("the dashboard's download", () => {
     await expect(download(d, async () => new Response("a,b\n1,2"), () => {}, undefined, noSleep)).rejects.toThrow("proxy");
     expect(d.done).toBe(false);
     await expect(download(newDownload(), async () => part(3, null), () => {}, undefined, noSleep)).rejects.toThrow("proxy");
+    // Only X-Next is gone, from the first part or a later one.
+    const without = (res: Response) => (res.headers.delete("X-Next"), res);
+    const one = newDownload();
+    await expect(download(one, async () => without(part(3, "a", first)), () => {}, undefined, noSleep)).rejects.toThrow("proxy");
+    expect([one.done, one.parts.length]).toEqual([false, 0]);
+    const two = newDownload();
+    await expect(download(two, async (after) => (after ? without(part(6, "b")) : part(3, "a", first)), () => {}, undefined, noSleep)).rejects.toThrow("proxy");
+    expect([two.done, two.rows, two.after]).toEqual([false, 3, "a"]);
   });
 });
