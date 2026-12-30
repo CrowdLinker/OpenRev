@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { explainOldPayments } from "../src/server/services/match";
-import { limitQueries, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
+import { limitQueries, paidPlanFromEnv, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
@@ -453,6 +453,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
 
   it("reads the limit from D1_QUERIES_PER_RUN", () => {
     expect(queriesPerRunFromEnv(undefined)).toBe(50);
+    expect([paidPlanFromEnv(undefined), paidPlanFromEnv("50"), paidPlanFromEnv("1000"), paidPlanFromEnv("", 5)]).toEqual([false, false, true, true]);
     expect(queriesPerRunFromEnv("")).toBe(50);
     expect(queriesPerRunFromEnv("many")).toBe(50);
     // Fewer than Cloudflare ever gives would stop jobs for good.

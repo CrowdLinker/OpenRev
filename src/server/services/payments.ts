@@ -154,6 +154,12 @@ export async function attributionSessions(
 /** SQL that is true when `table`'s visitor_id is a visitor the website has seen. */
 export const knownVisitorSql = (table: string) => `EXISTS (SELECT 1 FROM visitors kv WHERE kv.site_id = ${table}.site_id AND kv.id = ${table}.visitor_id)`;
 
+/**
+ * Whether the visit is there. What's stored for a visit has this condition, so that nothing of a visitor who's erased at
+ * the same moment is left behind. A new visit is stored first, in the same transaction.
+ */
+export const VISIT_EXISTS = "EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ?)";
+
 /** True when the website has seen this visitor (the tracker recorded a visit for it). */
 export async function isKnownVisitor(db: Database, siteId: string, visitorId: string | null | undefined): Promise<boolean> {
   if (!isValidClientId(visitorId)) return false;
@@ -387,8 +393,10 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
     });
   }
   if (existing && input.cumulative && Number(existing.amount) !== signed) {
+    // The provider listed the old amount (seller-report-check.ts), so the new one isn't found there until it's looked up again. A test stays one.
     statements.push({
-      sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END WHERE id = ?",
+      sql: `UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END,
+              checked_as = CASE WHEN checked_as IN ('link', 'plain') THEN 'different' ELSE checked_as END WHERE id = ?`,
       params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],
     });
   }
