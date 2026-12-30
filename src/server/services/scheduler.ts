@@ -195,7 +195,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
 
   // Which addresses crawlers have, once a day. Every hour, for the ones that couldn't be fetched.
-  job("crawler-lists", 3_600_000, 4, () => refreshCrawlerLists(rt, now));
+  job("crawler-lists", 3_600_000, 16, () => refreshCrawlerLists(rt, now));
 
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));

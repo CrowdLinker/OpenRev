@@ -7,8 +7,9 @@ import { expandIpv6, ipv4Parts, isPublicIp } from "../lib/net";
  * Is it really GPTBot? Anyone can copy a user agent. Some operators publish the addresses their crawlers use, so when the
  * website's server says which address a request came from, OpenRev compares the two.
  *
- * The lists are kept in the `instance` table and fetched again every day. When that fails, the old one stays. Nothing is
- * fetched until a website sends the first address. Only the fixed addresses in CRAWLER_LISTS are ever asked: nothing that
+ * The lists are kept in the `instance` table and fetched again every day. When that fails, the old one stays. They're
+ * only fetched by the scheduled job, never while someone waits for an answer, and not before a website sent the first
+ * address. Only the fixed addresses in CRAWLER_LISTS are ever asked: nothing that
  * a visitor, a crawler or a website sends has a part in it.
  *
  * A real crawler that's called fake is the worse mistake, so in doubt the answer is "not known".
@@ -122,20 +123,15 @@ async function readLists(rt: Runtime): Promise<{ wanted: boolean; lists: Crawler
   return { wanted: rows.some((r) => r.key === WANTED), lists };
 }
 
-/** The lists to compare with. The first time any website sends an address, they're fetched first. */
+/** The lists to compare with. The first address that any website sends makes the next scheduled run fetch them. */
 export async function crawlerLists(rt: Runtime, now = Date.now()): Promise<CrawlerLists> {
   const key = rt.dbKey ?? rt.db;
   const known = cache.get(key);
   if (known && known.until > now) return known.lists;
-  let { wanted, lists } = await readLists(rt);
-  if (!wanted) {
-    const first = (await rt.db.run("INSERT INTO instance (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [WANTED])).changes > 0;
-    // Another request is fetching them: what comes until then stays unknown.
-    if (!first) return lists;
-    await refreshCrawlerLists(rt, now);
-    lists = (await readLists(rt)).lists;
-  }
-  cache.set(key, { until: now + CACHED, lists });
+  const { wanted, lists } = await readLists(rt);
+  if (!wanted) await rt.db.run("INSERT INTO instance (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [WANTED]);
+  // Until they're there, everything is unknown.
+  if (lists.size) cache.set(key, { until: now + CACHED, lists });
   return lists;
 }
 
@@ -172,17 +168,16 @@ export async function refreshCrawlerLists(rt: Runtime, now = Date.now()): Promis
   const due = IDS.filter((id) => now - (fetchedAt.get(keyOf(id)) ?? 0) > FRESH);
   if (!due.length) return;
   const failed: string[] = [];
-  const saved = await Promise.all(
-    due.map(async (id): Promise<Statement[]> => {
+  // Each is saved as it comes: a run that Cloudflare's Free plan stops keeps what it has, and the next one goes on.
+  await Promise.all(
+    due.map(async (id) => {
       try {
         const value = JSON.stringify({ at: now, prefixes: await fetchList(CRAWLER_LISTS[id]) });
-        return [{ sql: "INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params: [keyOf(id), value] }];
+        await rt.db.run("INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [keyOf(id), value]);
       } catch (err) {
         failed.push(`${CRAWLER_LISTS[id]} (${err instanceof Error ? err.message : String(err)})`);
-        return [];
       }
     }),
   );
-  if (saved.flat().length) await rt.db.batch(saved.flat());
   if (failed.length) console.warn(`[openrev] couldn't fetch these lists of crawler addresses, so the ones from before stay: ${failed.join(", ")}`);
 }

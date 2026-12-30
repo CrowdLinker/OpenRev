@@ -7,6 +7,7 @@ import { configPath, main, parseLogLine, TRACE_REASONS, VERSION } from "../packa
 import cliPackage from "../packages/openrev/package.json";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import { refreshCrawlerLists } from "../src/server/services/crawler-lists";
 import { ingestEvent } from "../src/server/services/ingest";
 import { MATCH_REASONS } from "../src/server/services/match";
 import { recordPayment } from "../src/server/services/payments";
@@ -192,6 +193,7 @@ describe("openrev CLI", () => {
       await cli(["crawls", "send", log]);
       expect(sentIps()).toEqual([undefined, undefined]);
       request.mockClear();
+      await refreshCrawlerLists(rt);
       await cli(["crawls", "send", log, "--ip"]);
       expect(sentIps()).toEqual(["1.2.3.4", "1.2.3.4"]);
     } finally {

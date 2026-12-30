@@ -4,6 +4,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { CRAWLER_LISTS, CRAWLERS, crawlerByName, type CrawlerListId } from "../src/server/lib/crawlers";
 import { checkCrawler, crawlerLists, listsWanted, parseList, refreshCrawlerLists, toList, type CrawlerLists } from "../src/server/services/crawler-lists";
+import { runScheduled } from "../src/server/services/scheduler";
 import { d1Db } from "./d1";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -114,6 +115,11 @@ describe.each([
     expect(asked).toHaveLength(0);
     expect(await keys()).toEqual([]);
 
+    // The first address asks nobody either: the scheduled job does, and until then nothing is known.
+    expect(await send({ path: "/", user_agent: ua("bingbot"), ip: "45.83.12.99" })).toEqual({ recorded: 1, ignored: 0, verified: 0, fake: 0 });
+    expect(asked).toHaveLength(0);
+    expect(await runScheduled(rt)).toContain("crawler-lists");
+
     const at = Date.now();
     expect(
       await send({
@@ -129,12 +135,14 @@ describe.each([
         ],
       }),
     ).toEqual({ recorded: 7, ignored: 1, verified: 2, fake: 3 });
-    expect(asked.map((a) => a.url).sort()).toEqual(Object.values(CRAWLER_LISTS).sort());
-    for (const a of asked) expect(a.init).toMatchObject({ redirect: "manual" });
+    // Exchange rates are another job.
+    const lists = asked.filter((a) => !/frankfurter|er-api/.test(a.url));
+    expect(lists.map((a) => a.url).sort()).toEqual(Object.values(CRAWLER_LISTS).sort());
+    for (const a of lists) expect(a.init).toMatchObject({ redirect: "manual" });
 
     const d = await report();
-    expect(d.summary).toMatchObject({ hits: 5, verified: 2, fake: 3, ai_training: 4, search: 1, ai_search: 0, crawlers: 4, pages: 1 });
-    expect(d.timeseries.reduce((n: number, p: Record<string, number>) => n + p.ai_training + p.ai_search + p.search, 0)).toBe(5);
+    expect(d.summary).toMatchObject({ hits: 6, verified: 2, fake: 3, ai_training: 4, search: 2, ai_search: 0, crawlers: 5, pages: 1 });
+    expect(d.timeseries.reduce((n: number, p: Record<string, number>) => n + p.ai_training + p.ai_search + p.search, 0)).toBe(6);
     const row = (name: string) => d.crawlers.find((c: { name: string }) => c.name === name);
     expect(row("GPTBot")).toMatchObject({ hits: 2, verified: 1, checkable: true, pages: 1 });
     expect(row("Bytespider")).toMatchObject({ hits: 1, verified: 0, checkable: false });
@@ -156,6 +164,7 @@ describe.each([
 
   it("writes many pages at once, and adds up what comes later", async () => {
     operators({ gptbot: file("20.171.206.0/24") });
+    await refreshCrawlerLists(rt);
     const hits = Array.from({ length: 200 }, (_, i) => ({ path: `/p${i % 100}`, user_agent: ua("GPTBot"), ip: i < 100 ? "20.171.206.7" : "45.83.12.99" }));
     expect(await send({ hits })).toMatchObject({ recorded: 200, verified: 100, fake: 100 });
     expect(await send({ hits })).toMatchObject({ recorded: 200, verified: 100, fake: 100 });
@@ -168,6 +177,8 @@ describe.each([
     const gpt = crawlerByName("GPTBot")!;
     const fresh = async (at: number) => checkCrawler(gpt, "20.171.206.7", at, await crawlerLists({ ...rt, dbKey: {} } as Runtime, at));
     operators({ gptbot: file("20.171.206.0/24") });
+    expect(await fresh(now)).toBeNull();
+    await refreshCrawlerLists(rt, now);
     expect(await fresh(now)).toBe(true);
     expect(await rt.db.first(listsWanted.sql, listsWanted.params)).toBeTruthy();
 
@@ -178,7 +189,7 @@ describe.each([
 
     // A day later nobody answers with a list: an error, a redirect, a page, one that's too big.
     const huge = `{"prefixes":[${'{"ipv4Prefix":"1.2.3.4/32"},'.repeat(50_000)}{"ipv4Prefix":"1.2.3.4/32"}]}`;
-    const bad = [500, new Response(null, { status: 302, headers: { Location: "http://169.254.169.254/" } }), "<html>Sorry</html>", huge];
+    const bad = [500, new Response(null, { status: 302, headers: { Location: "http://169.254.169.254/" } }), "<html>Sorry</html>", huge, file(), file("0.0.0.0/0")];
     for (const answer of bad) {
       const asked = operators({ gptbot: answer });
       await refreshCrawlerLists(rt, now + DAY);
@@ -198,7 +209,10 @@ describe.each([
   it("counts everything as before while no operator can be reached", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("fetch", async () => Promise.reject(new Error("offline")));
-    expect(await send({ path: "/", user_agent: ua("GPTBot"), ip: "45.83.12.99" })).toEqual({ recorded: 1, ignored: 0, verified: 0, fake: 0 });
-    expect((await report()).summary).toMatchObject({ hits: 1, fake: 0 });
+    for (let i = 0; i < 2; i++) {
+      expect(await send({ path: "/", user_agent: ua("GPTBot"), ip: "45.83.12.99" })).toEqual({ recorded: 1, ignored: 0, verified: 0, fake: 0 });
+      await refreshCrawlerLists(rt);
+    }
+    expect((await report()).summary).toMatchObject({ hits: 2, fake: 0 });
   });
 });

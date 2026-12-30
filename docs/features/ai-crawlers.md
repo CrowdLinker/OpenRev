@@ -223,7 +223,8 @@ sends the address of each request as `ip` (IPv4 or IPv6), OpenRev compares the t
 So nothing changes for a website that doesn't send addresses. OpenRev uses the address for this comparison only. It
 doesn't store it.
 
-OpenRev fetches the lists once a day, from these addresses only, and starts when a website first sends an address:
+OpenRev fetches the lists once a day in the background, from these addresses only. It contacts none of them before a
+website of yours sends the first address. The lists are there some minutes later, and until then requests are unknown.
 
 | Crawler | The operator's list |
 | --- | --- |
@@ -246,7 +247,7 @@ OpenRev fetches the lists once a day, from these addresses only, and starts when
   meta-externalfetcher, Bytespider, cohere-ai, AI2Bot, Diffbot, YouBot, Timpibot, YandexBot and Baiduspider. That doesn't
   make them fake.
 - Claude-User can be real, but is never called fake: Anthropic doesn't say that its list has every address for it.
-- If a list can't be fetched, OpenRev keeps the one it has and tries again every hour. When a list and a request are more
+- If a list can't be fetched, or it's empty or has a range that's far too wide, OpenRev keeps the one it has and tries again every hour. When a list and a request are more
   than 7 days apart, an address that isn't on the list is unknown, not fake. That's also so for old logs.
 - Requests from before you sent addresses stay as they are.
 
