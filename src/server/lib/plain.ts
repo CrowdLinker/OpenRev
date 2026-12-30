@@ -27,7 +27,8 @@ export const withoutLinks = (s: string) =>
       .replace(/(?<![\p{L}\p{N}_@.-])((?:[\p{L}\p{N}-]+\.)+\p{L}{2,})(?::\d+)?[/?#][^\s"'<>()[\]]*/giu, "[link to $1]"),
   );
 
-const EMAIL = /(?<![\p{L}\p{N}_.!$'*+^`{|}~%-])[\p{L}\p{N}_.!$'*+^`{|}~%-]+(?:@|%40)(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/giu;
+/** The part before the @ can also be in quotes, with spaces: "jane doe"@example.com. */
+const EMAIL = /(?:"(?:[^"\\\r\n]|\\.){1,64}"|(?<![\p{L}\p{N}_.!$'*+^`{|}~%-])[\p{L}\p{N}_.!$'*+^`{|}~%-]+)(?:@|%40)(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/giu;
 /** Takes email addresses out of any text, also out of addresses of pages. */
 export const withoutEmails = (s: string) => s.replace(EMAIL, "[email]");
 

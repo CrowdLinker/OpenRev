@@ -34,9 +34,13 @@ it("text from visitors has no links and, if need be, no emails for an assistant"
   // The rest of an address stays, and so does a name in one that isn't an email.
   expect(withoutEmails("/invite/jane@b.example/ok?to=a%2Bb%40c.example&x=1")).toBe("/invite/[email]/ok?to=[email]&x=1");
   expect(withoutEmails("https://posts.example/@some.name/1")).toBe("https://posts.example/@some.name/1");
+  // The name before the @ can be in quotes, with spaces and quotes in it.
+  expect(withoutEmails('I am "jane doe"@b.example, or "jane \\"jd\\" doe"@b.example.')).toBe("I am [email], or [email].");
+  expect(withoutEmails("/invite/%22jane%20doe%22%40b.example")).toBe("/invite/[email]");
+  expect(withoutEmails('We say "hello" @ work')).toBe('We say "hello" @ work');
   // Long nonsense doesn't take long.
   const start = performance.now();
-  for (const s of ["a", "a.", "é", "a-", "a@", "a@a.", "a%40a.", "%40", "://", "a://"]) for (const f of [withoutLinks, withoutEmails]) f(s.repeat(2000));
+  for (const s of ["a", "a.", "é", "a-", "a@", "a@a.", "a%40a.", "%40", "://", "a://", '"', '"a', '"a"', '\\"']) for (const f of [withoutLinks, withoutEmails]) f(s.repeat(2000));
   expect(performance.now() - start).toBeLessThan(1500);
 });
 

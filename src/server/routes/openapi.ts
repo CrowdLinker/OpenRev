@@ -353,7 +353,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "What visitors answered, per question and option, with the customers and revenue behind each",
           description: "Everyone counts once, with their latest answer. Covers all of the time unless a period is given. `share` is 0 to 1. `hidden`: only buyers see this form and the key can't see revenue, so there are only shares.",
-          parameters: [{ name: "formId", in: "path", required: true, schema: { type: "string" } }, ...rangeParams.slice(0, 3), websiteId],
+          parameters: [{ name: "formId", in: "path", required: true, schema: { type: "string" } }, { ...rangeParams[0], description: "Preset date range (default all)." }, ...rangeParams.slice(1, 3), websiteId],
           responses: ok("Results"),
         },
       },
