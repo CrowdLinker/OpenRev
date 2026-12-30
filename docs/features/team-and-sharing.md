@@ -173,3 +173,9 @@ Website keys (`or_…`) live in **Settings → API & MCP**; account tokens (`ort
 
 Keys also follow their creator's **Can see revenue**: without it, the API and MCP leave revenue out, and turning it on
 takes effect for the keys at once. Admins and owners can create website keys.
+
+## The bar on a demo instance
+
+A demo has a slim bar at the top of every page: "This is a demo with made-up data." Set `DEMO_LINK` and `DEMO_LINK_2` to put
+up to two links in it, for example back to your own website. `DEMO_TITLE`, `DEMO_DESCRIPTION` and `DEMO_IMAGE` are what people
+see when someone shares a link to it.
