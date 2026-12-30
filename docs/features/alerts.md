@@ -125,7 +125,7 @@ recipient of a payment alert can see revenue, **Send test** says so.
 
 In a weekly digest, `data` also has `explanation` (the sentences) and `look_at` (`text` and `url` of each).
 
-Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`, `health.problems`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
+Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
 
 These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
 `https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look

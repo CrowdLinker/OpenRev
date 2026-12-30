@@ -85,6 +85,46 @@ with large pages. Cloudflare's Free plan gives a scheduled run 10 ms, so there a
 all the same, it's tried once more that day, about 20 minutes later. Turning it off removes its problems from the list. Whoever runs the server can turn it off for all websites with
 [`SITE_CHECKS=off`](../self-hosting/configuration.md).
 
+## Is the website up?
+
+Turn on **Watch whether your website is up** on the Health page (owners and admins). OpenRev then asks for your home page
+about every 10 minutes, or for another page you pick. An alert for Site Health tells you when it's down, and another when
+it's back, with how long it was down. The page shows whether it's up now, the last outages with their length, and the
+share of time it was up in the last 7, 30 and 90 days.
+
+**Down** means that it failed twice in a row, a few minutes apart: no answer within 8 seconds, a certificate that
+browsers refuse, redirects in circles, a server error, or a page that's gone (404 or 410). It's **back** after two good
+answers in a row, so a website that comes and goes doesn't send an alert each time. An outage counts from the first
+failure to the first good answer.
+
+**Visitors count too.** When a visitor's browser got a page within the last 5 minutes, your website works, and OpenRev
+doesn't ask. With a page you picked, only visits to that page count. And when visitors get the page while OpenRev can't,
+it's probably OpenRev that's kept out: failures then don't count for a day, or until it gets an answer again.
+
+**How precise it is:** OpenRev looks every 10 minutes at best, from the one place your server runs in. So
+
+- it can miss outages of less than about 15 minutes, and those that only some of your visitors have,
+- times are off by up to 10 minutes, and
+- the percentages are rounded down, so 100% means that no outage was seen, not that there was none.
+
+**What wasn't measured isn't counted**, neither as up nor as down, and the page says how much of the time was measured.
+Nothing is measured while
+
+- your website turns OpenRev away (401, 403, 429 or a firewall's test page), or robots.txt keeps `OpenRevBot` out,
+- OpenRev's own server has no network, or
+- the scheduled jobs run too rarely: with more than 35 minutes between two looks, the time in between isn't counted. On
+  Vercel, jobs run when requests come in, so set up a [cron job](../self-hosting/vercel.md#scheduled-jobs) that runs
+  every 10 minutes.
+
+The rules of the [daily look](#a-daily-look-at-your-website) hold here too: only your own domain, `OpenRevBot`, robots.txt
+(read once a day), and no addresses that look like they do something. It reads up to 32 kB of the page. A website
+without visits in the last 30 days isn't asked, and a domain that several websites on one instance have is asked once for
+all of them. While this is on, the daily look doesn't report that your website is down.
+
+OpenRev keeps the outages for 180 days and two numbers per day, not every look. Turning it off keeps them; the time it's off
+isn't measured. Another domain for the website deletes them. In one run, OpenRev looks at up to 5 websites on Cloudflare's Free plan, 12 on
+Workers Paid and 30 elsewhere. With more, each has its turn less often. `SITE_CHECKS=off` turns this off for all websites.
+
 ## Errors on your pages
 
 A script that fails on the checkout page can cost sales without anyone telling you. Turn on **Find errors on your pages**
@@ -159,7 +199,8 @@ where, in which browser and for how many visitors, but not the message. So payme
 page.
 
 A webhook gets `"event": "health.problems"`, with `kind`, `target`, `level`, `visits`, `title`, `text` and `fix` for up
-to 5 problems in `data.problems`, and how many there are in `data.total`.
+to 5 problems in `data.problems`, and how many there are in `data.total`. When a website is up again, it gets
+`"event": "health.recovered"`, with `kind` (`offline`), `started_at` and `ended_at`.
 
 ## Who sees it
 

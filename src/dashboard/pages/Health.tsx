@@ -36,6 +36,16 @@ interface HealthResponse {
   enough: boolean;
   status_share: number | null;
   site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | "slow" | null; pages: number };
+  uptime: {
+    on: boolean;
+    path?: string;
+    state: "waiting" | "unknown" | "up" | "down" | null;
+    why: "refused" | "not_allowed" | "no_visits" | "never" | "server" | "late" | null;
+    checked_at: number | null;
+    every_minutes: number;
+    periods: { days: number; up: number | null; measured: number }[];
+    outages: { started_at: number; ended_at: number | null; reason: string | number; sure: boolean }[];
+  };
   /** Not on share links. */
   page_errors?: { on: boolean; collected: boolean; left_out: { day: string; errors: number }[] };
   problems: Problem[];
@@ -140,7 +150,7 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
 }
 
 /** A setting of the website that finds more problems: off until an admin turns it on. `said`: how it goes. `sure`: asked before it's turned off. */
-function Extra({ name, checked, label, help, said, sure, onChange }: { name: "siteCheck" | "errors"; checked: boolean; label: string; help: string; said: ReactNode; sure?: string; onChange: () => void }) {
+function Extra({ name, checked, label, help, said, sure, onChange, children }: { name: "siteCheck" | "uptime" | "errors"; checked: boolean; label: string; help: string; said: ReactNode; sure?: string; onChange: () => void; children?: ReactNode }) {
   const { site, role, reloadSite } = useSite();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -167,6 +177,7 @@ function Extra({ name, checked, label, help, said, sure, onChange }: { name: "si
         }}
       />
       {said && <p className="text-xs text-zinc-500">{said}</p>}
+      {children}
       <ErrorBox error={error} />
     </Card>
   );
@@ -223,6 +234,123 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
   );
 }
 
+const time = (t: number) => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** "3 h 20 min" */
+function length(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const [d, h, m] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60];
+  return (d ? [`${d} d`, h && `${h} h`] : [h && `${h} h`, m && `${m} min`]).filter(Boolean).join(" ");
+}
+
+/** Rounded down, also to the last digit: 100% is only for no outage at all. */
+const share = (n: number, digits: number) => `${(Math.floor(n * 100 * 10 ** digits + 1e-6) / 10 ** digits).toLocaleString("en-US", { maximumFractionDigits: digits })}%`;
+
+const REASONS: Record<string, string> = { unreachable: "no answer", certificate: "its certificate wasn't valid", circles: "it redirected in circles" };
+
+/** The page that's asked for: the home page, unless an admin picks another. */
+function WatchedPage({ path, onChange }: { path: string; onChange: () => void }) {
+  const { site, reloadSite } = useSite();
+  const [value, setValue] = useState(path);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        try {
+          await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { uptimePath: value } } });
+          reloadSite();
+          onChange();
+        } catch (err) {
+          setError(err);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        Page to ask for
+        <input className="input min-w-0 flex-1" value={value} maxLength={300} placeholder="/" onChange={(e) => setValue(e.target.value)} />
+        <Button size="sm" variant="secondary" loading={busy} disabled={(value.trim() || "/") === path}>
+          Save
+        </Button>
+      </label>
+      <ErrorBox error={error} />
+    </form>
+  );
+}
+
+/** Whether the website is up, from a look every few minutes. */
+function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () => void }) {
+  const { role, isPublic } = useSite();
+  const measured = up.periods.some((p) => p.up !== null);
+  const why = {
+    refused: 'Your website turns OpenRev away, so there\'s no telling. If you use a firewall or bot protection, allow "OpenRevBot".',
+    not_allowed: "Your robots.txt asks OpenRevBot to stay away from this page, so OpenRev doesn't ask for it.",
+    no_visits: "OpenRev starts once visits to your website came in, so that it only opens websites with your tracking code.",
+    never: "OpenRev couldn't reach your website yet. It says \"down\" only for a website that answered before.",
+    server: "The server OpenRev runs on has a problem with its own network, or ran out of time.",
+    late: `The last look was ${up.checked_at ? timeAgo(up.checked_at) : "a while ago"}. The scheduled jobs of this server don't run often enough.`,
+  };
+  const now = !up.on ? null : up.state === "waiting" ? (
+    "The first look is usually within 10 minutes."
+  ) : up.state === "unknown" ? (
+    `Not measured right now. ${why[up.why ?? "server"]}`
+  ) : (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", up.state === "up" ? "bg-money-500" : "bg-red-500")} />
+      {up.state === "up" ? "Up" : "Down"}, seen {timeAgo(up.checked_at!)}.
+    </span>
+  );
+  return (
+    <Extra
+      name="uptime"
+      checked={up.on}
+      label="Watch whether your website is up"
+      help={`OpenRev asks for one page about every ${up.every_minutes} minutes, and tells you when it fails twice in a row, and when it's back. When a visitor just got the page, it doesn't ask.`}
+      said={now}
+      onChange={onChange}
+    >
+      {up.on && !isPublic && canEdit(role) && <WatchedPage key={up.path} path={up.path ?? "/"} onChange={onChange} />}
+      {measured && (
+        <>
+          <dl className="grid grid-cols-3 gap-3 pt-1">
+            {up.periods.map((p) => (
+              <div key={p.days}>
+                <dt className="text-xs text-zinc-500">Last {p.days} days</dt>
+                <dd className="text-lg font-semibold tabular-nums">{p.up === null ? "–" : share(p.up, 2)}</dd>
+                <dd className="text-xs text-zinc-500">{p.measured >= 0.99 ? "up" : p.measured < 0.01 ? "up, in the less than 1% measured" : `up, in the ${share(p.measured, 0)} measured`}</dd>
+              </div>
+            ))}
+          </dl>
+          {!!up.outages.length && (
+            <div>
+              <h3 className="text-sm font-medium">Last outages</h3>
+              <ul className="mt-1 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+                {up.outages.map((o) => (
+                  <li key={o.started_at} className="flex flex-wrap items-center gap-x-3 py-1.5">
+                    <span className="min-w-0 flex-1">
+                      {time(o.started_at)}: {typeof o.reason === "number" ? `error ${o.reason}` : (REASONS[o.reason] ?? o.reason)}
+                    </span>
+                    <span className="text-xs text-zinc-500">{o.ended_at === null ? "still down" : `${o.sure ? "about" : "at least"} ${length(o.ended_at - o.started_at)}`}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="text-xs text-zinc-500">
+            OpenRev looks every {up.every_minutes} minutes at best, from one place. It can miss shorter outages, and those only some visitors have. Times are off by a few minutes. What it couldn't measure isn't counted.
+          </p>
+        </>
+      )}
+    </Extra>
+  );
+}
+
 export function HealthPage() {
   const { site, statsBase, role, isPublic } = useSite();
   const { data: d, error, reload } = useApi<HealthResponse>(`${statsBase}/health`);
@@ -263,6 +391,8 @@ export function HealthPage() {
 
       {/* A share link has nothing to turn on. */}
       {(!isPublic || d.site_check.on) && <SiteCheck check={d.site_check} onChange={reload} />}
+
+      {(!isPublic || d.uptime.on) && <Uptime up={d.uptime} onChange={reload} />}
 
       {d.page_errors && <PageErrors errors={d.page_errors} onChange={reload} />}
 

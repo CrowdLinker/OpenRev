@@ -12,6 +12,7 @@ import { describeError, errorFor, errorProblems, recordingsLeft, type ErrorAcces
 import type { MatchReason } from "./match";
 import { errorsTaken } from "./page-errors";
 import { parseSite, type Site } from "./sites";
+import { oldUptime, tellsUptime, uptimeReport, type UptimeState } from "./uptime-state";
 import { speedReport } from "./speed-report";
 import { tracedRevenue } from "./traced";
 
@@ -25,7 +26,9 @@ import { tracedRevenue } from "./traced";
 const DATA_KINDS = ["script_quiet", "page_error", "not_found", "payments_untraced", "page_quiet", "slow_page", "script_error"] as const;
 /** What the daily look at the website finds. */
 export const CHECK_KINDS = ["site_down", "certificate", "no_https", "robots_blocked", "broken_page", "tags_lost", "noindex", "no_script", "mixed_content", "canonical_away", "missing_tags", "no_sitemap"] as const;
-export const HEALTH_KINDS = [...DATA_KINDS, ...CHECK_KINDS] as const;
+/** From the look every few minutes (services/uptime.ts). */
+export const UPTIME_KINDS = ["offline"] as const;
+export const HEALTH_KINDS = [...DATA_KINDS, ...CHECK_KINDS, ...UPTIME_KINDS] as const;
 export type HealthKind = (typeof HEALTH_KINDS)[number];
 export type HealthLevel = "high" | "medium" | "low";
 
@@ -519,6 +522,7 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
     { sql: "DELETE FROM jobs WHERE name LIKE 'site-check:%' AND last_run_at < ?", params: [now - 2 * DAY] },
     // This one isn't a time: see readSpent.
     { sql: "DELETE FROM jobs WHERE name LIKE 'site-asked:%' AND last_run_at < ?", params: [Math.floor((now - 2 * DAY) / 1000) * 100] },
+    ...oldUptime(now),
   ]);
 }
 
@@ -527,7 +531,7 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
 // ---------------------------------------------------------------------------
 
 function worstFirst(a: Found, b: Found): number {
-  const order = (f: Found) => (f.kind === "script_quiet" || f.kind === "site_down" ? 0 : f.level === "high" ? 1 : f.level === "medium" ? 2 : 3);
+  const order = (f: Found) => (f.kind === "script_quiet" || f.kind === "site_down" || f.kind === "offline" ? 0 : f.level === "high" ? 1 : f.level === "medium" ? 2 : 3);
   return order(a) - order(b) || b.revenue - a.revenue || b.visits - a.visits || a.target.localeCompare(b.target);
 }
 
@@ -605,6 +609,15 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
     case "script_error": {
       const e = describeError(d);
       return say(e.title, e.text, e.fix);
+    }
+    case "offline": {
+      const since = new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(n(d.since));
+      const why = d.reason === "certificate" ? "Its certificate isn't valid, so browsers warn visitors." : d.reason === "circles" ? "It redirects in circles." : typeof d.reason === "number" ? `It answers with an error (${d.reason}).` : "OpenRev got no answer.";
+      return say(
+        "Your website is down",
+        `${why} That's so since ${since}, seen at least twice, and OpenRev saw no visitor get the page meanwhile.`,
+        d.reason === "certificate" ? "Renew the certificate at your host, and check that it covers your domain, also with www." : "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
+      );
     }
     case "site_down":
       return d.status === "certificate"
@@ -707,11 +720,15 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     ended_at: r.ended_at === null ? null : n(r.ended_at),
     ignored: !!r.ignored,
   });
+  const watched = !!site.settings.uptime && !opts.checksOff;
+  const uptimeState = resultOf("uptime") as UptimeState;
+  const uptime = await uptimeReport(db, site, uptimeState, watched, now, !!opts.errors);
+  const hidden = (kind: string) => (kind === "offline" ? !watched : kind === "site_down" && watched && tellsUptime(uptimeState, now));
   // Turned off just while it was looking, the last look may have left some.
   const looks = !!site.settings.siteCheck && !opts.checksOff;
   // And a broken page that visitors' browsers told of is listed once, as that.
   const told = new Set(open.filter((r) => r.kind === "not_found" || r.kind === "page_error").map((r) => r.target));
-  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target))).map(problem).sort(worstFirst);
+  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target)) && !hidden(r.kind)).map(problem).sort(worstFirst);
   const report = {
     checked_at: result.at ?? null,
     last_pageview: result.last_pageview ?? null,
@@ -723,11 +740,14 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     status_share: result.views ? n(result.known) / result.views : null,
     /** The daily look at the website itself. */
     site_check: checkSummary(looks, resultOf("check") as CheckState),
+    /** Whether it's up, from a look every few minutes. */
+    uptime,
     /** Whether errors on the pages are collected, whether any came in in the last 7 days, and how many the limits left out. */
     ...(opts.errors ? { page_errors: { on: !!errors, ...taken } } : {}),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
-    ended: over.map(problem),
+    // The outages are in `uptime`, each by itself.
+    ended: over.filter((r) => r.kind !== "offline").map(problem),
   };
   return opts.revenue ? report : withoutRevenue(report);
 }

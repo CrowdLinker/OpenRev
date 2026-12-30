@@ -1368,6 +1368,29 @@ CREATE INDEX IF NOT EXISTS error_visits_visitor ON error_visits (site_id, visito
 CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
 `,
   },
+  {
+    id: 47,
+    name: "whether the website is up",
+    // Site Health's look every few minutes (services/uptime-state.ts). uptime_days: for how long a day it was seen up and
+    // down; the rest wasn't measured. uptime_outages: an open one has no ended_at. sure: 0 when nobody saw it end.
+    sql: `
+CREATE TABLE IF NOT EXISTS uptime_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  up_ms BIGINT NOT NULL DEFAULT 0,
+  down_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS uptime_outages (
+  site_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  reason TEXT NOT NULL,
+  sure INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (site_id, started_at)
+) WITHOUT ROWID;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

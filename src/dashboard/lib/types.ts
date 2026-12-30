@@ -44,6 +44,8 @@ export interface SiteSettings {
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
   siteCheck?: boolean;
+  uptime?: boolean;
+  uptimePath?: string;
   errors?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;

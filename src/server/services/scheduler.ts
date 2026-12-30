@@ -27,6 +27,7 @@ import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
+import { runUptime, UPTIME_QUERIES } from "./uptime";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
@@ -199,6 +200,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
+
+  // Every few minutes where jobs run that often: a failure is looked at again after four.
+  if (!rt.config.siteChecksOff) job("uptime", 2 * 60_000, UPTIME_QUERIES, () => runUptime(rt, now));
 
   const ran: string[] = [];
   // The end of a job is written with the claim of the next one, in one trip to the database.
