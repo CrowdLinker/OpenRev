@@ -328,6 +328,13 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     await again.send(event("INITIAL_PURCHASE"));
     for (const e of [refund(1), refund(3), reversed(2)]) await again.send(e, late);
     expect((await again.payments()).map((p) => Number(p.amount))).toEqual([999, -999]);
+    // Only another amount has to be looked up at the provider again.
+    const checked = async () => (await again.rt.db.first<{ checked_as: string }>("SELECT checked_as FROM payments WHERE site_id = ? AND type = 'refund'", [again.siteId]))?.checked_as;
+    await again.rt.db.run("UPDATE payments SET checked_as = 'plain' WHERE site_id = ?", [again.siteId]);
+    await again.send(refund(4), late);
+    expect(await checked()).toBe("plain");
+    await again.send(reversed(5), late);
+    expect(await checked()).toBe("different");
 
     for (const both of [[refund(1), reversed(2)], [reversed(2), refund(1)]]) {
       const r = await setUp();
