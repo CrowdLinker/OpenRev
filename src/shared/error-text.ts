@@ -11,13 +11,20 @@
 const READ = 1000;
 export const MESSAGE_MAX = 200;
 
-const EMAIL = /[^\s"'`<>(),;:=/]+(@|%40)[^\s"'`<>(),;:=/]+\.[a-z\u00a1-\uffff]{2,}/gi;
+const EMAIL = /[^\s"'`<>(),;:=/]+@[^\s"'`<>(),;:=/]+\.[a-z\u00a1-\uffff]{2,}/gi;
+
+/** An address can have any character encoded, also twice: ann%40example%2Ecom is an email too. What separates its parts stays as it is. */
+const decoded = (text: string) =>
+  text.replace(/%(?:25)*([2-7][\da-f])/gi, (all, code) => {
+    const c = String.fromCharCode(parseInt(code, 16));
+    return /[\w.~@+-]/.test(c) ? c : all;
+  });
 
 export function cleanMessage(text: string): string {
   // Cut in the middle of an email, the rest of it wouldn't look like one.
   let t = text.length > READ ? text.slice(0, READ).replace(/\S*$/, "") : text;
   // eslint-disable-next-line no-control-regex
-  t = t.replace(/[\s\u0000-\u001f\u007f]+/g, " ").replace(/^ ?uncaught (\(in promise\) )?/i, "");
+  t = decoded(t).replace(/[\s\u0000-\u001f\u007f]+/g, " ").replace(/^ ?uncaught (\(in promise\) )?/i, "");
   // Browsers quote the data they couldn't read.
   if (/json/i.test(t)) t = t.replace(/".*"/, "[text]");
   return (
@@ -38,8 +45,7 @@ export function cleanMessage(text: string): string {
 
 /** A file's address without what comes after the path. It keeps its name, also one with a build's hash in it. */
 export function cleanFile(file: string): string {
-  return file
-    .slice(0, READ)
+  return decoded(file.slice(0, READ))
     .replace(/[?#].*/, "")
     .replace(EMAIL, "[email]")
     .replace(/[0-9a-f-]{20,}/gi, "[id]")
@@ -47,4 +53,15 @@ export function cleanFile(file: string): string {
 }
 
 /** Nothing the website can do anything about: a browser extension's error, or one the browser tells nothing of. */
-export const isNoise = (message: string, file: string): boolean => /extension:|^webkit-masked/.test(file) || (!file && /^script error/i.test(message)) || /^ResizeObserver loop/.test(message);
+export const isNoise = (message: string, file: string): boolean => /extension:|^webkit-masked/.test(file) || (!file && /^script error\.?$/i.test(message)) || /^ResizeObserver loop/.test(message);
+
+/**
+ * Ad blockers stop scripts from these on purpose, for a good part of all visitors. That isn't an error of the website,
+ * and would fill the list. Only ads and analytics: a payment or checkout script that doesn't load costs sales, so nothing
+ * a website sells with belongs here (the test has a list).
+ */
+const BLOCKED = [
+  ...["google-analytics.com", "googletagmanager.com", "googlesyndication.com", "googleadservices.com", "doubleclick.net", "clarity.ms", "hotjar.com", "facebook.net", "segment.com", "segment.io"],
+  ...["mixpanel.com", "mxpnl.com", "amplitude.com", "fullstory.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "adroll.com", "licdn.com", "ads-twitter.com", "scorecardresearch.com", "quantserve.com"],
+];
+export const isBlocked = (host: string) => BLOCKED.some((domain) => host === domain || host.endsWith(`.${domain}`));

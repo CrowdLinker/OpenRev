@@ -59,13 +59,20 @@ describe("the text of an error", () => {
   it("names its file without what comes after the path", () => {
     expect(cleanFile("https://shop.test/assets/index-DkS93kfa.js?user=ann@example.com#x")).toBe("https://shop.test/assets/index-DkS93kfa.js");
     expect(cleanFile("https://shop.test/u/ann@example.com/1234567/a.js")).toBe("https://shop.test/u/[email]/[number]/a.js");
+    // Encoded, all of it or a part, and twice.
+    for (const ann of ["ann%40example%2Ecom", "ann@example%2ecom", "%61nn%40example.com", "ann%2540example%252Ecom"]) {
+      expect(cleanFile(`https://shop.test/u/${ann}/a.js`)).toBe("https://shop.test/u/[email]/a.js");
+      expect(cleanMessage(`Failed to fetch https://shop.test/u/${ann}/a`)).toBe("Failed to fetch https://shop.test/u/[email]/a");
+    }
+    expect(cleanFile("https://shop.test/a%2Fb%3Fc%20d%C3%BC%25/a.js")).toBe("https://shop.test/a%2Fb%3Fc%20d%C3%BC%25/a.js");
     expect(cleanFile("https://cdn.test/npm/vue@3.2.1/vue.js")).toBe("https://cdn.test/npm/vue@3.2.1/vue.js");
   });
 
   it("is left alone when the website can't do anything about it", () => {
     for (const file of ["chrome-extension://abc/x.js", "moz-extension://abc/x.js", "safari-web-extension://abc/x.js", "webkit-masked-url://hidden/"]) expect(isNoise("TypeError: x", file)).toBe(true);
     expect([isNoise("Script error.", ""), isNoise("ResizeObserver loop completed with undelivered notifications.", "")]).toEqual([true, true]);
-    expect([isNoise("Script error in cart", "https://shop.test/a.js"), isNoise("TypeError: x", "")]).toEqual([false, false]);
+    expect([isNoise("Script error in cart", "https://shop.test/a.js"), isNoise("Script error in cart", ""), isNoise("TypeError: x", "")]).toEqual([false, false, false]);
+    expect([isNoise("Script error", ""), isNoise("script error.", "")]).toEqual([true, true]);
   });
 });
 
@@ -285,6 +292,23 @@ describe.each([
     for (let i = 0; i < 30; i++) expect(await send("ann")).toMatchObject({ ok: true });
     expect(await send("ann", [ERROR, other(1)], { left: 2 })).toEqual({ ok: false, reason: "too_many" });
     expect(await total()).toEqual([30, 1, 4]);
+  });
+
+  it("don't use up a visit's requests when the database couldn't store them", async () => {
+    await visit("ann");
+    for (let i = 0; i < 29; i++) await send("ann");
+    const { batch } = db;
+    db.batch = async () => {
+      throw new Error("busy");
+    };
+    try {
+      for (let i = 0; i < 3; i++) await expect(send("ann")).rejects.toThrow("busy");
+    } finally {
+      db.batch = batch;
+    }
+    expect(await send("ann")).toMatchObject({ ok: true });
+    expect(await send("ann")).toEqual({ ok: false, reason: "too_many" });
+    expect(await total()).toEqual([30, 1, 1]);
   });
 
   it("count right when many come at once", async () => {

@@ -6,7 +6,7 @@
  * { type: "errors", href, errors: [{ kind, message, file, line }], left }. Without what looks like personal data, and
  * never the whole stack. `left` is how many more there were than it sends. It stores nothing in the browser.
  */
-import { cleanFile, cleanMessage, isNoise } from "../shared/error-text";
+import { cleanFile, cleanMessage, isBlocked, isNoise } from "../shared/error-text";
 import { optedOut } from "./page";
 
 interface OptionalApi {
@@ -21,7 +21,10 @@ interface OptionalApi {
   errors?: boolean;
 }
 
-/** Sent per page load, and remembered to tell the same one again. */
+/**
+ * Sent per page load, and remembered to tell the same one again. After that many nothing is counted or sent any more: a
+ * page that makes up a new error all the time would otherwise send forever.
+ */
 const MAX = 10;
 const MAX_KNOWN = 100;
 
@@ -44,7 +47,7 @@ const MAX_KNOWN = 100;
     const message = cleanMessage(text);
     const key = [page, kind, message, file].join();
     // Without a message there's nothing to go by, except for a file.
-    if ((kind === "error" && !message) || isNoise(message, file) || known.indexOf(key) >= 0 || known.length >= MAX_KNOWN) return;
+    if ((kind === "error" && !message) || isNoise(message, file) || isBlocked(file.split("/")[2] || "") || known.indexOf(key) >= 0 || known.length >= MAX_KNOWN) return;
     const mine = (waiting[page] = waiting[page] || { errors: [], left: 0 });
     if (known.push(key) > MAX) mine.left++;
     else mine.errors.push({ kind, message, file, line });
