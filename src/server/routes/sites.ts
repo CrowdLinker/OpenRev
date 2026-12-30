@@ -77,6 +77,8 @@ import { heatmapRoutes } from "./heatmaps";
 import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
+import { publicNumberRoutes } from "./public-numbers";
+import { otherProducts, saveConnection } from "../services/public-numbers";
 import { sellerReportRoutes } from "./seller-reports";
 import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
@@ -444,6 +446,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/installs", installRoutes());
   app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
+  app.route("/sites/:siteId/public-numbers", publicNumberRoutes());
   app.route("/sites/:siteId/share-links", shareLinkRoutes());
 
   // ---- team -------------------------------------------------------------------
@@ -875,15 +878,18 @@ export function siteRoutes() {
     const read = await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE id = ?", [row.id]);
     const same = read && (read.config === row.config || JSON.stringify(await decryptConfig(rt, { id: row.id, config: read.config })) === JSON.stringify(decrypted));
     // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
+    const next = !same || unchanged ? read?.config : await encryptConfig(rt, config);
     const saved = same
-      ? await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`, [
-          name,
-          enabled,
-          testMode ? 1 : 0,
-          unchanged ? read.config : await encryptConfig(rt, config),
-          row.id,
-          read.config,
-        ])
+      ? await saveConnection(
+          rt.db,
+          {
+            sql: `UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`,
+            params: [name, enabled, testMode ? 1 : 0, next!, row.id, read.config],
+          },
+          row,
+          next!,
+          otherProducts(config, decrypted),
+        )
       : null;
     if (!saved?.changes) fail(409, "This connection was changed meanwhile. Reload the page and try again.");
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;
@@ -1260,7 +1266,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days", "uptime_days", "uptime_outages"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "public_numbers", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

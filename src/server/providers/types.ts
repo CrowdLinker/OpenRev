@@ -124,6 +124,29 @@ export interface ImportPage {
   nextCursor: string | null;
 }
 
+/** A paid sale as the provider lists it. */
+export interface ListedSale {
+  /** The provider's own id first, then the others a stored payment may have. */
+  ids: string[];
+  /** In minor units, less what was refunded or disputed so far. */
+  amount: number;
+  currency: string;
+  /** When it was paid (ms). */
+  at: number;
+  /** All that tells who paid: the provider's id and the email. One person can have several of each. */
+  customer: (string | null | undefined)[];
+  test: boolean;
+}
+
+export interface RecentSales {
+  /** The setting that holds the key. */
+  field: string;
+  /** It follows "Products to count". */
+  byProduct?: boolean;
+  /** Reads one page, newest first or only what's new enough. Throws a KeyError, which never holds the provider's own words. */
+  read(config: ProviderConfig, since: number, cursor: string | null): Promise<{ sales: ListedSale[]; nextCursor: string | null }>;
+}
+
 export interface PaymentProvider {
   /** Stable identifier, also used in webhook URLs and the `payments.provider` column. */
   id: string;
@@ -160,6 +183,8 @@ export interface PaymentProvider {
   parse(req: WebhookRequest, config: ProviderConfig): Promise<ProviderResult>;
   /** Optional: import historical payments with API credentials (paginated). */
   importHistory?(config: ProviderConfig, cursor: string | null): Promise<ImportPage>;
+  /** Optional: what customers paid since a time and the seller kept, for public numbers. */
+  recentSales?: RecentSales;
   /** Optional: the account's products, to pick "Products to count" from by name. Throws a KeyError. */
   listProducts?(config: ProviderConfig): Promise<{ products: (Product & { archived?: boolean })[]; more: boolean }>;
   /** Optional: refuses "Products to count" with settings it can't work with, such as without a key when events don't say what was sold. */

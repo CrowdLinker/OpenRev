@@ -31,6 +31,7 @@ import {
 import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
+import { PublicNumbersSettings } from "../components/PublicNumbers";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
@@ -362,6 +363,7 @@ function GeneralSettings({ site }: { site: Site }) {
         {!site.share_link_hidden && <ShareSectionsSettings site={site} />}
       </Section>
       {canEdit(role) && <ShareLinks site={site} list={links} />}
+      <PublicNumbersSettings />
       <SearchConsoleSettings />
       <SocialSettings />
       <NotesSection site={site} />
