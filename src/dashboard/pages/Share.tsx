@@ -81,7 +81,7 @@ function AskPassword({ token, onOpen }: { token: string; onOpen: () => void }) {
 
 /** Public, read-only dashboard: /share/:token */
 export function SharePage({ token }: { token: string }) {
-  const meta = useApi<SiteMeta>(`/api/share/${token}/stats/meta`);
+  const meta = useApi<SiteMeta>(`/api/share/${token}/stats/meta?goals=0`);
   const [dark, toggle] = useTheme();
   const [location] = useLocation();
   const { reload } = meta;

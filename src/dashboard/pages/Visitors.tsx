@@ -8,13 +8,14 @@ import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
 import { useApi } from "../lib/api";
-import { useSite } from "../lib/context";
+import { useGoalNames, useSite } from "../lib/context";
 import { countryName, dateTime, duration, money, num, timeAgo, visitorName } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { RangeInfo, Row } from "../lib/types";
 
 export function VisitorsPage() {
   const { statsBase, meta, canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const [q] = useDashQuery();
   const [search, setSearch] = useState("");
   const [onlyCustomers, setCustomers] = useState(false);
@@ -46,10 +47,10 @@ export function VisitorsPage() {
               }}
             />
           </div>
-          {meta && meta.goals.length > 0 && (
+          {goals.length > 0 && (
             <select className="input !w-auto" value={goal} onChange={(e) => setGoal(e.target.value)}>
               <option value="">Any goal</option>
-              {meta.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>

@@ -90,14 +90,16 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
-  // On D1, one query at a time, with rests once they're a lot of work. The dashboard hears how much it was, and rests too
-  // (its lib/requests.ts): together, a page's reports would use up what D1 allows, and then it refuses visits.
+  // On D1, a busy website's reports send one query at a time, with rests once they're a lot of work. The dashboard hears
+  // how much it was, and rests too (its lib/requests.ts): together, a page's reports would use up what D1 allows, and
+  // then it refuses visits. That can happen to a smaller website as well, when nobody has asked for a while.
   app.use("*", async (c, next) => {
     const rt = c.get("rt");
-    if (!rt.db.limitedQueries || !isBusy(c.get("site"))) return next();
-    c.set("rt", { ...rt, db: forReports(rt.db, c.get("site")) });
+    if (!rt.db.limitedQueries) return next();
+    const busy = isBusy(c.get("site"));
+    if (busy) c.set("rt", { ...rt, db: forReports(rt.db, c.get("site")) });
     await next();
-    c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}`);
+    c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}${busy ? ", busy" : ""}`);
   });
 
   // The Revenue tab shows the overview's revenue cards and the revenue breakdowns too.
@@ -351,6 +353,12 @@ export function statsRoutes() {
     return c.json({ notes: await stats.notesInRange(c.get("rt").db, q) });
   });
 
+  /** The goals of the last year, to pick from: in the visitor filter, funnels, alerts and the #1 KPI. */
+  app.get("/goal-names", async (c) => {
+    shared(c, "dashboard", "visitors");
+    return c.json({ goals: await stats.goalNames(c.get("rt").db, c.get("site")) });
+  });
+
   app.get("/meta", async (c) => {
     const site = c.get("site");
     const db = c.get("rt").db;
@@ -359,7 +367,8 @@ export function statsRoutes() {
     const replay = replaySettings(site.settings);
     const [funnels, goals, imports, searchConsole, crawlers, social, installs, costs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
-      stats.goalNames(db, site),
+      // The dashboard asks for them where it lists them (below): on a cold D1, reading a year of goals would hold up every page.
+      c.req.query("goals") === "0" ? [] : stats.goalNames(db, site),
       db.all<{ source: string; date_from: string; date_to: string }>(
         "SELECT source, date_from, date_to FROM imports WHERE site_id = ? AND status = 'done' ORDER BY date_from",
         [site.id],

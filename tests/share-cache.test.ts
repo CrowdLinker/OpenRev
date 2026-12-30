@@ -106,6 +106,17 @@ describe("share-link stats cache", () => {
     expect(second.headers.get("Content-Type")).toContain("application/json");
   });
 
+  it("says that the database had nothing to do, and still that the website is a busy one", async () => {
+    let busy = 0;
+    rt.db = { ...rt.db, limitedQueries: true, busyMs: () => (busy += 700) };
+    const timing = async (path: string) => (await get(path)).headers.get("Server-Timing");
+    expect(await timing("/notes?period=7d")).toMatch(/^db;dur=[1-9]\d*$/);
+    expect(await timing("/notes?period=7d")).toBe("db;dur=0");
+    await rt.db.run("UPDATE sites SET raw_days = 9");
+    expect(await timing("/notes?period=7d")).toMatch(/^db;dur=[1-9]\d*, busy$/);
+    expect(await timing("/notes?period=7d")).toBe("db;dur=0, busy");
+  });
+
   it("keys on the report, period and filters, not on the order of the parameters", async () => {
     await get("/breakdown/source?period=30d&limit=10");
     expect((await get("/breakdown/source?limit=10&period=30d")).cache).toBe("HIT");

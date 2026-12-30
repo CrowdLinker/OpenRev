@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { useApi } from "./api";
 import type { Instance, Role, Site, SiteMeta, User } from "./types";
 
 export interface AuthState {
@@ -39,6 +40,12 @@ export const SiteContext = createContext<SiteState>({
   reloadMeta: () => {},
 });
 export const useSite = () => useContext(SiteContext);
+
+/** The names of the website's goals, to pick from. Empty until they're there. */
+export function useGoalNames(): string[] {
+  const { statsBase } = useSite();
+  return useApi<{ goals: string[] }>(statsBase ? `${statsBase}/goal-names` : null).data?.goals ?? [];
+}
 
 export function canEdit(role: Role | null) {
   return role === "owner" || role === "admin";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { url } from "./base";
-import { BUSY_RETRIES, createLimiter, databaseTime, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
+import { BUSY_RETRIES, createLimiter, databaseTime, isBusyWebsite, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
 import { noticeClosedLink, shareHeaders } from "./share-key";
 
 export class ApiError extends Error {
@@ -21,9 +21,9 @@ const statsRequests = createLimiter(MAX_STATS_REQUESTS);
 /**
  * Calls the API. `path` is a path on this instance ("/api/..."); the prefix it's served under is added here.
  * Reports run a few at a time (lib/requests.ts), and a GET the server answers with 503 (its database is busy for a
- * moment) is tried again after the Retry-After it sends.
+ * moment) is tried again after the Retry-After it sends. `first` is for the top of a page: those go before its other reports.
  */
-export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T = unknown>(path: string, opts: { method?: Method; body?: unknown; signal?: AbortSignal; first?: boolean } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
   const send = async () => {
     const res = await fetch(url(path), {
@@ -34,16 +34,20 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
       signal: opts.signal,
     });
     const text = await res.text();
-    const ms = databaseTime(res.headers.get("Server-Timing"));
-    if (isStatsRequest(method, path) && (res.ok || ms !== null)) statsRequests.took(ms);
+    const timing = res.headers.get("Server-Timing");
+    const ms = databaseTime(timing);
+    if (isStatsRequest(method, path) && (res.ok || ms !== null)) statsRequests.took(ms, isBusyWebsite(timing));
+    // Said before another report can take this one's place: those would be refused as well.
+    if (isStatsRequest(method, path) && res.status === 503) statsRequests.refused(retryDelayMs(res.headers.get("Retry-After")));
     return { res, text };
   };
   let res: Response;
   let text: string;
   for (let attempt = 0; ; attempt++) {
-    ({ res, text } = isStatsRequest(method, path) ? await statsRequests.run(send, opts.signal) : await send());
+    ({ res, text } = isStatsRequest(method, path) ? await statsRequests.run(send, opts.signal, opts.first) : await send());
     if (res.status !== 503 || method !== "GET" || attempt >= BUSY_RETRIES) break;
-    await sleep(retryDelayMs(res.headers.get("Retry-After")), opts.signal);
+    // A report waits in the queue, together with the page's other reports.
+    if (!isStatsRequest(method, path)) await sleep(retryDelayMs(res.headers.get("Retry-After")), opts.signal);
   }
   let data: unknown = {};
   try {
@@ -72,7 +76,7 @@ export interface ApiState<T> {
 }
 
 /** Fetches `path` (re-fetching when it changes), keeping previous data while reloading. */
-export function useApi<T>(path: string | null, opts: { poll?: number } = {}): ApiState<T> {
+export function useApi<T>(path: string | null, opts: { poll?: number; first?: boolean } = {}): ApiState<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<Error>();
   const [loading, setLoading] = useState(!!path);
@@ -90,7 +94,7 @@ export function useApi<T>(path: string | null, opts: { poll?: number } = {}): Ap
     lastPath.current = path;
     const load = (background = false) => {
       if (!background) setLoading(true);
-      api<T>(path, { signal: ctrl.signal })
+      api<T>(path, { signal: ctrl.signal, first: opts.first })
         .then((d) => {
           if (!alive) return;
           setData(d);
@@ -110,7 +114,7 @@ export function useApi<T>(path: string | null, opts: { poll?: number } = {}): Ap
       ctrl.abort();
       if (timer) clearInterval(timer);
     };
-  }, [path, nonce, opts.poll]);
+  }, [path, nonce, opts.poll, opts.first]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { data, error, loading, reload, setData };

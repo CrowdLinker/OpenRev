@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLimiter, databaseTime, isStatsRequest, retryDelayMs, sleep } from "../src/dashboard/lib/requests";
+import { createLimiter, databaseTime, isBusyWebsite, isStatsRequest, retryDelayMs, sleep } from "../src/dashboard/lib/requests";
 
 // The dashboard runs its reports a few at a time, so one page load doesn't send a dozen database-heavy requests at
 // once, and waits out a 503 (database busy) before asking again.
@@ -25,7 +25,7 @@ describe("dashboard request pacing", () => {
           limiter.run(async () => {
             started.push(`${name}${i} ${Date.now()}`);
             await sleep(ms);
-            limiter.took(busy ? ms : null);
+            limiter.took(busy ? ms : null, busy);
           }),
         ),
       );
@@ -51,6 +51,89 @@ describe("dashboard request pacing", () => {
       await done;
     }
     expect(started).toEqual(["d0 25110", "d1 25120", "e0 25130", "e1 25130"]);
+  });
+
+  it("starts what's marked first before the rest of what's asked for together", async () => {
+    const limiter = createLimiter(2);
+    const started: string[] = [];
+    const run = (name: string, first = false) => limiter.run(async () => (started.push(name), await tick()), undefined, first);
+    await Promise.all([run("list 1"), run("list 2"), run("list 3"), run("numbers", true), run("chart", true)]);
+    expect(started).toEqual(["numbers", "chart", "list 1", "list 2", "list 3"]);
+  });
+
+  it("goes one at a time while a quiet website's reports are heavy, and the top of the page doesn't wait for a rest", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    const limiter = createLimiter(4);
+    const started: string[] = [];
+    const run = (name: string, ms: number, first = false) =>
+      limiter.run(
+        async () => {
+          started.push(`${name} ${Date.now()}`);
+          await sleep(ms);
+          limiter.took(ms, false);
+        },
+        undefined,
+        first,
+      );
+    // The first page of a while. A light report in between doesn't let the others go together.
+    void run("page data", 3000);
+    await vi.advanceTimersByTimeAsync(3000);
+    let done: Promise<unknown> = Promise.all([run("list 1", 10), run("list 2", 600), run("list 3", 10), run("list 4", 10), run("numbers", 1000, true)]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await done;
+    // 4 seconds of work, of which 2 are free: the rest is 4 seconds, and it's 20 ms after the 10 ms of list 1.
+    expect(started.splice(0)).toEqual(["page data 0", "numbers 3000", "list 1 8000", "list 2 8030", "list 3 9830", "list 4 9860"]);
+    // The next page is light from its first reports on, so they go together again.
+    done = Promise.all(["a", "b", "c", "d", "e"].map((name) => run(name, 10)));
+    await vi.advanceTimersByTimeAsync(100);
+    await done;
+    done = Promise.all(["f", "g", "h"].map((name) => run(name, 10)));
+    await vi.advanceTimersByTimeAsync(100);
+    await done;
+    expect(started.slice(-3).map((s) => s.split(" ")[1])).toEqual(Array(3).fill(started.at(-1)!.split(" ")[1]));
+  });
+
+  it("never holds back a small website's reports, or those of other databases", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    for (const said of [30, null]) {
+      const limiter = createLimiter(4);
+      const started: number[] = [];
+      const begin = Date.now();
+      const done = Promise.all(Array.from({ length: 12 }, () => limiter.run(async () => (started.push(Date.now() - begin), await sleep(30), limiter.took(said, false)))));
+      await vi.advanceTimersByTimeAsync(100);
+      await done;
+      expect(started, String(said)).toEqual([0, 0, 0, 0, 30, 30, 30, 30, 60, 60, 60, 60]);
+    }
+  });
+
+  it("holds all reports back when one was refused, and then goes on one at a time", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "Date"] });
+    const limiter = createLimiter(2);
+    const started: string[] = [];
+    const run = (name: string, first = false, refusals = 0) =>
+      limiter.run(
+        async () => {
+          started.push(`${name} ${Date.now()}`);
+          await sleep(100);
+          if (refusals) limiter.refused(5000);
+          else limiter.took(100, false);
+          return !refusals;
+        },
+        undefined,
+        first,
+      );
+    const numbers = run("numbers", true, 1).then((ok) => ok || run("numbers", true));
+    const done = Promise.all([numbers, run("list 1"), run("list 2"), run("list 3")]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    // Those that were under way come through or not. Nothing else starts before the wait is over, and the refused one is next.
+    expect(started).toEqual(["numbers 0", "list 1 0", "numbers 5100", "list 2 5200", "list 3 5300"]);
+  });
+
+  it("knows a busy website from what the server says", () => {
+    expect(isBusyWebsite("db;dur=12, busy")).toBe(true);
+    expect(isBusyWebsite("busy,db;dur=12")).toBe(true);
+    for (const other of [null, "", "db;dur=12", "db;dur=12, busybox", "notbusy"]) expect(isBusyWebsite(other)).toBe(false);
   });
 
   it("reads the database time only where the server sends it", () => {
