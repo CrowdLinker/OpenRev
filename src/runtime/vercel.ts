@@ -100,6 +100,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           alertEmailsMembersOnly: env.ALERT_EMAILS_MEMBERS_ONLY?.trim() === "true",
           retentionDays: env.RETENTION_DAYS ? Number(env.RETENTION_DAYS) : undefined,
           rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
+          jobsWait: !runsOften(env.CRON_SCHEDULE),
           siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
           demoMode: env.DEMO_MODE === "true",
           demoPage,
@@ -201,4 +202,11 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
   }
   listener ??= getRequestListener(createVercelHandler().fetch);
   return listener(req, res);
+}
+
+/** Whether a cron schedule starts the jobs every 10 minutes or more often. */
+export function runsOften(schedule: string | undefined): boolean {
+  const [minute, ...rest] = (schedule ?? "").trim().split(/\s+/);
+  const every = minute === "*" ? 1 : Number(/^\*\/(\d+)$/.exec(minute)?.[1] ?? NaN);
+  return rest.length === 4 && rest.every((r) => r === "*") && every <= 10;
 }

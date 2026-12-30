@@ -64,6 +64,7 @@ import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
 import { ignoreProblem } from "../services/health";
 import { stopSiteChecks } from "../services/health-check";
+import { stopUptime, watchedPath } from "../services/uptime";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { exportRange, rawFromNote, sendExport } from "./export";
@@ -263,6 +264,9 @@ export function siteRoutes() {
       if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.siteCheck && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
       if (s.siteCheck !== undefined) next.siteCheck = !!s.siteCheck;
+      if (s.uptime && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
+      if (s.uptime !== undefined) next.uptime = !!s.uptime;
+      if (s.uptimePath !== undefined) next.uptimePath = watchedPath(s.uptimePath, (why) => fail(400, why));
       if (s.errors !== undefined) next.errors = !!s.errors;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
@@ -343,6 +347,7 @@ export function siteRoutes() {
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
+    if ((body.settings?.uptime !== undefined && !updated.settings.uptime) || updated.domain !== site.domain || updated.settings.uptimePath !== site.settings.uptimePath) await stopUptime(rt.db, site.id, updated.domain !== site.domain);
     if (body.settings?.errors !== undefined && !updated.settings.errors) await rt.db.batch(deleteErrors(site.id));
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
@@ -1252,7 +1257,7 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
+  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days", "uptime_days", "uptime_outages"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
