@@ -178,25 +178,31 @@ interface Payload {
     setCookie(VISITOR_COOKIE, id!, 31536000);
     return id;
   }
+  const isOver = (last: number) => Date.now() - last > SESSION_TTL * 1000;
+  /** The visit the browser remembers: none after 30 minutes without activity. In cookie mode, another tab's counts too. */
+  function storedSession(): string | null {
+    if (!cookieless) return getCookie(SESSION_COOKIE) || getCookie("datafast_session_id");
+    try {
+      return isOver(Number(sessionStorage.getItem(SESSION_COOKIE + "_t"))) ? null : sessionStorage.getItem(SESSION_COOKIE);
+    } catch {
+      return null;
+    }
+  }
   function sessionId(): string {
     if (__CONSENT__) checkConsent!();
-    let id: string | null;
+    newVisit();
+    // A page that stays in view keeps its visit, however long nothing happens: someone can watch a video on it.
+    let id = storedSession() || mem.s;
+    if (!validId(id)) id = uuid();
+    mem.s = id;
     if (cookieless) {
       try {
-        id = sessionStorage.getItem(SESSION_COOKIE);
-        const last = Number(sessionStorage.getItem(SESSION_COOKIE + "_t") || 0);
-        if (!validId(id) || Date.now() - last > SESSION_TTL * 1000) id = uuid();
         sessionStorage.setItem(SESSION_COOKIE, id!);
         sessionStorage.setItem(SESSION_COOKIE + "_t", String(Date.now()));
       } catch {
-        id = uuid();
+        /* storage blocked */
       }
-      return id!;
-    }
-    id = getCookie(SESSION_COOKIE) || getCookie("datafast_session_id") || mem.s;
-    if (!validId(id)) id = uuid();
-    mem.s = id;
-    setCookie(SESSION_COOKIE, id!, SESSION_TTL);
+    } else setCookie(SESSION_COOKIE, id!, SESSION_TTL);
     return id!;
   }
 
@@ -236,12 +242,13 @@ interface Payload {
       return;
     }
     const payload: Payload = {
+      // First, because it can begin a new visit. The optional files name the one they measured, and don't keep it going.
+      sessionId: (data.sessionId as string) || sessionId(),
       type,
       websiteId,
-      href: loc.href,
-      referrer: d.referrer || null,
+      href: address(),
+      referrer,
       visitorId: visitorId(),
-      sessionId: sessionId(),
       screenWidth: w.screen ? screen.width : undefined,
       language: nav.language,
       hash: hashMode || undefined,
@@ -311,13 +318,30 @@ interface Payload {
   let visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
   let engaged = 0;
 
+  // Someone comes back to a tab that was in the background for more than 30 minutes: that's a new visit, and it begins
+  // with a page view. What brought them the first time doesn't count again: neither the referrer nor the tags in the address.
+  let hiddenAt = 0;
+  /** A timer: they came back, but may only be going through their tabs. */
+  let returning = 0;
+  let referrer = d.referrer || null;
+  let oldQuery = "";
+  const address = () => (loc.search === oldQuery ? loc.href.replace(oldQuery, "") : loc.href);
+  /** They stay, or do something. */
+  function newVisit() {
+    if (!returning) return;
+    returning = 0;
+    mem.s = lastPage = referrer = null;
+    oldQuery = loc.search;
+    pageview();
+  }
+
   function flushEngagement() {
     if (__CONSENT__) checkConsent!();
     if (visibleSince) {
       engaged += Date.now() - visibleSince;
       visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
     }
-    if (engaged > 1000 && lastPage) send("engagement", { engagedMs: engaged }, true);
+    if (engaged > 1000 && lastPage && !returning) send("engagement", { engagedMs: engaged }, true);
     engaged = 0;
   }
 
@@ -328,6 +352,7 @@ interface Payload {
   function pageview() {
     const page = currentPage();
     if (page === lastPage) return;
+    if (returning) return newVisit();
     if (lastPage) flushEngagement();
     lastPage = page;
     visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
@@ -362,9 +387,12 @@ interface Payload {
   d.addEventListener("visibilitychange", () => {
     if (d.visibilityState === "hidden") {
       flushEngagement();
+      if (returning) clearTimeout(returning);
+      else hiddenAt = Date.now();
     } else {
       visibleSince = Date.now();
       if (__CONSENT__) checkConsent!();
+      if (returning || (hiddenAt && isOver(hiddenAt) && storedSession() !== pages[pages.length - 1][2])) returning = w.setTimeout(newVisit, 3000);
     }
   });
   if (__CONSENT__) ["pageshow", "focus"].forEach((type) => w.addEventListener(type, checkConsent!));
@@ -432,8 +460,9 @@ interface Payload {
   }
 
   function onClick(e: Event) {
+    newVisit();
     const target = e.target as Element | null;
-    if (!target || !target.closest) return;
+    if (!target || !target.closest || e.type === "scroll") return;
     const goalEl = target.closest("[data-openrev-goal],[data-fast-goal]");
     if (goalEl && e.type === "click") {
       const name = goalEl.getAttribute("data-openrev-goal") || goalEl.getAttribute("data-fast-goal");
@@ -454,10 +483,8 @@ interface Payload {
       }
     }
   }
-  d.addEventListener("mousedown", onClick, true);
-  d.addEventListener("touchstart", onClick, { capture: true, passive: true });
-  d.addEventListener("click", onClick, true);
-  d.addEventListener("auxclick", onClick, true);
+  // Scrolling only says that they're there.
+  ["mousedown", "touchstart", "click", "auxclick", "scroll"].forEach((type) => d.addEventListener(type, onClick, { capture: true, passive: true }));
 
   // ---------------------------------------------------------------------------
   // Scroll goals (data-openrev-scroll / data-fast-scroll)
@@ -515,7 +542,7 @@ interface Payload {
   // ---------------------------------------------------------------------------
   function detectPaymentReturn() {
     try {
-      const p = new URL(loc.href).searchParams;
+      const p = new URL(address()).searchParams;
       const stripe = p.get("session_id");
       if (stripe && /^cs_/.test(stripe)) send("payment", { provider: "stripe", ref: stripe });
       const checkout = p.get("checkout_id");
