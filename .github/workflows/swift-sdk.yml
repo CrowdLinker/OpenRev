@@ -103,7 +103,7 @@ jobs:
       - name: Pictures of the dashboard
         if: ${{ !cancelled() }}
         timeout-minutes: 3
-        run: curl -sSf "$OPENREV_E2E_URL/e2e/screenshots?dir=$RUNNER_TEMP/shots/openrev"
+        run: curl -sS --fail-with-body "$OPENREV_E2E_URL/e2e/screenshots?dir=$RUNNER_TEMP/shots/openrev"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
