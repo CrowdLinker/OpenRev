@@ -1,6 +1,6 @@
 {
   "name": "openrev-react-native",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "OpenRev for React Native and Expo: screens, goals, revenue attribution and web-to-app funnels.",
   "license": "MIT",
   "type": "module",
