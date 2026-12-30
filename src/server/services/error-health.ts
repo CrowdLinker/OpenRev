@@ -25,6 +25,8 @@ const MAX_LISTED = 20;
 /** Errors whose visitors are compared, those with the most visitors, and the latest pageviews that are read for it. */
 export const MAX_COMPARED = 10;
 const MAX_VIEWS = 100_000;
+/** It's what reads the most: up to 1.8 million rows on D1, counting its own steps. So each error once a day, a little less for a check that's early. */
+const COMPARE_EVERY = 23 * HOUR;
 /** Whoever saw the page this lately may still buy. */
 const TIME_TO_BUY = HOUR;
 /** The least that says anything: visitors with the error, sales of the others, and sales to expect without the error. */
@@ -42,6 +44,8 @@ export interface ErrorSales {
   /** `too_many`: only the errors with the most visitors are compared. */
   verdict: "costs" | "unclear" | "too_early" | "too_many";
   page?: string;
+  /** When they were compared. */
+  at?: number;
   /** Those who had the error, and those who saw the same page in the same time without it. */
   with?: Buyers;
   without?: Buyers;
@@ -81,7 +85,8 @@ export function salesVerdict(had: Buyers, others: Buyers): "costs" | "unclear" |
 const n = (v: unknown) => Number(v ?? 0);
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
-export async function errorProblems(db: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<Found[]> {
+/** `calm`: the same database, for what reads a lot and what comes after it. On D1 it rests in between. */
+export async function errorProblems(db: Database, calm: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<Found[]> {
   if (!site.settings.errors) return [];
   const since = now - WEEK;
   const excluded = (page: string) => !!site.settings.excludedPaths?.some((p) => p.trim() && matchPath(p.trim(), page.slice(Math.max(0, page.indexOf("/")))));
@@ -148,18 +153,22 @@ export async function errorProblems(db: Database, site: Site, known: ProblemRow[
 
   const enough = sold ? found.filter((f) => f.detail.pages![0].visitors >= MIN_WITH) : [];
   for (const f of enough.slice(MAX_COMPARED)) f.detail.sales = { verdict: "too_many" };
-  const [compared, recordings] = await together(
-    db,
-    () => compare(db, site, enough.slice(0, MAX_COMPARED).map((f) => [f.target, f.detail.pages![0].page]), Math.max(since, n(oldest?.ts)), now),
-    async () => (site.settings.replay?.enabled && found.length ? recordingsOf(db, site.id, found.map((f) => f.target), since) : []),
-  );
-  for (const f of enough.slice(0, MAX_COMPARED)) {
+  const due = enough.slice(0, MAX_COMPARED).filter((f) => {
+    const row = known.find((r) => r.kind === "script_error" && r.target === f.target);
+    const old = row && (JSON.parse(row.detail) as ErrorDetail).sales;
+    if (!old?.with || old.page !== f.detail.pages![0].page || n(old.at) <= now - COMPARE_EVERY) return true;
+    f.detail.sales = old;
+    return false;
+  });
+  const recordings = site.settings.replay?.enabled && found.length ? await recordingsOf(db, site.id, found.map((f) => f.target), since) : [];
+  const compared = await compare(calm, site, due.map((f) => [f.target, f.detail.pages![0].page]), Math.max(since, n(oldest?.ts)), now);
+  for (const f of due) {
     const of = (had: number): Buyers => {
       const row = compared.find((c) => c.error === f.target && n(c.had) === had);
       return { visitors: n(row?.visitors), bought: n(row?.bought) };
     };
     const [had, others] = [of(1), of(0)];
-    f.detail.sales = { verdict: salesVerdict(had, others), page: f.detail.pages![0].page, with: had, without: others };
+    f.detail.sales = { verdict: salesVerdict(had, others), page: f.detail.pages![0].page, at: now, with: had, without: others };
   }
   for (const f of found) f.detail.recording = recordings.find((r) => r.error === f.target)?.id ?? null;
   return found;

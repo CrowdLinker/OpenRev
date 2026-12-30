@@ -110,8 +110,8 @@ for this part. It only says that an error probably costs you sales, and marks it
 With less, it says that it's too early to say, or that there's no clear difference. It shows both counts and never an
 amount, because nobody can know what was lost. The difference is a link, not proof: when an error only happens in one
 browser, and people with that browser buy less anyway, it looks the same. Visitors who came in the last hour are left
-out, since they may still buy. The 10 errors with the most visitors are compared, by the latest 100,000 pageviews of the
-week.
+out, since they may still buy. The 10 errors with the most visitors are compared, once a day, by the latest 100,000
+pageviews of the week.
 
 If [recordings](session-replay.md) are on and one was running when the error happened, there's a link to it.
 
@@ -124,7 +124,10 @@ If [recordings](session-replay.md) are on and one was running when the error hap
 - Screens of [mobile apps](../tracking/mobile-apps.md).
 
 **Limits:** 10 errors per page load, and 50 different errors and 2,000 page loads with one per website and day. What's
-beyond that is left out, and the page says how many.
+beyond that is left out. The page then says how many and on which days, since problems from those days can be missing.
+
+Turning it off deletes what was collected. If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also
+has to forward `/js/script.errors.js`.
 
 **Personal data:** a message can have a visitor's data in it. The browser takes out emails, long numbers, ids, quoted data
 and what follows a `?` or `#` in addresses before it sends anything, and the server does so again. A name in a sentence

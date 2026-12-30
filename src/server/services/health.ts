@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { together } from "../db/query-budget";
+import { inBackground } from "../db/while-busy";
 import type { Database, SqlValue, Statement } from "../db/types";
 import { oneLine } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
@@ -9,7 +10,7 @@ import { matchPath } from "../lib/validate";
 import { HEALTH_WAITING, healthAlerts, sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import { describeError, errorFor, errorProblems, recordingsLeft, type ErrorAccess, type ErrorDetail } from "./error-health";
 import type { MatchReason } from "./match";
-import { errorsLeftOut } from "./page-errors";
+import { errorsTaken } from "./page-errors";
 import { parseSite, type Site } from "./sites";
 import { speedReport } from "./speed-report";
 import { tracedRevenue } from "./traced";
@@ -428,6 +429,7 @@ export async function tellNews(rt: Runtime, site: Site, news: Found[], from: key
  */
 export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<HealthNews | null> {
   const db = rt.db;
+  const calm = inBackground(db);
   const w = web(site);
   const [before, known, lastRow] = await Promise.all([
     db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'data'", [site.id]),
@@ -449,20 +451,20 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
     result.views = 0;
   } else {
     skipSpeed = !!site.settings.speed && n(old.speed_at) > now - SPEED_EVERY_MS;
-    const [q, script, broken, untraced, slow, errors] = await together(
+    const [q, script, broken, untraced, slow] = await together(
       db,
       () => quietPages(db, site, open, ignored, now),
       () => scriptQuiet(db, site, last, now),
       () => brokenPages(db, site, open, ignored, now),
       () => paymentsUntraced(db, site, now),
       async () => (skipSpeed ? [] : slowPages(db, site, open, ignored, now)),
-      () => errorProblems(db, site, open, ignored, now),
     );
+    const errors = await errorProblems(db, calm, site, open, ignored, now);
     result.views = q.views;
     result.known = q.known;
     found.push(...script, ...broken, ...q.found, ...untraced, ...slow, ...errors);
     result.speed_at = skipSpeed ? old.speed_at : now;
-    await pageRevenue(db, site, found, now);
+    await pageRevenue(calm, site, found, now);
   }
 
   const kinds = DATA_KINDS.filter((k) => !(skipSpeed && k === "slow_page"));
@@ -472,7 +474,7 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   // Nor what the daily look at the website already told.
   const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
   const alerts = old.last_pageview ? await tellNews(rt, site, news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))), "data") : null;
-  await db.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
+  await calm.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
   return alerts;
 }
 
@@ -688,8 +690,8 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
   const errors = site.settings.errors ? opts.errors : undefined;
   const visible = (opts.revenue ? "" : " AND kind <> 'payments_untraced'") + (errors ? "" : " AND kind <> 'script_error'");
   const week = Array.from({ length: 7 }, (_, i) => formatLocalDate(site.timezone, now - i * DAY));
-  const [leftOut, runs, open, over] = await Promise.all([
-    errors ? errorsLeftOut(db, site.id, week) : 0,
+  const [taken, runs, open, over] = await Promise.all([
+    errors ? errorsTaken(db, site.id, week) : { collected: false, left_out: [] },
     db.all<{ kind: string; result: string | null }>("SELECT kind, result FROM health_runs WHERE site_id = ?", [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at IS NULL${visible}`, [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ?${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
@@ -721,8 +723,8 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     status_share: result.views ? n(result.known) / result.views : null,
     /** The daily look at the website itself. */
     site_check: checkSummary(looks, resultOf("check") as CheckState),
-    /** Whether errors on the pages are collected, and how many were left out in the last 7 days because of the limits. */
-    ...(opts.errors ? { page_errors: { on: !!errors, left_out: leftOut } } : {}),
+    /** Whether errors on the pages are collected, whether any came in in the last 7 days, and how many the limits left out. */
+    ...(opts.errors ? { page_errors: { on: !!errors, ...taken } } : {}),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
     ended: over.map(problem),

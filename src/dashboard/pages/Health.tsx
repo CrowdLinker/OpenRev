@@ -1,5 +1,5 @@
 import { CheckCircle2, HeartPulse, Info } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Button, Card, cx, Empty, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -37,7 +37,7 @@ interface HealthResponse {
   status_share: number | null;
   site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | "slow" | null; pages: number };
   /** Not on share links. */
-  page_errors?: { on: boolean; left_out: number };
+  page_errors?: { on: boolean; collected: boolean; left_out: { day: string; errors: number }[] };
   problems: Problem[];
   ignored: Problem[];
   ended: Problem[];
@@ -139,8 +139,8 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
   );
 }
 
-/** A setting of the website that finds more problems: off until an admin turns it on. `said`: how it goes. */
-function Extra({ name, checked, label, help, said, onChange }: { name: "siteCheck" | "errors"; checked: boolean; label: string; help: string; said: string | null; onChange: () => void }) {
+/** A setting of the website that finds more problems: off until an admin turns it on. `said`: how it goes. `sure`: asked before it's turned off. */
+function Extra({ name, checked, label, help, said, sure, onChange }: { name: "siteCheck" | "errors"; checked: boolean; label: string; help: string; said: ReactNode; sure?: string; onChange: () => void }) {
   const { site, role, reloadSite } = useSite();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -152,6 +152,7 @@ function Extra({ name, checked, label, help, said, onChange }: { name: "siteChec
         label={label}
         help={help}
         onChange={async (on) => {
+          if (!on && sure && !confirm(sure)) return;
           setBusy(true);
           setError(null);
           try {
@@ -171,14 +172,26 @@ function Extra({ name, checked, label, help, said, onChange }: { name: "siteChec
   );
 }
 
+/** A day as the server names it, in the website's timezone. */
+const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 function PageErrors({ errors, onChange }: { errors: NonNullable<HealthResponse["page_errors"]>; onChange: () => void }) {
+  const left = errors.left_out.reduce((sum, d) => sum + d.errors, 0);
+  const said = !errors.on ? null : left ? (
+    `OpenRev only takes so many errors a day, and left out ${num(left)}: on ${errors.left_out.map((d) => dayName(d.day)).join(", ")}. Problems from ${errors.left_out.length === 1 ? "that day" : "those days"} can be missing here.`
+  ) : !errors.collected ? (
+    <>
+      No error came in within the last 7 days. If your website loads OpenRev through a proxy of its own, that has to forward <code className="code">/js/script.errors.js</code> too.
+    </>
+  ) : null;
   return (
     <Extra
       name="errors"
       checked={errors.on}
       label="Find errors on your pages"
       help="When a script fails, or a script or stylesheet doesn't load, OpenRev collects the message, file and line with the page, the browser and the visit. Errors that several visitors had are listed here. Turning this off deletes them all."
-      said={errors.on && errors.left_out > 0 ? `${num(errors.left_out)} ${errors.left_out === 1 ? "error was" : "errors were"} left out in the last 7 days, because OpenRev only takes so many a day.` : null}
+      said={said}
+      sure="Stop collecting errors, and delete those collected so far? This can't be undone."
       onChange={onChange}
     />
   );

@@ -247,8 +247,8 @@ export const adoptErrors = (siteId: string, sessionId: string, from: string, to:
   params: [to, siteId, from, sessionId],
 });
 
-/** How many errors were left out on these days. */
-export async function errorsLeftOut(db: Database, siteId: string, days: string[]): Promise<number> {
-  const row = await db.first<{ n: number }>(`SELECT COALESCE(SUM(left_out), 0) AS n FROM error_days WHERE site_id = ? AND day IN (${marks(days)}) AND error = ''`, [siteId, ...days]);
-  return Number(row?.n ?? 0);
+/** Of these days: whether anything came in, and how many errors were left out on which of them, the latest first. */
+export async function errorsTaken(db: Database, siteId: string, days: string[]): Promise<{ collected: boolean; left_out: { day: string; errors: number }[] }> {
+  const rows = await db.all<{ day: string; left_out: number }>(`SELECT day, left_out FROM error_days WHERE site_id = ? AND day IN (${marks(days)}) AND error = '' ORDER BY day DESC`, [siteId, ...days]);
+  return { collected: rows.length > 0, left_out: rows.filter((r) => Number(r.left_out) > 0).map((r) => ({ day: r.day, errors: Number(r.left_out) })) };
 }

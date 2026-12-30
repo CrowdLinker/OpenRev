@@ -10,7 +10,7 @@ import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { erasePerson } from "../src/server/services/erase";
 import { ingestEvent, type IncomingEvent } from "../src/server/services/ingest";
 import { optionalFiles } from "../src/server/services/optional-files";
-import { deleteOldErrors, errorsLeftOut, MAX_DAILY, MAX_DIFFERENT, readError } from "../src/server/services/page-errors";
+import { deleteOldErrors, errorsTaken, MAX_DAILY, MAX_DIFFERENT, readError } from "../src/server/services/page-errors";
 import { runScheduled } from "../src/server/services/scheduler";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { cleanFile, cleanMessage, isNoise } from "../src/shared/error-text";
@@ -275,8 +275,9 @@ describe.each([
     await send("bob", [ERROR, other(1)]);
     expect(await total()).toEqual([MAX_DAILY, MAX_DIFFERENT, 107]);
     expect(await rows("error_visits")).toHaveLength(visits + 1);
-    expect(await errorsLeftOut(db, "site", [new Date().toISOString().slice(0, 10)])).toBe(107);
-    expect(await errorsLeftOut(db, "another", [new Date().toISOString().slice(0, 10)])).toBe(0);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(await errorsTaken(db, "site", [today])).toEqual({ collected: true, left_out: [{ day: today, errors: 107 }] });
+    expect(await errorsTaken(db, "another", [today])).toEqual({ collected: false, left_out: [] });
   });
 
   it("can't use up the day from one visit", async () => {

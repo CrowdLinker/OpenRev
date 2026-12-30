@@ -138,7 +138,7 @@ describe.each([
     params: [new Date(o.at ?? NOW - 2 * DAY).toISOString().slice(0, 10), error, o.page ?? "/checkout", o.browser ?? "Safari", o.kind ?? "error", o.message ?? `TypeError: secret ${error}`, o.file ?? "/pay.js", o.loads ?? 5],
   });
   const ALL = { texts: true, watch: true };
-  const report = async (now = NOW, o: Partial<Parameters<typeof healthReport>[2]> = {}) => (await healthReport(db, site, { revenue: true, errors: ALL, now, ...o })) as { problems: HealthProblem[]; ignored: HealthProblem[]; ended: HealthProblem[]; page_errors?: { on: boolean; left_out: number } };
+  const report = async (now = NOW, o: Partial<Parameters<typeof healthReport>[2]> = {}) => (await healthReport(db, site, { revenue: true, errors: ALL, now, ...o })) as { problems: HealthProblem[]; ignored: HealthProblem[]; ended: HealthProblem[]; page_errors?: { on: boolean; collected: boolean; left_out: { day: string; errors: number }[] } };
   const errors = async (now = NOW, o = {}) => (await report(now, o)).problems.filter((p) => p.kind === "script_error");
   const check = async (now = NOW) => {
     // As runHealthChecks does, which takes the websites whose turn it is.
@@ -213,13 +213,29 @@ describe.each([
     ]);
     await check();
     const [p] = await errors();
-    expect(p.detail.sales).toEqual({ verdict: "costs", page: "/checkout", with: { visitors: 41, bought: 1 }, without: { visitors: 164, bought: 60 } });
+    expect(p.detail.sales).toEqual({ verdict: "costs", page: "/checkout", at: NOW, with: { visitors: 41, bought: 1 }, without: { visitors: 164, bought: 60 } });
     expect([p.level, p.revenue]).toEqual(["high", 0]);
     expect(p.text).toContain("So it probably costs you sales.");
     // Who doesn't see revenue doesn't hear of it in any way.
     const [q] = await errors(NOW, { revenue: false });
     expect(q.level).toBe("medium");
     expect(JSON.stringify(q)).not.toMatch(/bought|sales|costs/);
+  });
+
+  it("are compared once a day, and at once when enough visitors had them", async () => {
+    await write([...visits(20, { error: "e" }), ...visits(60, { paid: HOUR }), ...visits(100), text("e")]);
+    const sales = async (now: number) => ((await errors(now))[0].detail as ErrorDetail).sales!;
+    await check();
+    expect(await sales(NOW)).toEqual({ verdict: "too_early" });
+    await write(visits(20, { error: "e" }));
+    await check(NOW + 6 * HOUR);
+    expect(await sales(NOW + 6 * HOUR)).toMatchObject({ verdict: "costs", at: NOW + 6 * HOUR, with: { visitors: 40 } });
+    await write(visits(10, { error: "e", at: NOW - DAY }));
+    await check(NOW + 12 * HOUR);
+    expect(await sales(NOW + 12 * HOUR)).toMatchObject({ at: NOW + 6 * HOUR, with: { visitors: 40 } });
+    expect((await errors(NOW + 12 * HOUR))[0].detail).toMatchObject({ visitors: 50 });
+    await check(NOW + 30 * HOUR);
+    expect(await sales(NOW + 30 * HOUR)).toMatchObject({ at: NOW + 30 * HOUR, with: { visitors: 50 } });
   });
 
   it("aren't said to cost sales when it's too early, or when there's no clear difference", async () => {
@@ -281,10 +297,10 @@ describe.each([
     await settings({ excludedPaths: ["/admin/*"] });
     await check();
     expect((await errors()).map((p) => [p.target, (p.detail as ErrorDetail).pages])).toEqual([["e", [{ page: "/checkout", visitors: 3 }]]]);
-    expect((await report()).page_errors).toEqual({ on: true, left_out: 12 });
+    expect((await report()).page_errors).toEqual({ on: true, collected: true, left_out: [{ day: new Date(NOW - DAY).toISOString().slice(0, 10), errors: 12 }] });
     await settings({ errors: false });
     const off = await report();
-    expect([off.page_errors, off.problems.filter((p) => p.kind === "script_error")]).toEqual([{ on: false, left_out: 0 }, []]);
+    expect([off.page_errors, off.problems.filter((p) => p.kind === "script_error")]).toEqual([{ on: false, collected: false, left_out: [] }, []]);
   });
 
   it("lose their text in Site Health when it's deleted elsewhere", async () => {
