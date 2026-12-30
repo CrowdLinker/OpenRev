@@ -254,7 +254,7 @@ export function statsRoutes() {
   app.get("/health", async (c) => {
     shared(c, "health");
     const site = c.get("site");
-    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("isPublic") ? undefined : c.get("role"), site, !!c.get("apiKey")), checksOff: c.get("rt").config.siteChecksOff })) });
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("isPublic") ? undefined : c.get("role"), site, !!c.get("apiKey")), checksOff: c.get("rt").config.siteChecksOff, jobsWait: c.get("rt").config.jobsWait })) });
   });
 
   app.get("/search-keywords", async (c) => {

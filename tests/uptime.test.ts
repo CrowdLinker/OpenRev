@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { PublicResponse, Runtime } from "../src/server/context";
+import { runsOften } from "../src/runtime/vercel";
+import { migrate } from "../src/server/db/migrations";
 import type { Database } from "../src/server/db/types";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { healthReport } from "../src/server/services/health";
@@ -66,14 +68,24 @@ describe("what the looks mean", () => {
     expect(looks([up, bad, bad, ...Array(150).fill(none)]).state.down).toBeUndefined();
   });
 
-  it("believes visitors more than itself", () => {
-    const seen: Look = { ...bad, visitors: true };
-    const r = looks([up, bad, seen, bad, bad, bad]);
+  it("doesn't trust itself when it gets no answer and visits come in", () => {
+    const silent: Look = { saw: "down", reason: "unreachable" };
+    const busy: Look = { ...silent, visitors: true };
+    const r = looks([up, silent, busy, silent, silent, silent]);
     expect(r).toMatchObject({ began: [], down: 0 });
-    expect(r.state).toMatchObject({ saw: "nothing", why: "refused" });
-    // Until it gets through again.
-    expect(looks([up, bad, seen, bad, up, bad, bad]).began).toEqual([50]);
-    expect(looks([up, bad, seen, ...Array(150).fill(bad)]).began).toHaveLength(1);
+    expect(r.state).toMatchObject({ saw: "nothing", why: "visitors" });
+    // Until it answers again.
+    expect(looks([up, silent, busy, silent, up, silent, silent]).began).toEqual([50]);
+    // Visits in an outage end it, without saying that it works.
+    expect(looks([up, silent, silent, silent, busy, silent])).toMatchObject({ began: [10], ended: [[10, 30, false]], down: 20, up: 10 });
+  });
+
+  it("calls any other failure down, visits or not", () => {
+    for (const reason of [500, 404, "certificate", "circles"] as const) {
+      const look: Look = { saw: "down", reason, visitors: true };
+      expect(looks([up, look, look, look])).toMatchObject({ began: [10], down: 20, ended: [] });
+    }
+    expect(looks([up, { ...bad, visitors: true }, { ...bad, visitors: true }]).state.blind).toBeUndefined();
   });
 
   it("says how long in words", () => {
@@ -212,35 +224,62 @@ for (const [name, open] of databases) {
       expect(await t.report(60)).toMatchObject({ problems: [], ignored: [{ kind: "offline" }], uptime: { state: "down" } });
     });
 
-    it("doesn't ask when a visitor just got the page, and doesn't believe itself when they do", async () => {
+    it("asks also when visits come in, and calls an error down all the same", async () => {
       const t = await setup();
-      await t.look();
-      const asked = t.asked.length;
-      await t.view(t.site.id, NOW + 8 * MINUTE, "/other");
-      await t.look(10);
-      expect(t.asked).toHaveLength(asked);
-      // One that got an error, or whose browser doesn't say, proves nothing.
-      await t.view(t.site.id, NOW + 18 * MINUTE, "/", "shop.test", 500);
-      await t.view(t.site.id, NOW + 18 * MINUTE, "/", "shop.test", null);
-      t.web["https://shop.test/"] = down;
-      await t.look(20);
-      expect(t.asked).toHaveLength(asked + 1);
-      await t.view(t.site.id, NOW + 23 * MINUTE);
-      for (const m of [24, 34, 44]) await t.look(m);
-      expect(t.sent).toEqual([]);
-      expect((await t.report(44)).uptime).toMatchObject({ state: "unknown", why: "refused", outages: [] });
+      t.web["https://shop.test/"] = {};
+      for (const m of [0, 10, 20, 30]) {
+        await t.view(t.site.id, NOW + (m - 1) * MINUTE, "/", "shop.test", m > 5 ? 500 : 200);
+        await t.look(m);
+        t.web["https://shop.test/"] = { status: 500 };
+      }
+      expect(t.asked).toHaveLength(5);
+      expect((await t.report(30)).uptime).toMatchObject({ state: "down", outages: [{ started_at: NOW + 10 * MINUTE, reason: 500 }] });
+      expect(t.sent).toHaveLength(1);
     });
 
-    it("watches the page that was picked, and only its visits count", async () => {
+    it("can't tell when it gets no answer and visits come in", async () => {
+      const t = await setup();
+      await t.look();
+      t.web["https://shop.test/"] = down;
+      await t.view(t.site.id, NOW + 8 * MINUTE);
+      await t.look(10);
+      await t.view(t.site.id, NOW + 12 * MINUTE);
+      for (const m of [14, 24, 34]) await t.look(m);
+      expect(t.sent).toEqual([]);
+      expect((await t.report(34)).uptime).toMatchObject({ state: "unknown", why: "visitors", outages: [] });
+      // One from before it failed says nothing.
+      const u = await setup();
+      await u.look();
+      u.web["https://shop.test/"] = down;
+      await u.view(u.site.id, NOW + 9 * MINUTE);
+      for (const m of [10, 14]) await u.look(m);
+      expect(u.sent).toHaveLength(1);
+    });
+
+    it("asks for the page that was picked", async () => {
       const t = await setup({ uptime: true, uptimePath: "/pricing/" });
       t.web["https://shop.test/pricing/"] = {};
-      await t.look();
-      await t.view(t.site.id, NOW + 9 * MINUTE, "/");
-      await t.look(10);
+      for (const m of [0, 10]) await t.look(m);
       expect(t.asked.slice(1)).toEqual(["https://shop.test/pricing/", "https://shop.test/pricing/"]);
-      await t.view(t.site.id, NOW + 19 * MINUTE, "/pricing");
-      await t.look(20);
-      expect(t.asked).toHaveLength(3);
+    });
+
+    it("says when the jobs of this server can't run often enough", async () => {
+      const t = await setup();
+      for (const jobsWait of [true, false]) expect((await healthReport(t.db, t.site, { revenue: true, now: NOW, jobsWait })).uptime.jobs_wait).toBe(jobsWait);
+      for (const s of ["* * * * *", "*/5 * * * *", "*/10 * * * *"]) expect(runsOften(s), s).toBe(true);
+      for (const s of [undefined, "", "17 4 * * *", "*/15 * * * *", "0 * * * *", "*/10 9-17 * * *"]) expect(runsOften(s), String(s)).toBe(false);
+    });
+
+    it("runs its migration also when lower numbers arrive later", async () => {
+      const db = await open();
+      const ids = async () => (await db.all<{ id: number }>("SELECT id FROM _migrations ORDER BY id")).map((r) => Number(r.id));
+      const all = await ids();
+      expect(all).toContain(47);
+      await db.run("DELETE FROM _migrations WHERE id = 41");
+      for (const table of ["error_days", "error_visits"]) await db.exec(`DROP TABLE ${table}`);
+      await migrate(db);
+      expect(await ids()).toEqual(all);
+      expect(await db.all("SELECT day FROM error_days")).toEqual([]);
     });
 
     it("can't tell when it's kept out, and never calls that down", async () => {

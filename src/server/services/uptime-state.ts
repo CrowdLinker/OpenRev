@@ -24,7 +24,7 @@ const APART = 3 * MINUTE;
 export const MAX_GAP = 35 * MINUTE;
 /** An outage that nobody could look at for this long is over: there's no telling when it ended. */
 const LOST = DAY;
-/** For how long failures don't count after visitors got a page that OpenRev didn't. */
+/** For how long no answer says nothing, after visits came in while OpenRev got none. */
 const BLIND = DAY;
 const PERIODS = [7, 30, 90] as const;
 /** Days kept: the longest period, and a bit for time zones. */
@@ -34,8 +34,11 @@ const MAX_OUTAGES = 20;
 
 export type Reason = "unreachable" | "certificate" | "circles" | number;
 /** Why a look couldn't tell. */
-export type Why = "refused" | "not_allowed" | "no_visits" | "never" | "server";
-/** `visitors`: they got a page since the look before. */
+export type Why = "refused" | "visitors" | "not_allowed" | "no_visits" | "never" | "server";
+/**
+ * `visitors`: visits came in since the look before. That never means "up": an error page can have the tracking code too. It
+ * only means that no answer at all may be OpenRev's own problem.
+ */
 export type Look = { visitors?: boolean } & ({ saw: "up" } | { saw: "down"; reason: Reason } | { saw: "nothing"; why: Why });
 
 export interface UptimeState {
@@ -51,7 +54,7 @@ export interface UptimeState {
   down?: number;
   reason?: Reason;
   better?: number;
-  /** Visitors got a page while OpenRev didn't: when. */
+  /** Visits came in while OpenRev got no answer: when. */
   blind?: number;
   /** Where it answered (https or not, with or without www.), which robots.txt it had, and when that was read. */
   base?: string;
@@ -76,12 +79,14 @@ export function step(before: UptimeState, look: Look, now: number): Step {
   const gap = at !== undefined && now - at <= MAX_GAP ? { from: at, to: now } : null;
   const state: UptimeState = { ...kept, at: now, saw: look.saw, why: undefined, blind: blind !== undefined && now - blind < BLIND ? blind : undefined };
   let { saw } = look;
-  if (look.saw === "up") state.blind = undefined;
-  if (look.saw === "down" && look.visitors && (failing !== undefined || down !== undefined)) state.blind = now;
-  // Visitors get through, so it's only OpenRev that doesn't.
-  if (look.saw === "down" && look.visitors) saw = "up";
-  else if (look.saw === "down" && state.blind !== undefined) [saw, state.why] = ["nothing", "refused"];
-  else if (look.saw === "nothing") state.why = look.why;
+  if (look.saw === "nothing") state.why = look.why;
+  else if (look.saw === "up" || look.reason !== "unreachable") state.blind = undefined;
+  else {
+    // The first failure waits for the second in any case. A website that keeps OpenRev out, and has few visitors, would
+    // seem down whenever none is there, so this holds until it answers.
+    if (look.visitors && (failing !== undefined || down !== undefined)) state.blind = now;
+    if (state.blind !== undefined) [saw, state.why] = ["nothing", "visitors"];
+  }
   state.saw = saw;
   if (saw !== "nothing") state.known = now;
 
@@ -94,6 +99,8 @@ export function step(before: UptimeState, look: Look, now: number): Step {
     }
     if (saw === "up" && better !== undefined) return { state: { ...state, reason: undefined }, seen: gap ? { ...gap, up: true } : undefined, ended: { began: down, at: better, sure: true } };
     const still = { ...state, down };
+    // Visitors get through, so it may not be down any more. Nor was it seen to be up.
+    if (saw === "nothing" && state.blind !== undefined) return { state: { ...state, reason: undefined }, ended: { began: down, at: better ?? lost, sure: false } };
     if (saw === "nothing") return { state: { ...still, better } };
     // A first good look can be luck: until the second, the time up to it was down.
     return { state: saw === "up" ? { ...still, better: now } : still, seen: gap ? { ...gap, up: false } : undefined };
@@ -164,7 +171,7 @@ export function lasted(ms: number): string {
 export const tellsUptime = (s: UptimeState, now: number) => s.known !== undefined && now - s.known <= HOUR;
 
 /** `on`: also that whoever runs the server allows it. `address`: false leaves the picked address out, for share links. */
-export async function uptimeReport(db: Database, site: Site, state: UptimeState, on: boolean, now: number, address: boolean) {
+export async function uptimeReport(db: Database, site: Site, state: UptimeState, on: boolean, now: number, opts: { address: boolean; jobsWait?: boolean }) {
   const [days, outages] = await Promise.all([
     db.all<{ day: string; up_ms: number; down_ms: number }>("SELECT day, up_ms, down_ms FROM uptime_days WHERE site_id = ? AND day >= ?", [site.id, formatLocalDate(site.timezone, now - (KEEP_DAYS - 2) * DAY)]),
     db.all<{ started_at: number; ended_at: number | null; reason: string; sure: number }>(`SELECT started_at, ended_at, reason, sure FROM uptime_outages WHERE site_id = ? ORDER BY started_at DESC LIMIT ${MAX_OUTAGES}`, [site.id]),
@@ -172,13 +179,15 @@ export async function uptimeReport(db: Database, site: Site, state: UptimeState,
   const late = on && state.at !== undefined && now - state.at > MAX_GAP;
   return {
     on,
-    ...(address ? { path: site.settings.uptimePath ?? "/" } : {}),
+    ...(opts.address ? { path: site.settings.uptimePath ?? "/" } : {}),
     state: !on ? null : state.at === undefined ? ("waiting" as const) : late || (state.saw === "nothing" && state.down === undefined) ? ("unknown" as const) : state.down !== undefined ? ("down" as const) : ("up" as const),
     /** Why it can't tell. `late`: the scheduled jobs didn't run. */
     why: !on ? null : late ? ("late" as const) : (state.why ?? null),
     checked_at: on ? (state.at ?? null) : null,
     /** Looks are this far apart at best, and all from one place. */
     every_minutes: LOOK_EVERY / MINUTE,
+    /** The scheduled jobs of this server only run when requests come in, or once a day: most of the time may not be measured. */
+    jobs_wait: !!opts.jobsWait,
     periods: PERIODS.map((period) => {
       // Whole days, and today so far.
       const from = formatLocalDate(site.timezone, now - (period - 1) * DAY);

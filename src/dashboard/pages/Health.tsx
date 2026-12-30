@@ -40,9 +40,10 @@ interface HealthResponse {
     on: boolean;
     path?: string;
     state: "waiting" | "unknown" | "up" | "down" | null;
-    why: "refused" | "not_allowed" | "no_visits" | "never" | "server" | "late" | null;
+    why: "refused" | "visitors" | "not_allowed" | "no_visits" | "never" | "server" | "late" | null;
     checked_at: number | null;
     every_minutes: number;
+    jobs_wait: boolean;
     periods: { days: number; up: number | null; measured: number }[];
     outages: { started_at: number; ended_at: number | null; reason: string | number; sure: boolean }[];
   };
@@ -290,6 +291,7 @@ function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () =
   const measured = up.periods.some((p) => p.up !== null);
   const why = {
     refused: 'Your website turns OpenRev away, so there\'s no telling. If you use a firewall or bot protection, allow "OpenRevBot".',
+    visitors: 'OpenRev gets no answer, but visits come in, so it may be kept out. If you use a firewall or bot protection, allow "OpenRevBot".',
     not_allowed: "Your robots.txt asks OpenRevBot to stay away from this page, so OpenRev doesn't ask for it.",
     no_visits: "OpenRev starts once visits to your website came in, so that it only opens websites with your tracking code.",
     never: "OpenRev couldn't reach your website yet. It says \"down\" only for a website that answered before.",
@@ -311,7 +313,7 @@ function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () =
       name="uptime"
       checked={up.on}
       label="Watch whether your website is up"
-      help={`OpenRev asks for one page about every ${up.every_minutes} minutes, and tells you when it fails twice in a row, and when it's back. When a visitor just got the page, it doesn't ask.`}
+      help={`OpenRev asks for one page about every ${up.every_minutes} minutes, and tells you when it fails twice in a row, and when it's back.${up.jobs_wait ? " On this server that isn't reliable: its background jobs only start when visits come in, or once a day, and a website that's down sends no visits. Whoever runs the server can set up a cron job every 10 minutes." : ""}`}
       said={now}
       onChange={onChange}
     >

@@ -30,7 +30,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/error-health.ts": [["recent"], "who saw a page in the last 7 days, with an error on it and without: when some are deleted, fewer are compared"],
   "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
   "services/form-results.ts": [["paid"], "which source the sales of people who answered are credited to"],
-  "services/uptime.ts": [["recent"], "whether a visitor got the page in the last minutes, and whether the website had any visits in 30 days"],
+  "services/uptime.ts": [["recent"], "whether visits came in during the last minutes, and whether the website had any in 30 days"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
   "services/health.ts": [["recent", "paid"], "Site Health: visits of the last 30 days at most, and which pages the buyers of those days had seen before"],
   "services/heat-pictures.ts": [["recent"], "the visit that is going on: which page it's on, for a picture of it"],

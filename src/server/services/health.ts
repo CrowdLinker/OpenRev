@@ -615,7 +615,7 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
       const why = d.reason === "certificate" ? "Its certificate isn't valid, so browsers warn visitors." : d.reason === "circles" ? "It redirects in circles." : typeof d.reason === "number" ? `It answers with an error (${d.reason}).` : "OpenRev got no answer.";
       return say(
         "Your website is down",
-        `${why} That's so since ${since}, seen at least twice, and OpenRev saw no visitor get the page meanwhile.`,
+        `${why} That's so since ${since}, seen at least twice, a few minutes apart.`,
         d.reason === "certificate" ? "Renew the certificate at your host, and check that it covers your domain, also with www." : "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
       );
     }
@@ -697,7 +697,7 @@ function checkSummary(on: boolean, r: CheckState) {
  * What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments.
  * Without `errors`, nothing tells of errors on the pages: that's for share links.
  */
-export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean }) {
+export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean; jobsWait?: boolean }) {
   const now = opts.now ?? Date.now();
   // Turned off just while it was looking, the last check may have left some.
   const errors = site.settings.errors ? opts.errors : undefined;
@@ -722,7 +722,7 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
   });
   const watched = !!site.settings.uptime && !opts.checksOff;
   const uptimeState = resultOf("uptime") as UptimeState;
-  const uptime = await uptimeReport(db, site, uptimeState, watched, now, !!opts.errors);
+  const uptime = await uptimeReport(db, site, uptimeState, watched, now, { address: !!opts.errors, jobsWait: opts.jobsWait });
   const hidden = (kind: string) => (kind === "offline" ? !watched : kind === "site_down" && watched && tellsUptime(uptimeState, now));
   // Turned off just while it was looking, the last look may have left some.
   const looks = !!site.settings.siteCheck && !opts.checksOff;

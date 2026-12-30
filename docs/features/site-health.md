@@ -97,9 +97,10 @@ browsers refuse, redirects in circles, a server error, or a page that's gone (40
 answers in a row, so a website that comes and goes doesn't send an alert each time. An outage counts from the first
 failure to the first good answer.
 
-**Visitors count too.** When a visitor's browser got a page within the last 5 minutes, your website works, and OpenRev
-doesn't ask. With a page you picked, only visits to that page count. And when visitors get the page while OpenRev can't,
-it's probably OpenRev that's kept out: failures then don't count for a day, or until it gets an answer again.
+**Visits don't mean that it's up**, because your error page can have the tracking code too. They only count the other
+way round: when OpenRev gets no answer at all while visits come in, it's probably OpenRev that's kept out. That's then "not
+measured", for a day or until it gets an answer again. An error, a certificate that isn't valid or a page that's gone counts as
+down with or without visits.
 
 **How precise it is:** OpenRev looks every 10 minutes at best, from the one place your server runs in. So
 
@@ -110,11 +111,14 @@ it's probably OpenRev that's kept out: failures then don't count for a day, or u
 **What wasn't measured isn't counted**, neither as up nor as down, and the page says how much of the time was measured.
 Nothing is measured while
 
-- your website turns OpenRev away (401, 403, 429 or a firewall's test page), or robots.txt keeps `OpenRevBot` out,
+- your website turns OpenRev away (401, 403, 429 or a firewall's test page, or no answer while visits come in), or
+  robots.txt keeps `OpenRevBot` out,
 - OpenRev's own server has no network, or
-- the scheduled jobs run too rarely: with more than 35 minutes between two looks, the time in between isn't counted. On
-  Vercel, jobs run when requests come in, so set up a [cron job](../self-hosting/vercel.md#scheduled-jobs) that runs
-  every 10 minutes.
+- the scheduled jobs run too rarely: with more than 35 minutes between two looks, the time in between isn't counted.
+
+On Vercel, jobs start when visits come in, or once a day. A website that's down sends no visits, so its outage can be found
+late or not at all, and the switch says so. With a [cron job every 10 minutes](../self-hosting/vercel.md#scheduled-jobs),
+which needs a paid Vercel plan, it works like elsewhere.
 
 The rules of the [daily look](#a-daily-look-at-your-website) hold here too: only your own domain, `OpenRevBot`, robots.txt
 (read once a day), and no addresses that look like they do something. It reads up to 32 kB of the page. A website

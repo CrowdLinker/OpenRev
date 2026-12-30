@@ -27,8 +27,8 @@ const AT_ONCE = 6;
 /** Enough to see that it's not a firewall's page. */
 const MAX_BYTES = 32 * 1024;
 const ROBOTS_EVERY = DAY;
-/** A page that a visitor got this recently works. */
-const VISITOR_MS = 5 * MINUTE;
+/** Visits this recent are from now. */
+const VISITOR_MS = 10 * MINUTE;
 
 /** What a run can take: four queries for all, and one website with an alert. */
 export const UPTIME_QUERIES = 18;
@@ -108,28 +108,27 @@ interface Watched {
   /** As they are stored, to see whether they changed meanwhile. */
   settings: string;
   state: UptimeState;
+  /** Visits came in since it failed. */
   visitors: boolean;
 }
 
 /**
- * Whether a visitor's browser got the page a few minutes ago. Also keeps whether the website has visits at all: finding
- * none can take reading a whole month of those to other host names, so that's done once a day, and in between only the
- * last minutes are looked at.
+ * Whether visits came in since it failed: only asked then. Also keeps whether the website has visits at all. Finding none
+ * can take reading a whole month of those to other host names, so that's done once a day, and in between only the last
+ * minutes are looked at.
  */
 async function readVisits(db: Database, site: Site, state: UptimeState, now: number): Promise<boolean> {
+  const since = (from: number) => db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND hostname = ? LIMIT 1", [site.id, from, now, site.domain]).then((r) => !!r);
   const whole = state.visitsAt === undefined || now - state.visitsAt >= DAY;
-  // One from before the last failure says nothing about now.
-  const since = Math.max(now - VISITOR_MS, state.failing ?? 0, state.down !== undefined ? (state.at ?? 0) : 0);
-  const path = site.settings.uptimePath?.replace(/\/+$/, "");
-  const views = "SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND hostname = ?";
-  const [got, any] = await together(
+  const failed = state.failing ?? (state.down !== undefined ? state.at : undefined);
+  const [recent, any] = await together(
     db,
-    () => db.first(`${views} AND status BETWEEN 200 AND 299${path ? " AND path = ?" : ""} LIMIT 1`, [site.id, since, now, site.domain, ...(path ? [path] : [])]),
-    () => db.first(`${views} LIMIT 1`, [site.id, now - (whole ? 30 * DAY : 2 * LOOK_EVERY), now, site.domain]),
+    async () => failed !== undefined && since(Math.max(failed, now - VISITOR_MS)),
+    async () => (whole ? since(now - 30 * DAY) : state.visits || since(now - 2 * LOOK_EVERY)),
   );
-  state.visits = !!any || (!whole && !!state.visits);
+  state.visits = any;
   if (whole) state.visitsAt = now;
-  return !!got;
+  return recent;
 }
 
 /** Runs `fn` for all, a few at a time. */
@@ -161,10 +160,7 @@ export async function runUptime(rt: Runtime, now = Date.now(), opts: { pauseMs?:
   const finish = (w: Watched, look: Look, keep: Partial<UptimeState> = {}) => void done.push({ w, step: step({ ...w.state, ...keep }, look, now) });
   const domains = new Map<string, Watched[]>();
   for (const w of sites) {
-    const { state } = w;
-    // Visitors get it, so there's nothing to ask. In doubt it's asked all the same: they may, and OpenRev may not.
-    if (w.visitors && state.failing === undefined && state.down === undefined && state.blind === undefined) finish(w, { saw: "up" });
-    else if (!state.visits) finish(w, { saw: "nothing", why: "no_visits" });
+    if (!w.state.visits) finish(w, { saw: "nothing", why: "no_visits" });
     else domains.set(w.site.domain, [...(domains.get(w.site.domain) ?? []), w]);
   }
   await each([...domains.values()], async (list) => {

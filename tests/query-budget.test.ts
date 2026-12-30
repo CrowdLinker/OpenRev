@@ -351,7 +351,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       if (i >= 144) trips.push(seen.n);
     }
     // The second day: the digest, four health checks, the daily look, the clean-up. Asking whether the website is up is in
-    // each run, with four queries.
+    // each run, with a few queries.
     expect(Math.max(...trips)).toBeLessThanOrEqual(16);
     expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(14);
     await base.close?.();
