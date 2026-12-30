@@ -295,6 +295,10 @@ internal class Client(
                 if (payload.optString("websiteId") == info.websiteId) events.add(Event(key, payload)) else store.removeEvent(key)
             }
         }
+        // Version 0.1.0 never dropped the referrer, and didn't say whether a report was accepted.
+        state?.install?.let {
+            if (!it.due && !it.unanswered && it.facts.has("referrer") && events.none { e -> e.payload.optString("type") == "install" }) forgetReferrer(it)
+        }
         return true
     }
 
@@ -329,7 +333,23 @@ internal class Client(
         if (holding || askingPlay || state?.optedOut != false) return
         val facts = JSONObject(install.facts.toString()).put("id", install.id)
         install.due = !record("install", JSONObject().put("install", facts), loop.now())
+        if (!install.due) install.unanswered = true
         save()
+    }
+
+    /** Google Play's referrer can have a click's ids in it, so it stays only until OpenRev has it. */
+    private fun forgetReferrer(install: SavedInstall) {
+        install.facts.remove("referrer")
+        install.facts.remove("clickedAt")
+        save()
+    }
+
+    /** OpenRev has this report. One from before the referrer was known says nothing about the referrer. */
+    private fun installAccepted(sent: JSONObject) {
+        val install = state?.install ?: return
+        if (sent.optString("id") != install.id || sent.optString("referrer") != install.facts.optString("referrer")) return
+        install.unanswered = false
+        forgetReferrer(install)
     }
 
     private fun markReferrerRead() {
@@ -462,7 +482,11 @@ internal class Client(
             }
             answer is Answer.Response && answer.status < 500 && answer.status != 429 && answer.status != 408 && jsonOf(answer.body) != null -> {
                 val body = jsonOf(answer.body)!!
-                if (!body.optBoolean("ok", true)) log?.invoke("ignored by the server: ${body.optString("reason")}")
+                if (!body.optBoolean("ok", true)) {
+                    log?.invoke("ignored by the server: ${body.optString("reason")}")
+                } else if (answer.status < 300) {
+                    event.payload.optJSONObject("install")?.let(::installAccepted)
+                }
                 remove(event)
                 failures = 0
                 for (other in skipped.toList()) {

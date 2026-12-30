@@ -13,9 +13,11 @@ import { installGroup, installReport } from "../services/installs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
+import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
@@ -143,8 +145,18 @@ const TOOLS = [
   {
     name: "get_crawlers",
     description:
-      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other).",
-    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } } },
+      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other). `ai_pages` has one row per page: how often AI read it, how many visitors AI assistants sent to it, how many of them bought and the revenue. Sort it with page_sort; unvisited lists only pages that AI reads and sends nobody to.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...websiteProp,
+        ...rangeProps,
+        category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"], description: "Narrows `crawlers` and `pages`, not `ai_pages`" },
+        page_sort: { type: "string", enum: [...AI_PAGE_SORTS], description: "What `ai_pages` is sorted by, most first. Default: reads" },
+        unvisited: { type: "boolean", description: "Only pages that AI read and that no visitor from AI started on" },
+        limit: { type: "number", description: "Rows of `ai_pages`, up to 500. Default: 20" },
+      },
+    },
   },
   {
     name: "get_social_posts",
@@ -161,7 +173,7 @@ const TOOLS = [
   {
     name: "get_site_health",
     description:
-      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, errors on pages that several visitors had (and whether those visitors bought less than others who saw the same page: a link, not proof), and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
     inputSchema: { type: "object", properties: { ...websiteProp } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
@@ -307,7 +319,13 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });
-      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report };
+      const ai_pages = await aiPages(rt.db, q, {
+        timezone: site.timezone,
+        sort: typeof args.page_sort === "string" ? args.page_sort : null,
+        unvisited: args.unvisited === true,
+        limit: Number(args.limit ?? 20),
+      });
+      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report, ai_pages };
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
@@ -318,7 +336,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...report };
     }
     case "get_site_health":
-      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, checksOff: rt.config.siteChecksOff })) };
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: errorAccess(role, site, true), checksOff: rt.config.siteChecksOff })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));

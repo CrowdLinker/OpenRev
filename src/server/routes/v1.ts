@@ -16,9 +16,11 @@ import { retentionGroup, retentionReport } from "../services/customer-retention"
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
@@ -172,7 +174,8 @@ export function v1Routes() {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
-    const { site, canSeeRevenue } = await siteForUser(c, id, min);
+    const { site, role, canSeeRevenue } = await siteForUser(c, id, min);
+    c.set("role", role);
     c.set("canSeeRevenue", canSeeRevenue);
     return site;
   };
@@ -294,7 +297,13 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const report = await crawlerReport(c.get("rt").db, q, { timezone: s.timezone, category: c.req.query("category") });
-    return ok(c, report, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
+    const ai_pages = await aiPages(c.get("rt").db, q, {
+      timezone: s.timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return ok(c, { ...report, ai_pages }, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
   });
 
   app.get("/analytics/social", async (c) => {
@@ -313,7 +322,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {

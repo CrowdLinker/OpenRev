@@ -7,8 +7,11 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 
-/** What there is to say about this install, for the server. [due]: it has yet to be told. */
-internal class SavedInstall(val id: String, val facts: JSONObject, var due: Boolean = true)
+/**
+ * What there is to say about this install, for the server. [due]: it has yet to be told. [unanswered]: it was told, but
+ * hasn't accepted it.
+ */
+internal class SavedInstall(val id: String, val facts: JSONObject, var due: Boolean = true, var unanswered: Boolean = false)
 
 /** What the SDK remembers between launches. */
 internal class SavedState(var visitorId: String, val createdAt: Long) {
@@ -28,7 +31,7 @@ internal class SavedState(var visitorId: String, val createdAt: Long) {
         .put("session", sessionId?.let { JSONObject().put("id", it).put("last", sessionLast) })
         .put("optedOut", optedOut)
         .put("referrerRead", referrerRead)
-        .put("install", install?.let { JSONObject().put("id", it.id).put("facts", it.facts).put("due", it.due) })
+        .put("install", install?.let { JSONObject().put("id", it.id).put("facts", it.facts).put("due", it.due).put("unanswered", it.unanswered) })
         .put("campaign", JSONArray(campaign.map { JSONArray(listOf(it.key, it.value)) }))
 
     companion object {
@@ -42,7 +45,7 @@ internal class SavedState(var visitorId: String, val createdAt: Long) {
                 optedOut = json.optBoolean("optedOut")
                 referrerRead = json.optBoolean("referrerRead")
                 install = json.optJSONObject("install")?.let {
-                    SavedInstall(it.getString("id"), it.getJSONObject("facts"), it.optBoolean("due"))
+                    SavedInstall(it.getString("id"), it.getJSONObject("facts"), it.optBoolean("due"), it.optBoolean("unanswered"))
                 }
                 val pairs = json.optJSONArray("campaign") ?: JSONArray()
                 campaign = (0 until pairs.length()).associate { i -> pairs.getJSONArray(i).let { it.getString(0) to it.getString(1) } }
