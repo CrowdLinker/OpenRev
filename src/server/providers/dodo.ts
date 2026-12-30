@@ -261,7 +261,7 @@ export const dodo: PaymentProvider = {
       "Dodo Payments",
       PRODUCT_ID,
       (value) => normalizeProducts(value, "Dodo Payments", PRODUCT_ID, /^pdt_[A-Za-z0-9_]+$/),
-      "It needs a key that can read payments and subscriptions, because Dodo Payments doesn't say what a subscription's payment is for. To copy an id: Dodo Payments → Products → the product → its id.",
+      "It needs a key that can read payments and subscriptions, because Dodo Payments doesn't say what a subscription's payment is for. You find the ids in Dodo Payments under Products.",
     ),
     {
       key: "apiKey",

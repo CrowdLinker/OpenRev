@@ -210,7 +210,7 @@ export const creem: PaymentProvider = {
       secret: true,
       help: "Creem → Developers → Webhooks → your webhook → Signing secret.",
     },
-    productField("Creem", PRODUCT_ID, (value) => normalizeProducts(value, "Creem", PRODUCT_ID, /^prod_[A-Za-z0-9]+$/), "To copy an id: Creem → Products → the product → Copy ID."),
+    productField("Creem", PRODUCT_ID, (value) => normalizeProducts(value, "Creem", PRODUCT_ID, /^prod_[A-Za-z0-9]+$/), "You find the ids in Creem under Products."),
   ],
   events: ["checkout.completed", "subscription.paid", "refund.created", "subscription.update", "subscription.trialing", "subscription.scheduled_cancel", "subscription.canceled"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
