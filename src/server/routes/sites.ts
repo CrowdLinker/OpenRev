@@ -1225,7 +1225,7 @@ export function siteRoutes() {
   app.get("/sites/:siteId/export/:kind", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
-    if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
+    if (["payments", "failed_payments", "costs"].includes(kind) && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
     if (!(EXPORT_KINDS as readonly string[]).includes(kind)) fail(404, "Unknown export");
     const range = exportRange(site, c.req.query("from"), c.req.query("to"));
     const days = `${range.fromDay ? `-from-${range.fromDay}` : ""}${range.toDay ? `-to-${range.toDay}` : ""}`;
