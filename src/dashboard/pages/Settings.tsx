@@ -2,6 +2,7 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLi
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
+import { AnswerAlert } from "../components/AnswerAlert";
 import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
@@ -1368,10 +1369,13 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
   health: "New problem (Site Health)",
+  answer: "New answer to a form",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
 const REVENUE_ALERT_TYPES = ["payment", "digest"];
+/** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
+const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
 function AlertSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -1387,7 +1391,7 @@ function AlertSettings({ site }: { site: Site }) {
       </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1409,7 +1413,7 @@ function AlertSettings({ site }: { site: Site }) {
                   <div className="text-xs text-zinc-500">
                     {a.enabled ? "Active" : "Paused"} · {a.last_triggered_at ? `last sent ${timeAgo(Number(a.last_triggered_at))}` : "never sent"}
                   </div>
-                  {!canSeeRevenue && REVENUE_ALERT_TYPES.includes(String(a.type)) && (
+                  {!canSeeRevenue && needsRevenue(a) && (
                     <div className="mt-0.5 text-xs text-zinc-500">Only members who can see revenue can change this alert.</div>
                   )}
                   {testResult && testResult.id === a.id && (
@@ -1418,7 +1422,7 @@ function AlertSettings({ site }: { site: Site }) {
                     </div>
                   )}
                 </div>
-                {(canSeeRevenue || !REVENUE_ALERT_TYPES.includes(String(a.type))) && (
+                {(canSeeRevenue || !needsRevenue(a)) && (
                   <>
                     <Button
                       size="sm"
@@ -1531,7 +1535,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         label="Recipients"
         help={
           emailEnabled
-            ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
+            ? type === "answer"
+              ? "Comma-separated. Viewers only get what was answered if the settings of forms let them read single answers."
+              : "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
             : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
@@ -1617,6 +1623,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </Field>
           </div>
         )}
+        {type === "answer" && <AnswerAlert site={site} config={config} onChange={setConfig} />}
         {channelFields[channel]}
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">

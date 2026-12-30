@@ -244,14 +244,14 @@ export interface GivenResponse {
 const PAGE = 50;
 
 /** One page of answers, the newest first. `before` is `next` of the page before it. */
-export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number; visitor?: string } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
+export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number; visitor?: string; id?: string } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
   const limit = Math.min(opts.limit ?? PAGE, PAGE);
   const at = opts.before?.match(/^(\d{1,15})\.([0-9a-f]{1,64})$/);
   const rows = await db.all<Omit<GivenResponse, "answers" | "completed"> & { completed: number }>(
     `SELECT id, ts, completed, path, source, channel, visitor_id FROM form_responses
-      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${opts.visitor ? " AND visitor_id = ?" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
+      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${opts.visitor ? " AND visitor_id = ?" : ""}${opts.id ? " AND id = ?" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
       ORDER BY ts DESC, id DESC LIMIT ${limit + 1}`,
-    [form.site_id, form.id, ...(opts.visitor ? [opts.visitor] : []), ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
+    [form.site_id, form.id, ...(opts.visitor ? [opts.visitor] : []), ...(opts.id ? [opts.id] : []), ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
   );
   const page = rows.slice(0, limit);
   const last = page.at(-1);

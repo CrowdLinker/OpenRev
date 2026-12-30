@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
+import type { DemoPage } from "./lib/demo-page";
 import type { GeoResolver } from "./lib/geo";
 import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
@@ -68,6 +69,8 @@ export interface AppConfig extends BasePathConfig {
    * pictures of pages. Never set it where real people are tracked.
    */
   demoMode?: boolean;
+  /** The bar, title and picture of a demo instance (DEMO_LINK, DEMO_TITLE, …). Only set with demoMode. */
+  demoPage?: DemoPage;
   /**
    * Whether to trust X-Forwarded-For style headers. For rate limits, `true` (the default) trusts them from
    * private or loopback peers, and a list trusts them only from those proxy addresses (IPs or IPv4 CIDRs).
