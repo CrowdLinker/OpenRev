@@ -695,9 +695,10 @@ function checkSummary(on: boolean, r: CheckState) {
 
 /**
  * What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments.
- * Without `errors`, nothing tells of errors on the pages: that's for share links.
+ * Without `errors`, nothing tells of errors on the pages: that's for share links, but not a demo instance's.
+ * `shared`: for a share link, which doesn't say which page is watched.
  */
-export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean; jobsWait?: boolean }) {
+export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean; jobsWait?: boolean; shared?: boolean }) {
   const now = opts.now ?? Date.now();
   // Turned off just while it was looking, the last check may have left some.
   const errors = site.settings.errors ? opts.errors : undefined;
@@ -725,7 +726,7 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
   });
   const watched = !!site.settings.uptime && !opts.checksOff;
   const uptimeState = resultOf("uptime") as UptimeState;
-  const uptime = await uptimeReport(db, site, uptimeState, watched, now, { address: !!opts.errors, jobsWait: opts.jobsWait });
+  const uptime = await uptimeReport(db, site, uptimeState, watched, now, { address: !!opts.errors && !opts.shared, jobsWait: opts.jobsWait });
   const hidden = (kind: string) => (kind === "offline" ? !watched : kind === "site_down" && watched && tellsUptime(uptimeState, now));
   // Turned off just while it was looking, the last look may have left some.
   const looks = !!site.settings.siteCheck && !opts.checksOff;

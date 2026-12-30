@@ -104,6 +104,8 @@ export async function recordErrors(
 ): Promise<IngestResult> {
   const no = (reason: string): IngestResult => ({ ok: false, reason });
   if (!site.settings.errors) return no("errors_off");
+  // A demo's share links show the texts to anyone: nobody may put theirs there.
+  if (rt.config.demoMode) return no("demo");
   // The browser doesn't load the file with Do Not Track or Global Privacy Control either.
   if (at.optedOut) return no("opted_out");
   const { sessionId } = body;
