@@ -25,6 +25,7 @@ import {
   type ProviderInfo,
   type WebhookLeft,
 } from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -742,6 +743,7 @@ function IntegrationRow({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -846,7 +848,20 @@ function ConnectModal({
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
