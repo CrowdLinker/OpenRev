@@ -77,10 +77,10 @@ Connect each website, and set its products under **Settings → Revenue**, while
 With a list set:
 
 - **A sale counts when one of its products is listed, and then in full.** OpenRev doesn't split a sale, because its tax, discounts and refunds belong to all of it. So if one checkout sells a product of each of your websites, both count the whole amount.
-- **A renewal goes by its own product.** When a subscription moves to a product of another website, it ends here at that moment, also in [MRR](../features/mrr.md), and starts there.
+- **A renewal goes by its own product.** When a subscription moves to a product of another website, it ends here, also in [MRR](../features/mrr.md), and starts there. Stripe reports the move at once, Polar with the first payment for the new product. If the change itself costs nothing, that's the next renewal.
 - **A refund follows its sale.** If the sale is stored here, so is its refund, even if you changed the list since. If it isn't, the refund goes by its product.
 - **A sale without a product** counts only if something else shows that it's yours: it carries the visitor id of someone who has visited this website, or it belongs to a subscription with a payment here. With [cross-domain tracking](../tracking/cross-domain.md), one visitor has the same id on both websites, and both count such a sale.
-- **Import history** follows the same rules, and says how many payments it left out.
+- **Import history** follows the same rules. It reads the whole account, so the number it says it left out includes the payments of your other products.
 
 **When you change the list**, it counts from then on. Sales that are stored already stay as they are. To add past sales of a product you added, click **Import history**.
 

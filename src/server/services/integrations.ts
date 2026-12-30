@@ -184,9 +184,11 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     }
     const out = await leftOutOf(db, site.id, provider.id, config, parsed);
     const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
-    if (out && parsed.sold?.subscription && out.products.length) await endSubscription(db, site.id, provider.id, parsed.sold.subscription);
+    // Trials and subscriptions of a test account aren't real either.
+    const counted = !test || !!site.settings.countTestPayments;
+    if (out && counted && parsed.sold?.subscription && out.products.length) await endSubscription(db, site.id, provider.id, parsed.sold.subscription);
     // A test sale that wouldn't count anyway says nothing about the list.
-    if (out && parsed.payments.some((p) => p.type !== "refund") && (!test || site.settings.countTestPayments)) await rememberLeftOut(db, row.id, out.products);
+    if (out && parsed.payments.some((p) => p.type !== "refund") && counted) await rememberLeftOut(db, row.id, out.products);
     // A test payment that the website counts proves no sale, so it gets the weakest evidence.
     const receivedVia = test ? "api" : provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
     const recorded: PaymentRow[] = [];
@@ -202,8 +204,6 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
       if (created && payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
-    // Trials and subscriptions of a test account aren't real either.
-    const counted = !test || !!site.settings.countTestPayments;
     // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
     const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;
     const goals = counted && !twice ? (result.goals ?? []) : [];

@@ -453,12 +453,14 @@ function lineProducts(lines: Obj[]): Product[] {
   });
 }
 
+const takesBack = (line: Obj) => (num(line?.amount) ?? 0) < 0;
+
 /**
  * What an invoice bills for. A change of plan takes the rest of the old one back in a line below zero: the money is for
  * the new one, so only that counts.
  */
 function invoiceProducts(lines: Obj[]): Product[] {
-  const billed = lines.filter((l) => !((num(l?.amount) ?? 0) < 0));
+  const billed = lines.filter((l) => !takesBack(l));
   // Its description is a sentence about the period, not the product's name.
   return lineProducts(billed.length ? billed : lines).map(({ id }) => ({ id }));
 }
@@ -514,7 +516,9 @@ async function chargeProducts(config: ProviderConfig, charge: Obj): Promise<Prod
 function invoiceSold(config: ProviderConfig, invoice: Obj): Sold {
   const shown = invoiceProducts(invoice.lines?.data ?? []);
   const list = productFilter(config);
-  return { what: "payment", products: invoice.lines?.has_more && list && !isListed(list, shown) ? () => allInvoiceProducts(config, String(invoice.id)) : shown };
+  // What it takes back says nothing: another line may be what it bills for.
+  const billed = lineProducts(((invoice.lines?.data ?? []) as Obj[]).filter((l) => !takesBack(l)));
+  return { what: "payment", products: invoice.lines?.has_more && list && !isListed(list, billed) ? () => allInvoiceProducts(config, String(invoice.id)) : shown };
 }
 
 /** What an event is for. */
