@@ -13,6 +13,7 @@ import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
@@ -129,6 +130,13 @@ export function statsRoutes() {
     const sort = c.req.query("sort") as "visitors" | "revenue" | "conversion_rate" | "completions" | undefined;
     const rows = await stats.breakdown(c.get("rt").db, q, dim, { limit: Number(c.req.query("limit") || 10), sort });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, dimension: dim, rows }, { purchaseConversion: dim !== "goal" });
+  });
+
+  /** New against returning visitors, and visitors and purchases by weekday and hour. */
+  app.get("/timing", async (c) => {
+    shared(c, "dashboard");
+    const q = await statsQuery(c, c.get("site"));
+    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...(await timingReport(c.get("rt").db, q)) }, { purchaseConversion: true });
   });
 
   app.get("/goals/:goal/properties", async (c) => {
