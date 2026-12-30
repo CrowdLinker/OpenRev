@@ -45,10 +45,10 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
   onTestFinished(async () => void (await rt.db.close?.()));
   const app = createApp(() => rt);
   let cookie = "";
-  const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const call = async (path: string, body?: unknown, headers: Record<string, string> = {}, method = body === undefined ? "GET" : "POST") => {
     const raw = body === undefined || typeof body === "string" ? (body as string | undefined) : JSON.stringify(body);
     const res = await app.request(`http://openrev.test${path}`, {
-      method: raw === undefined ? "GET" : "POST",
+      method,
       headers: { "User-Agent": UA, "Content-Type": "application/json", "X-Forwarded-For": ip, ...(cookie ? { Cookie: cookie } : {}), ...headers },
       body: raw,
     });
@@ -84,6 +84,8 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
     },
     /** An identify call of the tracker, now. */
     identify: (visitorId: string, sessionId: string, userId: string) => call("/api/events", { websiteId: siteId, type: "identify", visitorId, sessionId, userId, href: "https://shop.example.com/" }),
+    /** Changes the connection's settings. */
+    configure: (config: Json) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { config }, {}, "PATCH"),
     /** Stored payments, with the utm_source each one is credited to (last touch). */
     payments: () =>
       rt.db.all<PaymentRow & { source: string | null }>(

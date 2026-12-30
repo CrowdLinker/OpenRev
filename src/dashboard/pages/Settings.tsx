@@ -541,6 +541,11 @@ openrev("consent", false);`}
 
 // ---------------------------------------------------------------------------
 
+/** RevenueCat also sends web sales, which another connection may count already. The names of those connections. */
+function countedElsewhere(provider: string, connected: Integration[]): string[] {
+  return provider === "revenuecat" ? [...new Set(connected.filter((c) => c.provider !== provider && c.enabled).map((c) => c.name))] : [];
+}
+
 function RevenueSettings({ site }: { site: Site }) {
   const { data, reload, loading } = useApi<{ integrations: Integration[]; providers: ProviderInfo[]; address: Address }>(`/api/sites/${site.id}/integrations`);
   const [adding, setAdding] = useState(false);
@@ -583,7 +588,7 @@ function RevenueSettings({ site }: { site: Site }) {
         ) : (
           <div className="space-y-3">
             {data.integrations.map((i) => (
-              <IntegrationRow key={i.id} site={site} integration={i} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
+              <IntegrationRow key={i.id} site={site} integration={i} twice={i.config.stores === "apps" ? [] : countedElsewhere(i.provider, data.integrations)} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
             ))}
           </div>
         )}
@@ -613,6 +618,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           onClose={() => setAdding(false)}
           onKeyTried={reload}
@@ -627,6 +633,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           integration={editing}
           onClose={() => setEditing(null)}
@@ -646,6 +653,7 @@ function RevenueSettings({ site }: { site: Site }) {
 function IntegrationRow({
   site,
   integration: i,
+  twice,
   provider,
   address,
   onChange,
@@ -654,6 +662,8 @@ function IntegrationRow({
 }: {
   site: Site;
   integration: Integration;
+  /** Connections that may count the same sales. */
+  twice: string[];
   provider?: ProviderInfo;
   address: Address;
   onChange: () => void;
@@ -742,6 +752,17 @@ function IntegrationRow({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {twice.length > 0 && (
+        <div className="mt-2 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            This counts sales from all stores, and {twice.join(" and ")} is connected too. If web sales reach both, they count twice.{" "}
+            <button onClick={onEdit} className="font-medium underline">
+              Choose “Only app stores”
+            </button>
+          </span>
+        </div>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -753,6 +774,7 @@ function IntegrationRow({
 function ConnectModal({
   site,
   providers,
+  connected: others,
   address,
   integration,
   onClose,
@@ -761,6 +783,8 @@ function ConnectModal({
 }: {
   site: Site;
   providers: ProviderInfo[];
+  /** The website's connections. */
+  connected: Integration[];
   address: Address;
   integration?: Integration;
   onClose: () => void;
@@ -803,7 +827,12 @@ function ConnectModal({
       ) : !provider ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => (
-            <button key={p.id} onClick={() => setProviderId(p.id)} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
+            <button
+              key={p.id}
+              onClick={() => {
+                setProviderId(p.id);
+                setConfig(countedElsewhere(p.id, others).length ? { stores: "apps" } : {});
+              }} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
               <div className="flex items-center gap-2 font-medium">
                 <img src={url(`/api/favicon/${new URL(p.website).hostname}`)} alt="" className="h-4 w-4 rounded-sm" />
                 {p.name}
@@ -824,6 +853,11 @@ function ConnectModal({
                 tell us
               </a>{" "}
               if something is off.
+            </p>
+          )}
+          {!integration && config.stores === "apps" && countedElsewhere(provider.id, others).length > 0 && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              “Only app stores” is selected below because {countedElsewhere(provider.id, others).join(" and ")} is connected too, and web sales could count twice.
             </p>
           )}
           {withKey && !managed && <WayToConnect value={way} onChange={setWay} />}

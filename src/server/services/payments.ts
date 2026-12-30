@@ -51,6 +51,11 @@ export interface NormalizedPayment {
   cumulative?: boolean;
   /** With `cumulative`: an event older than the stored one changes nothing, for providers whose events can arrive in another order. */
   latestWins?: boolean;
+  /**
+   * The part of `amount` that counts as revenue, such as what an app store leaves (0 to 1). A refund counts the part that
+   * its sale was stored with, so that a setting changed in between doesn't take back more or less than was counted.
+   */
+  share?: number;
   /** The app's own ids of the buyer. They match the user id of `identify`, if one visitor alone has it. */
   userIds?: string[];
   /** For a renewal: who made the subscription's first payment counts before `visitorId`, which may have changed since. */
@@ -105,6 +110,8 @@ export interface PaymentRow {
   match_method: MatchMethod | null;
   match_reason: MatchReason | null;
   origin: PaymentOrigin | null;
+  /** The part of the price that `amount` is, when it isn't all of it (NormalizedPayment.share). */
+  counted_share: number | null;
   /** The payment whose source the owner set by hand: this one, or one of the same customer. Null for all others. */
   match_set_by: string | null;
   match_before: string | null;
@@ -274,7 +281,16 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
   if (!input.transactionId) throw new Error("transactionId is required");
   const ts = input.timestamp && Number.isFinite(input.timestamp) ? Math.round(input.timestamp) : Date.now();
-  const amountAbs = Math.abs(Math.round(input.amount));
+  let share = input.share ?? 1;
+  if (input.share !== undefined && input.type === "refund" && input.relatedTransactionId) {
+    // By another id, a subscription can have several payments: the latest is the one given back.
+    const sale = await db.first<{ counted_share: number | null }>(
+      "SELECT counted_share FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND type <> 'refund' ORDER BY ts DESC LIMIT 1",
+      [site.id, input.provider, input.relatedTransactionId, input.relatedTransactionId],
+    );
+    if (sale) share = sale.counted_share === null ? 1 : Number(sale.counted_share);
+  }
+  const amountAbs = Math.abs(Math.round(input.amount * share));
   const signed = input.type === "refund" ? -amountAbs : amountAbs;
 
   const txId = input.transactionId.slice(0, 200);
@@ -334,8 +350,8 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
     {
       sql: `INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts,
               visitor_id, first_session_id, last_session_id, touch_session_id, customer_id, email, name, ref, subscription_id, description, created_at,
-              billing_interval, billing_interval_count, match_method, origin, received_via, refund_of)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              billing_interval, billing_interval_count, match_method, origin, received_via, refund_of, counted_share)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site_id, provider, transaction_id) DO UPDATE SET
               visitor_id = COALESCE(payments.visitor_id, excluded.visitor_id),
               first_session_id = COALESCE(payments.first_session_id, CASE WHEN payments.match_set_by IS NULL THEN excluded.first_session_id END),
@@ -383,6 +399,7 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
         input.origin ?? null,
         input.receivedVia ?? null,
         input.type === "refund" ? (input.relatedTransactionId?.slice(0, 200) ?? null) : null,
+        share === 1 ? null : share,
       ],
     },
   ];

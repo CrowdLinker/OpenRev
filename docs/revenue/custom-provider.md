@@ -178,7 +178,7 @@ Rules (see `NormalizedPayment` in `src/server/services/payments.ts`):
 - `type`: `new` for first purchases, `renewal` for recurring charges, `refund` for refunds. Set `relatedTransactionId` on refunds and `cumulative: true` when the provider reports cumulative refunded totals.
 - Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason goes into the answer to the webhook.
 - `beta: true` until the provider has been used with a real account. The dashboard says so.
-- `userIds`, `subscriptionFirst` and `latestWins` on payments, and `eventId` on goals, are for providers that only know the app's own user ids, or whose events can repeat and arrive in another order (RevenueCat is the example).
+- `userIds`, `subscriptionFirst`, `latestWins` and `share` on payments, and `eventId` on goals, are for providers that only know the app's own user ids, or whose events can repeat and arrive in another order (RevenueCat is the example).
 - `signsWebhooks: () => false` if webhooks prove themselves with a secret address (`urlTokenMatches`) instead of a signature. OpenRev keeps this with each payment.
 - `ownerRun: true` if the website's owner runs the system behind the provider, like WooCommerce, or types in the address of its API. Its payments are then only what the owner says.
 - Optional `goals`: `free_trial`, `trial_started`, `subscription_cancel_scheduled`, `subscription_ended`, `trial_converted`.

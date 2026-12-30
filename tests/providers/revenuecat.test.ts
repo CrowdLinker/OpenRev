@@ -114,10 +114,11 @@ describe("RevenueCat events", () => {
   });
 
   it("takes off the store's share and taxes only when asked, for sales and refunds alike", async () => {
-    for (const config of [{}, { revenue: "gross" }]) expect((await parse("RENEWAL", {}, config)).payments[0].amount).toBe(999);
-    expect((await parse("RENEWAL", {}, { revenue: "proceeds" })).payments[0].amount).toBe(629);
-    expect((await parse("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 }, { revenue: "proceeds" })).payments[0].amount).toBe(629);
-    expect((await parse("RENEWAL", { tax_percentage: null, commission_percentage: null }, { revenue: "proceeds" })).payments[0].amount).toBe(999);
+    for (const config of [{}, { revenue: "gross" }]) expect((await parse("RENEWAL", {}, config)).payments[0]).toMatchObject({ amount: 999, share: 1 });
+    const { share } = (await parse("RENEWAL", {}, { revenue: "proceeds" })).payments[0];
+    expect(share).toBeCloseTo(0.63);
+    expect((await parse("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 }, { revenue: "proceeds" })).payments[0].share).toBeCloseTo(0.63);
+    expect((await parse("RENEWAL", { tax_percentage: null, commission_percentage: null }, { revenue: "proceeds" })).payments[0].share).toBe(1);
   });
 
   it("a trial is a goal and no sale", async () => {
@@ -285,6 +286,22 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     const other = await setUp();
     for (const e of [sale, reversed, refund]) await other.send(e, START + 3 * DAY);
     expect((await other.payments()).reduce((n, p) => n + Number(p.revenue), 0)).toBe(999);
+  });
+
+  it("refunds the share that the sale was counted with, whatever the setting says by then", async () => {
+    for (const store of ["APP_STORE", "STRIPE"]) {
+      for (const [before, after, amount] of [["proceeds", "gross", 629], ["gross", "proceeds", 999]] as const) {
+        const r = await setUp();
+        await r.configure({ revenue: before });
+        await r.send(event("INITIAL_PURCHASE", { store }));
+        await r.configure({ revenue: after });
+        // RevenueCat's estimate can change too.
+        await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", commission_percentage: 0.12, price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }));
+        expect((await r.payments()).map((p) => Number(p.amount)), `${store} ${before}`).toEqual([amount, -amount]);
+        await r.send(event("RENEWAL", at(30, "1001", { store })));
+        expect(Number((await r.payments()).at(-1)!.amount)).toBe(after === "gross" ? 999 : 629);
+      }
+    }
   });
 
   it("spreads yearly and weekly plans over months", async () => {

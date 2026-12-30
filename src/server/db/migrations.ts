@@ -1330,6 +1330,15 @@ CREATE TABLE IF NOT EXISTS form_days (
 );
 `,
   },
+  {
+    // 41 to 44 are taken by other work.
+    id: 45,
+    name: "the part of a payment that counts",
+    // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
+    sql: `
+ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

@@ -32,6 +32,8 @@ const IGNORED: Record<string, string> = {
   TEST: "test event: the webhook works",
   UNCANCELLATION: "the subscription goes on, nothing was charged",
   SUBSCRIPTION_PAUSED: "the subscription pauses later, nothing was charged",
+  // A failed payment, with `grace_period_expiration_at_ms` if the store gives time to fix it. Reporting failed payments would
+  // start here, by moving it to EVENTS and giving it a case in parseRevenueCatEvent.
   BILLING_ISSUE: "nothing was charged: a payment that works later sends RENEWAL",
   PRODUCT_CHANGE: "only announces the new plan: its charge sends RENEWAL or INITIAL_PURCHASE",
   INVOICE_ISSUANCE: "the invoice isn't paid yet",
@@ -69,16 +71,16 @@ export async function verifyRevenueCatSignature(rawBody: string, header: string 
   return verifyHmacSignature({ algorithm: "sha256", secret, data: `${t}.${rawBody}`, signature: v1, encoding: "hex" });
 }
 
-/** The event's price in minor units, or null when it has none. Negative for a refund. */
-function money(e: Obj, config: ProviderConfig): { amount: number; currency: string } | null {
+/** The event's price in minor units and the part of it that counts, or null when it has none. Negative for a refund. */
+function money(e: Obj, config: ProviderConfig): { amount: number; currency: string; share: number } | null {
   const own = currencyCode(e.currency);
   const local = num(e.price_in_purchased_currency);
   // `price` is the same amount in US dollars.
   const [price, currency] = local !== null && own && isValidCurrency(own) ? [local, own] : [num(e.price), "USD"];
   if (price === null) return null;
   // Both are shares of the price: https://www.revenuecat.com/docs/dashboard-and-metrics/taxes-and-commissions
-  const kept = config.revenue === "proceeds" ? Math.min(1, Math.max(0, 1 - (num(e.tax_percentage) ?? 0) - (num(e.commission_percentage) ?? 0))) : 1;
-  return { amount: toMinor(price * kept, currency), currency };
+  const share = config.revenue === "proceeds" ? Math.min(1, Math.max(0, 1 - (num(e.tax_percentage) ?? 0) - (num(e.commission_percentage) ?? 0))) : 1;
+  return { amount: toMinor(price, currency), currency, share };
 }
 
 /** Who bought. The attributes and ids belong to RevenueCat's customer, so they stay when an anonymous id gets a name. */
@@ -162,7 +164,7 @@ export function parseRevenueCatEvent(body: Obj, config: ProviderConfig = {}): Pr
       return { payments: [], goals: goal("subscription_cancel_scheduled"), test };
     }
     case "REFUND_REVERSED":
-      return { payments: [refund({ amount: 0, currency: price?.currency ?? "USD" })], test };
+      return { payments: [refund({ amount: 0, currency: price?.currency ?? "USD", share: 1 })], test };
     case "EXPIRATION":
       if (e.expiration_reason === "SUBSCRIPTION_PAUSED") return { ...ignored("paused, not ended"), test };
       return { payments: [], goals: goal("subscription_ended"), test };
@@ -195,13 +197,14 @@ export function parseRevenueCatEvent(body: Obj, config: ProviderConfig = {}): Pr
     test,
   };
 
-  function refund({ amount, currency }: { amount: number; currency: string }): NormalizedPayment {
+  function refund({ amount, currency, share }: { amount: number; currency: string; share: number }): NormalizedPayment {
     return {
       provider: "revenuecat",
       transactionId: `refund_${id}`,
       type: "refund",
       amount: Math.abs(amount),
       currency,
+      share,
       timestamp: sentAt,
       customerId: who.customerId,
       userIds: who.userIds,
@@ -241,7 +244,7 @@ export const revenuecat: PaymentProvider = {
         { value: "gross", label: "What customers paid (as with other providers)" },
         { value: "proceeds", label: "What's left after the store's share and taxes" },
       ],
-      help: "What customers paid, unless you choose otherwise. That includes taxes and the share Apple or Google keeps. What's left is RevenueCat's estimate. A change only applies to later sales, so choose before the first one.",
+      help: "What customers paid, unless you choose otherwise. That includes taxes and the share Apple or Google keeps. What's left is RevenueCat's estimate. A change only applies to later sales.",
     },
     {
       key: "stores",

@@ -72,9 +72,9 @@ By default, revenue is **what customers paid**, with taxes and with the share th
 
 To see what's left for you, set **Revenue counts** to **What's left after the store's share and taxes**. OpenRev then takes off the two percentages RevenueCat sends with each sale. RevenueCat [estimates them](https://www.revenuecat.com/docs/dashboard-and-metrics/taxes-and-commissions). If it doesn't know one, nothing is taken off for it.
 
-Choose before the first sale. A change only applies to later events, so a refund of an older sale would be counted the new way.
+A change only applies to later sales. A refund always takes back the same part that its sale was counted with.
 
-**Sales from the web.** RevenueCat also sends sales from Stripe, Paddle and its own web checkout. If you connected Stripe or Paddle to OpenRev as well, set **Sales to count** to **Only app stores**. Those sales would count twice otherwise.
+**Sales from the web.** RevenueCat also sends sales from Stripe, Paddle and its own web checkout. If you connected Stripe or Paddle to OpenRev as well, set **Sales to count** to **Only app stores**. Those sales would count twice otherwise. If another provider is connected already, OpenRev selects this for you. If you connect one later, **Settings → Revenue** tells you.
 
 ## How each event counts
 
@@ -97,7 +97,7 @@ Choose before the first sale. A change only applies to later events, so a refund
 ### MRR
 
 - A renewal up to 7 days late doesn't count as churn. If the store gives people longer to fix their payment, they show as churned after the 7 days. Once they pay, the history is corrected.
-- A changed plan counts from its first charge. On **Google Play**, a plan changed right away arrives as a new purchase that doesn't say it's a change. OpenRev counts it as a new sale, and MRR can hold both plans until the old one's period is over, plus up to 7 days.
+- A changed plan counts from its first charge. On **Google Play**, a plan changed right away counts as a new sale, and MRR can hold both plans until the old one's period is over, plus up to 7 days.
 - A plan change that's charged for only a part of a period counts with that amount until the next renewal.
 
 ### What RevenueCat doesn't tell
