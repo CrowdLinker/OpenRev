@@ -118,6 +118,28 @@ describe.each(DATABASES)("Polar products to count (%s)", (_name, makeDb) => {
     expect(listed).toMatchObject({ last_error: null, missing: [] });
   });
 
+  it("shows the last sale left out, by name, and lets a refund follow its sale after the list changed", async () => {
+    const shown = async () => (await call(`/api/sites/${siteId}/integrations`)).json.integrations[0];
+    expect((await shown()).left_out).toMatchObject({ products: [{ id: APP_B, name: "Pro" }] });
+    const only = (productIds: string) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { method: "PATCH", body: { config: { productIds } } });
+    await only(APP_A_YEARLY);
+    expect((await webhook("order.refunded", order("ord_a1", APP_A, { status: "refunded", refunded_amount: 2400 }))).json).toMatchObject({ payments: 1 });
+    expect((await payments()).find((p) => p.type === "refund")).toMatchObject({ amount: -2400 });
+    await only(`${APP_A}\n${APP_A_YEARLY}`);
+  });
+
+  it("ends a subscription here with its first order for another app's product", async () => {
+    const subscribed = async () => (await call(`/api/sites/${siteId}/stats/mrr?period=30d`)).json.summary.subscribers;
+    const monthly = (id: string, product: string, days: number, reason: string) =>
+      webhook("order.paid", order(id, product, { billing_reason: reason, subscription_id: "sub_move", created_at: new Date(Date.now() - days * 86_400_000).toISOString(), subscription: { recurring_interval: "month" } }));
+    const before = await subscribed();
+    await monthly("ord_m1", APP_A, 10, "subscription_create");
+    expect(await subscribed()).toBe(before + 1);
+    expect((await monthly("ord_m2", APP_B, 5, "subscription_update")).json).toMatchObject({ payments: 0 });
+    expect(await subscribed()).toBe(before);
+    await rt.db.run("DELETE FROM payments WHERE subscription_id = 'sub_move'");
+  });
+
   it("rejects an invalid edit without touching the saved list, and counts every product again once it's cleared", async () => {
     const tooMany = Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`).join(",");
     const bad = await call(`/api/sites/${siteId}/integrations/${integrationId}`, { method: "PATCH", body: { config: { productIds: tooMany } } });

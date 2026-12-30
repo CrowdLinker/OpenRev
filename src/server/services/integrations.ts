@@ -9,6 +9,7 @@ import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials,
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { managedOf, publicManaged } from "./one-key";
+import { endSubscription, leftOutOf, onlyListed, rememberLeftOut } from "./products";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -172,8 +173,13 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
   }
 
   try {
-    const result = await provider.parse(req, config);
-    const test = !!row.test_mode || !!result.test;
+    const parsed = await provider.parse(req, config);
+    const test = !!row.test_mode || !!parsed.test;
+    const out = await leftOutOf(db, site.id, provider.id, config, parsed);
+    const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
+    if (out && parsed.sold?.subscription && out.products.length) await endSubscription(db, site.id, provider.id, parsed.sold.subscription);
+    // A test sale that wouldn't count anyway says nothing about the list.
+    if (out && parsed.payments.some((p) => p.type !== "refund") && (!test || site.settings.countTestPayments)) await rememberLeftOut(db, row.id, out.products);
     // A test payment that the website counts proves no sale, so it gets the weakest evidence.
     const receivedVia = test ? "api" : provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
     const recorded: PaymentRow[] = [];
@@ -219,7 +225,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   if (!site) throw new Error("Unknown website");
   const config = await decryptConfig(rt, row);
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
-  const page = await provider.importHistory(config, cursor);
+  const page = await onlyListed(rt.db, site.id, provider.id, config, await provider.importHistory(config, cursor));
   let imported = 0;
   let tests = 0;
   const sent = page.payments.map((p) => ({ ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? ("api" as const) : ("import" as const) }));
@@ -244,6 +250,6 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   }
   if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
-  return { imported, tests, nextCursor: page.nextCursor };
+  return { imported, tests, left_out: page.left, nextCursor: page.nextCursor };
 }
 

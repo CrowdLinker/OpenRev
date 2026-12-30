@@ -11,7 +11,7 @@ import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
-import type { ProviderField } from "../providers/types";
+import type { ProviderConfig, ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
 import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
@@ -21,6 +21,8 @@ import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { lastLeftOut } from "../services/products";
+import { withProduct } from "../providers/products";
 import { addressProblem, checkWebhook, connectWithKey, deleteOneKeyStatements, disconnect, isStale, lastSeen, managedOf, OneKeyError, removeKey, removeWithWebhooks } from "../services/one-key";
 import { KeyError } from "../providers/one-key";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
@@ -699,12 +701,17 @@ export function siteRoutes() {
   };
 
   app.get("/sites/:siteId/integrations", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const rows = await rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]);
     const base = publicUrl(c);
     const tests = await lastTestPayments(rt, site.id);
-    const integrations = await Promise.all(rows.map(async (r) => ({ ...(await publicIntegration(rt, r, base)), last_test: tests.get(r.id) ?? null })));
+    const integrations = await Promise.all(
+      rows.map(async (r) => {
+        const shown = await publicIntegration(rt, r, base);
+        return { ...shown, last_test: tests.get(r.id) ?? null, left_out: canSeeRevenue ? await lastLeftOut(rt.db, r.id, shown.config.productIds) : null };
+      }),
+    );
     return c.json({ integrations, providers: providerCatalog(), address: { url: base, problem: addressProblem(base) } });
   });
 
@@ -729,6 +736,28 @@ export function siteRoutes() {
       base,
     }).catch(oneKeyFail);
     return c.json({ integration: await publicIntegration(rt, row, base), ...result });
+  });
+
+  /** The account's products, to pick from by name: with a key that isn't saved yet, or else with a connection's own. */
+  app.post("/sites/:siteId/integrations/products", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const rt = c.get("rt");
+    const body = await readJson<{ provider?: unknown; key?: unknown; integration_id?: unknown; config?: Record<string, string> }>(c);
+    const id = optionalText(body.integration_id, "connection");
+    const row = id ? await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [id, site.id]) : null;
+    if (id && !row) fail(404, "Integration not found");
+    const provider = getProvider(row?.provider ?? optionalText(body.provider, "provider") ?? "");
+    if (!provider?.listProducts || !provider.oneKey) fail(400, "OpenRev can't list this provider's products. Paste their ids.");
+    const key = optionalText(body.key, "key");
+    const config: ProviderConfig = { ...(row ? await decryptConfig(rt, row) : null) };
+    // Typed in by hand and not saved yet, such as the environment next to the key.
+    for (const f of provider.fields) {
+      const v = body.config?.[f.key];
+      if (typeof v === "string" && f.key !== "productIds" && !v.startsWith("••••")) config[f.key] = settingValue(f, v);
+    }
+    if (key) Object.assign(config, (await provider.oneKey.read(key).catch(oneKeyFail)).config);
+    if (!config[provider.oneKey.field]) fail(400, `OpenRev needs a key to list your products. Without one, paste their ids.`);
+    return c.json(await provider.listProducts(config).catch(oneKeyFail));
   });
 
   /** Asks the provider how the webhook that OpenRev made is doing. */
@@ -763,6 +792,7 @@ export function siteRoutes() {
       else if (f.key === "token") config[f.key] = randomToken(24);
       else if (f.required && !f.secret) fail(400, `${f.label} is required`);
     }
+    if (config.productIds) await provider.checkProducts?.(config).catch(oneKeyFail);
     const id = randomId(24);
     await rt.db.run("INSERT INTO integrations (id, site_id, provider, name, config, enabled, created_at, test_mode) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", [
       id,
@@ -783,7 +813,7 @@ export function siteRoutes() {
     const row = await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [c.req.param("integrationId"), site.id]);
     if (!row) fail(404, "Integration not found");
     const provider = getProvider(row.provider);
-    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string>; test_mode?: boolean }>(c);
+    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string>; test_mode?: boolean; add_product?: unknown }>(c);
     // Unreadable settings (OPENREV_SECRET changed) start empty, so re-entering the keys repairs the integration.
     const decrypted = await decryptConfig(rt, row);
     const config = { ...decrypted };
@@ -802,6 +832,12 @@ export function siteRoutes() {
         else delete config[f.key];
       }
     }
+    // Added to the list as it is now, which someone else may have changed. Without one, every product counts already.
+    const added = optionalText(body.add_product, "product");
+    const products = provider?.fields.find((f) => f.key === "productIds");
+    if (added && products && config.productIds) config.productIds = settingValue(products, withProduct(config.productIds, added));
+    const keyField = provider?.oneKey?.field ?? "";
+    if (config.productIds && (config.productIds !== decrypted?.productIds || config[keyField] !== decrypted?.[keyField])) await provider?.checkProducts?.(config).catch(oneKeyFail);
     // An error belongs to the settings it happened with. Once those change, the connection waits for its next event.
     const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
     const fixed = row.last_error !== null && !unchanged;

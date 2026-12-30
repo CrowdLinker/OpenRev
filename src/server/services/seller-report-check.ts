@@ -7,6 +7,7 @@ import { getProvider } from "../providers";
 import type { ProviderConfig } from "../providers/types";
 import { decryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
 import type { NormalizedPayment, PaymentRow } from "./payments";
+import { onlyListed } from "./products";
 import type { Site } from "./sites";
 
 /**
@@ -117,7 +118,7 @@ export async function checkPage(rt: Runtime, site: Site, row: IntegrationRow, st
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
   if ((await sha256Hex(row.config)) !== state.settings) throw new Error("This integration's settings changed since the report was started. Start a new report.");
   const now = Date.now();
-  const page = await provider.importHistory(config, state.cursor);
+  const page = await onlyListed(rt.db, site.id, provider.id, config, await provider.importHistory(config, state.cursor));
   const listed = new Map(page.payments.map((p) => [p.transactionId.slice(0, 200), p]));
   const ids = [...listed.keys()];
   const next: CheckState = { ...state, started: state.started ?? now, cursor: page.nextCursor, done: !page.nextCursor, read: state.read + ids.length, account: state.account ?? page.account ?? null };

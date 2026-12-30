@@ -3,6 +3,7 @@ import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
+import { isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
 
@@ -288,6 +289,98 @@ export function parseStripeEvent(event: Obj): ProviderResult {
   return { payments, goals, links };
 }
 
+// ---- what was sold ----------------------------------------------------------------------------------------------
+
+const PRODUCT_ID = "prod_NWjs8kKbJWmuuc";
+
+/** The products of a checkout's or invoice's lines. The id is in another place since API version 2025-03-31. */
+function lineProducts(lines: Obj[]): Product[] {
+  return lines.filter(Boolean).flatMap((l) => {
+    const id = str(l.price?.product?.id ?? l.price?.product) ?? str(l.pricing?.price_details?.product) ?? str(l.plan?.product);
+    return id ? [{ id, name: str(l.description) }] : [];
+  });
+}
+
+/**
+ * What an invoice bills for. A change of plan takes the rest of the old one back in a line below zero: the money is for
+ * the new one, so only that counts.
+ */
+function invoiceProducts(lines: Obj[]): Product[] {
+  const billed = lines.filter((l) => !((num(l?.amount) ?? 0) < 0));
+  // Its description is a sentence about the period, not the product's name.
+  return lineProducts(billed.length ? billed : lines).map(({ id }) => ({ id }));
+}
+
+const READ_CHECKOUTS = "Checkout Sessions: Read";
+const READ_INVOICES = "Invoices: Read";
+const READ_CHARGES = "Charges and Refunds: Read";
+const READ_PRODUCTS = "Products: Read";
+
+const needsKey = (labels: string[]) =>
+  `Stripe's events don't say what was sold, so OpenRev has to ask. For that it needs a key with ${labels.length > 1 ? "these permissions" : "this permission"} in Stripe: ${labels.join(", ")}.`;
+
+/** Asks Stripe what an event leaves out. Throws unless there's an answer. */
+async function ask(config: ProviderConfig, path: string, permission: string): Promise<Obj> {
+  if (!config.apiKey) throw new Error(needsKey([permission]));
+  // This version still says which invoice a charge paid.
+  const answer = await webhookCall(config, path, { permission, version: "2024-06-20" });
+  if (!answer) throw new Error("Stripe doesn't know this sale with the saved key, which may be for another account or mode.");
+  return answer;
+}
+
+/** Every line of a list, 100 at a time. */
+async function allLines(config: ProviderConfig, path: string, permission: string): Promise<Obj[]> {
+  const lines: Obj[] = [];
+  for (let page = 0, after = ""; page < 10; page++) {
+    const list = await ask(config, `${path}?limit=100${after}`, permission);
+    const data = (list.data ?? []) as Obj[];
+    lines.push(...data);
+    if (!list.has_more || !data.length) break;
+    after = `&starting_after=${encodeURIComponent(String(data[data.length - 1].id))}`;
+  }
+  return lines;
+}
+
+const sessionProducts = async (config: ProviderConfig, id: string) => lineProducts(await allLines(config, `checkout/sessions/${encodeURIComponent(id)}/line_items`, READ_CHECKOUTS));
+const allInvoiceProducts = async (config: ProviderConfig, id: string) => invoiceProducts(await allLines(config, `invoices/${encodeURIComponent(id)}/lines`, READ_INVOICES));
+
+/** Of a payment that Checkout made. Any other PaymentIntent has no product. */
+async function intentProducts(config: ProviderConfig, intent: string): Promise<Product[]> {
+  const session = ((await ask(config, `checkout/sessions?limit=1&payment_intent=${encodeURIComponent(intent)}`, READ_CHECKOUTS)).data ?? [])[0];
+  return session?.id ? sessionProducts(config, String(session.id)) : [];
+}
+
+async function chargeProducts(config: ProviderConfig, charge: Obj): Promise<Product[]> {
+  // Since API version 2025-03-31 an event leaves the invoice out.
+  const invoice = str(charge.invoice) ?? str((await ask(config, `charges/${encodeURIComponent(String(charge.id))}`, READ_CHARGES)).invoice);
+  if (invoice) return allInvoiceProducts(config, invoice);
+  const intent = str(charge.payment_intent);
+  return intent ? intentProducts(config, intent) : [];
+}
+
+/** An invoice in an event or a list has its first lines only. The others are read when none of these is listed. */
+function invoiceSold(config: ProviderConfig, invoice: Obj): Sold {
+  const shown = invoiceProducts(invoice.lines?.data ?? []);
+  const list = productFilter(config);
+  return { what: "payment", products: invoice.lines?.has_more && list && !isListed(list, shown) ? () => allInvoiceProducts(config, String(invoice.id)) : shown };
+}
+
+/** What an event is for. */
+function soldIn(event: Obj, config: ProviderConfig): Sold | undefined {
+  const type = String(event.type || "");
+  const obj: Obj = event.data?.object ?? {};
+  if (type.startsWith("checkout.session.")) return { what: "payment", products: () => sessionProducts(config, String(obj.id)) };
+  if (type === "invoice.paid" || type === "invoice.payment_succeeded") return invoiceSold(config, obj);
+  if (type === "payment_intent.succeeded") return { what: "payment", products: () => intentProducts(config, String(obj.id)) };
+  if (type === "charge.refunded") return { what: "refund", products: () => chargeProducts(config, obj) };
+  if (type.startsWith("customer.subscription.")) {
+    const items = obj.items ?? {};
+    const at = toMs(event.created);
+    return { what: "subscription", products: productsOf(...lineProducts(items.data ?? []).map((p) => p.id)), more: !!items.has_more, ...(obj.id && at ? { subscription: { id: String(obj.id), at } } : {}) };
+  }
+  return undefined;
+}
+
 async function stripeGet(key: string, path: string): Promise<Obj> {
   const res = await fetch(`https://api.stripe.com/v1/${path}`, {
     headers: { Authorization: `Bearer ${key}`, "Stripe-Version": "2024-06-20" },
@@ -307,15 +400,15 @@ const WEBHOOK_VERSION = "2025-03-31.basil";
 const WEBHOOK_WRITE = "Webhook Endpoints: Write";
 /** What OpenRev reads with the key apart from webhooks. Each one is tried with the smallest request there is. */
 const READS = [
-  { label: "Checkout Sessions: Read", code: "checkout_session_read", why: "past payments, and trying your checkout", path: "checkout/sessions" },
-  { label: "Invoices: Read", code: "invoice_read", why: "past subscription payments", path: "invoices" },
-  { label: "Charges and Refunds: Read", code: "charge_read", why: "past refunds", path: "charges" },
+  { label: READ_CHECKOUTS, code: "checkout_session_read", why: "past payments, and trying your checkout", path: "checkout/sessions" },
+  { label: READ_INVOICES, code: "invoice_read", why: "past subscription payments", path: "invoices" },
+  { label: READ_CHARGES, code: "charge_read", why: "past refunds", path: "charges" },
 ];
 
 /** The marker is in the webhook's metadata, which the owner can see but has no reason to change. */
 const MARKER = "openrev_setup";
 
-function webhookCall<T = Obj>(config: ProviderConfig, path: string, c: Partial<Call> = {}) {
+function webhookCall<T = Obj>(config: ProviderConfig, path: string, { version = WEBHOOK_VERSION, ...c }: Partial<Call> & { version?: string } = {}) {
   return call<T>(`https://api.stripe.com/v1/${path}`, {
     provider: "Stripe",
     key: config.apiKey ?? "",
@@ -327,19 +420,21 @@ function webhookCall<T = Obj>(config: ProviderConfig, path: string, c: Partial<C
       return undefined;
     },
     ...c,
-    headers: { "Stripe-Version": WEBHOOK_VERSION, ...(c.body === undefined ? {} : { "Content-Type": "application/x-www-form-urlencoded" }) },
+    headers: { "Stripe-Version": version, ...(c.body === undefined ? {} : { "Content-Type": "application/x-www-form-urlencoded" }) },
   });
 }
 
 const oneKey: OneKey = {
   field: "apiKey",
   label: "Stripe key",
+  options: ["productIds"],
   placeholder: "rk_live_...",
   keyPage: "https://dashboard.stripe.com/apikeys",
   steps: ["Open your API keys in Stripe and click Create secret key.", "Choose custom permissions, and set only the ones below.", "Create the key and paste it here. It starts with rk_."],
   permissions: [
     { label: WEBHOOK_WRITE, code: "webhook_write", why: "making the webhook that tells OpenRev about sales", required: true },
     ...READS.map(({ label, code, why }) => ({ label, code, why })),
+    { label: READ_PRODUCTS, code: "product_read", why: "picking the products to count by name" },
   ],
   webhooksPage: "https://dashboard.stripe.com/webhooks",
 
@@ -418,9 +513,15 @@ export const stripe: PaymentProvider = {
       secret: true,
       help: "Stripe Dashboard → Developers → Webhooks → your endpoint → Signing secret.",
     },
+    productField(
+      "Stripe",
+      PRODUCT_ID,
+      (value) => normalizeProducts(value, "Stripe", PRODUCT_ID, /^(?!(price|plan|sub|si|cus|pi|ch|in|cs|sk|rk|pk|whsec)_)[^\s,]{1,255}$/),
+      "It needs the API key below, because Stripe's events don't say what was sold. To copy an id: Stripe → Product catalog → the product → its id at the top right.",
+    ),
     {
       key: "apiKey",
-      label: "Restricted API key (for importing past payments and testing your checkout)",
+      label: "Restricted API key (for importing past payments, testing your checkout and Products to count)",
       type: "password",
       placeholder: "rk_live_...",
       secret: true,
@@ -447,10 +548,38 @@ export const stripe: PaymentProvider = {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
   },
 
-  async parse(req: WebhookRequest) {
+  async parse(req: WebhookRequest, config) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parseStripeEvent(event), test: event.livemode === false, sentAt: toMs(event.created) };
+    return { ...parseStripeEvent(event), sold: soldIn(event, config), test: event.livemode === false, sentAt: toMs(event.created) };
+  },
+
+  async listProducts(config) {
+    const products: (Product & { archived?: boolean })[] = [];
+    let after = "";
+    for (let page = 0; page < PRODUCT_PAGES; page++) {
+      const list = await webhookCall(config, `products?limit=100${after}`, { permission: READ_PRODUCTS });
+      if (!Array.isArray(list?.data)) throw keyError("Stripe", "down");
+      const data = list.data as Obj[];
+      for (const p of data) products.push({ id: String(p.id), name: str(p.name), archived: p.active === false });
+      if (!list.has_more || !data.length) return { products, more: false };
+      after = `&starting_after=${encodeURIComponent(String(data[data.length - 1].id))}`;
+    }
+    return { products, more: true };
+  },
+
+  async checkProducts(config) {
+    if (!config.apiKey) throw new KeyError("permission", needsKey(READS.map((r) => r.label)));
+    const lacks: string[] = [];
+    for (const { label, path } of READS)
+      await webhookCall(config, `${path}?limit=1`, { permission: label }).catch((err) => {
+        if (!(err instanceof KeyError && err.problem === "permission")) throw err;
+        lacks.push(label);
+      });
+    if (lacks.length) throw new KeyError("permission", `${needsKey(lacks)} Edit the key in Stripe to add ${lacks.length > 1 ? "them" : "it"}, then try again.`);
+    // An account can give its products ids of its own. Anything else is likely a name.
+    for (const id of (config.productIds ?? "").split("\n").filter((x) => x && !/^prod_[A-Za-z0-9]+$/.test(x)))
+      if (!(await webhookCall(config, `products/${encodeURIComponent(id)}`, { permission: READ_PRODUCTS }))) throw new KeyError("refused", `Products to count: ${notAProduct(id, "Stripe", PRODUCT_ID)}`);
   },
 
   async lastCheckout(config, since) {
@@ -470,13 +599,18 @@ export const stripe: PaymentProvider = {
     const qs = `limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
     const payments: NormalizedPayment[] = [];
     const links: PaymentLink[] = [];
+    const sold = new Map<string, Sold>();
+    const only = productFilter(config);
     let list: Obj;
     if (phase === "sessions") {
-      list = await stripeGet(key, `checkout/sessions?${qs}&status=complete`);
+      list = await stripeGet(key, `checkout/sessions?${qs}&status=complete${only ? "&expand[]=data.line_items" : ""}`);
       for (const s of list.data ?? []) {
         if (s.mode === "subscription") continue; // counted through invoices
         const p = fromCheckoutSession(s);
-        if (p) payments.push({ ...p, test: s.livemode === false });
+        if (!p) continue;
+        payments.push({ ...p, test: s.livemode === false });
+        const shown = lineProducts(s.line_items?.data ?? []);
+        if (only) sold.set(p.transactionId, { what: "payment", products: s.line_items?.has_more && !isListed(only, shown) ? () => sessionProducts(config, String(s.id)) : shown });
       }
     } else if (phase === "invoices") {
       list = await stripeGet(key, `invoices?${qs}&status=paid`);
@@ -485,6 +619,7 @@ export const stripe: PaymentProvider = {
         const test = inv.livemode === false;
         const link = p && partialLink(inv);
         if (p) payments.push({ ...p, test });
+        if (p && only) sold.set(p.transactionId, invoiceSold(config, inv));
         if (link) links.push({ ...link, test });
       }
     } else {
@@ -501,6 +636,6 @@ export const stripe: PaymentProvider = {
     if (list.has_more && last) next = `${phase}:${last}`;
     else if (phase === "sessions") next = "invoices:";
     else if (phase === "invoices") next = "charges:";
-    return { payments, links, account: str(data.find((x) => x.account_name)?.account_name), nextCursor: next };
+    return { payments, links, sold, account: str(data.find((x) => x.account_name)?.account_name), nextCursor: next };
   },
 };

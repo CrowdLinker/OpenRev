@@ -3,6 +3,8 @@ import { dodo } from "../../src/server/providers/dodo";
 import { paddle } from "../../src/server/providers/paddle";
 import { paystack } from "../../src/server/providers/paystack";
 import { polar } from "../../src/server/providers/polar";
+import { onlyListed } from "../../src/server/services/products";
+import { testDb } from "../helpers";
 import { VISITOR } from "./_helpers";
 
 /** Records each request and answers with the first matching fixture. */
@@ -70,7 +72,8 @@ describe("polar.importHistory", () => {
         },
       ],
     ]);
-    const page = await polar.importHistory!({ accessToken: "polar_oat_x", productIds: `${A}\n${A2}` }, null);
+    const config = { accessToken: "polar_oat_x", productIds: `${A}\n${A2}` };
+    const page = await onlyListed(await testDb(), "site", "polar", config, await polar.importHistory!(config, null));
     expect(calls[0].url).toBe(
       `https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded&product_id=${A}&product_id=${A2}`,
     );
