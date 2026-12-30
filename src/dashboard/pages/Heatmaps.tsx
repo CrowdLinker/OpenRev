@@ -2,6 +2,7 @@ import { Flame } from "lucide-react";
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { PeriodPicker } from "../components/Filters";
+import { PictureWait } from "../components/PictureWait";
 import { useReplay, WatchLink } from "../components/RecordingsLink";
 import { Card, cx, DeviceIcon, Empty, ErrorBox, Loading, Spinner, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -141,13 +142,18 @@ export function HeatmapsPage() {
           <WatchLink find={{ page: path }} label="Watch visits to this page" className="ml-auto" />
         </div>
         <ErrorBox error={error ?? failed} />
+        {!data && !error && (
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] lg:gap-4">
+            <PictureWait device={device} />
+          </div>
+        )}
         {data && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
             <div className="min-w-0">
               {data.picture && base ? (
                 <>
-                  <Suspense fallback={<Loading />}>
-                    <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} />
+                  <Suspense fallback={<PictureWait device={device} />}>
+                    <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} wait={<PictureWait device={device} />} />
                   </Suspense>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                     <span>
