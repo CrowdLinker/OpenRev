@@ -462,6 +462,13 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await count("customers", "LOWER(name) LIKE '%jane%' OR LOWER(email) LIKE '%jane%'")).toBe(0);
   });
 
+  it("knows them by the user id that an app's payment names", async () => {
+    await people();
+    await erasePerson(rt, site, { visitorId: "visitor-laptop" });
+    await pay("app-1", { provider: "revenuecat", customerId: "$RCAnonymousID:1", userIds: ["usr-jane"], name: "Jane Doe" });
+    expect(await payment("app-1")).toMatchObject({ ...NAMELESS, customer_id: expect.stringMatching(/^erased_/) });
+  });
+
   it("keeps the list scrambled with a key of its own, and per website", async () => {
     await people();
     await erasePerson(rt, site, { email: JANE });

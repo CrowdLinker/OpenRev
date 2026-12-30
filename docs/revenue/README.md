@@ -16,7 +16,7 @@ An id from the checkout (steps 1 and 2) only counts when the tracker has seen th
 
 Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
 
-OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before OpenRev kept this.
+OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email), `user_id` (the user id in your app, with RevenueCat) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before OpenRev kept this.
 
 ## Why a payment has no source
 
@@ -72,7 +72,7 @@ Members who can't see revenue don't see it, and neither do share links.
 
 Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
 
-- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
+- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad, Paystack and RevenueCat** say which payments are tests. When they don't say, the payment counts.
 - **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**. Connected with one key, OpenRev sees it from the key and does this itself.
 
 For a staging website, turn on **Count test payments as revenue** in **Settings → General**.
@@ -96,7 +96,7 @@ The **Customer lifetime value** report always groups customers by their first to
 ## Money
 
 - Amounts are stored in the original currency and converted to the website currency with daily exchange rates (European Central Bank via frankfurter.dev, with fallbacks).
-- Revenue is the gross amount paid by the customer (including tax), consistently across providers.
+- Revenue is the gross amount paid by the customer (including tax), consistently across providers. What a provider or an app store keeps isn't taken off. Only [RevenueCat](revenuecat.md#what-counts-as-revenue) has a setting for it.
 - **New** = first purchases and first subscription payments; **Renewals** = recurring charges; **Refunds** are subtracted from net revenue and inherit the original payment's attribution.
 - Every provider event is idempotent: retries and duplicate webhooks are recorded once.
 
@@ -115,6 +115,7 @@ The **Customer lifetime value** report always groups customers by their first to
 | Paystack | [paystack.md](paystack.md) | Charges, refunds | | ✅ (beta) |
 | Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | | |
 | WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | | |
+| RevenueCat (beta) | [revenuecat.md](revenuecat.md) | App subscriptions, renewals, one-time purchases, refunds | | |
 | **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | | |
 | **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | | |
 

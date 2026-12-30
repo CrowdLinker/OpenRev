@@ -456,7 +456,7 @@ async function erasedTokens(db: Database, siteId: string, payments: NormalizedPa
   const strong = await Promise.all(
     payments.map((p) => {
       const email = p.email?.slice(0, 254);
-      return scramble(key, [...paymentKeys(p), ...(email ? identityKeys(p.visitorId, email) : [])]);
+      return scramble(key, [...paymentKeys(p), ...(p.userIds ?? []).map((id) => `user:${id}`), ...(email ? identityKeys(p.visitorId, email) : [])]);
     }),
   );
   const weak = await Promise.all(payments.map((p) => scramble(key, p.visitorId && !p.email ? identityKeys(p.visitorId) : [])));
@@ -478,7 +478,7 @@ async function erasedTokens(db: Database, siteId: string, payments: NormalizedPa
 /** Payments as they may be stored: without anything that names a person who was erased. The amounts count either way. */
 export async function withoutErased(db: Database, siteId: string, payments: NormalizedPayment[]): Promise<NormalizedPayment[]> {
   const tokens = await erasedTokens(db, siteId, payments);
-  return payments.map((p, i) => (tokens[i] ? { ...p, visitorId: null, sessionId: null, customerId: tokens[i], email: null, name: null, ref: null, description: null } : p));
+  return payments.map((p, i) => (tokens[i] ? { ...p, visitorId: null, sessionId: null, customerId: tokens[i], userIds: [], email: null, name: null, ref: null, description: null } : p));
 }
 
 /** After payments were stored: takes the name off those whose person was erased in the meantime. True if there were any. */

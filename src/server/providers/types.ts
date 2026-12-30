@@ -116,6 +116,8 @@ export interface PaymentProvider {
   id: string;
   name: string;
   website: string;
+  /** Built from the provider's documentation and not yet used with a real account. The dashboard says so. */
+  beta?: boolean;
   /** One-paragraph explanation shown in the dashboard. */
   description: string;
   /** Configuration fields rendered in the dashboard. */

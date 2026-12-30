@@ -178,7 +178,8 @@ Payments are recorded by your payment provider, as for the website, and attribut
 
 - **Checkout in a web view or browser** (Stripe Checkout, Lemon Squeezy…): add the visitor id from
   `OpenRev.visitorId()` to the checkout, as described for [your provider](../revenue/README.md).
-- **Your backend** records the purchase (in-app purchases, RevenueCat webhooks): send it with the
+- **[RevenueCat](../revenue/revenuecat.md)** (beta): connect its webhook, and add one line to your app.
+- **Your backend** records the purchase (in-app purchases without RevenueCat): send it with the
   [Payments API](../api/README.md#post-payments) and `visitor_id` set to the app's `OpenRev.visitorId()`, which your
   app passes to your backend.
 

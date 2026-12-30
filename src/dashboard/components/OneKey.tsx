@@ -24,6 +24,8 @@ export interface ProviderInfo {
   id: string;
   name: string;
   website: string;
+  /** Not yet used with a real account. */
+  beta: boolean;
   description: string;
   fields: { key: string; label: string; type: string; required?: boolean; placeholder?: string; help?: string; options?: { value: string; label: string }[]; secret?: boolean }[];
   events: string[];

@@ -5,7 +5,7 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
-import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, visitorOfUser, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { managedOf, publicManaged } from "./one-key";
@@ -111,6 +111,8 @@ async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: 
     const r = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [site.id, g.ref]);
     if (r) return r.visitor_id;
   }
+  const user = await visitorOfUser(db, site.id, g.userIds);
+  if (user) return user;
   if (g.email) {
     // Emails can be claimed from the tracker, so only use one that a single visitor has (as resolveVisitor does).
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND LOWER(email) = ? LIMIT 2", [site.id, g.email.toLowerCase()]);
@@ -186,7 +188,8 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       }
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
-      if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // A refund of 0 was taken back before OpenRev heard of it.
+      if (created && (payment.type !== "refund" || Number(payment.amount))) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
     }
     // Trials and subscriptions of a test account aren't real either.
     const counted = !test || !!site.settings.countTestPayments;
@@ -197,7 +200,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of goals) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
-      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
+      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp, eventId: g.eventId ? `${provider.id}:${g.eventId}` : null });
     }
     if (!result.unsigned) await setStatus(null);
     return {

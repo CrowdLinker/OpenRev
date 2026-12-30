@@ -49,6 +49,12 @@ export interface NormalizedPayment {
    * (e.g. Stripe's `charge.refunded` reports the cumulative refunded amount).
    */
   cumulative?: boolean;
+  /** With `cumulative`: an event older than the stored one changes nothing, for providers whose events can arrive in another order. */
+  latestWins?: boolean;
+  /** The app's own ids of the buyer. They match the user id of `identify`, if one visitor alone has it. */
+  userIds?: string[];
+  /** For a renewal: who made the subscription's first payment counts before `visitorId`, which may have changed since. */
+  subscriptionFirst?: boolean;
   /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
   test?: boolean;
   receivedVia?: ReceivedVia;
@@ -63,6 +69,10 @@ export interface NormalizedGoal {
   ref?: string | null;
   timestamp?: number | null;
   props?: Record<string, string>;
+  /** As in NormalizedPayment. */
+  userIds?: string[];
+  /** The provider's id of the event. The goal is then recorded once, however often the event is sent. */
+  eventId?: string | null;
 }
 
 export interface PaymentRow {
@@ -174,11 +184,25 @@ interface Match {
   method: MatchMethod | null;
 }
 
+/** The one visitor identified with the app's id of a person. None when several have it, such as two browsers: that would be a guess. */
+export async function visitorOfUser(db: Database, siteId: string, userIds: string[] | undefined): Promise<string | null> {
+  if (!userIds?.length) return null;
+  const vs = await db.all<{ id: string }>(`SELECT id FROM visitors WHERE site_id = ? AND user_id IN (${userIds.map(() => "?").join(", ")}) LIMIT 2`, [siteId, ...userIds]);
+  return vs.length === 1 ? vs[0].id : null;
+}
+
 export async function resolveVisitor(db: Database, site: Site, p: NormalizedPayment): Promise<Match> {
   // A visitor id from the provider only counts once this website has seen that visitor. Checkouts often carry the
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
   const given = isValidClientId(p.visitorId) ? p.visitorId : null;
+  if (p.subscriptionFirst && p.subscriptionId) {
+    const first = await db.first<{ visitor_id: string }>(
+      `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND subscription_id = ? AND type <> 'refund' AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
+      [site.id, p.provider, p.subscriptionId.slice(0, 200)],
+    );
+    if (first) return { visitorId: first.visitor_id, method: "customer" };
+  }
   if (given && (await isKnownVisitor(db, site.id, given))) return { visitorId: given, method: "checkout" };
   if (p.ref) {
     const hint = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [
@@ -206,6 +230,8 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
     );
     if (prev?.visitor_id) return { visitorId: prev.visitor_id, method: "customer" };
   }
+  const user = await visitorOfUser(db, site.id, p.userIds);
+  if (user) return { visitorId: user, method: "user_id" };
   if (p.email) {
     // Anyone can claim an email from the tracker, so prefer a link an earlier payment already made, and
     // when several visitors claim the email, attribute to none of them rather than guess.
@@ -270,7 +296,8 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   }
   // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
   // (below). Sessions are credited from it, not from when the webhook was replayed.
-  const keptTs = existing && !(input.cumulative && Number(existing.amount) !== signed) ? Number(existing.ts) : ts;
+  const replaces = !!existing && !!input.cumulative && Number(existing.amount) !== signed && !(input.latestWins && ts < Number(existing.ts));
+  const keptTs = existing && !replaces ? Number(existing.ts) : ts;
   let sessions: AttributionSessions = {
     first: existing?.first_session_id ?? null,
     last: existing?.last_session_id ?? null,
@@ -386,7 +413,7 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
       params: [email, input.name ?? null, site.id, visitorId],
     });
   }
-  if (existing && input.cumulative && Number(existing.amount) !== signed) {
+  if (existing && replaces) {
     statements.push({
       sql: "UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END WHERE id = ?",
       params: [signed, revenue, ts, input.type, currency, input.receivedVia ?? null, existing.id],

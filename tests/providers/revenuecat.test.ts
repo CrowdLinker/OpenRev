@@ -1,0 +1,376 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "../../src/server/db/types";
+import { revenuecat } from "../../src/server/providers/revenuecat";
+import { d1Db } from "../d1";
+import { realPostgresDb, TEST_DATABASE_URL, testDb } from "../helpers";
+import { pgliteDb } from "../pglite";
+import { json, makeRequest, signHex, VISITOR } from "./_helpers";
+import { replay } from "./replay";
+
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const DAY = 86_400_000;
+const START = Date.parse("2026-10-01T12:00:00Z");
+const ANONYMOUS = "$RCAnonymousID:87c6049c58069238dce29853916d624c";
+
+/** An event shaped like https://www.revenuecat.com/docs/integrations/webhooks/sample-events: a monthly plan of $9.99. */
+const event = (type: string, over: Json = {}) => {
+  const bought = over.purchased_at_ms ?? START;
+  return {
+    api_version: "1.0",
+    event: {
+      type,
+      id: `evt-${type}-${over.transaction_id ?? "1000"}`,
+      app_id: "app1",
+      event_timestamp_ms: bought + 5000,
+      product_id: "pro_monthly",
+      period_type: "NORMAL",
+      purchased_at_ms: bought,
+      expiration_at_ms: bought + 30 * DAY,
+      environment: "PRODUCTION",
+      transaction_id: "1000",
+      original_transaction_id: "1000",
+      is_family_share: false,
+      app_user_id: ANONYMOUS,
+      original_app_user_id: ANONYMOUS,
+      aliases: [ANONYMOUS],
+      currency: "USD",
+      price: 9.99,
+      price_in_purchased_currency: 9.99,
+      subscriber_attributes: { openrev_visitor_id: { value: VISITOR, updated_at_ms: START } },
+      store: "APP_STORE",
+      takehome_percentage: 0.7,
+      tax_percentage: 0.1,
+      commission_percentage: 0.27,
+      ...over,
+    } as Json,
+  };
+};
+const parse = (type: string, over: Json = {}, config = {}) => revenuecat.parse(makeRequest(json(event(type, over))), config);
+const unpaid = { price: 0, price_in_purchased_currency: 0 };
+
+describe("RevenueCat signature", () => {
+  const raw = json(event("INITIAL_PURCHASE"));
+  const secret = "rc-signing-secret";
+  const now = () => Math.floor(Date.now() / 1000);
+  const verify = (header: string | null, body = raw, config: Json = { webhookSecret: secret }) =>
+    revenuecat.verify(makeRequest(body, header === null ? { authorization: "Bearer right" } : { "x-revenuecat-webhook-signature": header }), config);
+  const signed = async (t: number, body = raw, key = secret) => `t=${t},v1=${await signHex("SHA-256", key, `${t}.${body}`)}`;
+
+  it("accepts what RevenueCat signed", async () => {
+    expect(await verify(await signed(now()))).toBe(true);
+    expect(await verify((await signed(now())).replace(",", ", "))).toBe(true);
+  });
+
+  it("refuses everything else", async () => {
+    const good = await signed(now());
+    expect(await verify(null), "only an Authorization header").toBe(false);
+    expect(await verify("")).toBe(false);
+    expect(await verify("nonsense")).toBe(false);
+    expect(await verify(good.split(",")[0]), "no signature").toBe(false);
+    expect(await verify(good.split(",")[1]), "no time").toBe(false);
+    expect(await verify(good, raw.replace("9.99", "999.99")), "changed body").toBe(false);
+    expect(await verify(await signed(now(), raw, "other")), "other secret").toBe(false);
+    expect(await verify(await signed(now() - 3600)), "old").toBe(false);
+    expect(await verify(await signed(now() + 3600)), "from the future").toBe(false);
+    expect(await verify(good.replace(/t=\d+/, `t=${now() + 1}`)), "changed time").toBe(false);
+    expect(await verify(good, raw, {}), "no secret saved").toBe(false);
+  });
+});
+
+describe("RevenueCat events", () => {
+  it("INITIAL_PURCHASE is a new sale, at the price the customer paid", async () => {
+    const { payments, goals, test } = await parse("INITIAL_PURCHASE", { currency: "EUR", price: 8.14, price_in_purchased_currency: 7.99 });
+    expect(payments).toHaveLength(1);
+    expect(payments[0]).toMatchObject({
+      transactionId: "1000",
+      type: "new",
+      amount: 799,
+      currency: "EUR",
+      timestamp: START,
+      visitorId: VISITOR,
+      customerId: ANONYMOUS,
+      userIds: [],
+      subscriptionId: "1000",
+      interval: { unit: "month", count: 1 },
+      description: "pro_monthly",
+    });
+    expect(goals).toBeUndefined();
+    expect(test).toBe(false);
+  });
+
+  it.each([
+    [7, { unit: "week", count: 1 }],
+    [31, { unit: "month", count: 1 }],
+    [365, { unit: "year", count: 1 }],
+  ])("reads the billing interval from a period of %i days", async (days, interval) => {
+    expect((await parse("INITIAL_PURCHASE", { expiration_at_ms: START + days * DAY })).payments[0].interval).toEqual(interval);
+  });
+
+  it("converts currencies without decimals, and falls back to US dollars", async () => {
+    expect((await parse("INITIAL_PURCHASE", { currency: "JPY", price_in_purchased_currency: 1500 })).payments[0]).toMatchObject({ amount: 1500, currency: "JPY" });
+    for (const over of [{ currency: null }, { currency: "EUR", price_in_purchased_currency: null }]) expect((await parse("INITIAL_PURCHASE", over)).payments[0]).toMatchObject({ amount: 999, currency: "USD" });
+    expect(await parse("INITIAL_PURCHASE", { price: null, price_in_purchased_currency: null })).toMatchObject({ payments: [], ignored: expect.stringContaining("no price") });
+  });
+
+  it("takes off the store's share and taxes only when asked, for sales and refunds alike", async () => {
+    for (const config of [{}, { revenue: "gross" }]) expect((await parse("RENEWAL", {}, config)).payments[0].amount).toBe(999);
+    expect((await parse("RENEWAL", {}, { revenue: "proceeds" })).payments[0].amount).toBe(629);
+    expect((await parse("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 }, { revenue: "proceeds" })).payments[0].amount).toBe(629);
+    expect((await parse("RENEWAL", { tax_percentage: null, commission_percentage: null }, { revenue: "proceeds" })).payments[0].amount).toBe(999);
+  });
+
+  it("a trial is a goal and no sale", async () => {
+    const r = await parse("INITIAL_PURCHASE", { period_type: "TRIAL", ...unpaid });
+    expect(r).toMatchObject({ payments: [], goals: [{ name: "trial_started", visitorId: VISITOR, eventId: "evt-INITIAL_PURCHASE-1000" }], links: [{ subscriptionId: "1000", trialEndedAt: START }] });
+    // A free first period that isn't a trial, such as an offer code.
+    expect(await parse("INITIAL_PURCHASE", unpaid)).toMatchObject({ payments: [], goals: [], links: [{ subscriptionId: "1000" }] });
+  });
+
+  it("RENEWAL is a renewal, or a new sale after a trial", async () => {
+    expect((await parse("RENEWAL", { is_trial_conversion: false })).payments[0]).toMatchObject({ type: "renewal", subscriptionFirst: true });
+    expect((await parse("RENEWAL", { is_trial_conversion: true })).payments[0]).toMatchObject({ type: "new", subscriptionFirst: false });
+    expect(await parse("RENEWAL", unpaid)).toMatchObject({ payments: [], links: [{ billedAt: START, partialTax: 1 }], ignored: expect.any(String) });
+  });
+
+  it("dates an App Store renewal that is charged a day early when it was charged", async () => {
+    expect((await parse("RENEWAL", { purchased_at_ms: START + DAY, event_timestamp_ms: START })).payments[0].timestamp).toBe(START);
+  });
+
+  it("NON_RENEWING_PURCHASE is a new sale outside MRR", async () => {
+    expect((await parse("NON_RENEWING_PURCHASE", { expiration_at_ms: null })).payments[0]).toMatchObject({ type: "new", amount: 999, subscriptionId: null, interval: null });
+  });
+
+  it("CANCELLATION with money back is a refund", async () => {
+    const { payments, goals } = await parse("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 });
+    expect(payments).toMatchObject([{ type: "refund", transactionId: "refund_1000", relatedTransactionId: "1000", amount: 999, timestamp: START + 5000, cumulative: true, latestWins: true }]);
+    expect(goals).toBeUndefined();
+    // A seat or purchase taken back without money.
+    expect(await parse("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", ...unpaid })).toMatchObject({ payments: [], ignored: expect.any(String) });
+  });
+
+  it.each(["UNSUBSCRIBE", "DEVELOPER_INITIATED", "PRICE_INCREASE", "COMMITMENT_UNSUBSCRIBE", "UNKNOWN"])("CANCELLATION (%s) is a goal", async (cancel_reason) => {
+    expect(await parse("CANCELLATION", { cancel_reason, ...unpaid })).toMatchObject({ payments: [], goals: [{ name: "subscription_cancel_scheduled" }] });
+  });
+
+  it("a failed payment isn't a cancellation", async () => {
+    const r = await parse("CANCELLATION", { cancel_reason: "BILLING_ERROR", ...unpaid });
+    expect(r.payments).toEqual([]);
+    expect(r.goals).toBeUndefined();
+    expect(r.ignored).toBeTruthy();
+  });
+
+  it("REFUND_REVERSED takes the refund back", async () => {
+    expect((await parse("REFUND_REVERSED")).payments).toMatchObject([{ type: "refund", transactionId: "refund_1000", amount: 0, currency: "USD" }]);
+  });
+
+  it("EXPIRATION is a goal, unless the subscription is paused", async () => {
+    expect(await parse("EXPIRATION", { expiration_reason: "UNSUBSCRIBE", ...unpaid })).toMatchObject({ payments: [], goals: [{ name: "subscription_ended" }] });
+    expect((await parse("EXPIRATION", { expiration_reason: "SUBSCRIPTION_PAUSED", ...unpaid })).goals).toBeUndefined();
+  });
+
+  it("SUBSCRIPTION_EXTENDED moves the end of the paid period", async () => {
+    expect(await parse("SUBSCRIPTION_EXTENDED", { ...unpaid, expiration_at_ms: START + 60 * DAY })).toMatchObject({ payments: [], links: [{ transactionId: "1000", subscriptionId: "1000", paidUntil: START + 60 * DAY }] });
+    expect((await parse("SUBSCRIPTION_EXTENDED", { ...unpaid, store: "RC_BILLING" })).links).toBeUndefined();
+  });
+
+  it.each([
+    "TEST",
+    "UNCANCELLATION",
+    "SUBSCRIPTION_PAUSED",
+    "BILLING_ISSUE",
+    "PRODUCT_CHANGE",
+    "INVOICE_ISSUANCE",
+    "TRANSFER",
+    "TEMPORARY_ENTITLEMENT_GRANT",
+    "VIRTUAL_CURRENCY_TRANSACTION",
+    "EXPERIMENT_ENROLLMENT",
+    "EXPERIMENT_EXPOSURE",
+    "PURCHASE_REDEEMED",
+    "SUBSCRIBER_ALIAS",
+    "PRICE_INCREASE_CONSENT_REQUIRED",
+    "PRICE_INCREASE_CONSENT_APPROVED",
+    "SOMETHING_NEW",
+  ])("%s changes nothing, even with a price", async (type) => {
+    expect(await parse(type)).toEqual({ payments: [], ignored: expect.stringContaining(type) });
+  });
+
+  it("never counts family sharing, free grants or broken requests", async () => {
+    for (const over of [{ is_family_share: true }, { store: "PROMOTIONAL" }, { period_type: "PROMOTIONAL" }, { transaction_id: null, id: null }]) expect(await parse("INITIAL_PURCHASE", over)).toMatchObject({ payments: [], ignored: expect.any(String) });
+    for (const raw of ["", "null", "[]", "{}", '{"event":1}', '{"event":{}}']) expect(await revenuecat.parse(makeRequest(raw), {})).toMatchObject({ payments: [], ignored: expect.any(String) });
+  });
+
+  it("marks sandbox and Test Store purchases as tests", async () => {
+    expect(await parse("INITIAL_PURCHASE", { environment: "SANDBOX" })).toMatchObject({ test: true, payments: [{ test: true }] });
+    expect(await parse("INITIAL_PURCHASE", { store: "TEST_STORE" })).toMatchObject({ test: true });
+    expect(await parse("INITIAL_PURCHASE", { environment: "SANDBOX", period_type: "TRIAL", ...unpaid })).toMatchObject({ test: true });
+  });
+
+  it("can leave out what another connection counts", async () => {
+    for (const store of ["STRIPE", "PADDLE", "RC_BILLING"]) {
+      expect((await parse("INITIAL_PURCHASE", { store })).payments).toHaveLength(1);
+      expect(await parse("INITIAL_PURCHASE", { store }, { stores: "apps" })).toMatchObject({ payments: [], ignored: expect.stringContaining(store) });
+    }
+    for (const store of ["APP_STORE", "MAC_APP_STORE", "PLAY_STORE", "AMAZON", "ROKU"]) expect((await parse("INITIAL_PURCHASE", { store }, { stores: "apps" })).payments).toHaveLength(1);
+  });
+
+  it("tells Stripe payments apart by the event, because they can share a transaction id", async () => {
+    const [change, renewal] = [await parse("RENEWAL", { store: "STRIPE", id: "evt-a" }), await parse("RENEWAL", { store: "STRIPE", id: "evt-b" })];
+    expect([change, renewal].map((r) => [r.payments[0].transactionId, r.payments[0].ref])).toEqual([["evt-a", "1000"], ["evt-b", "1000"]]);
+  });
+
+  it("knows the customer by every id and attribute", async () => {
+    const { payments } = await parse("INITIAL_PURCHASE", {
+      app_user_id: "usr_1",
+      aliases: [ANONYMOUS, "usr_1", "usr_old"],
+      subscriber_attributes: { $email: { value: "jane@example.com" }, $displayName: { value: "Jane" }, openrev_visitor_id: { value: "no" }, broken: null },
+    });
+    expect(payments[0]).toMatchObject({ visitorId: null, customerId: ANONYMOUS, userIds: ["usr_1", "usr_old"], email: "jane@example.com", name: "Jane" });
+  });
+});
+
+const DATABASES: [string, () => Promise<Database>][] = [
+  ["sqlite", testDb],
+  ["pglite", pgliteDb],
+  ["d1", d1Db],
+  ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
+];
+
+afterEach(() => void vi.useRealTimers());
+
+describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
+  const setUp = async () => {
+    const r = await replay("revenuecat", makeDb, { start: START - DAY });
+    await r.visit(START - 3_600_000, VISITOR, "session-1", "newsletter");
+    /** Sends an event when it was made, or at `at`. */
+    const send = (e: ReturnType<typeof event>, at = e.event.event_timestamp_ms as number) => r.deliver(at, e);
+    const goals = async () => (await r.rt.db.all<{ name: string }>("SELECT name FROM events WHERE site_id = ? AND type = 'goal' ORDER BY ts, name", [r.siteId])).map((g) => g.name);
+    const list = async () => (await r.payments()).map((p) => [p.type, Number(p.amount), p.source]);
+    return { ...r, send, goals, list };
+  };
+  const at = (day: number, transaction_id: string, over: Json = {}) => ({ purchased_at_ms: START + day * DAY, transaction_id, ...over });
+
+  it("credits a trial's first charge as a new sale, and renewals after it, in any order and sent twice", async () => {
+    const trial = event("INITIAL_PURCHASE", { period_type: "TRIAL", expiration_at_ms: START + 7 * DAY, ...unpaid });
+    const first = event("RENEWAL", at(7, "1001", { is_trial_conversion: true }));
+    const second = event("RENEWAL", at(37, "1002", { is_trial_conversion: false }));
+    for (const order of [[trial, first, first, second, trial], [second, first, trial]]) {
+      const r = await setUp();
+      for (const e of order) await r.send(e, START + 37 * DAY + 10_000);
+      expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"]]);
+      expect(await r.goals()).toEqual(["trial_started"]);
+      expect(await r.mrr(START + 38 * DAY)).toMatchObject({ mrr: 999, subscribers: 1 });
+    }
+  });
+
+  it("counts someone who pays long after the trial as a new customer", async () => {
+    const r = await setUp();
+    await r.send(event("INITIAL_PURCHASE", { period_type: "TRIAL", ...unpaid }));
+    await r.send(event("RENEWAL", at(90, "1001", { is_trial_conversion: false })));
+    expect(await r.list()).toEqual([["new", 999, "newsletter"]]);
+  });
+
+  it("takes a refund off, and back when it's reversed, in any order", async () => {
+    const sale = event("INITIAL_PURCHASE");
+    const refund = event("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY });
+    const reversed = event("REFUND_REVERSED", { event_timestamp_ms: START + 2 * DAY });
+    const r = await setUp();
+    await r.send(sale);
+    await r.send(refund);
+    expect(await r.list()).toEqual([["new", 999, "newsletter"], ["refund", -999, "newsletter"]]);
+    await r.send(reversed);
+    await r.send(refund, START + 2 * DAY + 1000);
+    expect((await r.payments()).reduce((n, p) => n + Number(p.revenue), 0)).toBe(999);
+
+    const other = await setUp();
+    for (const e of [sale, reversed, refund]) await other.send(e, START + 3 * DAY);
+    expect((await other.payments()).reduce((n, p) => n + Number(p.revenue), 0)).toBe(999);
+  });
+
+  it("spreads yearly and weekly plans over months", async () => {
+    const r = await setUp();
+    await r.send(event("INITIAL_PURCHASE", { expiration_at_ms: START + 365 * DAY, price: 120, price_in_purchased_currency: 120 }));
+    expect(await r.mrr(START + DAY)).toMatchObject({ mrr: 1000, subscribers: 1 });
+    await r.send(event("INITIAL_PURCHASE", { transaction_id: "2000", original_transaction_id: "2000", expiration_at_ms: START + 7 * DAY, price: 2, price_in_purchased_currency: 2 }));
+    const { mrr } = await r.mrr(START + DAY);
+    expect(mrr).toBeGreaterThan(1860);
+    expect(mrr).toBeLessThan(1875);
+  });
+
+  it("keeps an extended subscriber, and one whose period was free", async () => {
+    const extended = await setUp();
+    await extended.send(event("INITIAL_PURCHASE"));
+    await extended.send(event("SUBSCRIPTION_EXTENDED", { ...unpaid, event_timestamp_ms: START + 29 * DAY, expiration_at_ms: START + 60 * DAY }));
+    expect(await extended.mrr(START + 50 * DAY)).toMatchObject({ mrr: 999, churned_subscribers: 0 });
+    await extended.send(event("RENEWAL", at(60, "1001")));
+    expect(await extended.mrr(START + 61 * DAY)).toMatchObject({ mrr: 999, reactivation: 0, churned_subscribers: 0 });
+
+    const free = await setUp();
+    await free.send(event("INITIAL_PURCHASE"));
+    await free.send(event("RENEWAL", at(30, "1001", unpaid)));
+    expect(await free.mrr(START + 50 * DAY)).toMatchObject({ mrr: 999, churned_subscribers: 0 });
+  });
+
+  it("corrects MRR when a payment works again within the store's grace period", async () => {
+    const r = await setUp();
+    await r.send(event("INITIAL_PURCHASE"));
+    await r.send(event("BILLING_ISSUE", { ...unpaid, event_timestamp_ms: START + 30 * DAY }));
+    expect(await r.mrr(START + 36 * DAY)).toMatchObject({ mrr: 999 });
+    // The App Store dates it to the start of the period that it's for.
+    await r.send(event("RENEWAL", at(30, "1001", { event_timestamp_ms: START + 44 * DAY })));
+    expect(await r.mrr(START + 45 * DAY)).toMatchObject({ mrr: 999, churned_subscribers: 0, reactivation: 0 });
+  });
+
+  it("moves MRR to a new plan", async () => {
+    const r = await setUp();
+    await r.send(event("INITIAL_PURCHASE"));
+    await r.send(event("PRODUCT_CHANGE", { new_product_id: "max", event_timestamp_ms: START + 10 * DAY }));
+    await r.send(event("RENEWAL", at(10, "1001", { product_id: "max", price: 19.99, price_in_purchased_currency: 19.99 })));
+    expect(await r.mrr(START + 11 * DAY)).toMatchObject({ mrr: 1999, subscribers: 1 });
+  });
+
+  it("keeps a renewal with the first purchase when the app was installed again", async () => {
+    const r = await setUp();
+    await r.send(event("INITIAL_PURCHASE"));
+    await r.visit(START + 20 * DAY, "visitor-reinstalled", "session-2", "google");
+    const reinstalled = { subscriber_attributes: { openrev_visitor_id: { value: "visitor-reinstalled" } } };
+    await r.send(event("RENEWAL", at(30, "1001", reinstalled)));
+    expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"]]);
+  });
+
+  it("finds someone by the user id of identify, if one visitor alone has it", async () => {
+    const r = await setUp();
+    await r.identify(VISITOR, "session-1", "usr_1");
+    // The person was anonymous when they bought, and signed in later.
+    const known = { subscriber_attributes: {}, app_user_id: "usr_1", aliases: [ANONYMOUS, "usr_1"] };
+    await r.send(event("INITIAL_PURCHASE", known));
+    expect((await r.payments())[0]).toMatchObject({ source: "newsletter", match_method: "user_id" });
+    await r.send(event("EXPIRATION", { ...known, ...unpaid, event_timestamp_ms: START + 30 * DAY }));
+    expect(await r.goals()).toEqual(["subscription_ended"]);
+
+    const two = await setUp();
+    await two.visit(START - 1000, "visitor-other", "session-2", "google");
+    await two.identify(VISITOR, "session-1", "usr_1");
+    await two.identify("visitor-other", "session-2", "usr_1");
+    await two.send(event("INITIAL_PURCHASE", known));
+    expect((await two.payments())[0]).toMatchObject({ source: null, match_reason: "no_visitor_id" });
+  });
+
+  it("keeps sandbox purchases out of revenue", async () => {
+    const r = await setUp();
+    expect(await r.send(event("INITIAL_PURCHASE", { environment: "SANDBOX" }))).toMatchObject({ payments: 0, test_payments: 1 });
+    await r.send(event("CANCELLATION", { environment: "SANDBOX", cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99 }));
+    await r.send(event("EXPIRATION", { environment: "SANDBOX", ...unpaid }));
+    expect(await r.payments()).toEqual([]);
+    expect(await r.goals()).toEqual([]);
+  });
+
+  it("stores nothing from a request that isn't signed right", async () => {
+    const r = await setUp();
+    const raw = json(event("INITIAL_PURCHASE"));
+    for (const headers of [{}, { authorization: "Bearer replay-signing-secret" }, { "x-revenuecat-webhook-signature": `t=${Math.floor(START / 1000)},v1=${"0".repeat(64)}` }]) {
+      await expect(r.raw(START, raw, headers as Record<string, string>)).rejects.toThrow("401");
+    }
+    expect(await r.payments()).toEqual([]);
+  });
+});
