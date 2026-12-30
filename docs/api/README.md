@@ -65,14 +65,14 @@ gets the same answers as everyone else, without the revenue data:
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue`, `ai_revenue`, `cost`, `costs`, `profit`, `roas` and `cost_per_customer`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
-- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/retention`, `GET /analytics/profit`, `GET /analytics/traced` and
+- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/retention`, `GET /analytics/profit`, `GET /analytics/failed-payments`, `GET /analytics/traced` and
   `GET /visitors?customers=1` answer `403`.
 - Nothing is sorted by revenue: `sort=revenue` sorts by visitors (by clicks for keywords), and breakdowns have no rows
   that only payments brought in, such as `__unattributed__`. With `period=all`, payments don't move the start.
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
-- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_revenue_traced` and `list_visitors` with
+- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
 Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
@@ -232,6 +232,22 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 `attribution` is the model in use. `ad_platforms` lists the connected ad accounts. By ad group or ad, only their rows are listed (Google's costs come by ad group, so `ad` has one row for each of those), and `totals` still has everything. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
 
 `unmatched_installs` lists the app installs a connected ad platform led to that are in no row, by `ad_platform` and `reason`: `meta_sealed` (Meta encrypts the name, and [no key](../tracking/app-installs.md#meta-ads-on-android) opened it), `no_campaign` (the platform doesn't say, as with Google's app campaigns), `unknown_campaign` (OpenRev has no costs for that campaign) or `iphone` (Apple [reported installs](../tracking/app-installs.md#totals-from-apple) from these ads, which never say the campaign; `installs` is `null`, as some may be counted elsewhere). It's `null` where installs aren't in the report: by channel or source, without a connected ad account, and with filters costs can't follow.
+
+### `GET /analytics/failed-payments`
+
+[Failed payments and refunds](../revenue/README.md#failed-payments-and-refunds). Params: date range, filters, `attribution`, `group` (`channel`, `source` or `utm_campaign`; default `channel`), `limit` (1–1000, default 50).
+
+Each row has a `value` and these numbers, amounts in minor units. `total` has the same for everyone.
+
+| Field | |
+|---|---|
+| `bill_people`, `bill_paid_later` | People with a subscription bill that failed and wasn't paid within an hour, and how many of them have paid since. |
+| `open_people`, `open_amount` | People with a bill that's still open, and how much that is. |
+| `first_people`, `first_paid_later` | People whose first purchase failed, and how many of them bought after all. They owe nothing, so don't add them to the bills. |
+| `sales`, `refunds`, `refunded_share` | Of the range, and `refunds` ÷ `sales`: above 1 when older sales were refunded, `null` without sales. |
+| `bill_reason`, `first_reason` | The most common reason, such as `insufficient_funds`. In plain words in `bill_reason_text` and `first_reason_text`. |
+
+`reasons` lists the reasons of everyone with how many people have each (`bill_people`, `first_people`), `null` when the provider didn't say. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters, as nobody knows where those came from. None of this is part of `revenue`.
 
 ### `GET /analytics/traced`
 
@@ -550,6 +566,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

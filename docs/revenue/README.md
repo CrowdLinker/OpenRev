@@ -97,6 +97,29 @@ For a staging website, turn on **Count test payments as revenue** in **Settings 
 
 Test payments recorded before OpenRev told them apart stay in your reports, and a later refund of one still counts.
 
+## Failed payments and refunds
+
+The **Revenue** page has a card with the payments that failed, by channel, source or campaign. They come from [Stripe](stripe.md#failed-payments) and [Paddle](paddle.md#failed-payments).
+
+No other provider is supported for this yet. For these four, their docs say why it isn't simple:
+
+| Provider | Why not |
+| --- | --- |
+| **Polar** | Its events say that a subscription is past due, but not for which order |
+| **Creem** | Its events say that a subscription is past due, but not how much is open |
+| **Razorpay** | Its events say that a subscription is pending or halted, but not how much is open |
+| **Dodo Payments** | Every try is a new payment, so OpenRev can't tell a retry from a second problem |
+
+| Column | What it says |
+| --- | --- |
+| **Bill failed** | People with a bill of a subscription that failed and wasn't paid within an hour. Someone whose card failed five times is one person |
+| **Paid later** | Of those people, the ones who have paid every bill that failed |
+| **Still open** | What people owe for those bills |
+| **First purchase failed** | People who didn't get through their first purchase, and how many of them bought after all. They owe nothing, so they're never added to the bills |
+| **Refunded** | Refunds ÷ sales in the period. A refund counts on the day it was made, so one of an older sale is in here too |
+
+The most common reason is in plain words, from what the provider says. Failed payments are never part of revenue, MRR or customers. The period is about when a payment failed first. Share links with the Revenue tab show the card too: it has totals, and nobody's name.
+
 ## Attribution models
 
 Choose per website in **Settings → General** (applies retroactively):

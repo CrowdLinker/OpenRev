@@ -72,6 +72,8 @@ export interface Integration {
   /** The last sale that "Products to count" left out. */
   left_out?: { at: number; products: { id: string; name: string | null }[] } | null;
   managed: ManagedWebhook | null;
+  /** Events a webhook made by hand may lack. Sales come in without them. */
+  add_events?: string[] | null;
 }
 
 /** Where this OpenRev is, and why a payment provider can't reach it there. */
