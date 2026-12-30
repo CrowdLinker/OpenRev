@@ -10,6 +10,11 @@ import type { Site } from "./sites";
 
 /** Rows read at once. D1 answers with all of a query's rows as one text, and a Worker has 128 MB. */
 export const PAGE = 2000;
+/**
+ * The same on Cloudflare's Free plan, where a request may compute for 10 ms. 2,000 visits took 9 ms on a fast computer,
+ * and 21 ms the first time; 500 took about 2.5.
+ */
+export const SHORT_PAGE = 500;
 
 /** The last row of a page: what the rows are sorted by, and its id. */
 export type At = [value: string | number, id: string];
@@ -26,7 +31,8 @@ export interface ExportPage {
 
 export interface ExportSource {
   count(db: Database): Promise<number>;
-  page(db: Database, at: At | null): Promise<ExportPage>;
+  /** `short`: a smaller page, for a request that may only compute for a moment. */
+  page(db: Database, at: At | null, short: boolean): Promise<ExportPage>;
 }
 
 export interface ExportRange {
@@ -47,15 +53,16 @@ function byTime(table: "sessions" | "events" | "payments", col: "started_at" | "
 function newestFirst(table: string, col: string, which: string, params: SqlValue[]): ExportSource {
   return {
     count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${which}`, params))?.n ?? 0),
-    page: async (db, at) => {
+    page: async (db, at, short) => {
+      const size = short ? SHORT_PAGE : PAGE;
       const rows = await db.all<Record<string, unknown>>(
         // `col <= ?` on its own, so the index is used up to there.
-        `SELECT * FROM ${table} WHERE ${which}${at ? ` AND ${col} <= ? AND (${col} < ? OR id < ?)` : ""} ORDER BY ${col} DESC, id DESC LIMIT ${PAGE}`,
+        `SELECT * FROM ${table} WHERE ${which}${at ? ` AND ${col} <= ? AND (${col} < ? OR id < ?)` : ""} ORDER BY ${col} DESC, id DESC LIMIT ${size}`,
         [...params, ...(at ? [at[0], at[0], at[1]] : [])],
       );
       const last = rows.at(-1);
       const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-      return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last && rows.length === PAGE ? [last[col] as string | number, String(last.id)] : null };
+      return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last && rows.length === size ? [last[col] as string | number, String(last.id)] : null };
     },
   };
 }
@@ -76,19 +83,20 @@ function visitors(site: Site, range: ExportRange, started: number): ExportSource
   const to = Math.min(range.to, started);
   return {
     count: async (db) => Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM visitors WHERE site_id = ? AND last_seen >= ? AND first_seen < ?", [site.id, range.from, to]))?.n ?? 0),
-    page: async (db, at) => {
+    page: async (db, at, short) => {
+      const size = short ? SHORT_PAGE : PAGE;
       // All visitors in turn, and which are in the range: a short range of a big website would otherwise read all of
       // them in one query. A visitor's row moves last_seen once per session; the sessions have the last activity.
       const rows = await db.all<Record<string, unknown>>(
         `SELECT v.site_id, v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image, v.props,
                 CASE WHEN v.last_seen >= ? AND v.first_seen < ?
                      THEN COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id), v.last_seen) END AS active
-         FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${PAGE}`,
+         FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${size}`,
         [range.from, to, site.id, ...(at ? [at[1]] : [])],
       );
       const last = rows.at(-1);
       const wanted = rows.filter((r) => r.active !== null).map((r) => ({ ...r, last_seen: Math.max(Number(r.last_seen), Number(r.active)) }) as Record<string, unknown>);
-      return { cols: wanted.length ? VISITOR_COLS : [], rows: wanted.map((r) => VISITOR_COLS.map((k) => r[k])), next: last && rows.length === PAGE ? ["", String(last.id)] : null };
+      return { cols: wanted.length ? VISITOR_COLS : [], rows: wanted.map((r) => VISITOR_COLS.map((k) => r[k])), next: last && rows.length === size ? ["", String(last.id)] : null };
     },
   };
 }

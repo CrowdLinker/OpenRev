@@ -282,6 +282,8 @@ export async function listResponses(db: Database, form: Form, opts: { before?: s
 
 /** A form can have many questions, and each answer has a row per question. */
 const EXPORT_PAGE = 500;
+/** Where a request may only compute for 10 ms (services/export.ts). */
+const SHORT_EXPORT_PAGE = 50;
 
 /** The answers of a form for a download, the newest first: one column per question. */
 export function responsesSource(form: Form, range: { from: number; to: number }): ExportSource {
@@ -291,12 +293,13 @@ export function responsesSource(form: Form, range: { from: number; to: number })
   const params = [form.site_id, form.id, range.from, range.to];
   return {
     count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM form_responses r WHERE ${which}`, params))?.n ?? 0),
-    page: async (db, at) => {
+    page: async (db, at, short) => {
+      const size = short ? SHORT_EXPORT_PAGE : EXPORT_PAGE;
       // Both have the same range of answers, so the second needs no list of ids.
       const here = `${which}${at ? " AND r.ts <= ? AND (r.ts < ? OR r.id < ?)" : ""}`;
       const values = [...params, ...(at ? [at[0], at[0], at[1]] : [])];
       const rows = await db.all<{ id: string; ts: number; completed: number; path: string | null; source: string | null; channel: string | null; visitor_id: string }>(
-        `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${here} ORDER BY r.ts DESC, r.id DESC LIMIT ${EXPORT_PAGE}`,
+        `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${here} ORDER BY r.ts DESC, r.id DESC LIMIT ${size}`,
         values,
       );
       const last = rows.at(-1);
@@ -322,7 +325,7 @@ export function responsesSource(form: Form, range: { from: number; to: number })
         rows: facts.map((f, i) => [...Object.values({ ...f, finished: f.finished ? "yes" : "no" }), ...questions.map((q) => answer(i, q))]),
         // Two questions can have the same title, so they aren't names here.
         json: facts.map((f, i) => ({ ...f, answers: questions.flatMap((q) => (answer(i, q) === undefined ? [] : [{ question: q.title, answer: answer(i, q) }])) })),
-        next: last && rows.length === EXPORT_PAGE ? [Number(last.ts), last.id] : null,
+        next: last && rows.length === size ? [Number(last.ts), last.id] : null,
       };
     },
   };

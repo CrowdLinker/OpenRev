@@ -143,6 +143,8 @@ export interface Runtime {
   queriesLeft?: () => number;
   /** On Cloudflare's Free plan, which also lets a run compute for 10 ms only. */
   freePlan?: boolean;
+  /** Cloudflare's Workers Paid plan, as far as the settings say so. Without it, a request there may compute for 10 ms only. */
+  paidPlan?: boolean;
   /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
   archive?: ArchiveStore;
   /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */

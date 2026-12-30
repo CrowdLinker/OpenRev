@@ -166,7 +166,16 @@ Owners and admins can download the raw sessions, events, payments, costs and vis
 - **It doesn't slow down counting visits.** Rows are read a few thousand at a time. On Cloudflare D1, it rests in between, so a big table takes some minutes.
 - **Excel** shows 1,048,576 rows of a file at most. Pick a shorter period, or open the file with another program.
 
-You can also open the address of a download yourself, signed in: `/api/sites/{id}/export/events?from=2026-01-01&to=2026-01-31&format=json`. It comes as one file, with the number of rows in its name (`…-76805-rows.json`). If it breaks off, your browser or `curl` reports an error, and the rows are fewer than the name says. On Cloudflare Workers and Vercel, use the page for big tables: a single request may only run so long there.
+You can also open the address of a download yourself, signed in: `/api/sites/{id}/export/events?from=2026-01-01&to=2026-01-31&format=json`. It comes as one file, with the number of rows in its name (`…-76805-rows.json`). If it breaks off, your browser or `curl` reports an error, and the rows are fewer than the name says. On Vercel, use the page for big tables: a single request may only run for some minutes there.
+
+On Cloudflare, one request can only do so much, so big files come in parts. The page does that by itself. If you open the address yourself, add `part=1`, then `after=` with the `X-Next` header of each answer, until an answer has none. The parts one after another are the file.
+
+| Cloudflare plan | Rows in one part | Rows in one file, without parts |
+|---|---|---|
+| Free | 500 (50 answers of a form) | The same as one part |
+| Workers Paid, with [`D1_QUERIES_PER_RUN`](cloudflare.md#background-jobs) set to `1000` | 2,000 (500 answers of a form) | 1,000,000 |
+
+A bigger file without parts is refused with an error that says so. You never get half a file that looks complete.
 
 In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
 

@@ -8,7 +8,7 @@ import { createApp } from "../server/app";
 import type { AppEnv, Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
-import { limitQueries, queriesPerRunFromEnv } from "../server/db/query-budget";
+import { limitQueries, paidPlanFromEnv, queriesPerRunFromEnv } from "../server/db/query-budget";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
@@ -126,6 +126,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
     platform: "cloudflare",
     db: d1Database(env.DB),
     dbKey: env.DB as object,
+    paidPlan: paidPlanFromEnv(env.D1_QUERIES_PER_RUN, rawMaxGbFromEnv(env.RAW_MAX_GB)),
     config: {
       secret: env.OPENREV_SECRET || undefined,
       publicUrl: env.PUBLIC_URL || undefined,

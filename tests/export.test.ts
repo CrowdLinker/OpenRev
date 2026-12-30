@@ -7,7 +7,7 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
-import { PAGE } from "../src/server/services/export";
+import { PAGE, SHORT_PAGE } from "../src/server/services/export";
 import { invalidateSite } from "../src/server/services/sites";
 import { d1Db } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -73,6 +73,7 @@ describe.each([
     db = await makeDb();
     await fill(db);
     at = await start(db);
+    at.rt.paidPlan = true;
   }, 60_000);
   afterAll(async () => {
     invalidateSite("site");
@@ -92,6 +93,27 @@ describe.each([
     expect([d.rows, d.total, d.done, d.file]).toEqual([MANY, MANY, true, `openrev-example.com-${kind}.csv`]);
     // D1 answers one page per request.
     expect(parts).toBe(db.limitedQueries ? 3 : 1);
+  }, 60_000);
+
+  it.runIf(_name === "d1")("on Cloudflare's Free plan, comes in small parts, and whole only when it fits in one", async () => {
+    at.rt.paidPlan = false;
+    try {
+      for (const format of ["csv", "json"]) {
+        const res = await at.get("sessions", `format=${format}`);
+        expect(res.status).toBe(422);
+        expect((await res.json()).error).toMatch(new RegExp(`${MANY} rows.*part=1.*D1_QUERIES_PER_RUN`));
+      }
+      for (const kind of ["sessions", "visitors"]) {
+        const { parts, text } = await at.inParts(kind, { format: "csv" });
+        expect(parts).toBe(Math.ceil(MANY / SHORT_PAGE));
+        expect(new Set(ids(text)).size).toBe(MANY);
+      }
+      expect(ids(await (await at.get("payments")).text())).toHaveLength(12);
+      // Few are in the range, but finding them takes many pages.
+      expect((await at.get("visitors", "from=2026-06-03&to=2026-06-03")).status).toBe(422);
+    } finally {
+      at.rt.paidPlan = true;
+    }
   }, 60_000);
 
   it("is the same as JSON", async () => {
@@ -214,6 +236,7 @@ describe("while it runs", () => {
     const db = await testDb();
     await fill(db);
     const { get, inParts, rt } = await start(db);
+    rt.paidPlan = true;
     let busy = 0;
     const times: number[] = [];
     rt.db = { ...db, limitedQueries: true, busyMs: () => busy, all: async (sql, params) => (times.push(Date.now()), (busy += 40), db.all(sql, params)) } as Database;
@@ -226,6 +249,22 @@ describe("while it runs", () => {
     const res = await get("sessions", "part=1");
     expect(res.headers.get("Server-Timing")).toMatch(/^db;dur=\d+$/);
     expect((await inParts("sessions", { format: "csv" })).parts).toBe(3);
+    invalidateSite("site");
+  });
+
+  it("refuses a whole file with more rows than Workers Paid can surely send", async () => {
+    const db = await testDb();
+    await fill(db);
+    const { get, rt } = await start(db);
+    rt.paidPlan = true;
+    let n = 1_000_000;
+    rt.db = { ...db, limitedQueries: true, first: async (sql, params) => (/^SELECT COUNT\(\*\) AS n FROM sessions/.test(sql) ? { n } : db.first(sql, params)) } as Database;
+    const fits = await get("sessions");
+    expect(fits.status).toBe(200);
+    await fits.body?.cancel();
+    n++;
+    expect((await get("sessions")).status).toBe(422);
+    expect((await get("sessions", "part=1")).status).toBe(200);
     invalidateSite("site");
   });
 
