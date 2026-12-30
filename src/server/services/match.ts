@@ -25,6 +25,8 @@ export const MATCH_METHODS = [
   "customer",
   /** An earlier payment with the same email was traced. */
   "earlier_sale",
+  /** One visitor alone was identified with the buyer's user id in your app. */
+  "user_id",
   /** One identified visitor has the payment's email. */
   "email",
   /** The owner picked the visit from OpenRev's suggestions. */

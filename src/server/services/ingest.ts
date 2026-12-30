@@ -597,7 +597,7 @@ export async function identifyVisitor(
 export async function recordServerGoal(
   rt: Runtime,
   site: Site,
-  goal: { name: string; visitorId?: string | null; props?: Record<string, unknown> | null; timestamp?: number | null },
+  goal: { name: string; visitorId?: string | null; props?: Record<string, unknown> | null; timestamp?: number | null; eventId?: string | null },
 ): Promise<IngestResult> {
   const name = sanitizeGoalName(goal.name);
   if (!name) return { ok: false, reason: "invalid_goal_name" };
@@ -608,6 +608,8 @@ export async function recordServerGoal(
   );
   // Goals belong to a visit: without one we'd have to invent a "Direct" session, which would distort stats.
   if (!last) return { ok: false, reason: "unknown_visitor" };
+  const id = goal.eventId ? `${site.id}:${goal.eventId.slice(0, 200)}:${name}` : null;
+  if (id && (await rt.db.first("SELECT id FROM events WHERE id = ?", [id]))) return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
   const ts = goal.timestamp ?? Date.now();
   const props = sanitizeProps(goal.props);
   const late =
@@ -618,7 +620,7 @@ export async function recordServerGoal(
     ...late.before,
     // First the visit: erasing the visitor then waits for the goal, and finds it.
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
-    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
+    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props, id),
     ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };

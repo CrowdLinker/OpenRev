@@ -29,7 +29,7 @@
 - [Why a sale has no source](revenue/README.md#why-a-payment-has-no-source), and how to fix it
 - [Google Ads](revenue/ad-accounts.md): read what each campaign costs, every day (beta)
 - [Meta Ads](revenue/meta-ads.md): the same for Facebook and Instagram, by campaign, ad set and ad (beta)
-- Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md)
+- Providers: [Stripe](revenue/stripe.md) · [Lemon Squeezy](revenue/lemonsqueezy.md) · [Polar](revenue/polar.md) · [Paddle](revenue/paddle.md) · [Shopify](revenue/shopify.md) · [Dodo Payments](revenue/dodo.md) · [Creem](revenue/creem.md) · [Gumroad](revenue/gumroad.md) · [Paystack](revenue/paystack.md) · [Razorpay](revenue/razorpay.md) · [WooCommerce](revenue/woocommerce.md) · [RevenueCat](revenue/revenuecat.md) (beta)
 - [Any other provider (custom webhook) & writing an adapter](revenue/custom-provider.md)
 
 ## Product

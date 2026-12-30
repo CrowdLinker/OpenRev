@@ -115,10 +115,11 @@ interface Watched {
 /**
  * Whether a visitor's browser loaded a page from the server since it failed: only asked then. Only such a pageview has a
  * status. An app that's already open, or a tab someone comes back to, sends pageviews and begins visits while the server
- * is down, but without one. Nor does an error page count. Some browsers never tell the status: their visitors are no sign
- * either way. Also keeps whether the website has visits at all. Finding none
- * can take reading a whole month of those to other host names, so that's done once a day, and in between only the last
- * minutes are looked at.
+ * is down, but without one. Nor does an error page count. Some browsers never tell the status, most versions of Safari
+ * among them: their visitors are no sign either way.
+ *
+ * Also keeps whether the website has visits at all. When all of them are on other host names, it takes reading a month
+ * of them to find none. So that's done once a day, and in between only the last minutes are looked at.
  */
 async function readVisits(db: Database, site: Site, state: UptimeState, now: number): Promise<boolean> {
   const since = (from: number) => db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND hostname = ? LIMIT 1", [site.id, from, now, site.domain]).then((r) => !!r);

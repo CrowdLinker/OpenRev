@@ -100,7 +100,7 @@ failure to the first good answer.
 **Visits don't mean that it's up**, because your error page can have the tracking code too. They only count the other
 way round: when OpenRev gets no answer at all while visitors still load pages, it's probably OpenRev that's kept out. That's then
 "not measured", for a day or until it gets an answer again. Pages of an app that's already open don't count, nor do visitors
-whose browser doesn't tell a page's status. An error, a certificate that isn't valid or a page that's gone counts as
+whose browser doesn't tell a page's status, such as most Safari versions. An error, a certificate that isn't valid or a page that's gone counts as
 down with or without visits.
 
 **How precise it is:** OpenRev looks every 10 minutes at best, from the one place your server runs in. So
