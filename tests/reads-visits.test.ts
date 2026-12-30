@@ -58,6 +58,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/test-payments.ts": [["recent"], "the visit of a test payment"],
   "services/traced.ts": [["paid"], "how much revenue has a source"],
   "services/usage.ts": [["totals"], "pageviews per month"],
+  "services/weekly.ts": [["totals", "paid"], "since when there are visits (a day with totals counts too), and the visits of the sales of two weeks and of one source's 12 weeks before; visitors come from the reports in stats.ts"],
 };
 
 const ROOT = join(__dirname, "../src/server");

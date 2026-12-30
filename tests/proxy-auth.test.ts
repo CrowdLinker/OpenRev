@@ -984,14 +984,15 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const sent: { to: string[] }[] = [];
     rt.config.resendApiKey = "re_test";
     vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
-      if (String(url) === "https://api.resend.com/emails") sent.push(JSON.parse(String(init?.body ?? "{}")));
+      // Everyone gets an email of their own, with their own link to stop: together in one request.
+      if (String(url) === "https://api.resend.com/emails/batch") sent.push(...JSON.parse(String(init?.body ?? "[]")));
       return new Response("{}", { status: 200 });
     });
     const s = (await getSite(rt.db, site.id))!;
     const { payment } = await recordPayment(rt, s, { provider: "stripe", transactionId: "pi_proxy_1", type: "new", amount: 2500, currency: "USD", visitorId: "visitor-proxy-0001" });
     await notifyPayment(rt, s, payment);
     // The member without revenue gets no payment alert; the one with it does.
-    expect(sent.map((e) => e.to)).toEqual([["owner@example.com", "rich@example.com", "investor@example.org"]]);
+    expect(sent.map((e) => e.to)).toEqual([["owner@example.com"], ["rich@example.com"], ["investor@example.org"]]);
 
     // A new address from the proxy moves in the alert too, so it isn't treated as an outsider.
     await as({ ...MEMBER, email: "mia@example.com" })("/api/auth/me");
@@ -1000,7 +1001,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     sent.length = 0;
     const second = await recordPayment(rt, s, { provider: "stripe", transactionId: "pi_proxy_2", type: "new", amount: 2500, currency: "USD", visitorId: "visitor-proxy-0001" });
     await notifyPayment(rt, s, second.payment);
-    expect(sent.map((e) => e.to)).toEqual([["owner@example.com", "rich@example.com", "investor@example.org"]]);
+    expect(sent.map((e) => e.to)).toEqual([["owner@example.com"], ["rich@example.com"], ["investor@example.org"]]);
     rt.config.resendApiKey = undefined;
   });
 
@@ -1018,7 +1019,8 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const sent: { to: string[] }[] = [];
     rt.config.resendApiKey = "re_test";
     vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
-      if (String(url) === "https://api.resend.com/emails") sent.push(JSON.parse(String(init?.body ?? "{}")));
+      // Everyone gets an email of their own, with their own link to stop: together in one request.
+      if (String(url) === "https://api.resend.com/emails/batch") sent.push(...JSON.parse(String(init?.body ?? "[]")));
       return new Response("{}", { status: 200 });
     });
     const s = (await getSite(rt.db, site.id))!;
@@ -1029,13 +1031,13 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
       await notifyPayment(rt, s, payment);
       return sent.map((e) => e.to);
     };
-    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com", "gone@example.com", "investor@example.org"]]);
+    expect(await pay()).toEqual([["owner@example.com"], ["ada@example.com"], ["member@example.com"], ["gone@example.com"], ["investor@example.org"]]);
     // Their account stays, without access. Their address isn't an outsider's.
     await sync({ sub: "member-2", role: "removed" });
-    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com", "investor@example.org"]]);
+    expect(await pay()).toEqual([["owner@example.com"], ["ada@example.com"], ["member@example.com"], ["investor@example.org"]]);
 
     rt.config.alertEmailsMembersOnly = true;
-    expect(await pay()).toEqual([["owner@example.com", "ada@example.com", "member@example.com"]]);
+    expect(await pay()).toEqual([["owner@example.com"], ["ada@example.com"], ["member@example.com"]]);
     expect((await as(OWNER)(alerts, body("ada@example.com, member@example.com"))).status).toBe(200);
     for (const email of ["gone@example.com", "investor@example.org"]) expect((await as(OWNER)(alerts, body(email))).status, email).toBe(400);
     rt.config.resendApiKey = undefined;

@@ -10,7 +10,7 @@ The dashboard shows it in the sources panel: **Channel**, **Referrer**, **Campai
 
 ## Source
 
-A click on a [ChatGPT ad](#chatgpt-ads) always has the source **ChatGPT**. For all others, it's the first of these that exists:
+A click on a [ChatGPT ad](#chatgpt-ads) has the source **ChatGPT**, except when another ad's click id is there too or the visitor comes back from a checkout page. For all others, it's the first of these that exists:
 
 1. a **known referrer**, shown by name (`google.com`, `google.de` → Google; `news.ycombinator.com` → Hacker News; `chatgpt.com` → ChatGPT);
 2. any other **referrer domain** (`someblog.com`);
