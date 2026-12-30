@@ -22,6 +22,19 @@ Database migrations run automatically when the new version starts (or on the fir
 - API keys stay as they are. With the new [form addresses](../api/README.md#forms), a key also reads written answers if the
   person who made it may.
 
+### After 0.4.0: visits in tabs that stay open
+
+Someone who comes back to an open tab after more than 30 minutes in the background now begins a new visit. Before, the old
+visit went on, sometimes for days ([how it works now](../tracking/script-reference.md#when-a-visit-ends)). From the day you update:
+
+- **Up:** visits, page views, returning visitors and **Direct**. The bounce rate can go up too: a short look at an old tab is
+  a visit with one page.
+- **Down:** pages and time per visit.
+- **Sales** stay with the ad or link that brought the customer, unless you chose **Last touch**: then a sale after such a
+  return goes to Direct. Goals after it count for Direct too.
+
+How much changes depends on how long your visitors keep your pages open. Older visits stay as they are.
+
 ### Upgrading to 0.4.0: emails, forms and WooCommerce
 
 - **Alert emails:** each one now ends with a link that stops it for the reader. It needs `PUBLIC_URL`. With that set,

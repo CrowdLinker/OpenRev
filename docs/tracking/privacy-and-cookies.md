@@ -51,7 +51,7 @@ In cookieless mode the browser stores no cookies and no visitor id.
 
 - **Visitor id:** computed on the server for each request as a SHA-256 hash of a random daily salt, your website id and domain, the visitor's IP address and user agent. Only a shortened hash is stored.
 - **Daily salt:** a new random salt is created every day (UTC) and deleted after 3 days, so the hash can't be recomputed afterwards and the same person gets a different id each day.
-- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), expiring after 30 minutes of inactivity.
+- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), replaced by a new one [when the visit ends](script-reference.md#when-a-visit-ends).
 
 ### Trade-offs
 
