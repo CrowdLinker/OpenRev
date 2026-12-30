@@ -309,10 +309,11 @@ describe("while it runs", () => {
     for (const [sql, params] of seen) {
       const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join("; ");
       expect(plan, sql).not.toMatch(/SCAN|TEMP B-TREE FOR ORDER BY/);
+      // Each visitor's own visits, not all of the website for each of them.
+      if (/FROM visitors v/.test(sql)) expect(plan).toMatch(/sessions_visitor \(site_id=\? AND visitor_id=\?\)/);
     }
-    // Of the visitors last seen just before the period, it reads their own visits.
     const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${counts[0][0]}`, counts[0][1] as never)).map((r) => r.detail).join("; ");
-    expect(plan).toMatch(/visitors_last_seen .*sessions_visitor /);
+    expect(plan).toMatch(/visitors_last_seen .*sessions_visitor \(site_id=\? AND visitor_id=\?\)/);
     invalidateSite("site");
   });
 });

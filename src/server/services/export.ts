@@ -91,14 +91,15 @@ const GOES_ON = 86_400_000;
  *
  * A visitor's row moves last_seen when a visit begins, and the visit has the last activity. So those last seen in the day
  * before the period are looked up in their visits.
+ *
+ * `+ 0`, or SQLite looks for each visitor through all visits of the website, by their last activity (as in stats.ts).
  */
 function visitors(site: Site, range: ExportRange, started: number): ExportSource {
   const to = Math.min(range.to, started);
   return {
-    // MAX rather than EXISTS: SQLite then goes by the visitor, not through all visits of the period.
     count: async (db) => Number((await db.first<{ n: number }>(
       `SELECT COUNT(*) AS n FROM visitors v WHERE v.site_id = ? AND v.last_seen >= ? AND v.first_seen < ? AND (v.last_seen >= ?
-         OR (SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id) >= ?)`,
+         OR (SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id) >= ?)`,
       [site.id, range.from - GOES_ON, to, range.from, range.from],
     ))?.n ?? 0),
     page: async (db, at, short) => {
@@ -108,7 +109,7 @@ function visitors(site: Site, range: ExportRange, started: number): ExportSource
       const read = await db.all<Record<string, unknown>>(
         `SELECT v.site_id, v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image, v.props,
                 CASE WHEN v.last_seen >= ? AND v.first_seen < ?
-                     THEN COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id), v.last_seen) END AS active
+                     THEN COALESCE((SELECT MAX(s.last_seen_at + 0) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id), v.last_seen) END AS active
          FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${size + 1}`,
         [range.from - GOES_ON, to, site.id, ...(at ? [at[1]] : [])],
       );
