@@ -60,7 +60,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
       Broken, slow and lost pages, the worst first. Page speed, session replay and heatmaps are there when you turn them on.
     </td>
     <td valign="top">
-      <h4>🪶 A 4.5 kB script</h4>
+      <h4>🪶 A 4.7 kB script</h4>
       Cookies, cookieless, or cookieless until consent. No third-party trackers. Coming from DataFast? It understands your existing calls.
     </td>
   </tr>
@@ -352,7 +352,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.7 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     C["Google Ads, Meta Ads,<br/>Search Console"] -- "costs and keywords" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
