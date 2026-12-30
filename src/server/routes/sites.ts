@@ -383,20 +383,28 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const body = await readJson<{ enabled?: boolean; new_address?: boolean }>(c);
     const db = c.get("rt").db;
-    const token = body.enabled ? (body.new_address === true ? null : site.share_token) ?? randomId(20) : null;
-    if (token && !canSeeRevenue) {
-      // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
-      // anyone else, the link is written only while the stored settings still hide revenue.
+    let token: string | null = null;
+    if (body.enabled) {
+      // The address is written only while the stored one is still the one read here: a slower request would otherwise
+      // bring back an address that was replaced or switched off meanwhile.
       for (let attempt = 0; ; attempt++) {
-        const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+        const stored = await db.first<{ settings: string; share_token: string | null }>("SELECT settings, share_token FROM sites WHERE id = ?", [site.id]);
         if (!stored) fail(404, "Website not found");
-        if (!(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
-        const res = await db.run("UPDATE sites SET share_token = ? WHERE id = ? AND settings = ?", [token, site.id, stored.settings]);
+        // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
+        // anyone else, the link is written only while the stored settings still hide revenue.
+        if (!canSeeRevenue && !(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
+        token = (body.new_address === true ? null : stored.share_token) ?? randomId(20);
+        const res = await db.run(`UPDATE sites SET share_token = ? WHERE id = ? AND COALESCE(share_token, '') = ?${canSeeRevenue ? "" : " AND settings = ?"}`, [
+          token,
+          site.id,
+          stored.share_token ?? "",
+          ...(canSeeRevenue ? [] : [stored.settings]),
+        ]);
         if (res.changes > 0) break;
         if (attempt === 2) fail(409, "The settings changed while saving. Reload and try again.");
       }
     } else {
-      await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+      await db.run("UPDATE sites SET share_token = NULL WHERE id = ?", [site.id]);
     }
     invalidateSite(site.id);
     // The live badge caches counts per token; drop them so an old address stops answering here at once. Every token is

@@ -126,7 +126,7 @@ You can switch a link off and on, give it a **New address** when it ended up wit
 other links and the public dashboard stay as they are. A link that was switched off, deleted or has ended answers as if
 it had never existed.
 
-The list shows how often each link was opened, and when last. That's all OpenRev keeps: nothing about who opened it. Your
+The list shows how often each link was opened, and when last. That's all OpenRev stores: nothing about who opened it. Your
 own visits count too, and loading the page again is another opening. The public dashboard's link has the same count, which
 starts when you update to a version that has it.
 

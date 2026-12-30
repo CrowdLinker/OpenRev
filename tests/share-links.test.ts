@@ -239,6 +239,61 @@ describe.each([
     expect((await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token).toBe(own);
   });
 
+  /** Runs `first` right before the next statement that starts with `sql`: another request that was a moment earlier. */
+  async function justBefore<T>(sql: string, first: () => Promise<unknown>, request: () => Promise<T>): Promise<T> {
+    const run = db.run;
+    db.run = async (statement, ...rest) => {
+      if (statement.startsWith(sql)) {
+        db.run = run;
+        await first();
+      }
+      return run.call(db, statement, ...rest);
+    };
+    try {
+      return await request();
+    } finally {
+      db.run = run;
+    }
+  }
+
+  it("never brings back an address that was replaced while another request was on its way", async () => {
+    const put = (token: string | null) => () => db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, siteId]);
+    const enable = (who = owner) => who(`/api/sites/${siteId}/share`, { body: { enabled: true } });
+    await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } });
+    for (const [n, who] of [owner, admin].entries()) {
+      const before = own;
+      const token = `replacedmeanwhile000${n}`;
+      const r = await justBefore("UPDATE sites SET share_token", put(token), () => enable(who));
+      expect(r.json.share_token).toBe(token);
+      expect((await visit(before)).status).toBe(404);
+      expect((await visit(token)).status).toBe(200);
+      own = token;
+      // Switched off meanwhile: a new address, not the old one.
+      const again = await justBefore("UPDATE sites SET share_token", put(null), () => enable(who));
+      expect(again.status).toBe(200);
+      expect(again.json.share_token).not.toBe(token);
+      expect((await visit(token)).status).toBe(404);
+      own = again.json.share_token;
+    }
+    // Switching off always works.
+    const off = await justBefore("UPDATE sites SET share_token", put("replacedmeanwhile0009"), () => owner(`/api/sites/${siteId}/share`, { body: { enabled: false } }));
+    expect(off.status).toBe(200);
+    expect((await visit("replacedmeanwhile0009")).status).toBe(404);
+    own = (await enable()).json.share_token;
+    await owner(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: false } } });
+  });
+
+  it("doesn't leave a link without tabs when two changes meet", async () => {
+    const link = await make({ sections: ["dashboard", "revenue"], revenue: true });
+    const onlyRevenue = () => db.run("UPDATE share_links SET sections = ? WHERE id = ?", ['["revenue"]', link.id]);
+    expect((await justBefore("UPDATE share_links", onlyRevenue, () => change(link.id, { revenue: false }))).status).toBe(409);
+    expect(await row(link.id)).toMatchObject({ sections: ["revenue"], revenue: true });
+    // Switching off isn't held up by another change.
+    const back = () => db.run("UPDATE share_links SET sections = ? WHERE id = ?", ['["dashboard"]', link.id]);
+    expect((await justBefore("UPDATE share_links", back, () => change(link.id, { active: false }))).status).toBe(200);
+    expect((await visit(link.token)).status).toBe(404);
+  });
+
   it("asks for the password before anything else, and takes the key only for that link and that password", async () => {
     const link = await make({ password: "correct horse", sections: ["dashboard"] });
     const other = await make({ password: "correct horse", name: "Other" });

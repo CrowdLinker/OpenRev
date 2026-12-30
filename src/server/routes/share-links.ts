@@ -164,7 +164,15 @@ export function shareLinkRoutes() {
     if (columns.length) {
       // Someone may have turned revenue on since the row was read: then this member may not change it.
       const guard = canSeeRevenue || onlyOff ? "" : " AND show_revenue = 0";
-      const saved = await db.run(`UPDATE share_links SET ${columns.map((k) => `${k} = ?`).join(", ")} WHERE id = ? AND site_id = ?${guard}`, [...columns.map((k) => next[k] ?? null), row.id, site.id]);
+      // And the tabs were checked together with revenue, so neither may have changed since.
+      const checked = next.sections !== undefined || next.show_revenue !== undefined;
+      const same = checked ? " AND sections = ? AND show_revenue = ?" : "";
+      const saved = await db.run(`UPDATE share_links SET ${columns.map((k) => `${k} = ?`).join(", ")} WHERE id = ? AND site_id = ?${guard}${same}`, [
+        ...columns.map((k) => next[k] ?? null),
+        row.id,
+        site.id,
+        ...(checked ? [row.sections, row.show_revenue] : []),
+      ]);
       if (!saved.changes) fail(409, "The link changed while saving. Reload and try again.");
       clearBadgeCache();
     }

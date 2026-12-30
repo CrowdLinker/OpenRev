@@ -15,7 +15,12 @@ export function keepShareKey(token: string, key: string) {
   }
 }
 
-/** The headers a request to `path` needs because of that. */
+/** The link was closed, or its password changed, while its page was open: the page checks and closes (pages/Share.tsx). */
+export function noticeClosedLink(path: string, status: number, data: unknown) {
+  if (path.startsWith("/api/share/") && (status === 404 || (data as { password?: boolean } | null)?.password)) window.dispatchEvent(new CustomEvent("openrev:share-closed"));
+}
+
+/** The headers a request to `path` needs because of the key. */
 export function shareHeaders(path: string): Record<string, string> {
   const token = /^\/api\/share\/([^/?]+)\//.exec(path)?.[1];
   if (!token) return {};

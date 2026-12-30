@@ -1,5 +1,5 @@
 import { ExternalLink, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, useApi, type ApiState } from "../lib/api";
 import { url } from "../lib/base";
 import { useSite } from "../lib/context";
@@ -129,8 +129,9 @@ export function ShareLinks({ site, list }: { site: Site; list: ApiState<ShareLin
   const instance = useApi<Instance>("/api/instance");
   const demo = !!instance.data?.demoMode;
   const base = `/api/sites/${site.id}/share-links`;
-  const done = () => {
-    setEditing(undefined);
+  /** `open`: the form that saved is still there. If not, another may be, with something typed in it. */
+  const done = (open: boolean) => {
+    if (open) setEditing(undefined);
     list.reload();
   };
   const links = list.data?.links;
@@ -229,7 +230,7 @@ function LinkRow({ base, link, demo, onEdit, onChange }: { base: string; link: S
   );
 }
 
-function LinkForm({ base, link, demo, onDone, onCancel }: { base: string; link?: ShareLink; demo: boolean; onDone: () => void; onCancel: () => void }) {
+function LinkForm({ base, link, demo, onDone, onCancel }: { base: string; link?: ShareLink; demo: boolean; onDone: (open: boolean) => void; onCancel: () => void }) {
   const { canSeeRevenue } = useSite();
   const [name, setName] = useState(link?.name ?? "");
   const [sections, setSections] = useState<ShareSection[]>(link?.sections ?? ["dashboard"]);
@@ -240,6 +241,11 @@ function LinkForm({ base, link, demo, onDone, onCancel }: { base: string; link?:
   const [noPassword, setNoPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
   const dayBefore = link?.expires_at ? day(link.expires_at) : "";
   const save = async () => {
     setBusy(true);
@@ -257,7 +263,7 @@ function LinkForm({ base, link, demo, onDone, onCancel }: { base: string; link?:
           ...(password ? { password } : noPassword ? { password: null } : {}),
         },
       });
-      onDone();
+      onDone(open.current);
     } catch (err) {
       setError(err);
       setBusy(false);
