@@ -7,6 +7,7 @@ import { healthDue } from "./health";
 import { siteChecksDue } from "./health-check";
 import { PICTURE_WAIT_MS } from "./heat-pictures";
 import { answersKept } from "./form-answers";
+import { listsWanted } from "./crawler-lists";
 import { foldDue } from "./heatmap";
 import { errorsKept } from "./page-errors";
 import { UPLOAD_MS } from "./replay";
@@ -34,6 +35,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     "heat-delete": { sql: "SELECT 1 FROM heat_pictures WHERE deleted_at IS NOT NULL AND deleted_at < ?", params: [now - PICTURE_WAIT_MS] },
     heatmaps: foldDue(rt, now),
     forms: answersKept,
+    "crawler-lists": listsWanted,
     "failed-payments": either(failedDue(rt, now), failedAlertsWaiting),
     errors: errorsKept,
     health: either(healthDue(now), waitingAlerts),

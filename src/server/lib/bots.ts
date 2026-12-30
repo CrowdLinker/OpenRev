@@ -1,3 +1,5 @@
+import { CRAWLER_PATTERN } from "./crawlers";
+
 const BOT_PATTERN = new RegExp(
   [
     "bot\\b",
@@ -55,22 +57,8 @@ const BOT_PATTERN = new RegExp(
     "mj12",
     "dotbot",
     "petalbot",
-    "bytespider",
-    "gptbot",
-    "chatgpt-user",
-    "oai-searchbot",
-    "claudebot",
     "claude-web",
-    "anthropic-ai",
-    "perplexitybot",
-    "perplexity-user",
-    "ccbot",
-    "amazonbot",
-    "applebot",
-    "yandexbot",
     "yandex.com/bots",
-    "baiduspider",
-    "duckduckbot",
     "sogou",
     "exabot",
     "ia_archiver",
@@ -101,6 +89,8 @@ const BOT_PATTERN = new RegExp(
     "validator",
     "monitoring",
     "preview",
+    // The crawlers that OpenRev counts apart. Add new ones there.
+    CRAWLER_PATTERN,
   ].join("|"),
   "i",
 );

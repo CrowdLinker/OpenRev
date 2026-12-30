@@ -79,6 +79,7 @@ export async function aiPages(db: Database, q: StatsQuery, opts: { timezone: str
   const days = [startOfLocalDay(opts.timezone, from), zonedTime(opts.timezone, last.year, last.month, last.day + 1)];
   const landing = "COALESCE(s.entry_page, '/')";
 
+  // `hits > 0`: a page that only fake crawlers asked for has a row too.
   const parts = [
     `SELECT LOWER(c.path) AS page, c.path AS path,
             CASE WHEN c.bot NOT IN (${named("ai_search")}, ${named("ai_user")}) THEN c.hits ELSE 0 END AS ai_training,
@@ -86,7 +87,7 @@ export async function aiPages(db: Database, q: StatsQuery, opts: { timezone: str
             CASE WHEN c.bot IN (${named("ai_user")}) THEN c.hits ELSE 0 END AS ai_user,
             0 AS visitors, 0 AS sessions, 0 AS customers, 0 AS revenue
      FROM crawler_stats c
-     WHERE c.site_id = ? AND c.ts >= ? AND c.ts < ? AND c.bot NOT IN (${named("search")})
+     WHERE c.site_id = ? AND c.ts >= ? AND c.ts < ? AND c.hits > 0 AND c.bot NOT IN (${named("search")})
        AND NOT (${FILES.map((f) => `LOWER(c.path) LIKE '%.${f}'`).join(" OR ")})`,
     `SELECT LOWER(${landing}), MAX(${landing}), 0, 0, 0, COUNT(DISTINCT s.visitor_id), COUNT(*), 0, 0
      FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ? AND s.channel = 'AI'
