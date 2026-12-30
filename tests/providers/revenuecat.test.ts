@@ -130,7 +130,7 @@ describe("RevenueCat events", () => {
 
   it("RENEWAL is a renewal, or a new sale after a trial", async () => {
     expect((await parse("RENEWAL", { is_trial_conversion: false })).payments[0]).toMatchObject({ type: "renewal", subscriptionFirst: true });
-    expect((await parse("RENEWAL", { is_trial_conversion: true })).payments[0]).toMatchObject({ type: "new", subscriptionFirst: false });
+    expect((await parse("RENEWAL", { is_trial_conversion: true })).payments[0]).toMatchObject({ type: "new" });
     expect(await parse("RENEWAL", unpaid)).toMatchObject({ payments: [], links: [{ billedAt: START, partialTax: 1 }], ignored: expect.any(String) });
   });
 
@@ -304,6 +304,54 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     }
   });
 
+  it("counts the same share of a sale that arrives after its refund", async () => {
+    for (const store of ["APP_STORE", "STRIPE"]) {
+      for (const [before, after, amount] of [["proceeds", "gross", 629], ["gross", "proceeds", 999]] as const) {
+        const r = await setUp();
+        const late = START + 40 * DAY;
+        await r.configure({ revenue: before });
+        await r.send(event("CANCELLATION", { store, cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + DAY }), START + DAY);
+        await r.configure({ revenue: after });
+        await r.send(event("INITIAL_PURCHASE", { store }), late);
+        // A later payment has nothing to do with that refund, also when Stripe's id is the same.
+        await r.send(event("RENEWAL", { store, purchased_at_ms: START + 30 * DAY, ...(store === "STRIPE" ? {} : { transaction_id: "1001" }) }), late);
+        expect((await r.payments()).map((p) => Number(p.amount)), `${store} ${before}`).toEqual([amount, -amount, after === "gross" ? 999 : 629]);
+      }
+    }
+  });
+
+  it("keeps the latest of refunds and reversals, in any order and at the same time", async () => {
+    const refund = (hours: number) => event("CANCELLATION", { cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + hours * 3_600_000 });
+    const reversed = (hours: number) => event("REFUND_REVERSED", { event_timestamp_ms: START + hours * 3_600_000 });
+    const late = START + 2 * DAY;
+    const again = await setUp();
+    await again.send(event("INITIAL_PURCHASE"));
+    for (const e of [refund(1), refund(3), reversed(2)]) await again.send(e, late);
+    expect((await again.payments()).map((p) => Number(p.amount))).toEqual([999, -999]);
+
+    for (const both of [[refund(1), reversed(2)], [reversed(2), refund(1)]]) {
+      const r = await setUp();
+      await r.send(event("INITIAL_PURCHASE"));
+      // Both read before either is stored.
+      const db = r.rt.db;
+      const batch = db.batch.bind(db);
+      let waiting: (() => void)[] = [];
+      db.batch = async (statements) => {
+        if (statements.some((s) => s.sql.startsWith("INSERT INTO payments ")) && waiting.length < 2) {
+          await new Promise<void>((go) => {
+            waiting.push(go);
+            if (waiting.length === 2) waiting.forEach((g) => g());
+          });
+        }
+        return batch(statements);
+      };
+      await Promise.all(both.map((e) => r.send(e, late)));
+      expect(waiting).toHaveLength(2);
+      expect((await r.payments()).map((p) => Number(p.amount)).sort()).toEqual([0, 999]);
+      waiting = [];
+    }
+  });
+
   it("spreads yearly and weekly plans over months", async () => {
     const r = await setUp();
     await r.send(event("INITIAL_PURCHASE", { expiration_at_ms: START + 365 * DAY, price: 120, price_in_purchased_currency: 120 }));
@@ -353,6 +401,26 @@ describe.each(DATABASES)("RevenueCat through the app (%s)", (_name, makeDb) => {
     const reinstalled = { subscriber_attributes: { openrev_visitor_id: { value: "visitor-reinstalled" } } };
     await r.send(event("RENEWAL", at(30, "1001", reinstalled)));
     expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"]]);
+  });
+
+  it("moves a renewal and its refund to the first purchase when that arrives after them", async () => {
+    const r = await setUp();
+    await r.visit(START + 20 * DAY, "visitor-reinstalled", "session-2", "google");
+    const reinstalled = { subscriber_attributes: { openrev_visitor_id: { value: "visitor-reinstalled" } } };
+    const late = START + 40 * DAY;
+    await r.send(event("RENEWAL", at(30, "1001", reinstalled)), late);
+    await r.send(event("CANCELLATION", at(30, "1001", { ...reinstalled, cancel_reason: "CUSTOMER_SUPPORT", price: -9.99, price_in_purchased_currency: -9.99, event_timestamp_ms: START + 31 * DAY })), late);
+    expect(await r.list()).toEqual([["renewal", 999, "google"], ["refund", -999, "google"]]);
+    await r.send(event("INITIAL_PURCHASE"), late);
+    expect(await r.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "newsletter"], ["refund", -999, "newsletter"]]);
+
+    // What the owner set by hand stays.
+    const hand = await setUp();
+    await hand.visit(START + 20 * DAY, "visitor-reinstalled", "session-2", "google");
+    await hand.send(event("RENEWAL", at(30, "1001", reinstalled)), late);
+    await hand.rt.db.run("UPDATE payments SET match_set_by = id WHERE site_id = ?", [hand.siteId]);
+    await hand.send(event("INITIAL_PURCHASE"), late);
+    expect(await hand.list()).toEqual([["new", 999, "newsletter"], ["renewal", 999, "google"]]);
   });
 
   it("finds someone by the user id of identify, if one visitor alone has it", async () => {

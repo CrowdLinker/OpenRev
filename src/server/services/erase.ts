@@ -456,10 +456,10 @@ async function erasedTokens(db: Database, siteId: string, payments: NormalizedPa
   const strong = await Promise.all(
     payments.map((p) => {
       const email = p.email?.slice(0, 254);
-      return scramble(key, [...paymentKeys(p), ...(p.userIds ?? []).map((id) => `user:${id}`), ...(email ? identityKeys(p.visitorId, email) : [])]);
+      return scramble(key, [...paymentKeys(p), ...(p.userIds ?? []).flatMap((id) => identityKeys(p.visitorId, null, id)), ...(email ? identityKeys(p.visitorId, email) : [])]);
     }),
   );
-  const weak = await Promise.all(payments.map((p) => scramble(key, p.visitorId && !p.email ? identityKeys(p.visitorId) : [])));
+  const weak = await Promise.all(payments.map((p) => scramble(key, p.visitorId && !p.email && !p.userIds?.length ? identityKeys(p.visitorId) : [])));
   const listed = await tokensOf(db, siteId, [...strong.flat(), ...weak.flat()]);
   return Promise.all(
     payments.map(async (p, i) => {

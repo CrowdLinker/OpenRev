@@ -191,7 +191,7 @@ export function parseRevenueCatEvent(body: Obj, config: ProviderConfig = {}): Pr
         timestamp,
         ...who,
         // Reinstalling the app makes a new visitor, whose id then replaces the one that was there at the purchase.
-        subscriptionFirst: renewal,
+        subscriptionFirst: true,
         ref: ownId ? null : transaction,
         subscriptionId,
         interval: subscriptionId ? intervalFromPeriod(boughtAt, until) : null,

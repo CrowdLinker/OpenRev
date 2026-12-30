@@ -233,6 +233,8 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await identify("visitor-laptop", { userId: "usr-carl", name: "Carl", email: "carl@example.com" });
     expect(await count("visitors", "name = 'Carl'")).toBe(1);
     expect(await pay("tx-carl", { visitorId: "visitor-laptop", email: "carl@example.com", name: "Carl" })).toMatchObject({ name: "Carl", visitor_id: "visitor-laptop" });
+    // An app's payment may name them by their user id alone.
+    expect(await pay("tx-app", { visitorId: "visitor-laptop", userIds: ["usr-carl"], customerId: "cus_carl" })).toMatchObject({ customer_id: "cus_carl", visitor_id: "visitor-laptop" });
     // Without any name it could be either.
     expect((await pay("tx-who", { visitorId: "visitor-laptop", name: "Jane Doe" })).name).toBeNull();
   });

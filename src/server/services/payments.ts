@@ -5,7 +5,7 @@ import { isBillingUnit, type BillingInterval } from "../lib/billing";
 import { convertMinor, getRates, isValidCurrency } from "../lib/currency";
 import { isValidClientId, uuid } from "../lib/ids";
 import { unnamePayments, withoutErased } from "./erase";
-import { followCustomer, leaveToJob, soldOutside } from "./link";
+import { followCustomer, leaveToJob, soldOutside, renewalsFollowFirst } from "./link";
 import { keepReason, type MatchMethod, type MatchReason, type PaymentOrigin } from "./match";
 import type { Site } from "./sites";
 
@@ -53,12 +53,13 @@ export interface NormalizedPayment {
   latestWins?: boolean;
   /**
    * The part of `amount` that counts as revenue, such as what an app store leaves (0 to 1). A refund counts the part that
-   * its sale was stored with, so that a setting changed in between doesn't take back more or less than was counted.
+   * its sale was stored with, or the sale the part of a refund that came before it, so that a setting changed in between
+   * doesn't take back more or less than was counted.
    */
   share?: number;
   /** The app's own ids of the buyer. They match the user id of `identify`, if one visitor alone has it. */
   userIds?: string[];
-  /** For a renewal: who made the subscription's first payment counts before `visitorId`, which may have changed since. */
+  /** Renewals belong to whoever made the subscription's first payment, before `visitorId`, which may have changed since. */
   subscriptionFirst?: boolean;
   /** Made in the provider's test mode. Only set when the provider says so: a real sale is never taken for a test. */
   test?: boolean;
@@ -203,7 +204,7 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
   // app's own user id instead of OpenRev's (Stripe's client_reference_id, a generic `visitor_id` metadata key), and
   // trusting it would skip the success-page hint, the customer and the email that do identify the visitor.
   const given = isValidClientId(p.visitorId) ? p.visitorId : null;
-  if (p.subscriptionFirst && p.subscriptionId) {
+  if (p.subscriptionFirst && p.type === "renewal" && p.subscriptionId) {
     const first = await db.first<{ visitor_id: string }>(
       `SELECT visitor_id FROM payments WHERE site_id = ? AND provider = ? AND subscription_id = ? AND type <> 'refund' AND ${NOT_BY_HAND} AND ${knownVisitorSql("payments")} ORDER BY ts ASC LIMIT 1`,
       [site.id, p.provider, p.subscriptionId.slice(0, 200)],
@@ -259,6 +260,31 @@ export async function resolveVisitor(db: Database, site: Site, p: NormalizedPaym
   return { visitorId: given, method: null };
 }
 
+/** The part of the amount that counts: the same for a sale and its refund, whichever is stored first. */
+async function countedShare(db: Database, siteId: string, p: NormalizedPayment, share: number, ts: number, existing: PaymentRow | null | undefined): Promise<number> {
+  let other: { counted_share: number | null } | null | undefined;
+  if (p.type !== "refund") {
+    // A refund that no stored sale had: it's from after this one, and has an amount (0: the store took the refund back).
+    const ids = [p.transactionId.slice(0, 200), p.ref?.slice(0, 200) ?? ""];
+    if (!existing) {
+      other = await db.first(
+        `SELECT counted_share FROM payments WHERE site_id = ? AND provider = ? AND type = 'refund' AND refund_of IN (?, ?) AND refund_of <> '' AND amount <> 0 AND ts >= ?
+            AND NOT EXISTS (SELECT 1 FROM payments s WHERE s.site_id = payments.site_id AND s.provider = payments.provider AND s.type <> 'refund'
+                              AND (s.transaction_id = payments.refund_of OR s.ref = payments.refund_of))
+          ORDER BY ts DESC LIMIT 1`,
+        [siteId, p.provider, ...ids, ts],
+      );
+    }
+  } else if (p.relatedTransactionId) {
+    // By another id, a subscription can have several payments: the latest is the one given back.
+    other = await db.first(
+      "SELECT counted_share FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND type <> 'refund' ORDER BY ts DESC LIMIT 1",
+      [siteId, p.provider, p.relatedTransactionId, p.relatedTransactionId],
+    );
+  }
+  return other ? Number(other.counted_share ?? 1) : share;
+}
+
 export interface RecordResult {
   payment: PaymentRow;
   created: boolean;
@@ -281,23 +307,14 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   if (!isValidCurrency(currency)) throw new Error(`Invalid currency: ${input.currency}`);
   if (!input.transactionId) throw new Error("transactionId is required");
   const ts = input.timestamp && Number.isFinite(input.timestamp) ? Math.round(input.timestamp) : Date.now();
-  let share = input.share ?? 1;
-  if (input.share !== undefined && input.type === "refund" && input.relatedTransactionId) {
-    // By another id, a subscription can have several payments: the latest is the one given back.
-    const sale = await db.first<{ counted_share: number | null }>(
-      "SELECT counted_share FROM payments WHERE site_id = ? AND provider = ? AND (transaction_id = ? OR ref = ?) AND type <> 'refund' ORDER BY ts DESC LIMIT 1",
-      [site.id, input.provider, input.relatedTransactionId, input.relatedTransactionId],
-    );
-    if (sale) share = sale.counted_share === null ? 1 : Number(sale.counted_share);
-  }
-  const amountAbs = Math.abs(Math.round(input.amount * share));
-  const signed = input.type === "refund" ? -amountAbs : amountAbs;
-
   const txId = input.transactionId.slice(0, 200);
   const existing = await db.first<PaymentRow>(
     "SELECT * FROM payments WHERE site_id = ? AND provider = ? AND transaction_id = ?",
     [site.id, input.provider, txId],
   );
+  const share = input.share === undefined ? 1 : await countedShare(db, site.id, input, input.share, ts, existing);
+  const amountAbs = Math.abs(Math.round(input.amount * share));
+  const signed = input.type === "refund" ? -amountAbs : amountAbs;
 
   let visitorId = existing?.visitor_id ?? null;
   let method: MatchMethod | null = null;
@@ -312,7 +329,8 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
   }
   // The time the row keeps after this write: a redelivery keeps the stored one, unless a cumulative amount changed
   // (below). Sessions are credited from it, not from when the webhook was replayed.
-  const replaces = !!existing && !!input.cumulative && Number(existing.amount) !== signed && !(input.latestWins && ts < Number(existing.ts));
+  const replaces =
+    !!existing && !!input.cumulative && (input.latestWins ? ts > Number(existing.ts) || (ts === Number(existing.ts) && Number(existing.amount) !== signed) : Number(existing.amount) !== signed);
   const keptTs = existing && !replaces ? Number(existing.ts) : ts;
   let sessions: AttributionSessions = {
     first: existing?.first_session_id ?? null,
@@ -430,7 +448,16 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
       params: [email, input.name ?? null, site.id, visitorId],
     });
   }
-  if (existing && replaces) {
+  if (input.cumulative && input.latestWins) {
+    // Decided by the write, not by what was read before it: two events for the same payment can be handled at once. The
+    // time moves on with an equal amount too, or an event from in between would still replace it.
+    statements.push({
+      sql: `UPDATE payments SET amount = ?, revenue = ?, ts = ?, counted_share = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END,
+              checked_as = CASE WHEN amount <> ? AND checked_as IN ('link', 'plain') THEN 'different' ELSE checked_as END
+             WHERE site_id = ? AND provider = ? AND transaction_id = ? AND (ts < ? OR (ts = ? AND amount <> ?))`,
+      params: [signed, revenue, ts, share === 1 ? null : share, input.type, currency, input.receivedVia ?? null, signed, site.id, input.provider, txId, ts, ts, signed],
+    });
+  } else if (existing && replaces) {
     // The provider listed the old amount (seller-report-check.ts), so the new one isn't found there until it's looked up again. A test stays one.
     statements.push({
       sql: `UPDATE payments SET amount = ?, revenue = ?, ts = ?, received_via = CASE WHEN type = ? AND currency = ? THEN ? ELSE received_via END,
@@ -463,6 +490,7 @@ export async function recordPayment(rt: Runtime, site: Site, sent: NormalizedPay
     txId,
   ])) as PaymentRow;
   const created = !existing && payment.id === id;
+  if (input.subscriptionFirst && payment.last_session_id && !existing?.last_session_id) await renewalsFollowFirst(db, site.id, payment);
   if (opts.explain === false || payment.match_set_by) return { payment, created };
   if (payment.last_session_id && existing?.last_session_id) return { payment, created };
   if (await followCustomer(rt, site, payment, input.relatedTransactionId?.slice(0, 200))) {
