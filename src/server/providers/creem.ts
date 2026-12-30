@@ -1,5 +1,6 @@
 import { intervalFromPeriod, parseInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
+import { normalizeProducts, productField, type Product, type Sold } from "./products";
 import type { PaymentProvider, ProviderResult, WebhookRequest } from "./types";
 import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
@@ -88,6 +89,32 @@ function subscriptionPayment(s: Obj, eventCreated?: unknown): NormalizedPayment 
   };
 }
 
+const PRODUCT_ID = "prod_d1AY2Sadk9YAvLI0pj97f";
+
+/** Creem gives a product as an object or as its id. The first one that's there counts. */
+const productIn = (...from: unknown[]): Product[] => {
+  for (const p of from as Obj[]) {
+    const id = str(p?.id) ?? str(p);
+    if (id) return [{ id, name: str(p?.name) }];
+  }
+  return [];
+};
+
+/** What an event is for. Creem sells one product at a time, and every event names it. */
+function soldIn(event: Obj): Sold | undefined {
+  const type = String(event.eventType || event.type || "");
+  const o: Obj = event.object ?? {};
+  if (type === "checkout.completed") return { what: "payment", products: productIn(o.product, o.order?.product) };
+  if (type === "refund.created") return { what: "refund", products: productIn(o.order?.product, o.checkout?.product, o.subscription?.product) };
+  if (!type.startsWith("subscription.")) return undefined;
+  const at = toMs(event.created_at);
+  return {
+    what: type === "subscription.paid" ? "payment" : "subscription",
+    products: productIn(o.product, o.items?.[0]?.product_id),
+    ...(o.id && at ? { subscription: { id: String(o.id), at } } : {}),
+  };
+}
+
 export function parseCreemEvent(event: Obj): ProviderResult {
   const type = String(event.eventType || event.type || "");
   const o: Obj = event.object ?? {};
@@ -152,6 +179,9 @@ export function parseCreemEvent(event: Obj): ProviderResult {
       if (o.id && started) links.push({ transactionId: `trial_${o.id}`, subscriptionId: String(o.id), trialEndedAt: started });
       break;
     }
+    // Only says which product the subscription is for now, for "Products to count".
+    case "subscription.update":
+      break;
     case "subscription.scheduled_cancel":
       goals.push(subGoal("subscription_cancel_scheduled"));
       break;
@@ -180,8 +210,9 @@ export const creem: PaymentProvider = {
       secret: true,
       help: "Creem → Developers → Webhooks → your webhook → Signing secret.",
     },
+    productField("Creem", PRODUCT_ID, (value) => normalizeProducts(value, "Creem", PRODUCT_ID, /^prod_[A-Za-z0-9]+$/), "To copy an id: Creem → Products → the product → Copy ID."),
   ],
-  events: ["checkout.completed", "subscription.paid", "refund.created", "subscription.trialing", "subscription.scheduled_cancel", "subscription.canceled"],
+  events: ["checkout.completed", "subscription.paid", "refund.created", "subscription.update", "subscription.trialing", "subscription.scheduled_cancel", "subscription.canceled"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
 
   marksTests: true,
@@ -199,6 +230,6 @@ export const creem: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parseCreemEvent(event), test: ["test", "sandbox"].includes(event.object?.mode) };
+    return { ...parseCreemEvent(event), sold: soldIn(event), test: ["test", "sandbox"].includes(event.object?.mode) };
   },
 };

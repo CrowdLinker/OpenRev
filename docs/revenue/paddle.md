@@ -15,6 +15,7 @@ Paste one API key, and OpenRev makes the webhook in Paddle itself (Paddle calls 
    | **Transactions: Read** | `transaction.read` | Past payments (optional) |
    | **Adjustments: Read** | `adjustment.read` | Past refunds (optional) |
    | **Customers: Read** | `customer.read` | The buyers' emails, which can link past payments to visits (optional). An import needs all three |
+   | **Products: Read** | `product.read` | Picking the [products to count](#products-to-count) by name (optional) |
 
 3. Paste the key (`pdl_live_apikey_…`) and click **Connect**. OpenRev refuses Paddle's old keys without a prefix, because they have full access to your account.
 4. Click **Import history** if you want your past payments too.
@@ -118,6 +119,16 @@ await fetch("https://api.paddle.com/transactions", {
   }),
 });
 ```
+
+## Products to count
+
+If one Paddle account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Paddle:
+
+- Paddle's sales name their products, so you don't need a key. With one, you can pick products by name.
+- A refund names only its sale. If that sale isn't stored here, OpenRev looks it up with your key. Without a key, such a refund is left out.
+- A subscription that moves to a product of another website ends here as soon as Paddle bills the change. If you don't bill it at once, that's the next renewal.
+- Something extra on a subscription, such as an add-on, is a product of its own. List it too.
+- An id looks like `pro_01h1vjes1y163xfj1rh1tkfb65`. In Paddle, open **Catalog → Products**. The id of a price (`pri_…`) doesn't work.
 
 ## How payments are counted
 

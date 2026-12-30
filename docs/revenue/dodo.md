@@ -15,10 +15,11 @@ Paste one API key, and OpenRev makes the webhook in Dodo Payments itself, with t
    | **Payments** | **Read** | Past payments (optional) |
    | **Refunds** | **Read** | Past refunds (optional) |
    | **Subscriptions** | **Read** | How often past subscriptions bill, for [MRR](README.md) (optional) |
+   | **Products** | **Read** | Picking the [products to count](#products-to-count) by name (optional) |
 
 3. Leave **IP Allowlist** empty, unless your OpenRev always has the same address on the internet.
 4. Paste the key (`dodo_live_…`) and click **Connect**.
-5. Click **Import history** if you want your past payments too. The import needs all three **Read** rows.
+5. Click **Import history** if you want your past payments too. The import needs **Payments**, **Refunds** and **Subscriptions**.
 
 Then [pass the visitor id at checkout](#2-pass-the-visitor-id-at-checkout).
 
@@ -113,6 +114,16 @@ Overlay/inline checkout opens a checkout session created on your server, so pass
 ### Success page detection
 
 Dodo appends `?payment_id=…&status=succeeded` to your return/redirect URL. If that page runs the OpenRev script, the tracker reports the payment id and OpenRev links the payment to the visitor even without metadata.
+
+## Products to count
+
+If one Dodo Payments account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Dodo Payments:
+
+- **It needs a key**, also when you connect by hand. A one-time sale names its products, but a subscription's payment doesn't, so OpenRev asks which product the subscription is for. The key needs **Payments: Read** and **Subscriptions: Read**. OpenRev checks that when you save the list. To pick products by name, also add **Products: Read**.
+- **If Dodo Payments doesn't answer**, or the key stops working, OpenRev answers the webhook with an error. The connection shows it, and Dodo Payments sends the sale again.
+- A subscription that moves to a product of another website ends here with its first payment for that product.
+- **Import history** goes by the product a subscription has today, also for its older payments. Payments that are stored already stay.
+- An id looks like `pdt_0NbHLBjcDnVvJwBsLhGQj`. In Dodo Payments, open **Products**.
 
 ## How payments are counted
 

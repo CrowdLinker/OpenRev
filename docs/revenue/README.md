@@ -70,7 +70,7 @@ Members who can't see revenue don't see it, and neither do share links.
 
 ## Several products in one account
 
-One account at your payment provider can sell for several websites, two apps for example. Each website that's connected to it then gets the sales of both. **Products to count** tells a website which products are its own. It works with [Stripe](stripe.md#products-to-count) and [Polar](polar.md#several-products-in-one-organization).
+One account at your payment provider can sell for several websites, two apps for example. Each website that's connected to it then gets the sales of both. **Products to count** tells a website which products are its own. It works with [Stripe](stripe.md#products-to-count), [Polar](polar.md#several-products-in-one-organization), [Paddle](paddle.md#products-to-count), [Dodo Payments](dodo.md#products-to-count) and [Creem](creem.md#products-to-count).
 
 Connect each website, and set its products under **Settings → Revenue**, while you connect or later with **Edit**. If OpenRev has a key, click **Pick from your products** and choose them by name. You can also paste their ids, one per line or separated by commas. List every product of the website, up to 50: monthly and yearly plans, one-time offers, add-ons. Leave the list empty to count everything.
 
