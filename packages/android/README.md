@@ -36,40 +36,21 @@ cd packages/android
 - `Client.kt` does the work and knows nothing about Android. The Swift SDK's `Client.swift` is the same, step by step,
   and both run the [shared cases](../sdk-cases): change them together.
 - [`sample`](sample) is a Compose app with Jetpack Navigation. Its release build is shrunk by R8, like a published app.
+- To try a change in an app of yours, run `./gradlew :openrev:publishToMavenLocal`. In the app's `settings.gradle.kts`,
+  put `mavenLocal { content { includeGroup("io.github.crowdlinker") } }` before the other repositories.
 
 ## Releasing
 
-The library is `io.github.crowdlinker:openrev-android` on Maven Central. Its versions don't follow OpenRev's.
+The library is `io.github.crowdlinker:openrev-android` in our own Maven repository, `https://openrev.si/maven`. Its
+versions don't follow OpenRev's. Releasing needs no signing key, and no account with a package registry.
 
-**Once:**
-
-1. Sign in to [central.sonatype.com](https://central.sonatype.com) and register the namespace `io.github.crowdlinker`
-   under **Namespaces**. To verify it, Central asks for a public repository with a name it gives you, in the CrowdLinker
-   organization on GitHub. Delete it afterwards.
-2. Make a user token under **View Account → Generate User Token**.
-3. Make a signing key, and send its public half to a key server:
-
-   ```bash
-   gpg --full-generate-key                                      # RSA, 4096 bits, with a passphrase
-   gpg --list-secret-keys --keyid-format long                   # the key id comes after "rsa4096/"
-   gpg --keyserver keyserver.ubuntu.com --send-keys <key id>
-   ```
-
-**For each release:**
+**A published version never changes.** Apps and caches keep its files. To fix something, release the next version.
 
 1. Raise `version` in [`openrev/build.gradle.kts`](openrev/build.gradle.kts) and `VERSION` in `OpenRev.kt` (the build
-   compares them), and the version in the [guide](../../docs/tracking/android.md) and the dashboard
-   (`src/dashboard/components/MobileApps.tsx`). Merge it.
-2. On `main`, with the token and the key in the environment, never in a file of the repository:
-
-   ```bash
-   export ORG_GRADLE_PROJECT_mavenCentralUsername=…  ORG_GRADLE_PROJECT_mavenCentralPassword=…
-   export ORG_GRADLE_PROJECT_signingInMemoryKey="$(gpg --armor --export-secret-keys <key id>)"
-   export ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=…
-   ./gradlew :openrev:publishToMavenCentral
-   ```
-
-3. Under **Deployments** on central.sonatype.com, check the files and press **Publish**. A published version can't be
-   changed or deleted.
-
-After the first release, replace the "isn't on Maven Central yet" steps in the guide with the dependency alone.
+   compares them). Merge it.
+2. The workflow [Android SDK](../../.github/workflows/android-sdk.yml) tests and builds the library on `main`. When it's
+   green, its artifact `android-library` has the files to publish. Never publish a build from your own computer.
+3. A maintainer adds those files to `https://openrev.si/maven`, with their checksums.
+4. When the new version can be downloaded, raise it in the [guide](../../docs/tracking/android.md), the dashboard
+   (`src/dashboard/components/MobileApps.tsx`) and the comment in
+   [`sample/build.gradle.kts`](sample/build.gradle.kts).

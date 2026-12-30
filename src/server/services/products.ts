@@ -88,6 +88,9 @@ async function decide(db: Database, siteId: string, provider: string, config: Pr
     (m) => `SELECT DISTINCT subscription_id FROM payments WHERE site_id = ? AND provider = ? AND subscription_id IN (${m})`,
     [siteId, provider],
   );
+  // Or one that's counted in the same page of an import.
+  const waiting = new Set(unknown.map(({ i }) => i));
+  for (const [i, e] of entries.entries()) if (e.type && e.type !== "refund" && !out[i] && !waiting.has(i) && e.subscriptionId) subscriptions.add(e.subscriptionId.slice(0, 200));
   for (const { i, reason, products } of unknown)
     if (!has(visitors, entries[i].visitorId) && !has(subscriptions, entries[i].subscriptionId)) out[i] = { reason, products };
   return out;
