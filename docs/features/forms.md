@@ -70,6 +70,10 @@ An answer never changes a source by itself. If a sale has no source, open it und
 
 **Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file, the newest 100,000 at most. If there are more, the file's name ends in `newest-100000`.
 
+### Alerts
+
+Get a message for every new answer, or only for low scores or one option: add a **New answer to a form** alert in **Settings → Alerts**. [More about it](alerts.md#new-answers).
+
 ### API and assistants
 
 The [API](../api/README.md#forms) reads results and single answers, and can delete an answer. [Assistants](../guides/assistants.md) read the results. They only read what people wrote if you tick **Written answers** when you connect them.

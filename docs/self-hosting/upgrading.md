@@ -16,8 +16,8 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ### After 0.4.0: what assistants can read
 
-- When you connect an assistant, names and emails now have a box of their own, and it's off. So does what people wrote in
-  your forms. Assistants you connected before still read names and emails, and don't read written answers. To change
+- When you connect an assistant, names and emails now have a box of their own. What people wrote in your forms
+  has one too. Both are off until you tick them. Assistants you connected before still read names and emails, and don't read written answers. To change
   that, disconnect the assistant and connect it again ([more](../guides/assistants.md#what-an-assistant-can-read)).
 - API keys stay as they are. With the new [form addresses](../api/README.md#forms), a key also reads written answers if the
   person who made it may.
