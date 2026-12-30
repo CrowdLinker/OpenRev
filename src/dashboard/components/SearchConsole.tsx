@@ -317,7 +317,10 @@ export function SearchKeywords({ showRevenue }: { showRevenue: boolean }) {
       {q.filters.length > 0 ? (
         <p className="py-6 text-center text-sm text-zinc-500">Search Console data can't be filtered: clear the filters to see keywords.</p>
       ) : res.loading && !res.data ? (
-        <Spinner />
+        // The room that ten keywords take.
+        <div className="min-h-[554px]">
+          <Spinner />
+        </div>
       ) : res.error ? (
         <ErrorBox error={res.error} />
       ) : !res.data?.rows.length ? (

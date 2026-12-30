@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
+import type { DemoPage } from "./lib/demo-page";
 import type { GeoResolver } from "./lib/geo";
 import type { reportPace } from "./lib/report-pace";
 import type { ResponseCache } from "./lib/share-cache";
@@ -11,7 +12,7 @@ import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
 import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
-import type { Site } from "./services/sites";
+import type { Role, Site } from "./services/sites";
 
 export const VERSION = "0.4.0";
 
@@ -69,6 +70,8 @@ export interface AppConfig extends BasePathConfig {
    * pictures of pages. Never set it where real people are tracked.
    */
   demoMode?: boolean;
+  /** The bar, title and picture of a demo instance (DEMO_LINK, DEMO_TITLE, …). Only set with demoMode. */
+  demoPage?: DemoPage;
   /**
    * Whether to trust X-Forwarded-For style headers. For rate limits, `true` (the default) trusts them from
    * private or loopback peers, and a list trusts them only from those proxy addresses (IPs or IPv4 CIDRs).
@@ -144,6 +147,8 @@ export interface Runtime {
   queriesLeft?: () => number;
   /** On Cloudflare's Free plan, which also lets a run compute for 10 ms only. */
   freePlan?: boolean;
+  /** Cloudflare's Workers Paid plan, as far as the settings say so. Without it, a request there may compute for 10 ms only. */
+  paidPlan?: boolean;
   /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
   archive?: ArchiveStore;
   /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */
@@ -161,8 +166,12 @@ export type AppEnv = {
     site: Site;
     /** True on public share links: personal data (names, emails) is hidden. */
     isPublic: boolean;
-    /** False on share links with "Hide revenue on share links" and for members without "Can see revenue" (lib/revenue.ts). */
+    /** On a share link: which one (services/share-links.ts). "" for the website's own. */
+    shareLinkId: string;
+    /** False on share links that hide revenue and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
+    /** What the signed-in member, or the API key's creator, is on `site`. Not set on share links. */
+    role?: Role;
     /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
     basePath: string;
     /** When an event came in. It may wait for a busy database after that (app.ts). */

@@ -2,11 +2,15 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLi
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
+import { AnswerAlert } from "../components/AnswerAlert";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
+import { OpenCount, ShareLinks, TabPicker, type ShareLinkList } from "../components/ShareLinks";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
+import { checkoutFor } from "../../shared/checkout";
 import { LastTest, TestAccount } from "../components/TestPayments";
 import {
   ConnectedView,
@@ -24,6 +28,7 @@ import {
   type ProviderInfo,
   type WebhookLeft,
 } from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -31,11 +36,11 @@ import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
 import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
-import { useAuth, useSite } from "../lib/context";
+import { canEdit, useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
 import { WeeklyEmail } from "../components/WeeklyEmail";
-import { DEMO_SECTIONS, SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
+import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
 
@@ -128,21 +133,6 @@ function SaveRow({ busy, saved, error, onSave }: { busy: boolean; saved: boolean
 
 // ---------------------------------------------------------------------------
 
-const SHARE_SECTION_LABELS: Record<ShareSection, { label: string; help: string }> = {
-  dashboard: { label: "Dashboard", help: "Traffic: visitors, pageviews, sources, pages, locations, devices, goals and search keywords." },
-  realtime: { label: "Realtime", help: "Who's on the site right now." },
-  visitors: { label: "Visitors", help: "Each visitor's profile and journey (demo instances only)." },
-  revenue: { label: "Revenue", help: "Revenue, payments and lifetime value, with revenue by source." },
-  mrr: { label: "MRR", help: "Recurring revenue, with new, expansion and churned MRR." },
-  funnels: { label: "Funnels", help: "Your funnels, step by step." },
-  social: { label: "Social", help: "Posts on X and Hacker News that sent visitors." },
-  crawlers: { label: "Crawlers", help: "AI crawlers and bots reading the site." },
-  recordings: { label: "Recordings", help: "Recorded visits (demo instances only)." },
-  heatmaps: { label: "Heatmaps", help: "Clicks and scrolling on a picture of each page (demo instances only)." },
-  speed: { label: "Speed", help: "How fast pages load for visitors (demo instances only)." },
-  health: { label: "Health", help: "What's wrong with the website (demo instances only)." },
-};
-
 /** Which tabs the public share link shows. The server refuses the other tabs' data, not just the page. */
 function ShareSectionsSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -152,40 +142,26 @@ function ShareSectionsSettings({ site }: { site: Site }) {
   const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
   const demo = !!instance.data?.demoMode;
-  const options = SHARE_SECTIONS.filter((s) => demo || !DEMO_SECTIONS.includes(s));
-  const set = (s: ShareSection, on: boolean) => setPicked(SHARE_SECTIONS.filter((x) => (x === s ? on : picked.includes(x))));
   const badgeOff = !!site.share_token && !picked.includes("dashboard") && !picked.includes("realtime");
   return (
     <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
       <div className="text-sm font-medium">What the link shows</div>
       <p className="mt-0.5 text-xs text-zinc-500">Tabs you leave out disappear from the link, and their data isn't sent to it.</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {options.map((s) => {
-          const revenueTab = s === "revenue" || s === "mrr";
+      <div className="mt-3">
+        <TabPicker
+          picked={picked}
+          onChange={setPicked}
+          demo={demo}
           // Adding a revenue tab publishes revenue: only for members who can see it (removing is always allowed).
-          const locked = revenueTab && !canSeeRevenue && !saved.includes(s);
-          return (
-            <label
-              key={s}
-              className={cx("flex items-start gap-2 text-sm", locked ? "cursor-not-allowed opacity-60" : "cursor-pointer")}
-              title={locked ? "Only members who can see revenue can add this tab" : undefined}
-            >
-              <input type="checkbox" className="mt-1" checked={picked.includes(s)} disabled={locked} onChange={(e) => set(s, e.target.checked)} />
-              <span>
-                <span className="font-medium">{SHARE_SECTION_LABELS[s].label}</span>
-                <span className="block text-xs text-zinc-500">
-                  {revenueTab && site.settings.hideRevenue ? "Hidden while “Hide revenue on share links” is on." : SHARE_SECTION_LABELS[s].help}
-                </span>
-              </span>
-            </label>
-          );
-        })}
+          locked={(s) => !canSeeRevenue && !saved.includes(s)}
+          revenueOff={site.settings.hideRevenue ? "Hidden while “Hide revenue on the public dashboard” is on." : undefined}
+        />
       </div>
       {badgeOff && <p className="mt-3 text-xs text-amber-600">The live badge only shows its numbers while the link shows Dashboard or Realtime.</p>}
       {!site.settings.hideRevenue && (!picked.includes("revenue") || !picked.includes("mrr")) && (
         <p className="mt-3 text-xs text-zinc-500">
-          Revenue figures on the other tabs (the revenue cards and columns) still show. To leave out every revenue figure, turn on “Hide revenue on share
-          links” above.
+          Revenue figures on the other tabs (the revenue cards and columns) still show. To leave out every revenue figure, turn on “Hide revenue on
+          the public dashboard” above.
         </p>
       )}
       {!site.settings.hideRevenue && (
@@ -212,7 +188,7 @@ function ShareSectionsSettings({ site }: { site: Site }) {
 }
 
 function GeneralSettings({ site }: { site: Site }) {
-  const { meta, reloadSite } = useSite();
+  const { meta, role, reloadSite } = useSite();
   const tzList = useMemo(timezones, []);
   const [form, setForm] = useState({
     name: site.name,
@@ -232,6 +208,20 @@ function GeneralSettings({ site }: { site: Site }) {
   const { busy, error, saved, save } = useSave(site);
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<unknown>();
+  const links = useApi<ShareLinkList>(canEdit(role) ? `/api/sites/${site.id}/share-links` : null);
+  const share = async (body: { enabled: boolean; new_address?: boolean }) => {
+    setShareBusy(true);
+    setShareError(undefined);
+    try {
+      await api(`/api/sites/${site.id}/share`, { body });
+      reloadSite();
+      links.reload();
+    } catch (err) {
+      setShareError(err);
+    }
+    setShareBusy(false);
+  };
 
   return (
     <>
@@ -286,8 +276,8 @@ function GeneralSettings({ site }: { site: Site }) {
           <Toggle
             checked={form.hideRevenue}
             onChange={(v) => set({ hideRevenue: v })}
-            label="Hide revenue on share links"
-            help="Public share links leave out revenue, payments and customer counts. Team members follow their own “Can see revenue” (Settings → Team)."
+            label="Hide revenue on the public dashboard"
+            help="Its link leaves out revenue, payments and customer counts. Links for clients have their own choice, and team members follow their own “Can see revenue” (Settings → Team)."
           />
           <Toggle checked={!form.hideSetup} onChange={(v) => set({ hideSetup: !v })} label="Show the set-up checklist" help="On the Dashboard, for owners and admins, until everything on it works." />
         </div>
@@ -333,19 +323,21 @@ function GeneralSettings({ site }: { site: Site }) {
                 </Button>
               </a>
             </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={shareBusy}
-              onClick={async () => {
-                setShareBusy(true);
-                await api(`/api/sites/${site.id}/share`, { body: { enabled: false } });
-                reloadSite();
-                setShareBusy(false);
-              }}
-            >
-              Disable public link
-            </Button>
+            {links.data && <OpenCount opens={links.data.own.opens} last={links.data.own.last_opened_at} />}
+            <div className="-ml-2.5 flex flex-wrap gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={shareBusy}
+                onClick={() => confirm("Give this link a new address? The one it has now stops working, also where it's embedded and in the live badge.") && share({ enabled: true, new_address: true })}
+              >
+                New address
+              </Button>
+              <Button size="sm" variant="ghost" loading={shareBusy} onClick={() => share({ enabled: false })}>
+                Disable public link
+              </Button>
+            </div>
+            {!!shareError && <ErrorBox error={shareError} />}
             <LiveBadge token={site.share_token} />
           </div>
         ) : site.share_link_hidden ? (
@@ -353,22 +345,12 @@ function GeneralSettings({ site }: { site: Site }) {
             This website has a public link that shows revenue, so only members who can see revenue can see or change it.
           </p>
         ) : (
-          <Button
-            loading={shareBusy}
-            onClick={async () => {
-              setShareBusy(true);
-              try {
-                await api(`/api/sites/${site.id}/share`, { body: { enabled: true } });
-                reloadSite();
-              } catch (err) {
-                alert((err as Error).message);
-              } finally {
-                setShareBusy(false);
-              }
-            }}
-          >
-            Create public link
-          </Button>
+          <div className="space-y-3">
+            <Button loading={shareBusy} onClick={() => share({ enabled: true })}>
+              Create public link
+            </Button>
+            {!!shareError && <ErrorBox error={shareError} />}
+          </div>
         )}
         {!site.share_token && (
           <p className="mt-2 text-xs text-zinc-500">
@@ -379,6 +361,7 @@ function GeneralSettings({ site }: { site: Site }) {
         {/* Members who can't see a link that shows revenue don't manage it, its tabs included. */}
         {!site.share_link_hidden && <ShareSectionsSettings site={site} />}
       </Section>
+      {canEdit(role) && <ShareLinks site={site} list={links} />}
       <SearchConsoleSettings />
       <SocialSettings />
       <NotesSection site={site} />
@@ -540,6 +523,11 @@ openrev("consent", false);`}
 
 // ---------------------------------------------------------------------------
 
+/** RevenueCat also sends web sales, which another connection may count already. The names of those connections. */
+function countedElsewhere(provider: string, connected: Integration[]): string[] {
+  return provider === "revenuecat" ? [...new Set(connected.filter((c) => c.provider !== provider && c.enabled).map((c) => c.name))] : [];
+}
+
 function RevenueSettings({ site }: { site: Site }) {
   const { data, reload, loading } = useApi<{ integrations: Integration[]; providers: ProviderInfo[]; address: Address }>(`/api/sites/${site.id}/integrations`);
   const [adding, setAdding] = useState(false);
@@ -578,11 +566,11 @@ function RevenueSettings({ site }: { site: Site }) {
         {loading && !data ? (
           <Loading />
         ) : !data?.integrations.length ? (
-          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce or any custom webhook.</Empty>
+          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce, RevenueCat or any custom webhook.</Empty>
         ) : (
           <div className="space-y-3">
             {data.integrations.map((i) => (
-              <IntegrationRow key={i.id} site={site} integration={i} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
+              <IntegrationRow key={i.id} site={site} integration={i} twice={i.config.stores === "apps" ? [] : countedElsewhere(i.provider, data.integrations)} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
             ))}
           </div>
         )}
@@ -612,6 +600,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           onClose={() => setAdding(false)}
           onKeyTried={reload}
@@ -626,6 +615,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           integration={editing}
           onClose={() => setEditing(null)}
@@ -645,6 +635,7 @@ function RevenueSettings({ site }: { site: Site }) {
 function IntegrationRow({
   site,
   integration: i,
+  twice,
   provider,
   address,
   onChange,
@@ -653,6 +644,8 @@ function IntegrationRow({
 }: {
   site: Site;
   integration: Integration;
+  /** Connections that may count the same sales. */
+  twice: string[];
   provider?: ProviderInfo;
   address: Address;
   onChange: () => void;
@@ -741,6 +734,31 @@ function IntegrationRow({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {twice.length > 0 && (
+        <div className="mt-2 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            This counts sales from all stores, and {twice.join(" and ")} is connected too. If web sales reach both, they count twice.{" "}
+            <button onClick={onEdit} className="font-medium underline">
+              Choose “Only app stores”
+            </button>
+          </span>
+        </div>
+      )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
+      {i.add_events && i.enabled && (
+        <details className="mt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer">OpenRev can also show failed payments. For that, add {i.add_events.length} events to your webhook in {provider?.name ?? i.provider}.</summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {i.add_events.map((e) => (
+              <code key={e} className="code">
+                {e}
+              </code>
+            ))}
+          </div>
+          <p className="mt-1.5">Sales come in with or without them. Added them already? This note goes away with the first payment that fails.</p>
+        </details>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -752,6 +770,7 @@ function IntegrationRow({
 function ConnectModal({
   site,
   providers,
+  connected: others,
   address,
   integration,
   onClose,
@@ -760,6 +779,8 @@ function ConnectModal({
 }: {
   site: Site;
   providers: ProviderInfo[];
+  /** The website's connections. */
+  connected: Integration[];
   address: Address;
   integration?: Integration;
   onClose: () => void;
@@ -802,10 +823,16 @@ function ConnectModal({
       ) : !provider ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => (
-            <button key={p.id} onClick={() => setProviderId(p.id)} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
+            <button
+              key={p.id}
+              onClick={() => {
+                setProviderId(p.id);
+                setConfig(countedElsewhere(p.id, others).length ? { stores: "apps" } : {});
+              }} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
               <div className="flex items-center gap-2 font-medium">
                 <img src={url(`/api/favicon/${new URL(p.website).hostname}`)} alt="" className="h-4 w-4 rounded-sm" />
                 {p.name}
+                {p.beta && <Badge>Beta</Badge>}
               </div>
               <p className="mt-1 line-clamp-3 text-xs text-zinc-500">{p.description}</p>
               {p.oneKey && <p className="mt-1.5 text-xs font-medium text-money-700 dark:text-money-500">Connects with one key</p>}
@@ -815,6 +842,20 @@ function ConnectModal({
       ) : (
         <div className="space-y-4">
           {way === "hand" && !managed && <p className="text-sm text-zinc-600 dark:text-zinc-400">{provider.description}</p>}
+          {provider.beta && !integration && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              <Badge>Beta</Badge> Built from {provider.name}'s documentation, and not yet used with a real account. Compare the first sales with {provider.name}, and{" "}
+              <a className="text-brand-600 hover:underline" href="https://github.com/CrowdLinker/OpenRev/issues" target="_blank" rel="noreferrer">
+                tell us
+              </a>{" "}
+              if something is off.
+            </p>
+          )}
+          {!integration && config.stores === "apps" && countedElsewhere(provider.id, others).length > 0 && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              “Only app stores” is selected below because {countedElsewhere(provider.id, others).join(" and ")} is connected too, and web sales could count twice.
+            </p>
+          )}
           {withKey && !managed && <WayToConnect value={way} onChange={setWay} />}
           {withKey && managed && <KeySettings siteId={site.id} integration={integration} provider={withKey} address={address} onDone={() => onCreated(integration)} />}
           {withKey && way === "key" && !managed && (
@@ -845,7 +886,20 @@ function ConnectModal({
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
@@ -898,9 +952,10 @@ function ConnectModal({
 }
 
 function CheckoutStep({ provider, id }: { provider?: ProviderInfo; id: string }) {
+  const { app, plain } = checkoutFor(id);
   return (
     <div className="text-sm">
-      <p className="mb-2 text-zinc-600 dark:text-zinc-400">
+      {app ? <p className="mb-2 text-zinc-600 dark:text-zinc-400">{plain}</p> : <p className="mb-2 text-zinc-600 dark:text-zinc-400">
         Read the <code className="code">openrev_visitor_id</code> cookie on your server (or <code className="code">window.openrev.visitorId()</code> in the browser) and attach it to the checkout
         {provider?.metadataHint ? (
           <>
@@ -909,7 +964,7 @@ function CheckoutStep({ provider, id }: { provider?: ProviderInfo; id: string })
           </>
         ) : null}
         . Payment links and checkout success pages are detected automatically by the tracker for Stripe, Lemon Squeezy, Polar, Dodo, Creem and Gumroad.
-      </p>
+      </p>}
       <a className="text-brand-600 hover:underline" href={`https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/${id}.md`} target="_blank" rel="noreferrer">
         Read the {provider?.name ?? id} guide →
       </a>
@@ -952,7 +1007,7 @@ function SetupInstructions({ integration, provider, onClose }: { integration: In
           </li>
         )}
         <li>
-          <div className="mb-1.5 font-medium">3. Pass the visitor id at checkout</div>
+          <div className="mb-1.5 font-medium">3. Pass the visitor id {checkoutFor(integration.provider).app ? "in your app" : "at checkout"}</div>
           <CheckoutStep provider={provider} id={integration.provider} />
         </li>
       </ol>
@@ -1060,7 +1115,7 @@ function TeamSettings({ site }: { site: Site }) {
             <p className="mt-0.5 text-amber-800/90 dark:text-amber-300/90">
               Since this update, only owners see revenue by default. Turn on <a href="#members" onClick={toMembers} className="font-medium underline">“Can see revenue”</a> for the members who
               should keep seeing it. Payment alerts and digests keep sending where they point, so check them under Alerts. “Hide revenue” now
-              only applies to public share links.
+              only applies to the public dashboard.
             </p>
           </div>
           <button
@@ -1363,14 +1418,18 @@ function ApiSettings({ site }: { site: Site }) {
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
   payment: "New sale / refund",
+  failed_payment: "Payment failed for good",
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
   health: "New problem (Site Health)",
+  answer: "New answer to a form",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
-const REVENUE_ALERT_TYPES = ["payment", "digest"];
+const REVENUE_ALERT_TYPES = ["payment", "failed_payment", "digest"];
+/** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
+const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
 function AlertSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -1386,7 +1445,7 @@ function AlertSettings({ site }: { site: Site }) {
       </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), bills that stay unpaid, goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1408,7 +1467,7 @@ function AlertSettings({ site }: { site: Site }) {
                   <div className="text-xs text-zinc-500">
                     {a.enabled ? "Active" : "Paused"} · {a.last_triggered_at ? `last sent ${timeAgo(Number(a.last_triggered_at))}` : "never sent"}
                   </div>
-                  {!canSeeRevenue && REVENUE_ALERT_TYPES.includes(String(a.type)) && (
+                  {!canSeeRevenue && needsRevenue(a) && (
                     <div className="mt-0.5 text-xs text-zinc-500">Only members who can see revenue can change this alert.</div>
                   )}
                   {testResult && testResult.id === a.id && (
@@ -1417,7 +1476,7 @@ function AlertSettings({ site }: { site: Site }) {
                     </div>
                   )}
                 </div>
-                {(canSeeRevenue || !REVENUE_ALERT_TYPES.includes(String(a.type))) && (
+                {(canSeeRevenue || !needsRevenue(a)) && (
                   <>
                     <Button
                       size="sm"
@@ -1530,7 +1589,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         label="Recipients"
         help={
           emailEnabled
-            ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
+            ? type === "answer"
+              ? "Comma-separated. Viewers only get what was answered if the settings of forms let them read single answers."
+              : "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
             : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
@@ -1577,6 +1638,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </div>
           </div>
         )}
+        {type === "failed_payment" && (
+          <p className="text-sm text-zinc-500">Once for each bill of a subscription that failed, when your payment provider has stopped trying. Works with Stripe so far. Your customers get nothing from OpenRev.</p>
+        )}
         {type === "goal" && (
           <Field label="Goal">
             <input className="input" list="alert-goals" value={String(config.goal ?? "")} onChange={(e) => set("goal", e.target.value)} placeholder="signup" />
@@ -1616,6 +1680,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </Field>
           </div>
         )}
+        {type === "answer" && <AnswerAlert site={site} config={config} onChange={setConfig} />}
         {channelFields[channel]}
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">
@@ -1660,19 +1725,7 @@ function DataSettings({ site }: { site: Site }) {
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>

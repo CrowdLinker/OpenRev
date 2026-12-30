@@ -54,6 +54,7 @@ The hash and cookieless variants are the same as `script.js` with `data-hash="tr
 | `/js/script.speed.js` | [Page speed](page-speed.md) is on for the website, and this visit is measured |
 | `/js/script.replay.js` | [Session replay](../features/session-replay.md) is on for the website, and this visit is recorded, or the page needs a new picture for its [heatmap](../features/heatmaps.md) |
 | `/js/script.heatmap.js` | [Heatmaps](../features/heatmaps.md) are on for the website, and this page view is measured |
+| `/js/script.errors.js` | [Errors on pages](../features/site-health.md#errors-on-your-pages) are collected for the website |
 
 You don't add these yourself. The answer to a pageview names the ones a visit needs (`{"ok":true,"load":["speed"]}`), and the script loads `script.<name>.js` from its own folder once the page has loaded. `openrev.send`, `openrev.pages`, `openrev.api` and the `openrev` event on `window` (a new page, a goal, a change of consent) are for these files; they can change at any time.
 
@@ -116,6 +117,20 @@ declare global {
 | `data-openrev-scroll-<key>="value"` | Adds a property to the scroll goal. |
 
 The DataFast equivalents `data-fast-goal`, `data-fast-goal-*`, `data-fast-scroll`, `data-fast-scroll-threshold`, `data-fast-scroll-delay` and `data-fast-scroll-*` work too. Examples are in [Goals](goals.md).
+
+## When a visit ends
+
+A visit ends after 30 minutes without activity. The next page view then begins a new one.
+
+A tab that stays open works the same way. When someone comes back to it after more than 30 minutes in the background, a new visit begins with a page view of the page they left:
+
+- It begins once they scroll, click or tap, or after 3 seconds. Someone who only goes through their tabs isn't counted.
+- Its source is **Direct**. The referrer and the tags in the address brought the first visit, so they don't count again. Neither does the app, in the browser inside a social app.
+- With cookies, if they were on your website in another tab in the meantime, the page view joins that visit. Without cookies, each tab has visits of its own.
+
+A page that stays in view keeps its visit, however long nothing happens. Someone who watches a video for an hour and then signs up is still in the visit that brought them.
+
+The rest is the same with and without cookies.
 
 ## Cookies and storage
 

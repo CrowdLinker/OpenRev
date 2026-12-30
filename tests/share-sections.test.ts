@@ -78,18 +78,22 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/breakdown/source?period=today", ["dashboard", "revenue"]],
     ["/breakdown/goal?period=today", ["dashboard"]],
     ["/goals/signup/properties?period=today", ["dashboard"]],
+    ["/timing?period=today", ["dashboard"]],
     ["/live", ["dashboard"]],
     ["/search-keywords?period=today", ["dashboard"]],
     ["/notes?period=today", ["dashboard"]],
     ["/realtime", ["realtime"]],
     ["/payments?period=today", ["revenue"]],
     ["/ltv?period=today", ["revenue"]],
+    ["/failed-payments?period=today", ["revenue"]],
     ["/mrr?period=today", ["mrr"]],
     ["/mrr/breakdown?period=today", ["mrr"]],
+    ["/retention?period=today", ["mrr"]],
     [`/funnels/${funnelId}?period=today`, ["funnels", "dashboard"]],
     ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
     ["/social?period=today", ["social"]],
     ["/crawlers?period=today", ["crawlers"]],
+    ["/crawlers/pages?period=today", ["crawlers"]],
   ];
 }
 

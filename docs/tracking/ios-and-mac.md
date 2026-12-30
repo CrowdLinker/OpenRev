@@ -184,7 +184,9 @@ On iOS 16 and later, Apple also says when the person first got the app, which te
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
 that brought the visitor.
 
-**In-app purchases.** After a purchase, send the visitor id to your backend with the transaction:
+**With RevenueCat**, connect its webhook and add one line to your app: see [RevenueCat](../revenue/revenuecat.md) (beta).
+
+**In-app purchases without it.** After a purchase, send the visitor id to your backend with the transaction:
 
 ```swift
 let result = try await product.purchase()

@@ -1,11 +1,12 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
-import { Component, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { url } from "../lib/base";
+import { noticeClosedLink, shareHeaders } from "../lib/share-key";
 import { num, pct } from "../lib/format";
 import { bodyOf, drawSpots, heatColor, reached, rootOf, spotsOf, type Place, type Spot, type Who } from "../lib/heat";
 import { readPart, toPlayable, type Playable } from "../lib/recording";
-import { cx, Empty, Loading } from "./ui";
+import { cx, Empty } from "./ui";
 
 export interface Found {
   spots: Spot[];
@@ -15,9 +16,9 @@ export interface Found {
 /**
  * A page's picture with a heatmap over it. The picture is made like a recording's (lib/recording.ts): everything in it
  * is hostile, and it's drawn in a frame that runs nothing. Loaded only on the heatmaps page.
- * `onSpots` hears which places are on it, or null as long as it can't be shown.
+ * `onSpots` hears which places are on it, or null as long as it can't be shown. `wait` is there until then.
  */
-export default function HeatPicture({ src, places, depth, map, who, selected, onSpots }: { src: string; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: Found | null) => void }) {
+export default function HeatPicture({ src, places, depth, map, who, selected, onSpots, wait }: { src: string; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: Found | null) => void; wait: ReactNode }) {
   const [page, setPage] = useState<Playable | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -26,7 +27,8 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
     onSpots(null);
     setError("");
     (async () => {
-      const res = await fetch(url(src), { credentials: "same-origin", signal: stop.signal });
+      const res = await fetch(url(src), { headers: shareHeaders(src), credentials: "same-origin", signal: stop.signal });
+      if (!res.ok) noticeClosedLink(src, res.status, await res.json().catch(() => null));
       const part = res.ok ? await readPart(new Uint8Array(await res.arrayBuffer())) : null;
       const playable = part && toPlayable([part]);
       if (stop.signal.aborted) return;
@@ -41,7 +43,7 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
       <Picture {...{ page, places, depth, map, who, selected, onSpots }} />
     </Guard>
   ) : (
-    <Loading />
+    wait
   );
 }
 
@@ -59,13 +61,22 @@ class Guard extends Component<{ children: ReactNode; onFail: () => void }, { fai
   }
 }
 
+/** The size of the screen the picture was made on: the player says it too, but only once it has started. */
+function screenOf(page: Playable): { width: number; height: number } {
+  for (const e of page.events) {
+    const { width, height } = (e.data ?? {}) as { width?: unknown; height?: unknown };
+    if (typeof width === "number" && typeof height === "number" && width > 0 && height > 0) return { width, height };
+  }
+  return { width: 1280, height: 800 };
+}
+
 function Picture({ page, places, depth, map, who, selected, onSpots }: { page: Playable; places: Place[]; depth: Place[]; map: string; who: Who; selected: string | null; onSpots: (found: Found | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const frame = useRef<HTMLIFrameElement | null>(null);
-  const [size, setSize] = useState({ width: 1280, height: 800 });
+  const [size, setSize] = useState(() => screenOf(page));
   const [scale, setScale] = useState(0);
   const [tall, setTall] = useState(800);
   const [spots, setSpots] = useState<Spot[]>([]);
@@ -102,7 +113,7 @@ function Picture({ page, places, depth, map, who, selected, onSpots }: { page: P
     };
   }, [page]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = box.current!;
     const fit = () => setScale(Math.min(1, el.clientWidth / size.width, Math.max(320, window.innerHeight * 0.72) / Math.min(size.height, size.width * 1.6)));
     fit();

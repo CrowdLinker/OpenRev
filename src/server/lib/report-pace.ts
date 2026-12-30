@@ -1,11 +1,8 @@
 import { createPace, type Pace } from "../../shared/pace";
 import type { Runtime } from "../context";
 import { paced } from "../db/while-busy";
-import { isBusy } from "../services/rollup-reports";
+import { FREE_WORK, isBusy } from "../services/rollup-reports";
 import type { Site } from "../services/sites";
-
-/** Reports may keep D1 busy for this long before they rest, in milliseconds. */
-export const FREE_WORK = 1500;
 
 /** One for each database that this server instance reads: D1's limit is for all of it. */
 const paces = new WeakMap<object, Pace>();

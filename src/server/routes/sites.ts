@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
-import { unlimitedReads, type Database, type Statement } from "../db/types";
-import { csvHeaders, csvRow } from "../lib/csv";
+import type { Database, Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -11,9 +10,12 @@ import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
-import type { ProviderField } from "../providers/types";
+import type { ProviderConfig, ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { asksBuyers } from "../../shared/forms";
+import { getForm } from "../services/forms";
+import { answerAlertProblem, BUYERS_ONLY, cleanAnswerAlert, leftOutJobs, takeLeftOut } from "../services/answer-alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, PAYMENT_ALERT_TYPES, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
@@ -21,10 +23,14 @@ import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { lastLeftOut } from "../services/products";
+import { withProduct } from "../providers/products";
 import { addressProblem, checkWebhook, connectWithKey, deleteOneKeyStatements, disconnect, isStale, lastSeen, managedOf, OneKeyError, removeKey, removeWithWebhooks } from "../services/one-key";
 import { KeyError } from "../providers/one-key";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
-import { recomputeRevenue, withoutBefore } from "../services/payments";
+import { EXPORT_KINDS, tableSource, type ExportKind } from "../services/export";
+import { deleteErrors } from "../services/page-errors";
+import { recomputeRevenue } from "../services/payments";
 import { deleteDrafts } from "../services/rollups";
 import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
@@ -60,6 +66,7 @@ import { ignoreProblem } from "../services/health";
 import { stopSiteChecks } from "../services/health-check";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
+import { exportRange, rawFromNote, sendExport } from "./export";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
@@ -70,6 +77,7 @@ import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
+import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
 import { installRoutes } from "./installs";
 import { socialRoutes } from "./social";
@@ -255,6 +263,7 @@ export function siteRoutes() {
       if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.siteCheck && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
       if (s.siteCheck !== undefined) next.siteCheck = !!s.siteCheck;
+      if (s.errors !== undefined) next.errors = !!s.errors;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
       if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
@@ -334,6 +343,7 @@ export function siteRoutes() {
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
+    if (body.settings?.errors !== undefined && !updated.settings.errors) await rt.db.batch(deleteErrors(site.id));
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
       rt.waitUntil(recomputeCosts(rt, updated).catch(() => {}));
@@ -371,27 +381,37 @@ export function siteRoutes() {
 
   app.post("/sites/:siteId/share", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
-    const body = await readJson<{ enabled?: boolean }>(c);
+    const body = await readJson<{ enabled?: boolean; new_address?: boolean }>(c);
     const db = c.get("rt").db;
-    const token = body.enabled ? site.share_token ?? randomId(20) : null;
-    if (token && !canSeeRevenue) {
-      // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
-      // anyone else, the link is written only while the stored settings still hide revenue.
+    let token: string | null = null;
+    if (body.enabled) {
+      // The address is written only while the stored one is still the one read here: a slower request would otherwise
+      // bring back an address that was replaced or switched off meanwhile.
       for (let attempt = 0; ; attempt++) {
-        const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+        const stored = await db.first<{ settings: string; share_token: string | null }>("SELECT settings, share_token FROM sites WHERE id = ?", [site.id]);
         if (!stored) fail(404, "Website not found");
-        if (!(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
-        const res = await db.run("UPDATE sites SET share_token = ? WHERE id = ? AND settings = ?", [token, site.id, stored.settings]);
+        // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
+        // anyone else, the link is written only while the stored settings still hide revenue.
+        if (!canSeeRevenue && !(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
+        token = (body.new_address === true ? null : stored.share_token) ?? randomId(20);
+        const res = await db.run(`UPDATE sites SET share_token = ? WHERE id = ? AND COALESCE(share_token, '') = ?${canSeeRevenue ? "" : " AND settings = ?"}`, [
+          token,
+          site.id,
+          stored.share_token ?? "",
+          ...(canSeeRevenue ? [] : [stored.settings]),
+        ]);
         if (res.changes > 0) break;
         if (attempt === 2) fail(409, "The settings changed while saving. Reload and try again.");
       }
     } else {
-      await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+      await db.run("UPDATE sites SET share_token = NULL WHERE id = ?", [site.id]);
     }
     invalidateSite(site.id);
-    // The live badge caches counts per token; drop them so a turned-off link stops answering here at once. Every token is
+    // The live badge caches counts per token; drop them so an old address stops answering here at once. Every token is
     // cleared, as the link may have been created after this request read the website.
-    if (!token) clearBadgeCache();
+    if (token !== site.share_token) clearBadgeCache();
+    // A link made later starts counting from zero.
+    if (!token) await db.run("DELETE FROM share_opens WHERE site_id = ? AND link_id = ''", [site.id]);
     return c.json({ share_token: token, url: token ? `${publicUrl(c)}/share/${token}` : null });
   });
 
@@ -399,10 +419,11 @@ export function siteRoutes() {
 
   const statsApp = statsRoutes();
   app.use("/sites/:siteId/stats/*", async (c, next) => {
-    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
+    const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
     c.set("site", site);
+    c.set("role", role);
     c.set("isPublic", false);
-    // Members follow their own "Can see revenue"; "Hide revenue on share links" doesn't apply here.
+    // Members follow their own "Can see revenue"; a share link's own choice doesn't apply here.
     c.set("canSeeRevenue", canSeeRevenue);
     await next();
   });
@@ -418,6 +439,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/installs", installRoutes());
   app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
+  app.route("/sites/:siteId/share-links", shareLinkRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -699,12 +721,17 @@ export function siteRoutes() {
   };
 
   app.get("/sites/:siteId/integrations", async (c) => {
-    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const rt = c.get("rt");
     const rows = await rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? ORDER BY created_at ASC", [site.id]);
     const base = publicUrl(c);
     const tests = await lastTestPayments(rt, site.id);
-    const integrations = await Promise.all(rows.map(async (r) => ({ ...(await publicIntegration(rt, r, base)), last_test: tests.get(r.id) ?? null })));
+    const integrations = await Promise.all(
+      rows.map(async (r) => {
+        const shown = await publicIntegration(rt, r, base);
+        return { ...shown, last_test: tests.get(r.id) ?? null, left_out: canSeeRevenue ? await lastLeftOut(rt.db, r.id, shown.config.productIds) : null };
+      }),
+    );
     return c.json({ integrations, providers: providerCatalog(), address: { url: base, problem: addressProblem(base) } });
   });
 
@@ -729,6 +756,28 @@ export function siteRoutes() {
       base,
     }).catch(oneKeyFail);
     return c.json({ integration: await publicIntegration(rt, row, base), ...result });
+  });
+
+  /** The account's products, to pick from by name: with a key that isn't saved yet, or else with a connection's own. */
+  app.post("/sites/:siteId/integrations/products", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const rt = c.get("rt");
+    const body = await readJson<{ provider?: unknown; key?: unknown; integration_id?: unknown; config?: Record<string, string> }>(c);
+    const id = optionalText(body.integration_id, "connection");
+    const row = id ? await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [id, site.id]) : null;
+    if (id && !row) fail(404, "Integration not found");
+    const provider = getProvider(row?.provider ?? optionalText(body.provider, "provider") ?? "");
+    if (!provider?.listProducts || !provider.oneKey) fail(400, "OpenRev can't list this provider's products. Paste their ids.");
+    const key = optionalText(body.key, "key");
+    const config: ProviderConfig = { ...(row ? await decryptConfig(rt, row) : null) };
+    // Typed in by hand and not saved yet, such as the environment next to the key.
+    for (const f of provider.fields) {
+      const v = body.config?.[f.key];
+      if (typeof v === "string" && f.key !== "productIds" && !v.startsWith("••••")) config[f.key] = settingValue(f, v);
+    }
+    if (key) Object.assign(config, (await provider.oneKey.read(key).catch(oneKeyFail)).config);
+    if (!config[provider.oneKey.field]) fail(400, `OpenRev needs a key to list your products. Without one, paste their ids.`);
+    return c.json(await provider.listProducts(config).catch(oneKeyFail));
   });
 
   /** Asks the provider how the webhook that OpenRev made is doing. */
@@ -763,6 +812,7 @@ export function siteRoutes() {
       else if (f.key === "token") config[f.key] = randomToken(24);
       else if (f.required && !f.secret) fail(400, `${f.label} is required`);
     }
+    if (config.productIds) await provider.checkProducts?.(config).catch(oneKeyFail);
     const id = randomId(24);
     await rt.db.run("INSERT INTO integrations (id, site_id, provider, name, config, enabled, created_at, test_mode) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", [
       id,
@@ -783,7 +833,7 @@ export function siteRoutes() {
     const row = await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [c.req.param("integrationId"), site.id]);
     if (!row) fail(404, "Integration not found");
     const provider = getProvider(row.provider);
-    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string>; test_mode?: boolean }>(c);
+    const body = await readJson<{ name?: string; enabled?: boolean; config?: Record<string, string>; test_mode?: boolean; add_product?: unknown }>(c);
     // Unreadable settings (OPENREV_SECRET changed) start empty, so re-entering the keys repairs the integration.
     const decrypted = await decryptConfig(rt, row);
     const config = { ...decrypted };
@@ -802,6 +852,12 @@ export function siteRoutes() {
         else delete config[f.key];
       }
     }
+    // Added to the list as it is now, which someone else may have changed. Without one, every product counts already.
+    const added = optionalText(body.add_product, "product");
+    const products = provider?.fields.find((f) => f.key === "productIds");
+    if (added && products && config.productIds) config.productIds = settingValue(products, withProduct(config.productIds, added));
+    const keyField = provider?.oneKey?.field ?? "";
+    if (config.productIds && (config.productIds !== decrypted?.productIds || config[keyField] !== decrypted?.[keyField])) await provider?.checkProducts?.(config).catch(oneKeyFail);
     // An error belongs to the settings it happened with. Once those change, the connection waits for its next event.
     const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
     const fixed = row.last_error !== null && !unchanged;
@@ -975,8 +1031,9 @@ export function siteRoutes() {
       db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       db.all<Record<string, unknown>>("SELECT * FROM alert_history WHERE site_id = ? ORDER BY ts DESC LIMIT 50", [site.id]),
     ]);
-    // Payment alerts are logged with their amount: without revenue, the history only keeps the other alerts.
-    const others = new Set(alerts.filter((a) => a.type !== "payment").map((a) => a.id));
+    // Payment alerts are logged with their amount, and alerts about answers from buyers tell how many there are: without
+    // revenue, the history only keeps the other alerts.
+    const others = new Set(alerts.filter((a) => !PAYMENT_ALERT_TYPES.includes(a.type) && !(a.type === "answer" && needsRevenue(a.type, JSON.parse(a.config || "{}")))).map((a) => a.id));
     const keys = alertKeys(c.get("rt"));
     return c.json({
       alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),
@@ -1045,7 +1102,8 @@ export function siteRoutes() {
       if (!g) fail(400, "Pick the goal to watch");
       cfg.goal = g;
     }
-    return { type, channel, config: cfg };
+    // Whether it may have answers from buyers is decided where it's saved.
+    return { type, channel, config: type === "answer" ? { ...cleanAnswerAlert(cfg), buyers: existing?.buyers === true } : cfg };
   };
 
   const recipientsOf = (config: Record<string, unknown>) => String(config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
@@ -1058,6 +1116,25 @@ export function siteRoutes() {
     if (unknown.length) fail(400, `Email alerts only go to people who can see this website. Add them as members first: ${unknown.join(", ")}`);
   };
 
+  /** An alert that only members who can see revenue may change: it sends revenue, or tells who is a customer. */
+  const needsRevenue = (type: string, config: Record<string, unknown>): string | null =>
+    REVENUE_ALERT_TYPES.includes(type) ? REVENUE_ALERT : type === "answer" && config.buyers === true ? "This alert also has answers from buyers. Only members who can see revenue can change or test it" : null;
+
+  /**
+   * What an alert about answers watches has to exist, when it's picked. A form can be deleted later: the alert can still
+   * be paused, and changed otherwise. But not by who can't see revenue, once only buyers see the form.
+   */
+  const checkAnswers = async (rt: Runtime, siteId: string, a: { type: string; config: Record<string, unknown> }, canSeeRevenue: boolean, saved: Record<string, unknown> = {}, pausing = false) => {
+    if (a.type !== "answer") return;
+    if (saved.form && ["form", "only", "question", "option"].every((k) => a.config[k] === saved[k])) {
+      const form = canSeeRevenue || pausing ? null : await getForm(rt.db, siteId, String(saved.form));
+      if (form && asksBuyers(form)) fail(400, BUYERS_ONLY);
+      return;
+    }
+    const problem = await answerAlertProblem(rt.db, siteId, a.config, canSeeRevenue);
+    if (problem) fail(400, problem);
+  };
+
   // Payment alerts and digests send revenue wherever they're sent to, so only members who can see revenue set them up,
   // change or test them. Anyone who manages alerts can still delete them.
   app.post("/sites/:siteId/alerts", async (c) => {
@@ -1067,6 +1144,8 @@ export function siteRoutes() {
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(a.type)) fail(403, REVENUE_ALERT);
     const rt = c.get("rt");
     await checkRecipients(rt, site.id, a);
+    await checkAnswers(rt, site.id, a, canSeeRevenue);
+    if (a.type === "answer") a.config = { ...a.config, buyers: canSeeRevenue };
     const id = uuid();
     await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
       id,
@@ -1090,15 +1169,19 @@ export function siteRoutes() {
     const body = await readJson(c);
     // An alert keeps its type: the delivery history is filtered by it for members without revenue.
     if (body.type !== undefined && body.type !== row.type) fail(400, "An alert's type can't be changed. Create a new alert instead.");
-    if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
     // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
     // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
     const keys = alertKeys(c.get("rt"));
     for (let attempt = 0; ; attempt++) {
       const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
+      const refused = canSeeRevenue ? null : needsRevenue(row.type, config);
+      if (refused) fail(403, refused);
       const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
       const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
       await checkRecipients(c.get("rt"), site.id, a, row.channel === "email" ? recipientsOf(config) : []);
+      await checkAnswers(c.get("rt"), site.id, a, canSeeRevenue, config, body.config === undefined);
+      // Pausing someone's alert doesn't give it more. Saving what's in it does.
+      if (a.type === "answer" && body.config !== undefined) a.config = { ...a.config, buyers: canSeeRevenue };
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
       const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
         a.channel,
@@ -1126,7 +1209,10 @@ export function siteRoutes() {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     // The records of a digest's last scheduled send go with it.
-    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
+    if (res.changes) {
+      await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
+      await takeLeftOut(c.get("rt").db, leftOutJobs(c.req.param("alertId")));
+    }
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });
@@ -1136,7 +1222,8 @@ export function siteRoutes() {
     const rt = c.get("rt");
     const row = await rt.db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     if (!row) fail(404, "Alert not found");
-    if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
+    const refused = canSeeRevenue ? null : needsRevenue(row.type, JSON.parse(row.config || "{}"));
+    if (refused) fail(403, refused);
     // Every send, test or not, is logged: a few tests in 10 minutes is plenty, and the operator's email account and
     // the destination don't get flooded. A test takes its place in the log before it's sent.
     let sent: boolean;
@@ -1154,38 +1241,21 @@ export function siteRoutes() {
   app.get("/sites/:siteId/export/:kind", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
-    if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
-    const tables: Record<string, string> = {
-      sessions: "SELECT * FROM sessions WHERE site_id = ? ORDER BY started_at DESC LIMIT 100000",
-      events: "SELECT * FROM events WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      payments: "SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      costs: "SELECT * FROM costs WHERE site_id = ? ORDER BY day_from DESC, id LIMIT 100000",
-      // A visitor's row moves last_seen once per session; the latest session has the last activity.
-      visitors: `SELECT v.site_id, v.id, v.first_seen,
-                   CASE WHEN ls.last_active > v.last_seen THEN ls.last_active ELSE v.last_seen END AS last_seen,
-                   v.sessions, v.user_id, v.name, v.email, v.image, v.props
-                 FROM visitors v
-                 LEFT JOIN (SELECT visitor_id, MAX(last_seen_at) AS last_active FROM sessions WHERE site_id = ? GROUP BY visitor_id) ls
-                   ON ls.visitor_id = v.id
-                 WHERE v.site_id = ? ORDER BY v.last_seen DESC LIMIT 100000`,
-    };
-    const sql = tables[kind];
-    if (!sql) fail(404, "Unknown export");
-    // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
-    const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-    const csv = [cols.join(","), ...rows.map((r) => csvRow(cols.map((k) => r[k])))].join("\n");
-    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-${kind}.csv`) });
+    if (["payments", "failed_payments", "costs"].includes(kind) && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
+    if (!(EXPORT_KINDS as readonly string[]).includes(kind)) fail(404, "Unknown export");
+    const range = exportRange(site, c.req.query("from"), c.req.query("to"));
+    const days = `${range.fromDay ? `-from-${range.fromDay}` : ""}${range.toDay ? `-to-${range.toDay}` : ""}`;
+    return sendExport(c, `openrev-${site.domain}-${kind}${days}`, (started) => tableSource(kind as ExportKind, site, range, started), kind === "sessions" || kind === "events" ? rawFromNote(site, range) : {});
   });
 
   return app;
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days"];
+  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

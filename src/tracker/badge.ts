@@ -37,7 +37,7 @@ import { baseOf } from "./base";
   const CSS = `
 :host{display:none;font:500 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;vertical-align:middle}
 :host([data-ready]){display:inline-block}
-a{--bg:#fff;--border:#e4e4e7;--text:#52525b;--strong:#16a34a;--link:#18181b;display:inline-flex;align-items:center;gap:6px;
+a{--bg:#fff;--border:#e4e4e7;--text:#52525b;--strong:#15803d;--link:#18181b;display:inline-flex;align-items:center;gap:6px;
  padding:7px 13px 7px 11px;border:1px solid var(--border);border-radius:999px;background:var(--bg);color:var(--text);
  text-decoration:none;white-space:nowrap;transition:border-color .15s,box-shadow .15s}
 a:hover{border-color:#a1a1aa;box-shadow:0 1px 2px rgba(0,0,0,.06)}
@@ -118,7 +118,8 @@ a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
       const today = `${fmt.format(Number(data.today) || 0)} ${Number(data.today) === 1 ? "visitor" : "visitors"} today`;
       (a.querySelector(".online") as HTMLElement).textContent = online;
       (a.querySelector(".today") as HTMLElement).textContent = today;
-      a.setAttribute("aria-label", `${online}, ${today}. Open the public analytics dashboard.`);
+      // Begins with the words on the badge: people who speak to their device say those.
+      a.setAttribute("aria-label", `${online} · ${today} · stats → Open the public analytics dashboard.`);
       this.setAttribute("data-ready", "");
     }
   }

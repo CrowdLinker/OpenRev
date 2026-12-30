@@ -3,7 +3,7 @@ import { cleanStrings, main } from "../packages/openrev/index.mjs";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { SqlValue } from "../src/server/db/types";
-import { GOAL_ALERTS_PER_HOUR, notifyGoal, notifyPayment } from "../src/server/services/alerts";
+import { ALERTS_PER_HOUR, notifyGoal, notifyPayment } from "../src/server/services/alerts";
 import type { PaymentRow } from "../src/server/services/payments";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
@@ -115,7 +115,7 @@ describe("share links and 'Can see revenue'", () => {
     expect((await admin(`/api/sites/${siteId}/stats/payments`)).status).toBe(403);
     const create = await admin(`/api/sites/${siteId}/share`, { body: { enabled: true } });
     expect(create.status).toBe(403);
-    expect(create.json.error).toMatch(/Hide revenue on share links/);
+    expect(create.json.error).toMatch(/Hide revenue on the public dashboard/);
 
     // Hiding revenue is always allowed, and then a link can be created: it shows no revenue.
     expect((await admin(`/api/sites/${siteId}`, { method: "PATCH", body: { settings: { hideRevenue: true } } })).status).toBe(200);
@@ -178,8 +178,8 @@ describe("alerts can't be used to flood email or chat", () => {
     expect(created.status).toBe(200);
     const site = (await getSite(rt.db, siteId))!;
     posts.length = 0;
-    for (let i = 0; i < GOAL_ALERTS_PER_HOUR + 10; i++) await notifyGoal(rt, site, "signup", `visitor-${i}`, `session-${i}`);
-    expect(posts).toHaveLength(GOAL_ALERTS_PER_HOUR);
+    for (let i = 0; i < ALERTS_PER_HOUR + 10; i++) await notifyGoal(rt, site, "signup", `visitor-${i}`, `session-${i}`);
+    expect(posts).toHaveLength(ALERTS_PER_HOUR);
     expect(posts.at(-1)).toMatch(/more are paused until the hour is up/);
     expect(posts.slice(0, -1).some((p) => /paused/.test(p))).toBe(false);
   });
@@ -194,11 +194,11 @@ describe("alerts can't be used to flood email or chat", () => {
         return { status: 200, body: "" };
       };
       const s = (await getSite(runtime.db, site))!;
-      await Promise.all(Array.from({ length: GOAL_ALERTS_PER_HOUR + 20 }, (_, i) => notifyGoal(runtime, s, "trial", `visitor-b${i}`, `session-b${i}`)));
-      expect(sent).toHaveLength(GOAL_ALERTS_PER_HOUR);
+      await Promise.all(Array.from({ length: ALERTS_PER_HOUR + 20 }, (_, i) => notifyGoal(runtime, s, "trial", `visitor-b${i}`, `session-b${i}`)));
+      expect(sent).toHaveLength(ALERTS_PER_HOUR);
       expect(sent.filter((p) => /more are paused/.test(p))).toHaveLength(1);
       const logged = await runtime.db.all<{ status: string; message: string }>("SELECT status, message FROM alert_history WHERE site_id = ?", [site]);
-      expect(logged.filter((h) => h.message.startsWith("🎯 Goal completed: trial"))).toHaveLength(GOAL_ALERTS_PER_HOUR);
+      expect(logged.filter((h) => h.message.startsWith("🎯 Goal completed: trial"))).toHaveLength(ALERTS_PER_HOUR);
     };
     const original = rt.postPublic;
     try {

@@ -129,7 +129,7 @@ waits its usual time, and the Worker's log names it.
 
 **On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
 OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the
-Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
+Paid plan, that's the default. It also lets [exports](upgrading.md#exporting-data) read more rows at once. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
 the jobs that need them fail.
 
 ### Busy database

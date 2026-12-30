@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { sha256Hex } from "../src/server/lib/crypto";
 import { DatabaseBusyError, type Database } from "../src/server/db/types";
@@ -11,7 +11,23 @@ import { testRuntime } from "./helpers";
 const START = Date.UTC(2026, 5, 10, 12);
 
 describe("Reports of a busy website through the API", () => {
-  afterEach(() => void vi.useRealTimers());
+  /** Hashes of keys that are being worked out. */
+  let hashing = 0;
+  beforeEach(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "digest").mockImplementation(async (...args) => {
+      hashing++;
+      try {
+        return await digest(...args);
+      } finally {
+        hashing--;
+      }
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   /**
    * An app on a database that works like D1: one query at a time, each `ms` long when it reads visits or payments.
@@ -74,13 +90,16 @@ describe("Reports of a busy website through the API", () => {
   /** The most work in any 10 seconds. */
   const busiest = (ran: { from: number; to: number }[]) =>
     Math.max(...ran.map(({ from }) => ran.reduce((sum, r) => sum + Math.max(0, Math.min(r.to, from + 10_000) - Math.max(r.from, from)), 0)));
-  /** Lets the time pass until the work is done. The key's hash is worked out outside of the fake time, so not in one go. */
+  /** Lets the time pass until the work is done. A key's hash takes real time, more on a busy machine, so the fake time waits for it. */
   async function finish<T>(work: Promise<T>): Promise<T> {
     let done = false;
     const end = () => void (done = true);
     work.then(end, end);
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-    while (!done) await vi.advanceTimersByTimeAsync(50);
+    while (!done) {
+      if (hashing) await new Promise((resolve) => setImmediate(resolve));
+      else await vi.advanceTimersByTimeAsync(50);
+    }
     return work;
   }
   const tool = (name: string, args: object = {}, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });

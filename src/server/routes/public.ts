@@ -5,18 +5,17 @@ import { DatabaseBusyError } from "../db/types";
 import { whileBusy } from "../db/while-busy";
 import { geoFromHeaders } from "../lib/geo";
 import { uuid } from "../lib/ids";
-import { cachedShareStats } from "../lib/share-cache";
-import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
+import { BADGE_TTL_MS, badgeData, badgeSvg } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
 import { ingestEvent, type IncomingEvent, type IngestResult, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
-import { parseSite } from "../services/sites";
-import { fail } from "./helpers";
+import { isShareToken } from "../services/share-links";
 import { postbackRoutes } from "./installs";
 import { sharedHeatmapRoutes } from "./heatmaps";
 import { sharedReplayRoutes } from "./replay";
 import { openReport } from "./seller-reports";
+import { countLinkOpen, throughLink, unlockLink } from "./share-links";
 import { statsRoutes } from "./stats";
 
 const MAX_EVENT_BYTES = 32 * 1024;
@@ -63,7 +62,7 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const meta = await requestMeta(c);
+    const meta = { ...(await requestMeta(c)), optedOut: optedOut(c) };
     const arrival = { id: uuid(), at: c.get("arrivedAt") ?? Date.now() };
     // The page doesn't send it again, so a database that's busy for a moment must not lose the visit.
     const storing = whileBusy(() => ingestEvent(rt, body, meta, arrival));
@@ -110,19 +109,9 @@ export function publicRoutes() {
 
   // ---- public share links -----------------------------------------------------------------
 
-  app.use("/api/share/:token/*", async (c, next) => {
-    const token = c.req.param("token") ?? "";
-    if (!/^[a-z0-9]{10,40}$/.test(token)) fail(404, "Dashboard not found");
-    const row = await c.get("rt").db.first("SELECT * FROM sites WHERE share_token = ?", [token]);
-    if (!row) fail(404, "Dashboard not found");
-    const site = parseSite(row as never);
-    c.set("site", site);
-    c.set("isPublic", true);
-    // "Hide revenue on share links" only applies here: members follow their own "Can see revenue".
-    c.set("canSeeRevenue", !site.settings.hideRevenue);
-    // Share links are public and read-only: viewers of the same link share a briefly cached response (lib/share-cache.ts).
-    return cachedShareStats(c, next, row);
-  });
+  app.post("/api/share/:token/unlock", unlockLink);
+  app.use("/api/share/:token/*", throughLink);
+  app.post("/api/share/:token/open", countLinkOpen);
   app.route("/api/share/:token/stats", statsRoutes());
   // Only on a demo instance (DEMO_MODE): see demoViewer.
   app.route("/api/share/:token/replay", sharedReplayRoutes());

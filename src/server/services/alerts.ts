@@ -19,10 +19,12 @@ import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 import { lastWeek, weekLabel, weekly, type Look } from "./weekly";
 
-export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest", "health"] as const;
+export const ALERT_TYPES = ["payment", "failed_payment", "goal", "traffic_spike", "digest", "health", "answer"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
+/** Alerts about one payment. Their log has the amount, and members without revenue get none of them. */
+export const PAYMENT_ALERT_TYPES: readonly string[] = ["payment", "failed_payment"];
 /** Alerts that send revenue: payment alerts carry the amount, digests the revenue figures. */
-export const REVENUE_ALERT_TYPES: readonly string[] = ["payment", "digest"];
+export const REVENUE_ALERT_TYPES: readonly string[] = [...PAYMENT_ALERT_TYPES, "digest"];
 export const ALERT_CHANNELS = ["slack", "discord", "telegram", "webhook", "email"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
@@ -45,6 +47,15 @@ export interface AlertConfig {
   /** digest */
   frequency?: "daily" | "weekly";
   hour?: number;
+  /** answers: of one form or all, all of them, only low scores, or only one option */
+  form?: string;
+  only?: "low" | "option";
+  question?: string;
+  option?: string;
+  /** What the visitor wrote goes along. */
+  includeText?: boolean;
+  /** Set up by someone who can see revenue: also answers to forms that only buyers see. */
+  buyers?: boolean;
 }
 
 export interface AlertRow {
@@ -440,15 +451,18 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
 const REMOVED = "removed";
 
 /**
- * Splits an email alert's recipients by "Can see revenue": members of the website who can't see it are `restricted`.
+ * Splits an email alert's recipients by "Can see revenue", or by what else an alert depends on (`sees`): members of the
+ * website who can't see it are `restricted`, or get nothing.
  * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up. People
  * the sign-in proxy removed get nothing, and neither does anyone who isn't a member with `membersOnly`.
  */
 type Member = { email: string | null; role: string | null; can_see_revenue: number | null };
-function emailRecipients(config: AlertConfig, members: Member[], membersOnly: boolean): { full: string[]; restricted: string[]; everyone: string[] } {
+type Sees = (m: Member) => "full" | "restricted" | "none";
+const byRevenue: Sees = (m) => (seesRevenue(m.role ?? "", m.can_see_revenue) ? "full" : "restricted");
+function emailRecipients(config: AlertConfig, members: Member[], membersOnly: boolean, sees: Sees): { full: string[]; restricted: string[]; everyone: string[] } {
   const known = new Map<string, "full" | "restricted" | "none">();
   for (const m of members) {
-    if (m.email && m.role) known.set(m.email.toLowerCase(), m.role === REMOVED ? "none" : seesRevenue(m.role, m.can_see_revenue) ? "full" : "restricted");
+    if (m.email && m.role) known.set(m.email.toLowerCase(), m.role === REMOVED ? "none" : sees(m));
   }
   const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
   const kind = (e: string) => known.get(e.toLowerCase()) ?? (membersOnly ? "none" : "full");
@@ -479,7 +493,7 @@ export async function notMembers(rt: Runtime, siteId: string, emails: string[]):
  * to send to.
  * `historyId` is a log row reserved before the send (goal alerts); it's filled in instead of adding one.
  */
-async function trigger(
+export async function trigger(
   rt: Runtime,
   alert: AlertRow,
   site: Site,
@@ -488,6 +502,7 @@ async function trigger(
   historyId?: string,
   /** What the alert is sent about, if that's earlier. */
   at = Date.now(),
+  sees = byRevenue,
 ): Promise<boolean> {
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
@@ -518,7 +533,7 @@ async function trigger(
   try {
     const config = await openAlertConfig(rt, stored, alert.channel);
     if (alert.channel === "email") {
-      const split = emailRecipients(config, audience, rt.config.alertEmailsMembersOnly === true);
+      const split = emailRecipients(config, audience, rt.config.alertEmailsMembersOnly === true, sees);
       // Without revenue in it, everyone gets the same email.
       const to = restricted === undefined ? { full: split.everyone, restricted: [] } : split;
       // Built before any send starts, so a failure here can't leave a send running unobserved.
@@ -555,7 +570,7 @@ async function trigger(
 const alertCache = new Map<string, { rows: AlertRow[]; at: number }>();
 // Bumped by invalidateAlerts, so a read that started before a change doesn't put the old rows back in the cache.
 const alertGeneration = new Map<string, number>();
-async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
+export async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
   const hit = alertCache.get(siteId);
   if (hit && Date.now() - hit.at < 60_000) return hit.rows;
   const generation = alertGeneration.get(siteId) ?? 0;
@@ -568,7 +583,7 @@ export function invalidateAlerts(siteId: string) {
   alertCache.delete(siteId);
 }
 
-function dashboardUrl(rt: Runtime, site: Site, path = "") {
+export function dashboardUrl(rt: Runtime, site: Site, path = "") {
   // No request here: PUBLIC_URL, with BASE_PATH when PUBLIC_URL has no path of its own.
   const base = configuredPublicUrl(rt.config.publicUrl, configBasePath(rt.config));
   return base ? `${base}/sites/${site.id}${path}` : undefined;
@@ -652,30 +667,30 @@ export async function notifyPayment(rt: Runtime, site: Site, p: PaymentRow): Pro
 // ---------------------------------------------------------------------------
 
 /**
- * Goal alerts sent per alert per hour. Goals come from the public tracker, so anyone can send them: without a cap a
- * script could make the instance send unlimited emails (through the operator's account) or chat posts.
+ * Alerts about goals and answers sent per alert per hour. Those come from the public tracker, so anyone can send them:
+ * without a cap a script could make the instance send unlimited emails (through the operator's account) or chat posts.
  */
-export const GOAL_ALERTS_PER_HOUR = 30;
+export const ALERTS_PER_HOUR = 30;
 
 /**
  * Takes one of the alert's `limit` sends in the `windowMs` before `now` by adding its log row, as pending, before
  * anything is sent, or returns null when they're used up. `last` marks the final one. The count and the insert are one
  * statement, run after locking the alert's row, so sends asked for together can't all see a free slot (Postgres runs
  * them one after another on that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's
- * outcome, or removes it when there was no one to send to.
+ * outcome, or removes it when there was no one to send to. With an `id` of what it's about, it's taken once for that.
  */
-async function reserveSend(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
-  const id = uuid();
-  await rt.db.batch([
+export async function reserveSend(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, now: number, title: string, windowMs: number, limit: number, id = uuid()): Promise<{ id: string; last: boolean } | null> {
+  const [, { changes }] = await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
     {
       sql: `INSERT INTO alert_history (id, alert_id, site_id, ts, status, message)
             SELECT ?, ?, ?, CAST(? AS BIGINT), CASE WHEN c.n = ? THEN 'pending_last' ELSE 'pending' END, ?
             FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
-            WHERE c.n < ?`,
+            WHERE c.n < ? ON CONFLICT (id) DO NOTHING`,
       params: [id, alert.id, alert.site_id, now, limit - 1, title, alert.site_id, now - windowMs, alert.id, limit],
     },
   ]);
+  if (!changes) return null;
   const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
   return row ? { id, last: row.status === "pending_last" } : null;
 }
@@ -707,7 +722,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   let v: { name: string | null; email: string | null } | null;
   try {
     for (const a of matching) {
-      const slot = await reserveSend(rt, a, now, title, 3_600_000, GOAL_ALERTS_PER_HOUR);
+      const slot = await reserveSend(rt, a, now, title, 3_600_000, ALERTS_PER_HOUR);
       if (slot) reserved.set(a.id, slot);
     }
     if (!reserved.size) return;
@@ -732,7 +747,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
     event: "goal.completed",
     data: { goal, visitor_id: visitorId, source: s?.source ?? null, channel: s?.channel ?? null, country: s?.country ?? null },
   };
-  const last = `⏸ ${GOAL_ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
+  const last = `⏸ ${ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
   await Promise.allSettled(
     alerts.map((a) => {
       const slot = reserved.get(a.id)!;
@@ -1101,17 +1116,17 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
   } else {
     const msg: Message = {
       title,
-      lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
+      lines: [`Your ${alert.type === "answer" ? "new answer" : alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
       url: dashboardUrl(rt, site),
       event: "test",
       data: { alert_id: alert.id, type: alert.type },
     };
     // Like the real thing, a payment alert's test skips members who can't see revenue.
-    sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
+    sent = await trigger(rt, alert, site, msg, PAYMENT_ALERT_TYPES.includes(alert.type) ? null : undefined, slot.id);
   }
   if (!sent) {
     throw new Error(
-      alert.type === "payment"
+      PAYMENT_ALERT_TYPES.includes(alert.type)
         ? "None of these recipients can see revenue on this website, so they don't get payment alerts"
         : "None of these recipients can see this website, so they don't get its alerts",
     );

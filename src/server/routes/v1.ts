@@ -13,14 +13,19 @@ import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
@@ -179,7 +184,8 @@ export function v1Routes() {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
-    const { site, canSeeRevenue } = await siteForUser(c, id, min);
+    const { site, role, canSeeRevenue } = await siteForUser(c, id, min);
+    c.set("role", role);
     c.set("canSeeRevenue", canSeeRevenue);
     if (min === "viewer") c.set("rt", c.get("reportPace")!.runtime(site));
     return site;
@@ -247,6 +253,12 @@ export function v1Routes() {
     return ok(c, await stats.timeseries(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
   });
 
+  app.get("/analytics/timing", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await timingReport(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: true });
+  });
+
   app.get("/analytics/realtime", async (c) => {
     const s = await site(c);
     const r = await stats.realtime(c.get("rt").db, s, Date.now(), { revenue: c.get("canSeeRevenue") });
@@ -281,6 +293,14 @@ export function v1Routes() {
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
   });
 
+  app.get("/analytics/failed-payments", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    const { rows, ...report } = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
+  });
+
   app.get("/analytics/search-keywords", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
@@ -296,7 +316,13 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const report = await crawlerReport(c.get("rt").db, q, { timezone: s.timezone, category: c.req.query("category") });
-    return ok(c, report, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
+    const ai_pages = await aiPages(c.get("rt").db, q, {
+      timezone: s.timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return ok(c, { ...report, ai_pages }, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
   });
 
   app.get("/analytics/social", async (c) => {
@@ -315,7 +341,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {
@@ -324,6 +350,15 @@ export function v1Routes() {
     const q = await query(c, s);
     const group = mrrGroup(c.req.query("group"));
     return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q, "payments") });
+  });
+
+  app.get("/analytics/retention", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const { db } = c.get("rt");
+    const q = await buildStatsQuery(db, s, { period: "all", ...c.req.query() }, { revenue: true });
+    const { rows, ...report } = await retentionReport(db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/traced", async (c) => {
