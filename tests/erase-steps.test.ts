@@ -175,8 +175,14 @@ describe.each([
     const erase = () => erasePerson(rt, site, { visitorId: VISITOR });
     // It does store something, or this would prove nothing.
     const before = JSON.stringify(await rows());
-    await store();
-    while (later.length) await Promise.all(later.splice(0));
+    // A second later: some only change when someone was last seen.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    try {
+      await store();
+      while (later.length) await Promise.all(later.splice(0));
+    } finally {
+      clock.mockRestore();
+    }
     if (!SAME.includes(name)) expect(JSON.stringify(await rows())).not.toBe(before);
     for (const [when, first, second] of [["erased during it", store, erase], ["stored during the erase", erase, store]] as const) {
       let step = 0;
