@@ -3,6 +3,8 @@ import { dodo } from "../../src/server/providers/dodo";
 import { paddle } from "../../src/server/providers/paddle";
 import { paystack } from "../../src/server/providers/paystack";
 import { polar } from "../../src/server/providers/polar";
+import { onlyListed } from "../../src/server/services/products";
+import { testDb } from "../helpers";
 import { VISITOR } from "./_helpers";
 
 /** Records each request and answers with the first matching fixture. */
@@ -64,16 +66,15 @@ describe("polar.importHistory", () => {
       [
         /page=1&/,
         {
-          // Polar already filters by product; an order of another product that came back anyway is still left out.
+          // Polar isn't asked to filter, so that a refund of a stored sale still arrives after the list changed.
           items: [order("o1", { product_id: A }), order("o2", { product_id: B, status: "refunded", refunded_amount: 2900 }), order("o3", { product_id: A2, status: "partially_refunded", refunded_amount: 500 })],
           pagination: { total_count: 3, max_page: 1 },
         },
       ],
     ]);
-    const page = await polar.importHistory!({ accessToken: "polar_oat_x", productIds: `${A}\n${A2}` }, null);
-    expect(calls[0].url).toBe(
-      `https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded&product_id=${A}&product_id=${A2}`,
-    );
+    const config = { accessToken: "polar_oat_x", productIds: `${A}\n${A2}` };
+    const page = await onlyListed(await testDb(), "site", "polar", config, await polar.importHistory!(config, null));
+    expect(calls[0].url).toBe("https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded");
     expect(page.payments.map((p) => p.transactionId)).toEqual(["o1", "o3", "refund_o3"]);
     expect(page.nextCursor).toBeNull();
   });
