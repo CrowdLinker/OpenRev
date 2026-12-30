@@ -22,6 +22,7 @@ import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { deleteOldAnswers } from "./form-answers";
+import { deleteOldErrors } from "./page-errors";
 import { purgePictures } from "./heat-pictures";
 import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
@@ -186,6 +187,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Answers to forms: written text goes after a while, and all of them with RETENTION_DAYS.
   job("forms", 24 * 3_600_000, 12, () => deleteOldAnswers(rt, now));
+
+  // Which visits had an error on a page, after a week, and the errors themselves after a month.
+  job("errors", 24 * 3_600_000, 4, () => deleteOldErrors(rt, now));
 
   // A few websites per run, each of them every 6 hours.
   job("health", 10 * 60_000, 34, () => runHealthChecks(rt, now));

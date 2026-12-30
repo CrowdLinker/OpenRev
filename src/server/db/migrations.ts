@@ -1331,6 +1331,44 @@ CREATE TABLE IF NOT EXISTS form_days (
 `,
   },
   {
+    id: 41,
+    name: "errors on pages",
+    // What fails on the website's pages, for Site Health (services/page-errors.ts). error_days has each error's text and
+    // the page loads that had it, by day of the website, page and browser. Its row without an error has the day's sums:
+    // `loads` and `different` errors, for the limits, and what was `left_out`. `shared`: more than one visitor had it.
+    // error_visits says which visits had which error, for a week.
+    sql: `
+CREATE TABLE IF NOT EXISTS error_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  error TEXT NOT NULL,
+  page TEXT NOT NULL,
+  browser TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  file TEXT NOT NULL,
+  line INTEGER,
+  loads INTEGER NOT NULL,
+  left_out INTEGER NOT NULL,
+  different INTEGER NOT NULL,
+  shared INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day, error, page, browser)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS error_visits (
+  site_id TEXT NOT NULL,
+  error TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  page TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  PRIMARY KEY (site_id, error, session_id, page)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS error_visits_visitor ON error_visits (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
+`,
+  },
+  {
     id: 42,
     name: "real and fake crawlers",
     // What the crawler's address said, when the website's server sent it (services/crawler-lists.ts). `hits` stays what

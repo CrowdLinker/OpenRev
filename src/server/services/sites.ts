@@ -38,6 +38,8 @@ export interface SiteSettings {
   speed?: boolean;
   /** Open a few of the website's own pages each day (services/health-check.ts). Off unless turned on. */
   siteCheck?: boolean;
+  /** Collect errors on the website's pages (services/page-errors.ts). Off unless turned on. */
+  errors?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */

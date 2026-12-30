@@ -155,6 +155,21 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
 
+## Errors on pages
+
+Off unless you turn it on ([Site Health](../features/site-health.md#errors-on-your-pages)). OpenRev then keeps the message, file and
+line of what fails on your pages, with the page and browser, and which visits had it.
+
+- **What's taken out:** emails, long numbers, ids, quoted data and query strings, in the browser before anything is sent and
+  again on the server. Never the whole stack. Only owners and admins can read the texts.
+- **Do Not Track and Global Privacy Control:** nothing is collected from these visitors.
+- **Consent and cookieless mode:** it stores nothing in the browser. Without consent, an error belongs to the same daily
+  visitor as the visit; with consent it moves along with it. When consent is withdrawn, what wasn't sent yet isn't sent.
+- **How long:** which visits had an error for 7 days, the texts and daily counts for 30, or less with a shorter
+  `RETENTION_DAYS`. A text that only one visitor had goes with their visit.
+- **Deletion:** erasing a person deletes which errors they had, and the texts that only they had. Turning it off, or
+  resetting or deleting the website, deletes everything.
+
 ## GDPR notes
 
 - **Where data lives:** on your OpenRev server and database. For the tracking data OpenRev collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.

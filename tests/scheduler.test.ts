@@ -58,7 +58,7 @@ describe("scheduler", () => {
     const [a, b] = [await testRuntime(db), await testRuntime(db)];
     const t = 3_600_000 * 493_333 + 600_000; // 10 minutes past the hour, so that hour's alerts are due too
     const ran = (await Promise.all([runScheduled(a, t), runScheduled(b, t)])).flat();
-    expect(ran.sort()).toEqual(["ads", "alert-secrets", "alerts:493333", "checkout-hints", "cleanup", "crawler-lists", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social", "speed-rates"]);
+    expect(ran.sort()).toEqual(["ads", "alert-secrets", "alerts:493333", "checkout-hints", "cleanup", "crawler-lists", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social", "speed-rates"]);
     expect(await runScheduled(b, t + 60_000)).toEqual([]);
     // Health looked at the website, the page view is counted, the payment is explained and the install settled: these have nothing to do now.
     expect((await runScheduled(b, t + 600_000)).sort()).toEqual(["ads", "replay", "search-console", "social"]);
@@ -82,7 +82,7 @@ describe("scheduler", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const ran = await runScheduled(await testRuntime(failing), 3_600_000 * 493_333 + 600_000);
-      expect(ran.sort()).toEqual(["ads", "alerts:493333", "checkout-hints", "cleanup", "crawler-lists", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social", "speed-rates"]);
+      expect(ran.sort()).toEqual(["ads", "alerts:493333", "checkout-hints", "cleanup", "crawler-lists", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "search-console", "site-check", "social", "speed-rates"]);
       expect(error).toHaveBeenCalledWith("[openrev] scheduled job alert-secrets failed:", expect.any(Error));
     } finally {
       error.mockRestore();
