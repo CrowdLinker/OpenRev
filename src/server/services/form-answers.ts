@@ -11,6 +11,7 @@ import { isValidClientId } from "../lib/ids";
 import { formatLocalDate } from "../lib/time";
 import { formSettings, getForm, liveForms, type Form } from "./forms";
 import { isCookielessVisitor, isExcluded, normalizePath, type RequestMeta } from "./ingest";
+import { notifyAnswer } from "./notify";
 import { getSiteCached, hostAllowed, parseSettings, type Site } from "./sites";
 
 /**
@@ -260,14 +261,19 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
       params: [id, r.question, r.n, site.id, form.id, r.choice, r.score, r.text, id, requestId],
     })),
   ]);
-  if (stored.changes) return { ok: true };
+  const accepted = (): AnswerResult => {
+    rt.waitUntil(notifyAnswer(rt, site.id, form.id, id, rows).catch(() => {}));
+    return { ok: true };
+  };
+  if (stored.changes) return accepted();
   const why = await db.first<{ mine: string | null; other: string | null; today: number }>(
     `SELECT (SELECT request_id FROM form_responses WHERE id = ?) AS mine,
             (SELECT id FROM form_responses WHERE site_id = ? AND visitor_id = ? AND form_id = ? LIMIT 1) AS other,
             (SELECT COALESCE(SUM(responses), 0) FROM form_days WHERE site_id = ? AND day = ?) AS today`,
     [id, site.id, owner, form.id, site.id, day],
   );
-  if (why?.mine === requestId) return { ok: true };
+  // An earlier try stored it, and may have ended before it told anyone.
+  if (why?.mine === requestId) return accepted();
   if (why?.mine || (why?.other && !often)) return no("answered");
   return no(Number(why?.today) >= dailyMax ? "daily_limit" : "no_visit");
 }
