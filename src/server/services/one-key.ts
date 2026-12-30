@@ -118,12 +118,15 @@ export async function inTurn<T>(db: Database, siteId: string, fn: () => Promise<
 
 // ---- what the provider said last ---------------------------------------------------------------------------------
 
-/** on: it sends. off: the provider switched it off. gone: it was deleted there. key: the provider refuses our key. */
-export type WebhookState = "on" | "off" | "gone" | "key";
+/** on: it sends. off: the provider switched it off. gone: it was deleted there. */
+export type WebhookState = "on" | "off" | "gone";
 
 interface Seen {
   at: number;
+  /** As of the last look that worked. */
   state: WebhookState | null;
+  /** The provider refuses our key since then, or it lacks a permission. */
+  refused?: boolean;
   /** Events that someone took off the webhook at the provider. */
   lacks?: string[];
   /** Webhooks made by hand that send to the same address. */
@@ -169,7 +172,7 @@ const mode = (one: OneKey, test: boolean) => (test ? (one.testName ? `the ${one.
 /** Stores new settings, unless someone changed them since they were read. Clears an error, which belonged to the old ones. */
 async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, testMode = row.test_mode): Promise<IntegrationRow> {
   const sealed = await encryptConfig(rt, config);
-  const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = ?, last_error = NULL WHERE id = ? AND config = ?", [sealed, testMode, row.id, row.config]);
+  const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = ?, last_error = NULL WHERE id = ? AND config = ? AND test_mode = ?", [sealed, testMode, row.id, row.config, row.test_mode]);
   if (!res.changes) throw new OneKeyError(409, "This connection was changed or removed meanwhile. Reload the page and try again.");
   return { ...row, config: sealed, test_mode: testMode, last_error: null };
 }
@@ -395,7 +398,7 @@ export async function checkWebhook(rt: Runtime, integrationId: string, siteId: s
     } catch (err) {
       const refused = err instanceof KeyError && ["key", "ip", "expired", "permission"].includes(err.problem);
       const last = await lastSeen(rt.db, row.id);
-      await saveSeen(rt.db, row.id, { ...last, at, state: refused ? "key" : (last?.state ?? null) });
+      await saveSeen(rt.db, row.id, { ...last, at, state: last?.state ?? null, refused: refused || last?.refused });
       return;
     }
     const mine = remote.find((w) => w.id === managed.id);
@@ -428,7 +431,8 @@ export async function removeKey(rt: Runtime, site: Site, integrationId: string):
   return inTurn(rt.db, site.id, async () => {
     const found = await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [integrationId, site.id]);
     if (!found) throw new OneKeyError(404, "Integration not found");
-    const one = needOneKey(getProvider(found.provider)).oneKey;
+    const provider = needOneKey(getProvider(found.provider));
+    const one = provider.oneKey;
     const { row, config } = await open(rt, found);
     if (!config) throw new OneKeyError(400, UNREADABLE_CONFIG_ERROR);
     let managed = managedOf(config);
@@ -436,6 +440,8 @@ export async function removeKey(rt: Runtime, site: Site, integrationId: string):
     if (!managed.id && !config.webhookSecret) throw new OneKeyError(400, "The set-up isn't finished, and OpenRev needs the key for that. Finish it first, or disconnect.");
     // Without the key, nobody could look for these any more.
     if (managed.pending?.length) managed = { ...managed, pending: await clearPending(one, config, managed, await one.list(config)) };
+    if (managed.pending?.length)
+      throw new OneKeyError(400, `${provider.name} didn't answer when OpenRev asked for a webhook, so one may still turn up there, and OpenRev needs the key to delete it. Try again in an hour, or disconnect.`);
     const next: ProviderConfig = managed.id ? withManaged(config, managed) : { ...config, managed: undefined };
     delete next[one.field];
     return store(rt, row, next);
@@ -514,6 +520,7 @@ export async function publicManaged(rt: Runtime, row: IntegrationRow, config: Pr
     /** OpenRev is open at another address than the webhook sends to. */
     moved: !!managed.url && !!baseUrl && managed.url !== webhookUrl(one, baseUrl, row.id),
     state: seen?.state ?? null,
+    key_refused: !!seen?.refused && !!config[one.field],
     checked_at: seen?.at ?? null,
     lacks: seen?.lacks ?? [],
     others: seen?.others ?? [],

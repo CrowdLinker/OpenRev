@@ -432,6 +432,60 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect(await list()).toEqual([]);
   });
 
+  it("keeps the key while a webhook may still turn up", async () => {
+    stripe.before = (what) => {
+      if (what === "POST webhook_endpoints") throw new Error("timeout");
+    };
+    const hand = await byHand();
+    expect((await connect(LIVE, { integration_id: hand.id })).status).toBe(400);
+    stripe.before = () => {};
+    expect((await connect(null, { integration_id: hand.id })).status).toBe(200);
+    const refused = await call(at(`/${hand.id}/key`), { method: "DELETE" });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toMatch(/may still turn up there.*Try again in an hour, or disconnect/);
+    expect((await list())[0].managed).toMatchObject({ has_key: true });
+    // An hour later nothing can turn up any more.
+    vi.useFakeTimers({ now: Date.now() + 61 * 60_000, toFake: ["Date"] });
+    try {
+      expect((await call(at(`/${hand.id}/key`), { method: "DELETE" })).json.integration.managed).toMatchObject({ has_key: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still says that the webhook stopped when the key is refused too", async () => {
+    const { integration } = (await connect()).json;
+    await send(integration.id, "whsec_we_1", sale("x"));
+    const look = async () => {
+      // Ten minutes ago, but not forgotten.
+      const key = `webhook-state:${integration.id}`;
+      const { value } = (await rt.db.first<{ value: string }>("SELECT value FROM instance WHERE key = ?", [key]))!;
+      await rt.db.run("UPDATE instance SET value = ? WHERE key = ?", [JSON.stringify({ ...JSON.parse(value), at: Date.now() - 600_000 }), key]);
+      await call(`/api/sites/${siteId}/setup`);
+      await Promise.all(work.splice(0));
+      return { step: (await call(`/api/sites/${siteId}/setup`)).json.steps[2], managed: (await list())[0].managed };
+    };
+    // The webhook works: the key alone is no reason to say that sales don't come in.
+    stripe.keys[LIVE] = [];
+    expect(await look()).toMatchObject({ step: { state: "done" }, managed: { state: "on", key_refused: true } });
+    stripe.keys[LIVE] = ALL;
+    expect((await look()).managed).toMatchObject({ state: "on", key_refused: false });
+    stripe.webhooks[0].status = "disabled";
+    expect((await look()).managed).toMatchObject({ state: "off", key_refused: false });
+    stripe.keys[LIVE] = [];
+    expect(await look()).toMatchObject({ step: { state: "problem", reason: "switched_off" }, managed: { state: "off", key_refused: true } });
+    const email = await digestMessage(rt, (await getSite(rt.db, siteId))!, "weekly", Date.now());
+    expect(email.look!.map((l) => l.text)).toEqual(["Stripe switched the webhook off, so new sales don't come in."]);
+    // An outage in between doesn't make the key good again.
+    stripe.before = () => new Response("", { status: 500 });
+    expect((await look()).managed).toMatchObject({ state: "off", key_refused: true });
+    stripe.before = () => {};
+    // A new key puts both right.
+    stripe.keys[OTHER] = ALL;
+    expect((await connect(OTHER, { integration_id: integration.id })).json.integration.managed).toMatchObject({ state: "on", key_refused: false });
+    expect(stripe.webhooks.map((w) => w.status)).toEqual(["enabled"]);
+  });
+
   it("removes only its own webhook when disconnected, and disconnects when it can't", async () => {
     const hand = await byHand();
     await connect();
@@ -583,6 +637,20 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
     expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { name: "Shop" } })).status).toBe(409);
     expect((await list())[0]).toMatchObject({ test_mode: true, managed: { test: true } });
     expect((await call(at(`/${hand.id}`), { method: "PATCH", body: { name: "Shop" } })).json.integration).toMatchObject({ name: "Shop", test_mode: true });
+  });
+
+  it("doesn't undo that someone says the connection is for test mode while it connects", async () => {
+    const { integration } = (await connect()).json;
+    const patch = (test_mode: boolean) => call(at(`/${integration.id}`), { method: "PATCH", body: { test_mode } });
+    let changed = 0;
+    stripe.before = async (what) => {
+      if (what.startsWith("GET webhook_endpoints") && !changed++) expect((await patch(true)).status).toBe(200);
+    };
+    expect((await connect(null, { integration_id: integration.id })).status).toBe(409);
+    expect((await list())[0].test_mode).toBe(true);
+    expect((await connect(null, { integration_id: integration.id })).status).toBe(200);
+    expect((await list())[0].test_mode).toBe(true);
+    expect(stripe.webhooks).toHaveLength(1);
   });
 
   it("keeps a signing secret that's saved while it connects", async () => {

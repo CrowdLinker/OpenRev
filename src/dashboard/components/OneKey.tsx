@@ -42,7 +42,9 @@ export interface ManagedWebhook {
   test: boolean;
   has_key: boolean;
   moved: boolean;
-  state: "on" | "off" | "gone" | "key" | null;
+  state: "on" | "off" | "gone" | null;
+  /** The provider refuses the key, so what `state` says is from before. */
+  key_refused: boolean;
   checked_at: number | null;
   lacks: string[];
   others: { id: string; url: string }[];
@@ -380,7 +382,7 @@ export function managedBadge(m: ManagedWebhook, provider: string): { color: "red
   if (m.unfinished) return { color: "amber", text: "Set-up not finished" };
   if (m.state === "off") return { color: "red", text: `Switched off in ${provider}` };
   if (m.state === "gone") return { color: "red", text: `Webhook deleted in ${provider}` };
-  if (m.state === "key") return { color: "amber", text: "Key no longer works" };
+  if (m.key_refused) return { color: "amber", text: "Key no longer works" };
   return null;
 }
 
@@ -403,10 +405,11 @@ export function ManagedNotes({ siteId, integration: i, provider, address, onChan
     setBusy(false);
   };
   const button = (text: string) => (
-    <Button size="sm" className="mt-1.5" onClick={m.has_key ? repair : onKey} loading={busy}>
-      {text}
+    <Button size="sm" className="mt-1.5" onClick={m.has_key && !m.key_refused ? repair : onKey} loading={busy}>
+      {m.key_refused ? "Change key" : text}
     </Button>
   );
+  const alsoKey = m.key_refused && ` ${name} no longer accepts the key either. Paste a new one, and OpenRev puts the webhook right too.`;
   /** Only one of these at a time: the first is what stops the next ones from mattering. */
   const problem = m.unfinished ? (
     <>
@@ -415,20 +418,20 @@ export function ManagedNotes({ siteId, integration: i, provider, address, onChan
     </>
   ) : m.state === "gone" ? (
     <>
-      The webhook OpenRev made was deleted in {name}, so no sales come in. Make it again, then import the history for the sales in between.
+      The webhook OpenRev made was deleted in {name}, so no sales come in. Make it again, then import the history for the sales in between.{alsoKey}
       <div>{button("Make it again")}</div>
     </>
   ) : m.state === "off" ? (
     <>
-      {name} no longer sends to OpenRev: the webhook is switched off there. Providers do that when OpenRev couldn't be reached for a while. Turn it on, then import the history for the sales in between.
+      {name} no longer sends to OpenRev: the webhook is switched off there. Providers do that when OpenRev couldn't be reached for a while. Turn it on, then import the history for the sales in between.{alsoKey}
       <div>{button("Turn it on again")}</div>
     </>
   ) : m.moved && !address.problem ? (
     <>
-      The webhook sends to <code className="break-all">{m.url}</code>, but you opened OpenRev at <code className="break-all">{address.url}</code>. If OpenRev moved there for good, move the webhook too.
+      The webhook sends to <code className="break-all">{m.url}</code>, but you opened OpenRev at <code className="break-all">{address.url}</code>. If OpenRev moved there for good, move the webhook too.{alsoKey}
       <div>{button("Move the webhook here")}</div>
     </>
-  ) : m.state === "key" ? (
+  ) : m.key_refused ? (
     <>
       {name} no longer accepts the key, or it lacks a permission now. Sales still come in as long as the webhook is on there. Importing{provider.id === "stripe" && ", trying the checkout"} and removing the webhook for you don't work until you change it.
       <div>
