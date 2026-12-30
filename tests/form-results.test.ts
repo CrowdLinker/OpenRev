@@ -8,7 +8,6 @@ import { REVENUE_FIELDS } from "../src/server/lib/revenue";
 import { resolveRange } from "../src/server/lib/time";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { createForm, getForm, updateForm } from "../src/server/services/forms";
-import { exportResponses } from "../src/server/services/form-results";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { overview } from "../src/server/services/stats";
@@ -288,6 +287,52 @@ describe.each([
     expect(await seen("viewer")).toEqual([]);
   });
 
+  it("can be saved as a file with more answers than are read at once", async () => {
+    await db.run(
+      `INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id)
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1203)
+       SELECT 'r' || i, 'site', ?, 1, 'v' || i, 's', 1000000 + i / 700, 1, 0, 'q' FROM n`,
+      [id],
+    );
+    await db.run("INSERT INTO form_answers (response_id, question_id, n, site_id, form_id, score) SELECT id, 'score', 0, 'site', form_id, LENGTH(id) FROM form_responses");
+    const rows = (await request("admin", `${id}/export`)).text.split("\n").slice(1).map((r) => r.split(","));
+    expect(rows).toHaveLength(1203);
+    expect(new Set(rows.map((r) => r[5])).size).toBe(1203);
+    expect(rows.every((r) => Number(r[8]) === r[5].length)).toBe(true);
+  });
+
+  it("stops a CSV download when the questions change, so that no answer lands under another question", async () => {
+    await db.run(
+      `INSERT INTO form_responses (id, site_id, form_id, version, visitor_id, session_id, ts, completed, has_text, request_id)
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 51)
+       SELECT 'r' || i, 'site', ?, 1, 'v' || i, 's', 1000000 + i, 1, 0, 'q' FROM n`,
+      [id],
+    );
+    // Parts of 50 answers, as on Cloudflare's Free plan.
+    rt.db = { ...db, limitedQueries: true } as Database;
+    const get = (query: string) => app.request(`http://openrev.test/api/sites/site/forms/${id}/export?${query}`, { headers: { Cookie: cookies.admin } });
+    expect((await get("")).status).toBe(422);
+    const next = async (format: string) => {
+      const res = await get(`part=1&format=${format}`);
+      expect(res.headers.get("X-Last")).toBeNull();
+      return `format=${format}&after=${encodeURIComponent(res.headers.get("X-Next")!)}`;
+    };
+    const [csv, json] = [await next("csv"), await next("json")];
+    // Another wording keeps its column.
+    const change = async (questions: unknown[]) => expect(await updateForm(db, "site", id, { config: { questions, when: { on: "seconds" } } } as never)).not.toBeNull();
+    await change(QUESTIONS.map((q) => (q.id === "more" ? { ...q, title: "Anything to add?" } : q)));
+    const same = await get(csv);
+    expect([same.status, same.headers.get("X-Last"), same.headers.get("X-Next"), (await same.text()).trim().split("\n").length]).toEqual([200, "1", null, 1]);
+    await change([...QUESTIONS].reverse());
+    const changed = await get(csv);
+    expect([changed.status, (await changed.json()).error]).toEqual([409, "The form was changed during the download. Start again."]);
+    // In JSON each answer has its question.
+    expect((await get(json)).status).toBe(200);
+    // Exactly one full part is a whole file.
+    await db.run("DELETE FROM form_responses WHERE id = 'r51'");
+    expect((await get("")).status).toBe(200);
+  });
+
   it("can be saved as a file", async () => {
     await answer("ann", { heard: ["other:=HYPERLINK(1)"], why: ["price", "speed"], score: 7, more: "=1+1" }, Date.UTC(2026, 0, 2));
     await answer("bob", { heard: ["pod"] }, Date.UTC(2026, 0, 3));
@@ -296,10 +341,21 @@ describe.each([
       "2026-01-03T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-bob,Podcast,,,",
       "2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),Price; Speed,7,'=1+1",
     ]);
-    // One that doesn't have all of them says so.
-    const form = (await getForm(db, "site", id))!;
-    const cut = await exportResponses(db, form, 1);
-    expect([cut.cut, cut.csv.split("\n").length, cut.csv]).toEqual([true, 2, expect.stringContaining("visitor-bob")]);
-    expect((await exportResponses(db, form, 2)).cut).toBe(false);
+    // As JSON, each answer says what was asked: two questions can have the same title.
+    const json = JSON.parse((await request("admin", `${id}/export?format=json`)).text);
+    expect(json).toHaveLength(2);
+    expect(json[1]).toEqual({
+      answered_at: "2026-01-02T00:00:00.000Z", finished: true, page: "/pricing", source: "google", channel: "Organic search", visitor_id: "visitor-ann",
+      answers: [
+        { question: "How did you hear about us?", answer: "Other: =HYPERLINK(1)" },
+        { question: "What do you like?", answer: "Price; Speed" },
+        { question: "Would you recommend us?", answer: 7 },
+        { question: "Anything else?", answer: "=1+1" },
+      ],
+    });
+    const day = (await request("admin", `${id}/export?from=2026-01-03&to=2026-01-03`)).text.split("\n");
+    expect([day.length, day[1]]).toEqual([2, expect.stringContaining("visitor-bob")]);
+    // Without answers, there are still the questions.
+    expect((await request("admin", `${id}/export?from=2027-01-01`)).text).toMatch(/^answered_at,.*Anything else\?$/);
   });
 });

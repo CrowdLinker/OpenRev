@@ -1,6 +1,6 @@
 import { asksBuyers, OTHER_OPTION, type Question, type QuestionType } from "../../shared/forms";
 import type { Database } from "../db/types";
-import { csvRow } from "../lib/csv";
+import { pageOf, type ExportSource } from "./export";
 import type { ResolvedRange } from "../lib/time";
 import type { Form } from "./forms";
 import { SET_BY_HAND } from "./match";
@@ -244,14 +244,14 @@ export interface GivenResponse {
 const PAGE = 50;
 
 /** One page of answers, the newest first. `before` is `next` of the page before it. */
-export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number; visitor?: string } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
+export async function listResponses(db: Database, form: Form, opts: { before?: string; written?: boolean; limit?: number; visitor?: string; id?: string } = {}): Promise<{ responses: GivenResponse[]; next: string | null }> {
   const limit = Math.min(opts.limit ?? PAGE, PAGE);
   const at = opts.before?.match(/^(\d{1,15})\.([0-9a-f]{1,64})$/);
   const rows = await db.all<Omit<GivenResponse, "answers" | "completed"> & { completed: number }>(
     `SELECT id, ts, completed, path, source, channel, visitor_id FROM form_responses
-      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${opts.visitor ? " AND visitor_id = ?" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
+      WHERE site_id = ? AND form_id = ?${opts.written ? " AND has_text = 1" : ""}${opts.visitor ? " AND visitor_id = ?" : ""}${opts.id ? " AND id = ?" : ""}${at ? " AND (ts < ? OR (ts = ? AND id < ?))" : ""}
       ORDER BY ts DESC, id DESC LIMIT ${limit + 1}`,
-    [form.site_id, form.id, ...(opts.visitor ? [opts.visitor] : []), ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
+    [form.site_id, form.id, ...(opts.visitor ? [opts.visitor] : []), ...(opts.id ? [opts.id] : []), ...(at ? [Number(at[1]), Number(at[1]), at[2]] : [])],
   );
   const page = rows.slice(0, limit);
   const last = page.at(-1);
@@ -280,42 +280,55 @@ export async function listResponses(db: Database, form: Form, opts: { before?: s
   };
 }
 
-/** As many answers as an export has. */
-export const EXPORT_MAX = 100_000;
-const EXPORT_PAGE = 1000;
+/** A form can have many questions, and each answer has a row per question. */
+const EXPORT_PAGE = 500;
+/** Where a request may only compute for 10 ms (services/export.ts). */
+const SHORT_EXPORT_PAGE = 50;
 
-/** The newest answers as a CSV file, one column per question. `cut`: there are more than it has. */
-export async function exportResponses(db: Database, form: Form, max = EXPORT_MAX): Promise<{ csv: string; cut: boolean }> {
+/** The answers of a form for a download, the newest first: one column per question. */
+export function responsesSource(form: Form, range: { from: number; to: number }): ExportSource {
   const questions = allQuestions(form);
   const names = new Map(questions.map((q) => [q.id, labels(form, q)]));
-  const out = [csvRow(["answered_at", "finished", "page", "source", "channel", "visitor_id", ...questions.map((q) => q.title)])];
-  let at: [number, string] | null = null;
-  while (out.length <= max + 1) {
-    // Both have the same range of answers, so the second needs no list of ids.
-    const which: string = `r.site_id = ? AND r.form_id = ?${at ? " AND (r.ts < ? OR (r.ts = ? AND r.id < ?))" : ""}`;
-    const params: (string | number)[] = [form.site_id, form.id, ...(at ? [at[0], at[0], at[1]] : [])];
-    const rows: { id: string; ts: number; completed: number; path: string | null; source: string | null; channel: string | null; visitor_id: string }[] = await db.all(
-      `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${which} ORDER BY r.ts DESC, r.id DESC LIMIT ${EXPORT_PAGE}`,
-      params,
-    );
-    const last = rows.at(-1);
-    if (!last) break;
-    const answers = await db.all<{ response_id: string; question_id: string; choice: string | null; score: number | null; text: string | null }>(
-      `SELECT a.response_id, a.question_id, a.choice, a.score, a.text FROM form_responses r JOIN form_answers a ON a.response_id = r.id
-        WHERE ${which} AND r.ts >= ? ORDER BY a.response_id, a.question_id, a.n`,
-      [...params, Number(last.ts)],
-    );
-    const cells = new Map<string, string | number>();
-    for (const a of answers) {
-      const key = `${a.response_id} ${a.question_id}`;
-      const label = a.choice && (names.get(a.question_id)?.get(a.choice)?.label ?? a.choice);
-      const value = a.score !== null ? Number(a.score) : [label, a.text].filter(Boolean).join(": ");
-      const before = cells.get(key);
-      cells.set(key, before === undefined ? value : `${before}; ${value}`);
-    }
-    for (const r of rows) out.push(csvRow([new Date(Number(r.ts)).toISOString(), Number(r.completed) ? "yes" : "no", r.path, r.source, r.channel, r.visitor_id, ...questions.map((q) => cells.get(`${r.id} ${q.id}`))]));
-    if (rows.length < EXPORT_PAGE) break;
-    at = [Number(last.ts), last.id];
-  }
-  return { csv: out.slice(0, max + 1).join("\n"), cut: out.length > max + 1 };
+  const which = "r.site_id = ? AND r.form_id = ? AND r.ts >= ? AND r.ts < ?";
+  const params = [form.site_id, form.id, range.from, range.to];
+  return {
+    columns: questions.map((q) => q.id).join(" "),
+    count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM form_responses r WHERE ${which}`, params))?.n ?? 0),
+    page: async (db, at, short) => {
+      const size = short ? SHORT_EXPORT_PAGE : EXPORT_PAGE;
+      // Both have the same range of answers, so the second needs no list of ids.
+      const here = `${which}${at ? " AND r.ts <= ? AND (r.ts < ? OR r.id < ?)" : ""}`;
+      const values = [...params, ...(at ? [at[0], at[0], at[1]] : [])];
+      const read = await db.all<{ id: string; ts: number; completed: number; path: string | null; source: string | null; channel: string | null; visitor_id: string }>(
+        `SELECT r.id, r.ts, r.completed, r.path, r.source, r.channel, r.visitor_id FROM form_responses r WHERE ${here} ORDER BY r.ts DESC, r.id DESC LIMIT ${size + 1}`,
+        values,
+      );
+      const { rows, last } = pageOf(read, size);
+      const oldest = rows.at(-1);
+      const answers = oldest
+        ? await db.all<{ response_id: string; question_id: string; choice: string | null; score: number | null; text: string | null }>(
+            `SELECT a.response_id, a.question_id, a.choice, a.score, a.text FROM form_responses r JOIN form_answers a ON a.response_id = r.id
+              WHERE ${here} AND r.ts >= ? ORDER BY a.response_id, a.question_id, a.n`,
+            [...values, Number(oldest.ts)],
+          )
+        : [];
+      const cells = new Map<string, string | number>();
+      for (const a of answers) {
+        const key = `${a.response_id} ${a.question_id}`;
+        const label = a.choice && (names.get(a.question_id)?.get(a.choice)?.label ?? a.choice);
+        const value = a.score !== null ? Number(a.score) : [label, a.text].filter(Boolean).join(": ");
+        const before = cells.get(key);
+        cells.set(key, before === undefined ? value : `${before}; ${value}`);
+      }
+      const facts = rows.map((r) => ({ answered_at: new Date(Number(r.ts)).toISOString(), finished: !!Number(r.completed), page: r.path, source: r.source, channel: r.channel, visitor_id: r.visitor_id }));
+      const answer = (r: number, q: (typeof questions)[number]) => cells.get(`${rows[r].id} ${q.id}`);
+      return {
+        cols: ["answered_at", "finished", "page", "source", "channel", "visitor_id", ...questions.map((q) => q.title)],
+        rows: facts.map((f, i) => [...Object.values({ ...f, finished: f.finished ? "yes" : "no" }), ...questions.map((q) => answer(i, q))]),
+        // Two questions can have the same title, so they aren't names here.
+        json: facts.map((f, i) => ({ ...f, answers: questions.flatMap((q) => (answer(i, q) === undefined ? [] : [{ question: q.title, answer: answer(i, q) }])) })),
+        next: last ? [Number(last.ts), last.id] : null,
+      };
+    },
+  };
 }

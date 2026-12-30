@@ -111,7 +111,11 @@ export function createClient(options) {
   let session = null; // { id, last }
   let optedOut = false;
   let screen = "/";
-  let install = null; // { id, facts, due, askAgain }: facts is null until the store was asked, due says the server has yet to be told
+  /**
+   * { id, facts, due, unanswered, askAgain }: facts is null until the store was asked, due says the server has yet to be
+   * told, and unanswered that it was, but hasn't accepted it.
+   */
+  let install = null;
   let reading = null; // the store is being asked
   let appleToken; // for one use, within a day: not kept with the other facts
   let campaign = null; // campaign params from the link that opened the app, for the next session's first event
@@ -159,6 +163,23 @@ export function createClient(options) {
     save(KEYS.install, install);
   }
 
+  /**
+   * Google Play's referrer can have a click's ids in it, so it stays only until OpenRev has it. A report that didn't get
+   * through keeps it. Versions up to 0.3.1 never dropped it, and didn't say whether a report was accepted.
+   */
+  function forgetReferrer() {
+    if (!install?.facts?.referrer || install.due || install.unanswered || queue.some((e) => e.type === "install")) return;
+    const { referrer: _, clickedAt: __, ...facts } = install.facts;
+    saveInstall({ facts });
+  }
+
+  /** OpenRev has this report. One from before the referrer was known says nothing about the referrer. */
+  function installAccepted(sent) {
+    if (!install || sent?.id !== install.id || sent.referrer !== install.facts?.referrer) return;
+    const { referrer: _, clickedAt: __, ...facts } = install.facts ?? {};
+    saveInstall({ facts, unanswered: false });
+  }
+
   /** Something new about the install. The server counts an install's id once, whatever arrives. */
   function tellInstall(facts) {
     saveInstall({ due: true, ...(facts && { facts: { ...install.facts, ...facts } }) });
@@ -189,6 +210,8 @@ export function createClient(options) {
       if (referrer) facts.referrer = String(referrer).slice(0, MAX_REFERRER);
       saveInstall({ facts: { ...facts, ...install.facts }, askAgain: !!askAgain });
       if (referrer) await applyReferrer(referrer, facts.clickedAt);
+      // The app gave it before the store did, and OpenRev has it.
+      forgetReferrer();
     })();
     return reading;
   }
@@ -200,7 +223,7 @@ export function createClient(options) {
     if (!install?.due || !install.facts || optedOut) return;
     record("install", { install: { ...install.facts, id: install.id, appleToken } });
     appleToken = undefined;
-    saveInstall({ due: false });
+    saveInstall({ due: false, unanswered: true });
     await flushSoon();
   }
 
@@ -233,6 +256,7 @@ export function createClient(options) {
     // An update of the app can move it to another website: what's left belongs to the old one.
     if (Array.isArray(left)) queue.push(...left.filter((e) => e && ID.test(e.id) && e.websiteId === websiteId));
     optedOut = (await readJson(storage, KEYS.optOut)) === true;
+    forgetReferrer();
     if (!optedOut && install && (install.due || install.askAgain) && platform.os === "android") {
       // The referrer can say who the visitor is, so the first events wait for it.
       let timer;
@@ -286,6 +310,7 @@ export function createClient(options) {
       const fromOpenRev = !!body && typeof body === "object";
       if (status < 500 && status !== 429 && status !== 408 && fromOpenRev) {
         if (body.ok === false) log("ignored by the server:", body.reason);
+        else if (event.type === "install" && status < 300) installAccepted(event.install);
         return "done";
       }
       log(`the server answered ${status}, will retry`);

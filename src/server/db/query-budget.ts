@@ -18,6 +18,9 @@ export function queriesPerRunFromEnv(value: string | number | undefined, rawMaxG
   return rawMaxGb ? PAID_PLAN : FREE_PLAN;
 }
 
+/** Whether the settings say that this is Workers Paid. */
+export const paidPlanFromEnv = (value: string | number | undefined, rawMaxGb?: number): boolean => queriesPerRunFromEnv(value, rawMaxGb) > FREE_PLAN;
+
 /** The same runtime, with a database that counts its queries towards `limit`. For one run: the count never starts again. */
 export function limitQueries(rt: Runtime, limit: number): Runtime {
   let left = limit - SPARE;
