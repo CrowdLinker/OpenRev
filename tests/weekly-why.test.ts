@@ -7,6 +7,7 @@ import { deliver, digestMessage, type Message } from "../src/server/services/ale
 import { getSite, type Site } from "../src/server/services/sites";
 import * as stats from "../src/server/services/stats";
 import { lastWeek, weekLabel } from "../src/server/services/weekly";
+import { d1Db } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { fullRuntime, rollUpAll } from "./rollup-data";
@@ -20,6 +21,7 @@ const before = sales(4, "Old", 1);
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
+  ["d1", d1Db],
   ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : []),
 ] as [string, () => Promise<Database>][])("why the week was as it was (%s)", (_name, makeDb) => {
   let db: Database;

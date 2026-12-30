@@ -7,6 +7,7 @@ import { runScheduledAlerts, type AlertRow } from "../src/server/services/alerts
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { getSite } from "../src/server/services/sites";
 import { startWeekly } from "../src/server/services/weekly-email";
+import { d1Db } from "./d1";
 import { pgliteDb } from "./pglite";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { makeWeeks, MONDAY } from "./weekly-data";
@@ -14,7 +15,7 @@ import { makeWeeks, MONDAY } from "./weekly-data";
 type Mail = { to: string[]; subject: string; html: string; text: string };
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("the weekly email for yourself (%s)", (_name, makeDb) => {
+describe.each([["sqlite", testDb], ["pglite", pgliteDb], ["d1", d1Db], ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : [])] as [string, () => Promise<Database>][])("the weekly email for yourself (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let path: string;
   let siteId: string;
@@ -134,6 +135,18 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb], ...(TEST_DATABASE_URL ?
     // Their new address is still theirs, not an outsider's who gets it in full.
     await moveAccountEmail(rt.db, { id: "admin", email: "admin@example.net" }, "new@example.net", { scope: memberAlertScope("admin") });
     expect((await alerts()).map((a) => a.email).sort()).toEqual(["new@example.net", "owner@example.net"]);
+  });
+
+  it("works on a website with no visits and no sales, for people with and without revenue", async () => {
+    for (const table of ["payments", "events", "sessions", "rollup_days"]) await rt.db.run(`DELETE FROM ${table} WHERE site_id = ?`, [siteId]);
+    for (const who of ["owner", "admin"]) {
+      expect((await as(who, "GET", "/preview")).status).toBe(200);
+      expect((await as(who, "POST", "/test")).status).toBe(200);
+      await as(who, "POST");
+    }
+    await rt.db.run("UPDATE alerts SET created_at = 0");
+    await runScheduledAlerts(rt, MONDAY);
+    expect(mails.map((m) => m.to[0]).sort()).toEqual(["admin@example.net", "admin@example.net", "owner@example.net", "owner@example.net"]);
   });
 
   it("sends a test to the person asking only, a few times, without turning anything on", async () => {

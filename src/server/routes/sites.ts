@@ -21,6 +21,8 @@ import { emailEnabled, escapeHtml, sendEmail } from "../services/email";
 import { deleteOutdatedPictures } from "../services/heat-pictures";
 import { handSiteId } from "../services/by-hand";
 import { decryptConfig, encryptConfig, importPage, publicIntegration, type IntegrationRow } from "../services/integrations";
+import { addressProblem, checkWebhook, connectWithKey, deleteOneKeyStatements, disconnect, isStale, lastSeen, managedOf, OneKeyError, removeKey, removeWithWebhooks } from "../services/one-key";
+import { KeyError } from "../providers/one-key";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
 import { recomputeRevenue, withoutBefore } from "../services/payments";
 import { deleteDrafts } from "../services/rollups";
@@ -109,6 +111,13 @@ async function reserveInvite(db: Database, userId: string, now: number): Promise
     },
   ]);
   return inserted.changes > 0;
+}
+
+/** Both kinds of errors were written for the person who reads them. Anything else is a fault of ours. */
+function oneKeyFail(err: unknown): never {
+  if (err instanceof OneKeyError) fail(err.status, err.message);
+  if (err instanceof KeyError) fail(400, err.message);
+  throw err;
 }
 
 export function siteRoutes() {
@@ -334,9 +343,10 @@ export function siteRoutes() {
 
   app.delete("/sites/:siteId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "owner");
-    await c.get("rt").db.batch([...deleteSiteStatements(site.id, true), ...(c.get("rt").archive ? [archiveDeleteStatement(site.id)] : [])]);
+    const rt = c.get("rt");
+    const left = await removeWithWebhooks(rt, site.id, () => rt.db.batch([...deleteSiteStatements(site.id, true), ...(rt.archive ? [archiveDeleteStatement(site.id)] : [])])).catch(oneKeyFail);
     invalidateSite(site.id);
-    return c.json({ ok: true });
+    return c.json({ ok: true, webhooks_left: left });
   });
 
   app.post("/sites/:siteId/reset", async (c) => {
@@ -695,7 +705,47 @@ export function siteRoutes() {
     const base = publicUrl(c);
     const tests = await lastTestPayments(rt, site.id);
     const integrations = await Promise.all(rows.map(async (r) => ({ ...(await publicIntegration(rt, r, base)), last_test: tests.get(r.id) ?? null })));
-    return c.json({ integrations, providers: providerCatalog() });
+    return c.json({ integrations, providers: providerCatalog(), address: { url: base, problem: addressProblem(base) } });
+  });
+
+  /** One key instead of a webhook by hand. With `integration_id`, repairs or changes that connection. */
+  app.post("/sites/:siteId/integrations/one-key", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const rt = c.get("rt");
+    const body = await readJson<{ provider?: unknown; key?: unknown; integration_id?: unknown; name?: unknown; config?: Record<string, string> }>(c);
+    const base = publicUrl(c);
+    const provider = getProvider(optionalText(body.provider, "provider") ?? "");
+    const options: Record<string, string> = {};
+    for (const f of provider?.fields ?? []) {
+      const v = provider?.oneKey?.options?.includes(f.key) && settingValue(f, body.config?.[f.key]);
+      if (v) options[f.key] = v;
+    }
+    const { row, ...result } = await connectWithKey(rt, site, {
+      provider: provider?.id ?? "",
+      key: optionalText(body.key, "key"),
+      integrationId: optionalText(body.integration_id, "connection"),
+      name: optionalText(body.name),
+      options,
+      base,
+    }).catch(oneKeyFail);
+    return c.json({ integration: await publicIntegration(rt, row, base), ...result });
+  });
+
+  /** Asks the provider how the webhook that OpenRev made is doing. */
+  app.post("/sites/:siteId/integrations/:integrationId/check", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const rt = c.get("rt");
+    const id = c.req.param("integrationId");
+    if (isStale(await lastSeen(rt.db, id))) await checkWebhook(rt, id, site.id);
+    const row = await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ? AND site_id = ?", [id, site.id]);
+    if (!row) fail(404, "Integration not found");
+    return c.json({ integration: await publicIntegration(rt, row, publicUrl(c)) });
+  });
+
+  app.delete("/sites/:siteId/integrations/:integrationId/key", async (c) => {
+    const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
+    const rt = c.get("rt");
+    return c.json({ integration: await publicIntegration(rt, await removeKey(rt, site, c.req.param("integrationId")).catch(oneKeyFail), publicUrl(c)) });
   });
 
   app.post("/sites/:siteId/integrations", async (c) => {
@@ -737,6 +787,8 @@ export function siteRoutes() {
     // Unreadable settings (OPENREV_SECRET changed) start empty, so re-entering the keys repairs the integration.
     const decrypted = await decryptConfig(rt, row);
     const config = { ...decrypted };
+    const managed = managedOf(decrypted);
+    const keyFields = managed && provider?.oneKey ? [provider.oneKey.field, ...(provider.oneKey.sets ?? [])] : [];
     if (body.config && provider) {
       for (const f of provider.fields) {
         const v = body.config[f.key];
@@ -744,6 +796,8 @@ export function siteRoutes() {
         // masked values coming back from the UI are left unchanged
         if (typeof v === "string" && v.startsWith("••••")) continue;
         const clean = settingValue(f, v);
+        // The webhook that OpenRev made belongs to this key's account.
+        if (keyFields.includes(f.key) && clean !== (config[f.key] ?? "")) fail(400, `OpenRev made this connection's webhook with its key. Use Change key or Remove key.`);
         if (clean) config[f.key] = clean;
         else delete config[f.key];
       }
@@ -751,22 +805,34 @@ export function siteRoutes() {
     // An error belongs to the settings it happened with. Once those change, the connection waits for its next event.
     const unchanged = decrypted && Object.keys({ ...decrypted, ...config }).every((key) => decrypted[key] === config[key]);
     const fixed = row.last_error !== null && !unchanged;
+    // A key for test mode only ever gets test payments.
+    const testMode = managed?.test || (body.test_mode ?? !!row.test_mode);
+    const name = optionalText(body.name) || row.name;
+    const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
+    // Only over the settings that were read (decrypting may have stored those anew). A webhook made meanwhile, with its
+    // secret, must not get lost, and neither must it that its key is for test mode.
+    const read = await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE id = ?", [row.id]);
+    const same = read && (read.config === row.config || JSON.stringify(await decryptConfig(rt, { id: row.id, config: read.config })) === JSON.stringify(decrypted));
     // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
-    await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ?`, [
-      optionalText(body.name) || row.name,
-      body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0,
-      body.test_mode === undefined ? row.test_mode : body.test_mode ? 1 : 0,
-      await encryptConfig(rt, config),
-      row.id,
-    ]);
+    const saved = same
+      ? await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`, [
+          name,
+          enabled,
+          testMode ? 1 : 0,
+          unchanged ? read.config : await encryptConfig(rt, config),
+          row.id,
+          read.config,
+        ])
+      : null;
+    if (!saved?.changes) fail(409, "This connection was changed meanwhile. Reload the page and try again.");
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;
     return c.json({ integration: await publicIntegration(rt, updated, publicUrl(c)) });
   });
 
   app.delete("/sites/:siteId/integrations/:integrationId", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
-    await c.get("rt").db.run("DELETE FROM integrations WHERE id = ? AND site_id = ?", [c.req.param("integrationId"), site.id]);
-    return c.json({ ok: true });
+    // Set when OpenRev made a webhook at the provider and couldn't delete it.
+    return c.json({ ok: true, webhook_left: await disconnect(c.get("rt"), site, c.req.param("integrationId")).catch(oneKeyFail) });
   });
 
   /** Imports one page of past payments. The dashboard calls this repeatedly until `nextCursor` is null. */
@@ -1126,6 +1192,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     // First, so a day that's being added up right now isn't used (rollups.ts).
     { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
     lockAdAccounts(siteId),
+    ...(includeSite ? deleteOneKeyStatements(siteId) : []),
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     // Their files are in object storage: the scheduled job deletes those, then the rows.

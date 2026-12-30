@@ -1,6 +1,7 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
-import type { ImportPage, PaymentProvider, ProviderConfig, ProviderResult, WebhookRequest } from "./types";
+import { call, KeyError, keyError, type Call } from "./one-key";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -180,6 +181,91 @@ export function parsePolarEvent(event: Obj, products: Set<string> | null = null)
   return { payments, goals, links };
 }
 
+const apiBase = (config: ProviderConfig) => (config.environment === "sandbox" ? "https://sandbox-api.polar.sh" : "https://api.polar.sh");
+
+/**
+ * Without a `Polar-Version`: a version is removed about nine months after it came out, and then answers 404. An OpenRev
+ * that nobody updates would stop finding its webhook. What's read here is the same in every version so far.
+ */
+const polarCall = <T = Obj>(config: ProviderConfig, path: string, c: Partial<Call> = {}) =>
+  call<T>(`${apiBase(config)}/v1/${path}`, { provider: "Polar", key: config.accessToken ?? "", permission: "webhooks:write", ...c, headers: c.body === undefined ? {} : { "Content-Type": "application/json" } });
+
+/** Polar has no metadata for webhooks, so the marker is in the name. Renaming the webhook later changes nothing: by then its id is stored. */
+const markerOf = (name: unknown) => /^OpenRev \(([A-Za-z0-9_-]+)\)$/.exec(String(name ?? ""))?.[1] ?? null;
+
+const oneKey: OneKey = {
+  field: "accessToken",
+  sets: ["environment"],
+  label: "Polar access token",
+  placeholder: "polar_oat_...",
+  testName: "sandbox",
+  options: ["productIds"],
+  keyPage: "https://polar.sh/to/dashboard/settings/access-tokens",
+  steps: [
+    "Open Settings → Access Tokens in Polar and click Create token.",
+    "Choose only the scopes below. If you pick an expiration, you need a new token by then to import and to look after the webhook.",
+    "Copy the token and paste it here. A token of Polar's sandbox works too.",
+  ],
+  permissions: [
+    { label: "webhooks:write", why: "making the webhook that tells OpenRev about sales", required: true },
+    { label: "orders:read", why: "past payments" },
+  ],
+  webhooksPage: "https://polar.sh/to/dashboard/settings/webhooks",
+
+  async read(key) {
+    if (/^whsec_/.test(key)) throw new KeyError("refused", "This is a webhook's secret. To use it, connect by hand. For one key, paste an access token. It starts with polar_oat_.");
+    if (!/^polar_oat_[A-Za-z0-9_-]+$/.test(key)) throw new KeyError("refused", "This isn't an access token of a Polar organization. It starts with polar_oat_. Copy the whole token.");
+    // The token doesn't say where it belongs, but only one of the two knows it.
+    for (const environment of ["production", "sandbox"]) {
+      const config = { accessToken: key, environment };
+      const known = await polarCall(config, "webhooks/endpoints?limit=1").then(
+        () => true,
+        (err) => {
+          if (err instanceof KeyError && err.problem === "key") return false;
+          throw err;
+        },
+      );
+      if (known) return { test: environment === "sandbox", config };
+    }
+    throw keyError("Polar", "key");
+  },
+
+  async list(config) {
+    const out: RemoteWebhook[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const list = await polarCall(config, `webhooks/endpoints?limit=100&page=${page}`);
+      if (!Array.isArray(list?.items)) throw keyError("Polar", "down");
+      for (const w of list.items as Obj[]) out.push({ id: String(w.id), url: String(w.url), events: w.events ?? [], enabled: w.enabled !== false, marker: markerOf(w.name) });
+      if (page >= (Number(list.pagination?.max_page) || 1)) break;
+    }
+    return out;
+  },
+
+  async create(config, { url, events, marker }) {
+    const made = await polarCall(config, "webhooks/endpoints", { method: "POST", body: JSON.stringify({ url, events, format: "raw", name: `OpenRev (${marker})` }) });
+    // Polar shows the secret only now. Without it, the webhook is found by its marker and made again.
+    if (!made?.id || !made.secret) throw keyError("Polar", "down");
+    return { id: String(made.id), secret: String(made.secret) };
+  },
+
+  async update(config, id, change) {
+    if (!(await polarCall(config, `webhooks/endpoints/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(change) }))) throw keyError("Polar", "refused");
+  },
+
+  async remove(config, id) {
+    await polarCall(config, `webhooks/endpoints/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async missing(config) {
+    try {
+      await polarCall(config, "orders/?limit=1", { permission: "orders:read" });
+    } catch (err) {
+      if (err instanceof KeyError && err.problem === "permission") return ["orders:read"];
+    }
+    return [];
+  },
+};
+
 export const polar: PaymentProvider = {
   id: "polar",
   name: "Polar",
@@ -210,7 +296,7 @@ export const polar: PaymentProvider = {
       type: "password",
       secret: true,
       placeholder: "polar_oat_...",
-      help: "Polar → Settings → General → Organization access tokens, with the orders:read scope. Only used to read orders.",
+      help: "Polar → Settings → Access Tokens, with the orders:read scope. Only used to read orders.",
     },
     {
       key: "environment",
@@ -225,6 +311,7 @@ export const polar: PaymentProvider = {
   ],
   events: ["order.paid", "order.refunded", "subscription.created", "subscription.canceled", "subscription.revoked"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
+  oneKey,
 
   async verify(req: WebhookRequest, config) {
     return verifyStandardWebhook(req, config.webhookSecret, 600, "auto");
@@ -233,20 +320,19 @@ export const polar: PaymentProvider = {
   async parse(req: WebhookRequest, config) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return parsePolarEvent(event, productFilter(config));
+    return { ...parsePolarEvent(event, productFilter(config)), sentAt: toMs(event.timestamp) };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {
     const token = config.accessToken;
     if (!token) throw new Error("A Polar organization access token is required to import past orders.");
     const test = config.environment === "sandbox";
-    const base = test ? "https://sandbox-api.polar.sh" : "https://api.polar.sh";
     const page = Math.max(1, Number(cursor) || 1);
     const statuses = ["paid", "refunded", "partially_refunded"].map((s) => `&status=${s}`).join("");
     // Polar filters by the order's product; the same check runs on each order below, as it does for webhooks.
     const products = productFilter(config);
     const productQuery = products ? [...products].map((id) => `&product_id=${encodeURIComponent(id)}`).join("") : "";
-    const list = await apiGet<Obj>("Polar", `${base}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}${productQuery}`, token);
+    const list = await apiGet<Obj>("Polar", `${apiBase(config)}/v1/orders/?page=${page}&limit=100&sorting=created_at${statuses}${productQuery}`, token);
     const payments: NormalizedPayment[] = [];
     for (const o of (list.items ?? []) as Obj[]) {
       if (outsideFilter(products, "order", orderProducts(o))) continue;

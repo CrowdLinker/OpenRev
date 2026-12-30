@@ -71,6 +71,13 @@ async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks,
   const { site, range } = q;
   const of = (column: string) => `CASE WHEN s.id IS NULL THEN '${NO_SOURCE}' ELSE COALESCE(s.${column}, '') END`;
   const dims = { type: "x.type", source: "x.source", ads: "x.ads", unpaid: "x.unpaid", country: "x.country", page: "x.page" };
+  const selects = Object.entries(dims).map(
+    ([dim, column]) => `SELECT '${dim}' AS dim, ${column} AS value, x.cur AS cur, SUM(x.revenue) AS revenue, COUNT(*) AS n, SUM(CASE WHEN x.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
+              COUNT(DISTINCT x.paying) AS customers, SUM(x.by_hand) AS by_hand, MAX(ABS(x.revenue)) AS biggest, SUM(x.early) AS early, SUM(x.other) AS other
+       FROM x GROUP BY ${column}, x.cur`,
+  );
+  // D1 takes at most five SELECTs in one UNION, so they're joined in two halves.
+  const halves = [selects.slice(0, 3), selects.slice(3)].map((half, i) => `SELECT * FROM (${half.join(" UNION ALL ")}) AS half${i}`);
   const rows = await db.all<Record<string, unknown>>(
     `WITH x AS (
        SELECT CASE WHEN p.ts >= ? THEN 1 ELSE 0 END AS cur, p.type AS type, p.revenue AS revenue,
@@ -81,13 +88,7 @@ async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks,
        FROM payments p LEFT JOIN sessions s ON s.id = p.${attributionColumn(site, q.attribution)}
        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?
      )
-     ${Object.entries(dims)
-       .map(
-         ([dim, column]) => `SELECT '${dim}' AS dim, ${column} AS value, x.cur AS cur, SUM(x.revenue) AS revenue, COUNT(*) AS n, SUM(CASE WHEN x.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
-              COUNT(DISTINCT x.paying) AS customers, SUM(x.by_hand) AS by_hand, MAX(ABS(x.revenue)) AS biggest, SUM(x.early) AS early, SUM(x.other) AS other
-       FROM x GROUP BY ${column}, x.cur`,
-       )
-       .join(" UNION ALL ")}`,
+     ${halves.join(" UNION ALL ")}`,
     [range.from, site.currency, site.id, range.previous.from, range.to],
   );
   const part = (): Part => ({ revenue: 0, payments: 0, customers: 0, byHand: 0 });
@@ -181,9 +182,13 @@ async function setupLook(rt: Runtime, site: Site, revenue: boolean, link: (path:
   const text =
     step.reason === "paused"
       ? `The connection to ${name} is paused, so new sales don't come in.`
-      : step.reason === "missing"
+      : step.reason === "missing" || step.reason === "unfinished"
         ? `The connection to ${name} isn't finished, so sales may be missing.`
-        : `The last event from ${name} failed, so sales may be missing.`;
+        : step.reason === "switched_off"
+          ? `${name} switched the webhook off, so new sales don't come in.`
+          : step.reason === "deleted"
+            ? `The webhook that OpenRev made was deleted in ${name}, so new sales don't come in.`
+            : `The last event from ${name} failed, so sales may be missing.`;
   return [{ text, url: link("/settings/revenue") }];
 }
 

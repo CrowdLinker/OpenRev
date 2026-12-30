@@ -18,11 +18,27 @@ export async function realPostgresDb(): Promise<Database> {
   return db;
 }
 
+/** Refuses what Cloudflare D1 refuses and SQLite doesn't: more than five SELECTs in one UNION. */
+function refuseLikeD1(sql: string): void {
+  const terms = [1];
+  for (const [t] of sql.replace(/'[^']*'/g, "''").matchAll(/[()]|\b(UNION|INTERSECT|EXCEPT)\b/gi)) {
+    if (t === "(") terms.push(1);
+    else if (t === ")") terms.pop();
+    else if (++terms[terms.length - 1] > 5) throw new Error(`D1 takes 5 SELECTs in one UNION at most: ${sql.slice(0, 200)}`);
+  }
+}
+
 /** Creates an in-memory SQLite database with the full schema applied. */
 export async function testDb(): Promise<Database> {
   const db = await nodeSqliteDatabase(":memory:");
   await migrate(db);
-  return db;
+  return {
+    ...db,
+    all: async (sql, params) => (refuseLikeD1(sql), db.all(sql, params)),
+    first: async (sql, params) => (refuseLikeD1(sql), db.first(sql, params)),
+    run: async (sql, params) => (refuseLikeD1(sql), db.run(sql, params)),
+    batch: async (statements) => (statements.forEach((s) => refuseLikeD1(s.sql)), db.batch(statements)),
+  };
 }
 
 export async function testRuntime(db?: Database): Promise<Runtime> {
