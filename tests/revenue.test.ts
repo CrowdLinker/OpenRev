@@ -106,6 +106,7 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
     ["/live"],
     ["/realtime"],
     ["/crawlers?period=today"],
+    ["/crawlers/pages?period=today"],
     ["/social?period=today"],
     ["/search-keywords?period=today&sort=revenue"],
     [`/funnels/${funnelId}?period=today`],

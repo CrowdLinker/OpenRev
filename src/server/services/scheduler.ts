@@ -22,6 +22,7 @@ import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
 import { deleteOldAnswers } from "./form-answers";
+import { deleteOldErrors } from "./page-errors";
 import { purgePictures } from "./heat-pictures";
 import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
@@ -189,6 +190,8 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Failed payments an hour later: still a problem? Then the alert. Also deletes what isn't kept about people who never paid.
   job("failed-payments", 10 * 60_000, 22, () => lookAtFailedPayments(rt, now));
+  // Which visits had an error on a page, after a week, and the errors themselves after a month.
+  job("errors", 24 * 3_600_000, 4, () => deleteOldErrors(rt, now));
 
   // A few websites per run, each of them every 6 hours.
   job("health", 10 * 60_000, 34, () => runHealthChecks(rt, now));

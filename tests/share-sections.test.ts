@@ -92,6 +92,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
     ["/social?period=today", ["social"]],
     ["/crawlers?period=today", ["crawlers"]],
+    ["/crawlers/pages?period=today", ["crawlers"]],
   ];
 }
 

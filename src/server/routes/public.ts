@@ -63,7 +63,7 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const meta = await requestMeta(c);
+    const meta = { ...(await requestMeta(c)), optedOut: optedOut(c) };
     const arrival = { id: uuid(), at: c.get("arrivedAt") ?? Date.now() };
     // The page doesn't send it again, so a database that's busy for a moment must not lose the visit.
     const storing = whileBusy(() => ingestEvent(rt, body, meta, arrival));
