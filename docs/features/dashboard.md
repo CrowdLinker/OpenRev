@@ -17,6 +17,28 @@ Below the chart, every panel shows visitors **and** revenue:
 
 Hover a row for bounce rate, session time, customers, conversion rate and revenue per visitor. Click a row to **filter the whole dashboard** (e.g. Country is France → see which sources make money in France). **Details** opens the full sortable table.
 
+## Who comes back, and when people buy
+
+Two reports at the bottom of the dashboard. They follow the date range and the filters like the rest.
+
+**New and returning visitors.** Someone is new when their first visit was in the period, and returning when they had been here before. For each group you see the visitors, what they paid, how many of them bought, and the revenue per visitor.
+
+- Only purchases count. Renewals aren't in it, because a subscription renews without anyone visiting. Refunds aren't taken off. The card says how much that is, and how much came from sales without a known visitor.
+- In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) everyone gets a new id each day, so OpenRev can't tell who came back and says so.
+
+**When people come and buy.** A grid of weekdays and hours. Switch between visitors and revenue, and point at an hour (or tap it) for its numbers. It helps you decide when to post, send an email or run an ad.
+
+- Hours are on the clock of the website's timezone, also in weeks when the clocks change.
+- The color is the average for that hour. A period of 10 days has some weekdays twice and others once, and this keeps them comparable.
+- **Too early to read a pattern** means that the grid could still be chance. It takes 2 weeks, and 500 visitors or 100 sales. With fewer, one sale can make an hour look like the best one.
+- Imported history isn't in either report. It has totals per day, so no hours, and it doesn't say who came back.
+- If OpenRev has nothing from the first days of the period, the card says from which date it counts. Nothing is filled in.
+- With [`RAW_MAX_GB`](../self-hosting/configuration.md), old days are read from hourly totals, which are kept for ever. With a filter the visits themselves are needed, so the report then starts at the first day that still has them, and says which day that is.
+
+People in other countries have other hours. Filter by country before you decide when to email them.
+
+The [API](../api/README.md#get-analyticstiming) and the MCP server have the same report. On a [share link](team-and-sharing.md) it comes with the Dashboard tab, and without money when the link hides revenue.
+
 ## Date ranges
 
 Presets from *Today* to *All time*, or a custom range. Hover a preset and click the 📌 pin to keep it as a quick button (stored per website in your browser). Change the chart granularity with Hourly / Daily / Weekly / Monthly. The date range and filters live in the URL, so any view can be bookmarked or shared with teammates.

@@ -10,6 +10,7 @@ import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { InstallsCard } from "../components/Installs";
 import { SetupChecklist } from "../components/SetupChecklist";
+import { TimingPanels } from "../components/Timing";
 import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
 import { api, useApi, useLocalStorage } from "../lib/api";
@@ -505,6 +506,7 @@ export function DashboardPage() {
         <GoalsPanel />
         <FunnelPanel />
         <InstallsCard />
+        <TimingPanels />
       </div>
       {site && <NoteModal open={noteOpen} onClose={() => setNoteOpen(false)} siteId={site.id} onSaved={notes.reload} />}
     </div>
