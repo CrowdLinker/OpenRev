@@ -12,11 +12,8 @@ const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/
 );
 const recorder = buildSync({ entryPoints: ["src/tracker/replay.ts"], bundle: true, write: false, format: "iife", target: ["es2017"], minify: true }).outputFiles[0].text;
 
-/** What matches, with a little around it. The address of the test's own server doesn't count: its port can be any number. */
-const leaks = (sent: string, pattern: RegExp) => {
-  const text = sent.replace(/127\.0\.0\.1:\d+/g, "127.0.0.1");
-  return [...text.matchAll(new RegExp(pattern.source, pattern.flags + "g"))].slice(0, 5).map((m) => text.slice(Math.max(0, m.index - 60), m.index + 40));
-};
+/** What matches, with a little around it. */
+const leaks = (text: string, pattern: RegExp) => [...text.matchAll(new RegExp(pattern.source, pattern.flags + "g"))].slice(0, 5).map((m) => text.slice(Math.max(0, m.index - 60), m.index + 40));
 
 interface Sent {
   text: string;
@@ -151,8 +148,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     const text = await v.leave();
     expect(text).toContain("Buy now");
     expect(text).toContain("••••••");
-    // Not as a part of a longer number: times in milliseconds have any digits.
-    expect(leaks(text, /secret|(?<!\d)(4242|77345)(?!\d)/)).toEqual([]);
+    expect(leaks(text, /secret|4242|77345/)).toEqual([]);
   });
 
   test.concurrent("doesn't tell that something was typed in a password or card field, nor how long any text is", async ({ v }) => {
