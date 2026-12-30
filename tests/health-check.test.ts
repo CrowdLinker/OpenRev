@@ -9,6 +9,7 @@ import { openWebsite, runSiteChecks, SITE_CHECK_QUERIES, stopSiteChecks } from "
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { split } from "./split";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -43,11 +44,11 @@ async function visits(db: Database, s: Site, path: string, times: number, o: { t
   }
 }
 
-describe.each([
+describe.each(split([
   ["SQLite", testDb],
   ["PGlite", pgliteDb],
   ...(TEST_DATABASE_URL ? [["PostgreSQL", realPostgresDb] as [string, () => Promise<Database>]] : []),
-])("the daily look at a website (%s)", (_name, makeDb) => {
+]))("the daily look at a website (%s)", (_name, makeDb) => {
   let db: Database;
   afterEach(() => db.close?.());
   /** A website that answers from a list; anything else is a 404. */

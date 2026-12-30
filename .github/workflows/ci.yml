@@ -16,8 +16,9 @@ jobs:
       # Every part says what fails in it.
       fail-fast: false
       matrix:
-        # To have more or fewer parts, change this list only: each test file runs in exactly one of them.
-        part: [1, 2, 3, 4]
+        # To have more or fewer parts, change this list only: each test file runs in exactly one of them. Each takes
+        # about as long, by the times in tests/seconds.ts.
+        part: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:17-alpine
@@ -38,6 +39,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: PostgreSQL doesn't wait for the disk
+        run: |
+          psql "$TEST_DATABASE_URL" -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+        env:
+          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
       - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
