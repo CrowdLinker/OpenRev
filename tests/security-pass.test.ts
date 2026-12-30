@@ -506,6 +506,9 @@ describe("PostgreSQL read timeout", () => {
       const started = Date.now();
       await expect(db.all("SELECT pg_sleep(10)")).rejects.toBeInstanceOf(StatementTimeoutError);
       expect(Date.now() - started).toBeLessThan(5_000);
+      // PostgreSQL 16 and 17 signal a connection twice for one cancel (see `running` in postgres.ts). The second signal
+      // can hit a query sent at once, and does nothing to an idle connection.
+      await new Promise((resolve) => setTimeout(resolve, 500));
       // The one pooled connection is free again.
       expect(await db.first<{ n: number }>("SELECT 1 AS n")).toEqual({ n: 1 });
       // Writes aren't limited, nor reads that ask for no limit.
