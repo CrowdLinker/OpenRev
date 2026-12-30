@@ -34,6 +34,7 @@ export interface Crawler {
  *
  * Without a list, and so without a check:
  * - Meta has no file, only a whois lookup of its network: https://developers.facebook.com/docs/sharing/webmasters/web-crawlers
+ * - Mistral has files for its other two crawlers, but none for MistralAI-Training: https://docs.mistral.ai/robots
  * - Yandex says it doesn't disclose its addresses: https://yandex.com/support/webmaster/en/robot-workings/check-yandex-robots.html
  * - For anthropic-ai, Bytespider, cohere-ai, AI2Bot, Diffbot, YouBot, Timpibot and Baiduspider, no list of the operator
  *   was found.
@@ -55,11 +56,14 @@ export const CRAWLER_LISTS = {
   google: "https://developers.google.com/static/crawling/ipranges/common-crawlers.json",
   // https://docs.mistral.ai/robots
   "mistralai-user": "https://mistral.ai/mistralai-user-ips.json",
+  "mistralai-index": "https://mistral.ai/mistralai-index-ips.json",
   // https://duckduckgo.com/duckduckgo-help-pages/results/duckassistbot and .../duckduckbot
   duckassistbot: "https://duckduckgo.com/duckassistbot.json",
   duckduckbot: "https://duckduckgo.com/duckduckbot.json",
   // https://developer.amazon.com/amazonbot
   amazonbot: "https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json",
+  "amzn-searchbot": "https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json",
+  "amzn-user": "https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json",
   // https://commoncrawl.org/faq
   ccbot: "https://index.commoncrawl.org/ccbot.json",
   // https://www.bing.com/webmasters/help/how-to-verify-bingbot-3905dc26
@@ -82,9 +86,14 @@ export const CRAWLERS: Crawler[] = [
   { name: "Google-CloudVertexBot", operator: "Google", category: "ai_user", list: "google" },
   { name: "meta-externalagent", operator: "Meta", category: "ai_training" },
   { name: "meta-externalfetcher", operator: "Meta", category: "ai_user" },
+  { name: "meta-webindexer", operator: "Meta", category: "ai_search" },
+  { name: "MistralAI-Training", operator: "Mistral", category: "ai_training" },
+  { name: "MistralAI-Index", operator: "Mistral", category: "ai_search", list: "mistralai-index" },
   { name: "MistralAI-User", operator: "Mistral", category: "ai_user", list: "mistralai-user" },
   { name: "DuckAssistBot", operator: "DuckDuckGo", category: "ai_search", list: "duckassistbot" },
   { name: "Amazonbot", operator: "Amazon", category: "ai_training", list: "amazonbot" },
+  { name: "Amzn-SearchBot", operator: "Amazon", category: "ai_search", list: "amzn-searchbot" },
+  { name: "Amzn-User", operator: "Amazon", category: "ai_user", list: "amzn-user" },
   { name: "Bytespider", operator: "ByteDance", category: "ai_training" },
   { name: "CCBot", operator: "Common Crawl", category: "ai_training", list: "ccbot" },
   { name: "cohere-ai", operator: "Cohere", category: "ai_training" },

@@ -60,7 +60,7 @@ expression from the setup panel on the Crawlers page, or from the `pattern` fiel
 checks the user agent again and ignores anything it doesn't recognize, so a loose filter does no harm.
 
 ```js
-const CRAWLERS = /GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User|PerplexityBot|Perplexity-User|Google-CloudVertexBot|meta-externalagent|Bytespider|CCBot|Amazonbot|Googlebot|bingbot|Applebot/i;
+const CRAWLERS = /GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User|PerplexityBot|Perplexity-User|Google-CloudVertexBot|meta-externalagent|meta-webindexer|MistralAI-|Bytespider|CCBot|Amazonbot|Amzn-|Googlebot|bingbot|Applebot/i;
 ```
 
 ### Next.js
@@ -236,15 +236,18 @@ website of yours sends the first address. The lists are there some minutes later
 | Perplexity-User | <https://www.perplexity.ai/perplexity-user.json> |
 | Googlebot, Google-CloudVertexBot | <https://developers.google.com/static/crawling/ipranges/common-crawlers.json> |
 | MistralAI-User | <https://mistral.ai/mistralai-user-ips.json> |
+| MistralAI-Index | <https://mistral.ai/mistralai-index-ips.json> |
 | DuckAssistBot | <https://duckduckgo.com/duckassistbot.json> |
 | DuckDuckBot | <https://duckduckgo.com/duckduckbot.json> |
 | Amazonbot | <https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json> |
+| Amzn-SearchBot | <https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json> |
+| Amzn-User | <https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json> |
 | CCBot | <https://index.commoncrawl.org/ccbot.json> |
 | bingbot | <https://www.bing.com/toolbox/bingbot.json> |
 | Applebot | <https://search.developer.apple.com/applebot.json> |
 
 - The other crawlers can't be checked, because no list of their operator is known: anthropic-ai, meta-externalagent,
-  meta-externalfetcher, Bytespider, cohere-ai, AI2Bot, Diffbot, YouBot, Timpibot, YandexBot and Baiduspider. That doesn't
+  meta-externalfetcher, meta-webindexer, MistralAI-Training, Bytespider, cohere-ai, AI2Bot, Diffbot, YouBot, Timpibot, YandexBot and Baiduspider. That doesn't
   make them fake.
 - Claude-User can be real, but is never called fake: Anthropic doesn't say that its list has every address for it.
 - If a list can't be fetched, or it's empty or has a range that's far too wide, OpenRev keeps the one it has and tries again every hour. When a list and a request are more
@@ -295,9 +298,9 @@ from there, and with that address **real crawlers look fake**. If you aren't sur
 
 | Category | What it means | Crawlers |
 | --- | --- | --- |
-| AI training | Collect pages to train AI models | GPTBot, ClaudeBot, anthropic-ai, meta-externalagent, Amazonbot, Bytespider, CCBot, cohere-ai, AI2Bot, Diffbot, Timpibot |
-| AI search | Index pages for AI search and answer engines | OAI-SearchBot, Claude-SearchBot, PerplexityBot, DuckAssistBot, YouBot |
-| AI assistants | Fetch a page because a person asked an AI assistant about it: the closest thing to a visit | ChatGPT-User, Claude-User, Perplexity-User, Google-CloudVertexBot, meta-externalfetcher, MistralAI-User |
+| AI training | Collect pages to train AI models | GPTBot, ClaudeBot, anthropic-ai, meta-externalagent, MistralAI-Training, Amazonbot, Bytespider, CCBot, cohere-ai, AI2Bot, Diffbot, Timpibot |
+| AI search | Index pages for AI search and answer engines | OAI-SearchBot, Claude-SearchBot, PerplexityBot, meta-webindexer, MistralAI-Index, Amzn-SearchBot, DuckAssistBot, YouBot |
+| AI assistants | Fetch a page because a person asked an AI assistant about it: the closest thing to a visit | ChatGPT-User, Claude-User, Perplexity-User, Google-CloudVertexBot, meta-externalfetcher, MistralAI-User, Amzn-User |
 | Search engines | Classic search crawlers, for comparison | Googlebot, bingbot, Applebot, DuckDuckBot, YandexBot, Baiduspider |
 
 A crawler is recognized by its token anywhere in the user agent, as a whole word: `Googlebot-Image` counts as
