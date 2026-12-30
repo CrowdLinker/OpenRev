@@ -7,7 +7,7 @@ import { api, useApi } from "../lib/api";
 import { canEdit, useSite } from "../lib/context";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { Funnel, FunnelResult, FunnelStep, RangeInfo } from "../lib/types";
-import { FunnelBars, PaymentStepsHidden } from "./Dashboard";
+import { FunnelBars, FunnelWait, PaymentStepsHidden } from "./Dashboard";
 
 function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () => void; onDelete?: () => void }) {
   const { statsBase, meta, canSeeRevenue } = useSite();
@@ -40,6 +40,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
         </div>
       </div>
       <ErrorBox error={error} />
+      {!data && loading && <FunnelWait steps={funnel.steps} />}
       {data && <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} funnelId={funnel.id} />}
       <RangeNote range={data?.range} what="The funnel" />
       {data && <PaymentStepsHidden steps={funnel.steps} />}
