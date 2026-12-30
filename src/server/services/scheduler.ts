@@ -138,6 +138,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await deleteLeftoverRecordings(db, now);
     await deleteOldHeat({ ...rt, db }, now);
+    await db.run("DELETE FROM jobs WHERE name LIKE 'answers-left-out:%' AND last_run_at < ?", [now - 30 * 86_400_000]);
     await db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at BETWEEN ? AND ?", dueBetween(now - 2 * 86_400_000, 0));
   }));
 

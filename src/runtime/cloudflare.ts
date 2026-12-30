@@ -5,13 +5,14 @@
 import { connect } from "cloudflare:sockets";
 import type { MiddlewareHandler } from "hono";
 import { createApp } from "../server/app";
-import type { AppEnv, Runtime } from "../server/context";
+import { publicUrl, type AppEnv, type Runtime } from "../server/context";
 import { d1Database, type D1DatabaseBinding } from "../server/db/d1";
 import { ensureMigrated } from "../server/db/migrations";
 import { limitQueries, queriesPerRunFromEnv } from "../server/db/query-budget";
 import { basePathConfigFromEnv, serveAsset } from "../server/lib/base-path";
 import { r2Store, type R2BucketBinding } from "../server/lib/object-store";
 import type { ResponseCache } from "../server/lib/share-cache";
+import { demoPageFromEnv, withDemoPage } from "../server/lib/demo-page";
 import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
@@ -46,6 +47,11 @@ export interface Env {
   ARCHIVE?: ArchiveBucket;
   SITE_CHECKS?: string;
   DEMO_MODE?: string;
+  DEMO_LINK?: string;
+  DEMO_LINK_2?: string;
+  DEMO_TITLE?: string;
+  DEMO_DESCRIPTION?: string;
+  DEMO_IMAGE?: string;
   /**
    * Seconds public share-link stats stay in the Cache API (default 60, 0 = off). See docs/self-hosting/cloudflare.md.
    * A number when set as a JSON value in wrangler's `vars`, a string from the dashboard.
@@ -138,6 +144,7 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
       rawMaxGb: rawMaxGbFromEnv(env.RAW_MAX_GB),
       siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
       demoMode: env.DEMO_MODE === "true",
+      demoPage: demoPageFromEnv(env as unknown as Record<string, string | undefined>),
       // Only a missing or empty value means the default: 0 (number or string) turns the cache off.
       shareCacheSeconds: env.SHARE_CACHE_SECONDS === undefined || env.SHARE_CACHE_SECONDS === "" ? undefined : Number(env.SHARE_CACHE_SECONDS),
       trustProxy: true,
@@ -175,7 +182,8 @@ function buildRuntime(env: Env, ctx: ExecutionContextLike): Runtime {
 const staticAssets: MiddlewareHandler<AppEnv> = async (c, next) => {
   const assets = (c.env as Env).ASSETS;
   if (!assets || (c.req.method !== "GET" && c.req.method !== "HEAD")) return next();
-  return serveAsset(assets, c.req.raw, c.get("basePath"));
+  const demo = c.get("rt").config.demoPage;
+  return serveAsset(assets, c.req.raw, c.get("basePath"), demo && ((html) => withDemoPage(html, demo, publicUrl(c))));
 };
 
 const app = createApp((c) => buildRuntime(c.env as Env, c.executionCtx), { staticHandler: staticAssets });

@@ -71,9 +71,6 @@ tasks.withType<Test>().configureEach {
 
 mavenPublishing {
     configure(AndroidSingleVariantLibrary(variant = "release", sourcesJar = true, publishJavadocJar = true))
-    publishToMavenCentral(automaticRelease = false)
-    // Maven Central needs signatures; a local build doesn't.
-    if (providers.gradleProperty("signingInMemoryKey").isPresent) signAllPublications()
     coordinates("io.github.crowdlinker", "openrev-android", version.toString())
     pom {
         name = "OpenRev for Android"

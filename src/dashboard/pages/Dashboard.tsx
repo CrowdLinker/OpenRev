@@ -2,7 +2,7 @@ import { History, StickyNote, Star, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { HeatmapLink, WatchLink } from "../components/RecordingsLink";
-import { BreakdownList, BreakdownPanel } from "../components/Breakdown";
+import { BreakdownList, BreakdownPanel, RowsWait } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
@@ -10,6 +10,7 @@ import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { InstallsCard } from "../components/Installs";
 import { SetupChecklist } from "../components/SetupChecklist";
+import { TimingPanels } from "../components/Timing";
 import { TracedLine } from "../components/Traced";
 import { Button, Card, cx, Delta, Empty, ErrorBox, Field, Modal, Spinner, Tabs } from "../components/ui";
 import { api, useApi, useLocalStorage } from "../lib/api";
@@ -77,7 +78,24 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
   const p = overview?.previous;
   const cur = overview?.currency ?? "USD";
   const d = (k: keyof Metrics) => (c && p ? change(Number(c[k]), Number(p[k])) : null);
-  if (!c) return <div className="h-[88px]" />;
+  if (!c) {
+    // As high as the numbers will be, so that nothing below them moves.
+    return (
+      <div className="grid animate-pulse grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7" aria-hidden>
+        {Array.from({ length: showRevenue ? 7 : 5 }, (_, i) => (
+          <div key={i} className="px-4 py-3">
+            <div className="flex h-4 items-center">
+              <span className="h-2.5 w-14 rounded bg-zinc-100 dark:bg-zinc-800" />
+            </div>
+            <div className="mt-1 flex h-7 items-center sm:h-8">
+              <span className="h-5 w-20 rounded bg-zinc-100 dark:bg-zinc-800" />
+            </div>
+            <div className="h-4" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-7">
       <Kpi label={overview?.range?.estimated ? "Visitors (about)" : "Visitors"} value={num(c.visitors)} delta={d("visitors")} active={metric === "visitors"} onClick={() => setMetric("visitors")} />
@@ -126,15 +144,16 @@ export function KpiRow({ overview, metric, setMetric, online, showRevenue, reven
           <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{num(online ?? 0)}</span>
           <span className="h-4 text-xs text-zinc-400">View live →</span>
         </Link>
-      ) : online !== undefined ? (
-        // A share link without the Realtime tab: the count, with nowhere to go.
+      ) : (
+        // A share link without the Realtime tab: the count, with nowhere to go. It keeps its place until the count is there.
         <div className="flex min-w-0 flex-col items-start rounded-xl px-4 py-3">
           <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
             <span className="live-dot relative h-2 w-2 rounded-full bg-money-500 text-money-500" /> Online now
           </span>
-          <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{num(online)}</span>
+          <span className="mt-1 text-xl font-semibold tabular sm:text-2xl">{online === undefined ? "–" : num(online)}</span>
+          <span className="h-4" />
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -169,7 +188,7 @@ function GoalsPanel() {
               {showRevenue && <span className="w-20 text-right">Revenue</span>}
             </span>
           </div>
-          <BreakdownList dim="goal" rows={rows} currency={currency} showRevenue={showRevenue} sort="visitors" onSelect={setSelected} />
+          {data ? <BreakdownList dim="goal" rows={rows} currency={currency} showRevenue={showRevenue} sort="visitors" onSelect={setSelected} /> : <RowsWait rows={5} />}
         </>
       )}
       {selected && (
@@ -281,6 +300,27 @@ export function FunnelBars({ results, currency, showRevenue, funnelId }: { resul
   );
 }
 
+/** The room a funnel takes, until its numbers are there. */
+export function FunnelWait({ steps }: { steps: { type: string }[] }) {
+  const { canSeeRevenue } = useSite();
+  const payment = canSeeRevenue ? -1 : steps.findIndex((s) => s.type === "payment");
+  const shown = payment < 0 ? steps : steps.slice(0, payment);
+  return (
+    <>
+      <div className="space-y-2.5" aria-hidden>
+        {shown.map((_, i) => (
+          <div key={i}>
+            <div className="mb-1 h-5" />
+            <div className="h-6 rounded-md bg-zinc-100 dark:bg-zinc-800" />
+            {i > 0 && <div className="mt-0.5 h-[16.5px]" />}
+          </div>
+        ))}
+      </div>
+      <PaymentStepsHidden steps={steps} />
+    </>
+  );
+}
+
 /** Without revenue the server stops a funnel before its first payment step: say so under the bars. */
 export function PaymentStepsHidden({ steps }: { steps: { type: string }[] }) {
   const { canSeeRevenue } = useSite();
@@ -324,6 +364,8 @@ function FunnelPanel() {
           <PaymentStepsHidden steps={current.steps} />
           <RangeNote range={data.range} what="The funnel" />
         </>
+      ) : loading ? (
+        <FunnelWait steps={current.steps} />
       ) : null}
     </div>
   );
@@ -496,6 +538,7 @@ export function DashboardPage() {
         <BreakdownPanel
           id="devices"
           title="Devices"
+          usual={3}
           tabs={[
             { key: "device", label: "Device", dim: "device" },
             { key: "browser", label: "Browser", dim: "browser" },
@@ -505,6 +548,7 @@ export function DashboardPage() {
         <GoalsPanel />
         <FunnelPanel />
         <InstallsCard />
+        <TimingPanels />
       </div>
       {site && <NoteModal open={noteOpen} onClose={() => setNoteOpen(false)} siteId={site.id} onSaved={notes.reload} />}
     </div>

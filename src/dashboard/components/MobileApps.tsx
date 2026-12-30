@@ -43,7 +43,13 @@ export function MobileAppsSettings({ site }: { site: Site }) {
   const trackerBase = useTrackerBase();
 
   const android: Record<"install" | "screens", string> = {
-    install: `// app/build.gradle.kts (the guide says where the library comes from)
+    install: `// settings.gradle.kts, under dependencyResolutionManagement → repositories
+maven {
+    url = uri("https://openrev.si/maven")
+    content { includeGroup("io.github.crowdlinker") }
+}
+
+// app/build.gradle.kts, under dependencies
 implementation("io.github.crowdlinker:openrev-android:0.1.0")
 
 // Your Application class, named in AndroidManifest.xml

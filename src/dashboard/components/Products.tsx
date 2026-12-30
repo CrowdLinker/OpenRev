@@ -12,9 +12,8 @@ interface Listed {
 }
 
 const idsIn = (value: string) => value.split(/[\s,]+/).filter(Boolean);
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const sameList = (a: string, b: string) => {
-  const [x, y] = [a, b].map((v) => [...new Set(idsIn(v.toLowerCase()))].sort().join());
+  const [x, y] = [a, b].map((v) => [...new Set(idsIn(v))].sort().join());
   return x === y;
 };
 
@@ -42,18 +41,22 @@ export function ProductsInput({
   from: { key?: string; integration_id?: string; config?: Record<string, string> } | null;
   keyHint: string;
 }) {
-  const [list, setList] = useState<{ products: Listed[]; more: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ products: Listed[]; more: boolean; source: string } | null>(null);
+  // Another key or environment has other products, so what was read with the one before isn't shown any more.
+  const source = JSON.stringify([from?.key, from?.integration_id, ...[provider.oneKey?.field, ...(provider.oneKey?.sets ?? [])].map((f) => from?.config?.[f ?? ""])]);
+  const list = loaded?.source === source ? loaded : null;
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const ids = idsIn(value);
-  const picked = (id: string) => ids.some((x) => same(x, id));
+  const picked = (id: string) => ids.includes(id);
 
   const load = async () => {
     setBusy(true);
     setError(null);
     try {
-      setList(await api(`/api/sites/${siteId}/integrations/products`, { body: { provider: provider.id, ...from } }));
+      const read: { products: Listed[]; more: boolean } = await api(`/api/sites/${siteId}/integrations/products`, { body: { provider: provider.id, ...from } });
+      setLoaded({ ...read, source });
     } catch (err) {
       setError(err);
     }
@@ -65,7 +68,7 @@ export function ProductsInput({
     .filter((p) => !words || `${p.name ?? ""} ${p.id}`.toLowerCase().includes(words))
     // Old ones last: they still matter for past sales.
     .sort((a, b) => Number(!!a.archived) - Number(!!b.archived));
-  const elsewhere = list ? ids.filter((id) => !list.products.some((p) => same(p.id, id))) : [];
+  const elsewhere = list ? ids.filter((id) => !list.products.some((p) => p.id === id)) : [];
 
   return (
     <div className="space-y-2">
@@ -76,7 +79,7 @@ export function ProductsInput({
             {shown.map((p) => (
               <li key={p.id}>
                 <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-                  <input type="checkbox" className="mt-1" checked={picked(p.id)} onChange={(e) => onChange((e.target.checked ? [...ids, p.id] : ids.filter((x) => !same(x, p.id))).join("\n"))} />
+                  <input type="checkbox" className="mt-1" checked={picked(p.id)} onChange={(e) => onChange((e.target.checked ? [...ids, p.id] : ids.filter((x) => x !== p.id)).join("\n"))} />
                   <span className="min-w-0">
                     <span className="block break-words">
                       {p.name || p.id}
@@ -95,7 +98,7 @@ export function ProductsInput({
               {elsewhere.length > 0 && `. Not in this list: ${elsewhere.join(", ")}`}
               {list.more && ". You have more products than fit here. Paste the ids of the others."}
             </span>
-            <Button size="sm" variant="ghost" type="button" onClick={() => setList(null)}>
+            <Button size="sm" variant="ghost" type="button" onClick={() => setLoaded(null)}>
               Paste ids instead
             </Button>
           </div>

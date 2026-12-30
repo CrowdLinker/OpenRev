@@ -90,5 +90,5 @@ export async function stopEmails(rt: Runtime, stop: Stop): Promise<boolean> {
 /** "the weekly digest emails", for the page and the log. */
 export function emailsName(alert: Pick<AlertRow, "type" | "config">): string {
   if (alert.type === "digest") return `the ${(JSON.parse(alert.config || "{}") as { frequency?: string }).frequency === "weekly" ? "weekly" : "daily"} digest emails`;
-  return { payment: "the emails about sales", goal: "the emails about a goal", traffic_spike: "the emails about traffic spikes", health: "the emails about new problems" }[alert.type as string] ?? "these emails";
+  return { payment: "the emails about sales", goal: "the emails about a goal", traffic_spike: "the emails about traffic spikes", health: "the emails about new problems", answer: "the emails about new answers" }[alert.type as string] ?? "these emails";
 }
