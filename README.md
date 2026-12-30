@@ -215,6 +215,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | Area | What you get |
 |---|---|
 | **Traffic** | Goals from JavaScript, HTML attributes, scrolling or your server, with properties. UTM parameters, `?ref=` links, entry and exit pages, outbound links, cities, browsers and devices, all as filters. |
+| **[Forms](docs/features/forms.md)** | Ask buyers "How did you hear about us?" right after a sale. See the revenue of each answer, next to the source OpenRev tracked. Your own questions work too. |
 | **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server. |
 | **Mobile apps** (beta) | SDKs for [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md), [Android](docs/tracking/android.md), and [React Native and Expo](docs/tracking/mobile-apps.md). Funnels from the website into the app, and [which ad or link led to an install](docs/tracking/app-installs.md). |
 | **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
@@ -240,6 +241,8 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | [WooCommerce](docs/revenue/woocommerce.md) | Orders, refunds | |
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
+
+With Stripe, Polar, Paddle and Dodo Payments, paste one key and OpenRev makes the webhook itself. For every provider, you can also add the webhook by hand.
 
 Connect several providers to the same website. Webhook retries are recorded once, refunds inherit the attribution of the payment they refund, and payments that can't be linked to a visit still count toward your totals, as *Unattributed*. Test payments stay out of your reports.
 

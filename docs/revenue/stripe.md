@@ -2,23 +2,52 @@
 
 OpenRev records Stripe Checkout Sessions, Payment Links, subscriptions (first payment and every renewal), PaymentIntents from custom flows, and refunds. Each payment is attributed to the visitor's traffic source.
 
-## 1. Connect Stripe in OpenRev
+## 1. Connect with one key
 
-1. Open your website in OpenRev and go to **Settings → Revenue → Connect → Stripe**.
-2. Paste the **webhook signing secret** (`whsec_…`). If you have not created the Stripe endpoint yet, leave it empty, click **Connect**, and come back to **Edit** once you have the real secret.
-3. Copy the webhook URL OpenRev shows. It looks like:
+Paste one key, and OpenRev makes the webhook in Stripe itself, with the right events and its signing secret.
 
-   ```
-   https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
-   ```
+1. Open your website in OpenRev and go to **Settings → Revenue → Connect → Stripe → With one key**.
+2. Open [your API keys in Stripe](https://dashboard.stripe.com/apikeys) and click **Create secret key**. Choose custom permissions, and set only these:
 
-Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** to backfill past payments, or [test your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) without paying.
+   | Permission | Search for | Needed for |
+   | --- | --- | --- |
+   | **Webhook Endpoints: Write** | `webhook_write` | Making the webhook |
+   | **Checkout Sessions: Read** | `checkout_session_read` | Past payments, and [testing your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) |
+   | **Invoices: Read** | `invoice_read` | Past subscription payments |
+   | **Charges and Refunds: Read** | `charge_read` | Past refunds |
 
-## 2. Create the webhook in Stripe
+   Only the first one is required. Without the others, new sales still come in.
+3. Paste the key and click **Connect**. It starts with `rk_live_`, or with `rk_test_` for test mode. OpenRev refuses a key with full access (`sk_…`), because it doesn't need that.
+4. Click **Import history** if you want your past payments too.
 
-1. In the Stripe Dashboard open **Developers → Webhooks** (Workbench) and add an endpoint (destination) for your account.
-2. Endpoint URL: the OpenRev webhook URL from step 1.
-3. Select these events:
+Then [pass the visitor id at checkout](#2-pass-the-visitor-id-at-checkout).
+
+OpenRev has to run at a public `https` address for this, because Stripe only sends there. On a local address, OpenRev says so before it asks for a key.
+
+### What OpenRev does with the key
+
+- It stores the key encrypted, and never shows it again.
+- It makes one webhook, and only ever changes or deletes that one. If a set-up stops halfway, press **Finish set-up**: OpenRev first looks for the webhook it already asked for, so there's never a second one.
+- It looks now and then whether the webhook still works. **Settings → Revenue** and the [set-up list](../guides/check-your-setup.md) say when Stripe switched it off, or when someone deleted it, with a button that repairs it.
+- When a new version of OpenRev needs another event, it adds that to its webhook and says so.
+- When you disconnect, it deletes the webhook in Stripe. If it can't, it tells you which one is left and where to delete it.
+
+**Remove the key** in **Edit → Remove key** if you don't want OpenRev to keep it. Sales still come in. What stops: importing, testing your checkout, noticing that Stripe switched the webhook off, and deleting the webhook for you.
+
+**Test mode** is a connection of its own: connect again with an `rk_test_` key. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
+
+**Already connected by hand?** Everything keeps working as it is. To let OpenRev look after the webhook, open **Edit → With one key**. OpenRev makes its own webhook next to yours and doesn't touch yours. Both may send: no sale is lost, and none counts twice. Once the new one has sent something, you can delete yours in Stripe.
+
+**Moving OpenRev to another address?** Open it there and go to **Settings → Revenue**. OpenRev offers to move the webhook.
+
+## Connect by hand
+
+You add the webhook in Stripe yourself, and OpenRev needs no key. This way works just as well.
+
+1. Go to **Settings → Revenue → Connect → Stripe → By hand**. Leave the **webhook signing secret** empty for now and click **Connect**.
+2. Copy the webhook URL that OpenRev shows. It looks like `https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>`.
+3. In the Stripe Dashboard, open **Developers → Webhooks** (Workbench) and add an endpoint (destination) for your account, with that URL.
+4. Select these events:
 
    | Event | Used for |
    | --- | --- |
@@ -30,11 +59,13 @@ Optional: add a **restricted API key** with read access to Checkout Sessions, In
    | `charge.refunded` | Refunds (full and partial) |
    | `customer.subscription.created` / `updated` / `deleted` | Goals: `trial_started`, `subscription_cancel_scheduled`, `trial_converted`, `subscription_ended`. `updated` also tells which charge ends a trial, and the plan's price after an upgrade |
 
-4. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the integration).
+5. Reveal the endpoint's **Signing secret** (`whsec_…`) and paste it into OpenRev (**Edit** on the connection).
 
-Use a separate OpenRev integration for test mode and live mode — each Stripe endpoint has its own secret. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
+Optional: add a **restricted API key** with read access to Checkout Sessions, Invoices and Charges, then use **Import history** for past payments, or [test your checkout](../guides/check-your-setup.md#test-your-checkout-before-the-first-sale) without paying.
 
-## 3. Pass the visitor id at checkout
+Use a separate connection for test mode and live mode: each Stripe endpoint has its own secret. Payments made in test mode [aren't counted as revenue](README.md#test-payments).
+
+## 2. Pass the visitor id at checkout
 
 The OpenRev script stores the visitor id in the `openrev_visitor_id` cookie (and `openrev_session_id` for the session). Attach them to the checkout so the payment can be attributed.
 
@@ -101,5 +132,8 @@ In the browser, `window.openrev.visitorId()` returns the same id if you create c
 
 ## Troubleshooting
 
+- **The key lacks a permission**: edit the key in Stripe and add the permission that OpenRev names. You don't have to make a new key.
+- **No room for another webhook**: Stripe allows 16 webhooks in an account. Delete one you no longer use, then connect again.
+- **This key belongs to another Stripe account**: a connection stays with its account. To count both, connect the other one as a new connection.
 - **Invalid webhook signature** on the connection in **Settings → Revenue** (Stripe sees a `401`): the signing secret does not match the endpoint (test vs live), or a proxy modified the request body.
 - **Payments without a source**: make sure the OpenRev script runs on the page that starts checkout and that you pass `openrev_visitor_id` (or use a Payment Link / `session_id` success URL).

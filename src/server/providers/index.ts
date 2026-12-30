@@ -47,5 +47,19 @@ export function providerCatalog() {
     metadataHint: p.metadataHint ?? null,
     marksTests: !!p.marksTests,
     supportsImport: typeof p.importHistory === "function",
+    oneKey: p.oneKey
+      ? {
+          field: p.oneKey.field,
+          sets: p.oneKey.sets ?? [],
+          label: p.oneKey.label,
+          placeholder: p.oneKey.placeholder,
+          testName: p.oneKey.testName ?? "test mode",
+          options: p.oneKey.options ?? [],
+          keyPage: p.oneKey.keyPage,
+          steps: p.oneKey.steps,
+          permissions: p.oneKey.permissions,
+          webhooksPage: p.oneKey.webhooksPage,
+        }
+      : null,
   }));
 }

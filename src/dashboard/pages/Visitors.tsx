@@ -2,6 +2,7 @@ import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Targe
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ErasePerson } from "../components/ErasePerson";
+import { VisitorAnswers } from "../components/Said";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
@@ -217,6 +218,7 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
               </div>
             </Card>
           )}
+          <VisitorAnswers visitorId={String(v.id)} className="card p-5 text-sm" />
           {v.props && Object.keys(v.props).length > 0 && (
             <Card className="p-5 text-sm">
               <h3 className="mb-3 font-semibold">Properties</h3>

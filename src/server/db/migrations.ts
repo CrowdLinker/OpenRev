@@ -1262,6 +1262,74 @@ CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, bille
 ALTER TABLE sites ADD COLUMN raw_days INTEGER;
 `,
   },
+  {
+    id: 40,
+    name: "forms",
+    // Questions on the website, and what visitors answered (services/forms.ts, services/form-answers.ts).
+    // forms.version goes up when the questions change. `gone`: questions and options that were removed, for the names in
+    // the report.
+    // form_responses.id is made from the form and the visitor (or the visit), so nobody answers twice. `source` and
+    // `channel` are copied from the visit, which can be deleted before the answer. `request_id` is the request that wrote
+    // it: the answers in the same batch are only stored when that one did. `has_text`: someone wrote something.
+    // form_answers.choice is the option's id. `n` counts the options that were picked.
+    // form_days: how often a form was shown and answered on a day of the website, also for the daily limit.
+    sql: `
+CREATE TABLE IF NOT EXISTS forms (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  config TEXT NOT NULL,
+  gone TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS forms_site ON forms (site_id);
+
+CREATE TABLE IF NOT EXISTS form_responses (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  visitor_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  completed INTEGER NOT NULL,
+  has_text INTEGER NOT NULL,
+  request_id TEXT NOT NULL,
+  path TEXT,
+  source TEXT,
+  channel TEXT
+);
+CREATE INDEX IF NOT EXISTS form_responses_form ON form_responses (site_id, form_id, ts);
+CREATE INDEX IF NOT EXISTS form_responses_visitor ON form_responses (site_id, visitor_id, form_id, ts);
+CREATE INDEX IF NOT EXISTS form_responses_ts ON form_responses (ts);
+CREATE INDEX IF NOT EXISTS form_responses_text ON form_responses (site_id, ts) WHERE has_text = 1;
+
+CREATE TABLE IF NOT EXISTS form_answers (
+  response_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  site_id TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  choice TEXT,
+  score INTEGER,
+  text TEXT,
+  PRIMARY KEY (response_id, question_id, n)
+);
+CREATE INDEX IF NOT EXISTS form_answers_form ON form_answers (site_id, form_id, question_id);
+
+CREATE TABLE IF NOT EXISTS form_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  shown INTEGER NOT NULL,
+  responses INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day, form_id)
+);
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

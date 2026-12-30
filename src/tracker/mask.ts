@@ -442,6 +442,13 @@ export function createMasker(rules: MaskRules, getNode: (id: number) => Node | n
       const levelsOf = (data.ranges as { start: number; end: number }[]).flatMap((range) => [range.start, range.end]).map((id) => levelAt(getNode(id)));
       return levelsOf.some((level) => level === "typed" || level === "blocked") ? null : event;
     }
+    // Where the mouse is inside something that isn't in the recording, such as a form of ours: the place would tell which
+    // answer it was.
+    if (data.id === -1) return null;
+    if (data.positions) {
+      data.positions = (data.positions as { id: number }[]).filter((at) => at.id !== -1);
+      if (!(data.positions as unknown[]).length) return null;
+    }
     return HARMLESS.includes(data.source as number) ? event : null;
   }
 
