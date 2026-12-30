@@ -12,9 +12,9 @@ const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/
 );
 const recorder = buildSync({ entryPoints: ["src/tracker/replay.ts"], bundle: true, write: false, format: "iife", target: ["es2017"], minify: true }).outputFiles[0].text;
 
-/** What matches, with a little around it. Not in the times: 1798619634242 has a 4242 in it that nobody typed. */
+/** What matches, with a little around it. Not in times or the test server's port: 1798619634242 has a 4242 in it that nobody typed. */
 const leaks = (sent: string, pattern: RegExp) => {
-  const text = sent.replace(/"timestamp":\d+/g, '"timestamp":0');
+  const text = sent.replace(/"timestamp":\d+/g, '"timestamp":0').replace(/127\.0\.0\.1:\d+/g, "127.0.0.1");
   return [...text.matchAll(new RegExp(pattern.source, pattern.flags + "g"))].slice(0, 5).map((m) => text.slice(Math.max(0, m.index - 60), m.index + 40));
 };
 
