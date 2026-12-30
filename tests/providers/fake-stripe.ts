@@ -10,7 +10,12 @@ export interface FakeWebhook {
   api_version: string | null;
   secret: string;
 }
-type Permission = "webhook_write" | "webhook_read" | "checkout_session_read" | "invoice_read" | "charge_read";
+export interface Line {
+  product: string | null;
+  name?: string;
+  amount?: number;
+}
+type Permission = "webhook_write" | "webhook_read" | "checkout_session_read" | "invoice_read" | "charge_read" | "product_read";
 export const ALL: Permission[] = ["webhook_write", "checkout_session_read", "invoice_read", "charge_read"];
 
 export class FakeStripe {
@@ -23,6 +28,13 @@ export class FakeStripe {
   /** Runs after a request was carried out. A connection can break here too: Stripe did it, and nobody heard. */
   after: (what: string) => void | Promise<void> = () => {};
   max = 16;
+  products: { id: string; name: string; active?: boolean }[] = [];
+  /** What was sold, by the id of the checkout, invoice or charge. A product may be null: a price without one. */
+  sessions: Record<string, { payment_intent?: string; lines: Line[]; [key: string]: unknown }> = {};
+  invoices: Record<string, { lines: Line[]; [key: string]: unknown }> = {};
+  charges: Record<string, Record<string, unknown>> = {};
+  /** Lines per page. */
+  page = 100;
   private n = 0;
 
   add(w: Partial<FakeWebhook> & { url: string }): FakeWebhook {
@@ -50,6 +62,41 @@ export class FakeStripe {
     return res;
   };
 
+  /** What OpenRev asks to find out what was sold. */
+  private sold(path: string, url: URL, lacks: (p: Permission) => boolean, denied: (p: Permission) => Response, key: string): Response | null {
+    const missing = () => this.error(404, key, "resource_missing", "No such object");
+    const paged = <T extends { id: string }>(all: T[], size = this.page) => {
+      const from = all.findIndex((x) => x.id === url.searchParams.get("starting_after")) + 1;
+      return { object: "list", data: all.slice(from, from + size), has_more: all.length > from + size };
+    };
+    const lines = (of: Line[]) => of.map((l, n) => ({ id: `li_${n}`, description: l.name ?? null, amount: l.amount ?? 1000, price: { id: `price_${n}`, product: l.product } }));
+    if (path === "products") return lacks("product_read") ? denied("product_read") : Response.json(paged(this.products.map((p) => ({ active: true, ...p }))));
+    const [kind, id, rest] = path.replace("checkout/sessions", "checkout").split("/");
+    if (kind === "products") {
+      if (lacks("product_read")) return denied("product_read");
+      const p = this.products.find((x) => x.id === decodeURIComponent(id));
+      return p ? Response.json(p) : missing();
+    }
+    const permission = ({ checkout: "checkout_session_read", invoices: "invoice_read", charges: "charge_read" } as Record<string, Permission>)[kind];
+    if (!permission) return null;
+    if (lacks(permission)) return denied(permission);
+    const from = { checkout: this.sessions, invoices: this.invoices, charges: this.charges }[kind as "checkout"] as Record<string, Record<string, unknown>>;
+    if (id) {
+      const one = from[id];
+      if (!one) return missing();
+      return Response.json(rest ? paged(lines(one.lines as Line[])) : { id, ...one });
+    }
+    const intent = url.searchParams.get("payment_intent");
+    const all = Object.entries(from)
+      .filter(([, o]) => !intent || o.payment_intent === intent)
+      .map(([x, o]) => {
+        const { lines: sold, ...shown } = o as { lines?: Line[] };
+        const inside = { data: lines(sold ?? []).slice(0, 10), has_more: (sold?.length ?? 0) > 10 };
+        return { id: x, livemode: true, ...shown, ...(kind === "invoices" ? { lines: inside } : {}), ...(url.searchParams.has("expand[]") ? { line_items: inside } : {}) };
+      });
+    return Response.json(paged(all));
+  }
+
   private answer(method: string, url: URL, init: RequestInit): Response {
     const key = String((init.headers as Record<string, string>).Authorization).slice(7);
     const can = this.keys[key];
@@ -58,6 +105,8 @@ export class FakeStripe {
     const lacks = (p: Permission) => !can.includes(p) && !(p === "webhook_read" && can.includes("webhook_write"));
     const denied = (p: Permission) => this.error(403, key, null, `The provided key does not have the required permissions for this endpoint. Having the 'rak_${p}' permission would allow this request to continue.`);
     const path = url.pathname.replace("/v1/", "");
+    const sold = this.sold(path, url, lacks, denied, key);
+    if (sold) return sold;
     const read = ({ "checkout/sessions": "checkout_session_read", invoices: "invoice_read", charges: "charge_read" } as Record<string, Permission>)[path];
     if (read) return lacks(read) ? denied(read) : Response.json({ data: [], has_more: false });
     const test = key.startsWith("rk_test_");

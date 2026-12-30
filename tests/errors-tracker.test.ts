@@ -23,8 +23,8 @@ const build = (file: string, consent = false) =>
   }).outputFiles![0].text;
 
 it("stays small", () => {
-  // Raise this only on purpose: every visitor of a website that has it on loads it.
-  expect(gzipSync(build("errors"), { level: 9 }).length).toBeLessThanOrEqual(1400);
+  // Raise this only on purpose: every visitor of a website that has it on loads it. 300 bytes are the list of ads and analytics.
+  expect(gzipSync(build("errors"), { level: 9 }).length).toBeLessThanOrEqual(1700);
 });
 
 interface Sent {
@@ -158,6 +158,30 @@ describe.skipIf(!CHROME && !process.env.CI)("errors on a broken page", { timeout
     await v.run(`fail("later")`);
     await v.arrived(2);
     expect([v.sent()[1].errors.length, v.sent()[1].left]).toEqual([0, 1]);
+  });
+
+  test.concurrent("sends the payment script that didn't load, also after ten blocked ads and analytics", async ({ v }) => {
+    await v.open();
+    await v.ready();
+    await v.page.route(/^https:/, (route) => route.abort("blockedbyclient"));
+    await v.run(`"abcdefghijkl".split("").forEach((c) => add("script", { src: "https://www.googletagmanager.com/" + c + ".js" }))`);
+    await v.run(`add("script", { src: "https://connect.facebook.net/en_US/fbevents.js" })`);
+    await v.wait();
+    expect(v.sent()).toEqual([]);
+    await v.run(`add("script", { src: "https://js.stripe.com/v3/" })`);
+    await v.arrived();
+    expect([v.sent()[0].errors, v.sent()[0].left]).toEqual([[expect.objectContaining({ kind: "script", file: "https://js.stripe.com/v3/" })], 0]);
+  });
+
+  test.concurrent("stops when a page makes up new errors all the time", async ({ v }) => {
+    await v.open();
+    await v.ready();
+    await v.run(`Array.from({ length: 150 }, (_, i) => fail("in " + String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))))`);
+    await v.arrived();
+    expect([v.sent()[0].errors.length, v.sent()[0].left]).toEqual([10, 90]);
+    await v.run(`fail("one more")`);
+    await v.wait();
+    expect(v.sent()).toHaveLength(1);
   });
 
   test.concurrent("leaves out browser extensions and errors without details", async ({ v }) => {

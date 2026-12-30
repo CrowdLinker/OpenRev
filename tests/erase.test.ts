@@ -52,10 +52,13 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE site_id = ? AND (${where})`, [site.id, ...params] as never[]))!.n);
   const payment = (id: string) => db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND transaction_id = ?", [site.id, id]);
   const NAMELESS = { visitor_id: null, first_session_id: null, last_session_id: null, touch_session_id: null, email: null, name: null, ref: null, description: null, match_method: null, match_reason: "erased" };
-  /** Every value the website's tables hold, as text. */
-  const everything = async () => {
-    const tables = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "test_payments", "replay_recordings", "installs", "erased"];
-    return JSON.stringify(await Promise.all(tables.map((t) => db.all(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id]))));
+  const TABLES = ["visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "test_payments", "replay_recordings", "installs", "erased"];
+  const everything = async () => JSON.stringify(await Promise.all(TABLES.map((t) => db.all(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id]))));
+  /** Where the website's tables hold it, as "table.column: value". Without the random ids that stand for erased people: they can spell anything. */
+  const found = async (pattern: RegExp) => {
+    const rows = await Promise.all(TABLES.map((t) => db.all<Record<string, unknown>>(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id])));
+    return TABLES.flatMap((t, i) => rows[i].flatMap((row) => Object.entries(row).map(([column, value]) => `${t}.${column}: ${JSON.stringify(value)}`)))
+      .filter((line) => pattern.test(line.slice(line.indexOf(": ")).replace(/"erased_[0-9a-z]{16}"/, "")));
   };
   /** Jane on her laptop, where she bought, and on her phone; and Bob. */
   const people = async () => {
@@ -96,7 +99,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     const counts = await erasePerson(rt, site, { visitorId: "visitor-laptop" });
     expect(counts).toMatchObject({ visitors: 2, visits: 2, payments: 1, emails: [JANE], userIds: ["usr-jane"] });
     expect(counts!.events).toBeGreaterThanOrEqual(2);
-    expect(await everything()).not.toMatch(/jane|visitor-laptop|visitor-phone/i);
+    expect(await found(/jane|visitor-laptop|visitor-phone/i)).toEqual([]);
     const kept = (await db.first<PaymentRow>("SELECT * FROM payments WHERE site_id = ? AND customer_id LIKE 'erased%'", [site.id]))!;
     expect(kept).toMatchObject({ ...NAMELESS, amount: 1000 });
     for (const table of ["visitors", "sessions", "customers"]) expect(await count(table), table).toBe(1);
@@ -111,7 +114,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect(await previewErase(rt, site, { userId: "usr-jane" })).toMatchObject({ visitors: 2, payments: 0, others: { emails: [JANE] } });
     expect(await erasePerson(rt, site, { userId: "usr-jane" }, { also: { emails: [JANE] } })).toMatchObject({ visitors: 2, payments: 1, others: { visitors: [], emails: [], userIds: [] } });
     expect(await count("visitors")).toBe(1);
-    expect(await everything()).not.toMatch(/jane/i);
+    expect(await found(/jane/i)).toEqual([]);
   });
 
   it("isn't led to someone else by a forged identify call or a shared browser", async () => {
@@ -135,7 +138,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await pay("tx-home", { visitorId: "visitor-work", customerId: "cus_home", email: JANE });
     expect(await previewErase(rt, site, { email: JANE })).toMatchObject({ visitors: 0, payments: 1, others: { visitors: [{ id: "visitor-work", email: "jane@work.example" }] } });
     expect(await erasePerson(rt, site, { email: JANE }, { also: { visitorIds: ["visitor-work"] } })).toMatchObject({ visitors: 1, payments: 1 });
-    expect(await everything()).not.toMatch(/jane|visitor-work/i);
+    expect(await found(/jane|visitor-work/i)).toEqual([]);
   });
 
   it("doesn't bring them back when a source set by hand is undone", async () => {
@@ -151,7 +154,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await setByHand(rt, site, sale.id, { visit });
     expect((await payment("tx-b"))!.match_before).toContain("visitor-old");
     await erasePerson(rt, site, { visitorId: "visitor-old" });
-    expect(await everything()).not.toMatch(/visitor-old/);
+    expect(await found(/visitor-old/)).toEqual([]);
     expect(await payment("tx-b")).toMatchObject({ name: "Bob", visitor_id: "visitor-new" });
     expect(await undoByHand(rt, site, sale.id)).toBe(1);
     expect(await payment("tx-b")).toMatchObject({ name: "Bob", visitor_id: null, last_session_id: null });
@@ -195,7 +198,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await erasePerson(rt, site, { visitorId: "visitor-laptop" });
     expect(await count("installs")).toBe(1);
     expect(await count("installs", "id = 'install-bob'")).toBe(1);
-    expect(await everything()).not.toMatch(/visitor-phone|install-jane/);
+    expect(await found(/visitor-phone|install-jane/)).toEqual([]);
   });
 
   it("deletes the installs that had the visitor before a link said who it was", async () => {
@@ -204,7 +207,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await install("install-bob", "visitor-bob", "visitor-bobs-app");
     await erasePerson(rt, site, { visitorId: "visitor-app" });
     expect(await count("installs")).toBe(1);
-    expect(await everything()).not.toMatch(/visitor-app|install-jane/);
+    expect(await found(/visitor-app|install-jane/)).toEqual([]);
   });
 
   it("offers the app's own visitor of an install, and the website's", async () => {
@@ -216,7 +219,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     expect((await previewErase(rt, site, { visitorId: "visitor-app" }))!.others.visitors).toMatchObject([{ id: "visitor-laptop", email: JANE }]);
     expect((await previewErase(rt, site, { visitorId: "visitor-laptop" }, { related: false }))!.others.visitors).toEqual([]);
     expect(await erasePerson(rt, site, { visitorId: "visitor-laptop" }, { also: { visitorIds: ["visitor-app"] } })).toMatchObject({ visitors: 3, payments: 2, others: { visitors: [] } });
-    expect(await everything()).not.toMatch(/visitor-app|visitor-laptop|install-jane/);
+    expect(await found(/visitor-app|visitor-laptop|install-jane/)).toEqual([]);
   });
 
   it("finds a visitor of whom only an install is left", async () => {
@@ -256,7 +259,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     const erase = () => erasePerson(rt, site, { email: JANE }, { also: { userIds: ["usr-jane"] } });
     await recordPayment(interrupted("INSERT INTO payments", erase), site, { provider: "stripe", transactionId: "tx-late", type: "new", amount: 5, currency: "USD", customerId: "cus_late", email: JANE, name: "Jane Doe" });
     expect(await payment("tx-late")).toMatchObject(NAMELESS);
-    expect(await everything()).not.toMatch(/jane/i);
+    expect(await found(/jane/i)).toEqual([]);
     for (const store of [
       (r: Runtime) => identifyVisitor(r, site, { visitorId: "visitor-x", userId: "usr-kim", name: "Kim", email: "kim@example.com" }),
       (r: Runtime) => ingestEvent(r, { type: "identify", websiteId: site.id, href: "https://example.com/", visitorId: "visitor-y", userId: "usr-kim", email: "kim@example.com" } as never, meta),
@@ -265,7 +268,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
       await event("visitor-kim");
       await identify("visitor-kim", { userId: "usr-kim", email: "kim@example.com" });
       await store(interrupted("UPDATE visitors SET user_id", () => erasePerson(rt, site, { email: "kim@example.com" })));
-      expect(await everything()).not.toMatch(/kim@|usr-kim/i);
+      expect(await found(/kim@|usr-kim/i)).toEqual([]);
     }
   });
 
@@ -307,7 +310,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
       throw new Error("database is away");
     } }) } as Runtime;
     await identifyVisitor(broken, site, { visitorId: "visitor-kim", name: "Kim", email: "kim@example.com" }).catch(() => {});
-    expect(await everything()).not.toMatch(/kim@|"Kim"/);
+    expect(await found(/kim@|"Kim"/)).toEqual([]);
   });
 
   it("gives payments one customer when a person is erased twice at once", async () => {
@@ -338,7 +341,7 @@ describe.each(DATABASES)("erasing a person (%s)", (_name, makeDb) => {
     await erasePerson(interrupted("DELETE FROM sessions", start), site, { visitorId: "visitor-laptop" });
     expect(await count("replay_recordings")).toBe(1);
     expect(await count("replay_recordings", "deleted_at IS NULL")).toBe(0);
-    expect(await everything()).not.toContain("visitor-laptop");
+    expect(await found(/visitor-laptop/)).toEqual([]);
   });
 
   it("can erase one visitor and leave the others with the same email", async () => {

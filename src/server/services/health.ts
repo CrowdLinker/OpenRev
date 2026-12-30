@@ -702,7 +702,9 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
   // Turned off just while it was looking, the last check may have left some.
   const errors = site.settings.errors ? opts.errors : undefined;
   const visible = (opts.revenue ? "" : " AND kind <> 'payments_untraced'") + (errors ? "" : " AND kind <> 'script_error'");
-  const week = Array.from({ length: 7 }, (_, i) => formatLocalDate(site.timezone, now - i * DAY));
+  // Counted back from today's date: when the clocks change, a day has 23 or 25 hours.
+  const today = Date.parse(formatLocalDate(site.timezone, now));
+  const week = Array.from({ length: 7 }, (_, i) => new Date(today - i * DAY).toISOString().slice(0, 10));
   const [taken, runs, open, over] = await Promise.all([
     errors ? errorsTaken(db, site.id, week) : { collected: false, left_out: [] },
     db.all<{ kind: string; result: string | null }>("SELECT kind, result FROM health_runs WHERE site_id = ?", [site.id]),

@@ -105,7 +105,7 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
   // A day of the website can begin half a day before or after UTC's.
   const day = new Date(since - DAY).toISOString().slice(0, 10);
 
-  const [texts, browsers, pages, sold, oldest] = await together(
+  const [texts, browsers, pages, sold] = await together(
     db,
     () => db.all<{ error: string; kind: ErrorKind; message: string; file: string; line: number | null }>(
       `SELECT error, kind, message, file, line FROM (
@@ -121,7 +121,6 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
       [site.id, ...ids, since],
     ),
     () => db.first("SELECT 1 AS yes FROM payments WHERE site_id = ? AND type = 'new' LIMIT 1", [site.id]),
-    () => db.first<{ ts: number }>(`SELECT ts FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? ORDER BY ts DESC LIMIT 1 OFFSET ${MAX_VIEWS}`, [site.id, since]),
   );
 
   const found: (Found & { detail: ErrorDetail })[] = [];
@@ -160,7 +159,12 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
     f.detail.sales = old;
     return false;
   });
-  const recordings = site.settings.replay?.enabled && found.length ? await recordingsOf(db, site.id, found.map((f) => f.target), since) : [];
+  const [recordings, oldest] = await together(
+    db,
+    async () => (site.settings.replay?.enabled && found.length ? recordingsOf(db, site.id, found.map((f) => f.target), since) : []),
+    // It passes up to 100,000 pageviews, so only when there's something to compare.
+    async () => (due.length ? db.first<{ ts: number }>(`SELECT ts FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? ORDER BY ts DESC LIMIT 1 OFFSET ${MAX_VIEWS}`, [site.id, since]) : null),
+  );
   const compared = await compare(calm, site, due.map((f) => [f.target, f.detail.pages![0].page]), Math.max(since, n(oldest?.ts)), now);
   for (const f of due) {
     const of = (had: number): Buyers => {
