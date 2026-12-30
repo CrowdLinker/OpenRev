@@ -102,6 +102,7 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
     ...ALL_DIMENSIONS.map((d): [string] => [`/breakdown/${d}?period=today&sort=revenue&limit=50`]),
     ["/breakdown/channel?period=today&sort=conversion_rate"],
     ["/goals/signup/properties?period=today"],
+    ["/timing?period=today"],
     ["/live"],
     ["/realtime"],
     ["/crawlers?period=today"],
@@ -274,6 +275,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     for (const path of [
       `/api/v1/analytics/overview?${q}`,
       `/api/v1/analytics/timeseries?${q}`,
+      `/api/v1/analytics/timing?${q}`,
       `/api/v1/analytics/realtime?${q}`,
       ...ALL_DIMENSIONS.map((d) => `/api/v1/analytics/${d}?${q}&sort=revenue`),
       `/api/v1/analytics/search-keywords?${q}&sort=revenue`,
