@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, RotateCcw, Trash2, Users, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, RotateCcw, Trash2, Users, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
@@ -18,6 +18,7 @@ import { publicBase, url } from "../lib/base";
 import { useAuth, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
+import { WeeklyEmail } from "../components/WeeklyEmail";
 import { DEMO_SECTIONS, SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
@@ -1289,6 +1290,10 @@ function AlertSettings({ site }: { site: Site }) {
   const [testResult, setTestResult] = useState<{ id: string; ok: boolean; message?: string } | null>(null);
   return (
     <>
+      <Section title="Your weekly email" description="Why last week was better or worse, in a few sentences.">
+        {/* The alerts below can turn it on and off too: then it looks again. */}
+        {data && <WeeklyEmail key={data.alerts.map((a) => `${a.id}${a.enabled}${a.channel}${a.config.frequency}${a.config.email}`).join()} site={site} onChange={reload} />}
+      </Section>
       <Section
         title="Alerts"
         description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
@@ -1379,6 +1384,8 @@ function AlertSettings({ site }: { site: Site }) {
               <div key={String(h.id)} className="flex items-center gap-2">
                 {h.status === "sent" ? (
                   <CheckCircle2 className="h-4 w-4 text-money-500" />
+                ) : h.status === "stopped" ? (
+                  <BellOff className="h-4 w-4 text-zinc-400" />
                 ) : String(h.status).startsWith("pending") ? (
                   <Clock className="h-4 w-4 text-zinc-400" />
                 ) : (
