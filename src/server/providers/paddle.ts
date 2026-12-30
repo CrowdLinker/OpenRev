@@ -426,7 +426,7 @@ export const paddle: PaymentProvider = {
       secret: true,
       help: "Paddle → Developer tools → Notifications → your destination → Secret key.",
     },
-    productField("Paddle", PRODUCT_ID, (value) => normalizeProducts(value, "Paddle", PRODUCT_ID, /^pro_[a-z0-9]{26}$/i), "You find the ids in Paddle under Catalog → Products."),
+    productField("Paddle", PRODUCT_ID, (value) => normalizeProducts(value.toLowerCase(), "Paddle", PRODUCT_ID, /^pro_[a-z0-9]{26}$/), "You find the ids in Paddle under Catalog → Products."),
     {
       key: "apiKey",
       label: "API key for importing past transactions",

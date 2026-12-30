@@ -289,6 +289,10 @@ describe.each(DATABASES)("products to count (%s)", (_name, makeDb) => {
       expect((await send(paddle, id, paddle.refund("r3", "x", ""))).status).toBe(500);
     });
 
+    it("Paddle: takes ids in capitals, which mean the same there", async () => {
+      expect((await connect(paddle, paddle.a.toUpperCase())).json.integration.config.productIds).toBe(paddle.a);
+    });
+
     it("Paddle: imports by the same rule, and lists products with archived ones", async () => {
       const id = (await connect(paddle, paddle.a)).json.integration.id;
       const [a, b] = [paddle.sale("a", [paddle.a]), paddle.sale("b", [paddle.b])].map((e: any) => e.data);
