@@ -11,6 +11,9 @@ Crawlers don't run JavaScript, so the tracking script never sees them. Your webs
 request with its user agent. A few lines of server code (a Next.js proxy, a Cloudflare Worker, an Express middleware)
 send the crawler requests to OpenRev in the background, without slowing the page down.
 
+They can also send the address each request came from. Then OpenRev can tell
+[real crawlers from fake ones](#real-or-fake).
+
 ## Set up
 
 1. Create a website API key in **Settings → API & MCP** and add it to your website's server as an environment variable,
@@ -45,7 +48,7 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
       fetch("https://analytics.example.com/api/v1/crawls", {
         method: "POST",
         headers: { Authorization: `Bearer ${OPENREV_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ path: req.nextUrl.pathname, user_agent: ua }),
+        body: JSON.stringify({ path: req.nextUrl.pathname, user_agent: ua, ip: req.headers.get("x-real-ip") }),
       }).catch(() => {}),
     );
   }
@@ -55,7 +58,8 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
 ```
 
-The matcher leaves out Next.js's own assets but keeps `robots.txt` and `sitemap.xml`, which crawlers read first.
+The matcher leaves out Next.js's own assets but keeps `robots.txt` and `sitemap.xml`, which crawlers read first. `x-real-ip` is
+right on Vercel. Elsewhere, [check which address you send](#send-the-right-address).
 
 ### Cloudflare Workers
 
@@ -74,7 +78,7 @@ export default {
         fetch("https://analytics.example.com/api/v1/crawls", {
           method: "POST",
           headers: { Authorization: `Bearer ${env.OPENREV_API_KEY}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ path: new URL(request.url).pathname, user_agent: ua }),
+          body: JSON.stringify({ path: new URL(request.url).pathname, user_agent: ua, ip: request.headers.get("cf-connecting-ip") }),
         }).catch(() => {}),
       );
     }
@@ -82,6 +86,8 @@ export default {
   },
 };
 ```
+
+`cf-connecting-ip` is set by Cloudflare itself, so it's the right address.
 
 ### Express and other Node.js servers
 
@@ -97,12 +103,15 @@ app.use((req, res, next) => {
     fetch("https://analytics.example.com/api/v1/crawls", {
       method: "POST",
       headers: { Authorization: `Bearer ${OPENREV_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ path: req.path, user_agent: ua }),
+      body: JSON.stringify({ path: req.path, user_agent: ua, ip: req.ip }),
     }).catch(() => {});
   }
   next();
 });
 ```
+
+Behind a proxy, `req.ip` needs Express's `trust proxy` setting ([more](#send-the-right-address)). In plain Node.js, without
+a proxy, it's `req.socket.remoteAddress`.
 
 ### Access logs
 
@@ -114,14 +123,15 @@ curl -X POST https://analytics.example.com/api/v1/crawls \
   -H "Authorization: Bearer $OPENREV_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"hits": [
-    {"path": "/pricing", "user_agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "timestamp": "2026-10-26T09:12:00Z"},
+    {"path": "/pricing", "user_agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "timestamp": "2026-10-26T09:12:00Z", "ip": "203.0.113.7"},
     {"path": "/blog/launch", "user_agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ClaudeBot/1.0; +claudebot@anthropic.com"}
   ]}'
 ```
 
 The [openrev CLI](../guides/cli.md) does it for you: `npx openrev-cli crawls send /var/log/nginx/access.log.1` reads a
 log in the default "combined" format (nginx and Apache) and sends its crawler requests. Run it once a day on the
-previous day's log: sending the same log twice counts its requests twice.
+previous day's log: sending the same log twice counts its requests twice. Add `--ip` to send the addresses too, if your
+log has [the right ones](#send-the-right-address).
 
 Without Node.js packages, this script does the same:
 
@@ -133,7 +143,7 @@ import { createInterface } from "node:readline";
 const OPENREV = "https://analytics.example.com";
 const CRAWLERS = /GPTBot|ClaudeBot|ChatGPT-User|Claude-User|PerplexityBot|Googlebot|bingbot/i; // the full list above
 // 1.2.3.4 - - [26/Oct/2026:09:12:00 +0000] "GET /pricing HTTP/1.1" 200 5120 "-" "Mozilla/5.0 (compatible; GPTBot/1.2)"
-const LINE = /^\S+ \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^\s"]+)(?: [^"]*)?" \d{3} \S+ "[^"]*" "([^"]*)"/;
+const LINE = /^(\S+) \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^\s"]+)(?: [^"]*)?" \d{3} \S+ "[^"]*" "([^"]*)"/;
 
 const send = async (hits) => {
   const res = await fetch(`${OPENREV}/api/v1/crawls`, {
@@ -148,10 +158,11 @@ let batch = [];
 let sent = 0;
 for await (const line of createInterface({ input: createReadStream(process.argv[2]) })) {
   const m = LINE.exec(line);
-  if (!m || !CRAWLERS.test(m[3])) continue;
+  if (!m || !CRAWLERS.test(m[4])) continue;
   // "26/Oct/2026:09:12:00 +0000" → "26 Oct 2026 09:12:00 +0000"
-  const timestamp = Date.parse(m[1].replace(":", " ").replaceAll("/", " "));
-  batch.push({ path: m[2], user_agent: m[3], timestamp });
+  const timestamp = Date.parse(m[2].replace(":", " ").replaceAll("/", " "));
+  // Leave ip out if your log has the address of a proxy.
+  batch.push({ path: m[3], user_agent: m[4], timestamp, ip: m[1] });
   if (batch.length === 1000) {
     await send(batch);
     sent += batch.length;
@@ -162,13 +173,78 @@ if (batch.length) await send(batch);
 console.log(`Sent ${sent + batch.length} crawler requests`);
 ```
 
+## Real or fake
+
+Anyone can send a request that says it's GPTBot. Some operators publish the addresses their crawlers use. If your server
+sends the address of each request as `ip` (IPv4 or IPv6), OpenRev compares the two:
+
+| | When | Counted |
+| --- | --- | --- |
+| Real | The address is on the operator's list | Yes |
+| Not real | The operator has a list, and the address isn't on it | Apart, under **Not real**, and in no other number |
+| Unknown | No address was sent, the operator has no list, or OpenRev can't tell | Yes, as before |
+
+So nothing changes for a website that doesn't send addresses. OpenRev uses the address for this comparison only. It
+doesn't store it.
+
+OpenRev fetches the lists once a day, from these addresses only, and starts when a website first sends an address:
+
+| Crawler | The operator's list |
+| --- | --- |
+| GPTBot | <https://openai.com/gptbot.json> |
+| OAI-SearchBot | <https://openai.com/searchbot.json> |
+| ChatGPT-User | <https://openai.com/chatgpt-user.json> |
+| ClaudeBot, Claude-SearchBot, Claude-User | <https://claude.com/crawling/bots.json> |
+| PerplexityBot | <https://www.perplexity.ai/perplexitybot.json> |
+| Perplexity-User | <https://www.perplexity.ai/perplexity-user.json> |
+| Googlebot, Google-CloudVertexBot | <https://developers.google.com/static/crawling/ipranges/common-crawlers.json> |
+| MistralAI-User | <https://mistral.ai/mistralai-user-ips.json> |
+| DuckAssistBot | <https://duckduckgo.com/duckassistbot.json> |
+| DuckDuckBot | <https://duckduckgo.com/duckduckbot.json> |
+| Amazonbot | <https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json> |
+| CCBot | <https://index.commoncrawl.org/ccbot.json> |
+| bingbot | <https://www.bing.com/toolbox/bingbot.json> |
+| Applebot | <https://search.developer.apple.com/applebot.json> |
+
+- The other crawlers can't be checked, because no list of their operator is known: anthropic-ai, meta-externalagent,
+  meta-externalfetcher, Bytespider, cohere-ai, AI2Bot, Diffbot, YouBot, Timpibot, YandexBot and Baiduspider. That doesn't
+  make them fake.
+- Claude-User can be real, but is never called fake: Anthropic doesn't say that its list has every address for it.
+- If a list can't be fetched, OpenRev keeps the one it has and tries again every hour. When a list and a request are more
+  than 7 days apart, an address that isn't on the list is unknown, not fake. That's also so for old logs.
+- Requests from before you sent addresses stay as they are.
+
+### Send the right address
+
+The address has to be the crawler's. If a proxy, load balancer or CDN is in front of your server, the connection comes
+from there, and with that address **real crawlers look fake**. If you aren't sure, leave `ip` out.
+
+| Your server | Where the crawler's address is |
+| --- | --- |
+| Cloudflare in front, with any server behind it | The `CF-Connecting-IP` header |
+| Vercel | The `x-real-ip` header. With Cloudflare in front of Vercel, `CF-Connecting-IP` |
+| Next.js behind your own nginx | `x-real-ip`, once nginx sets it: `proxy_set_header X-Real-IP $remote_addr;` |
+| Express behind one proxy | `req.ip`, with `app.set("trust proxy", 1)`. The number is how many proxies there are |
+| nginx logs behind a proxy | The first field, once you set `set_real_ip_from` (your proxy's addresses) and `real_ip_header` |
+| Apache logs behind a proxy | Turn on `mod_remoteip`, and use `%a` instead of `%h` in the log's format |
+
+- Only read a header that your own proxy or CDN sets, and only if visitors can't reach your server around it. Otherwise
+  anyone can write a crawler's address in it.
+- `X-Forwarded-For` can have several addresses. The first ones can be made up by the visitor, so don't take the first.
+  Take the one your own proxy added: with one proxy, that's the last.
+- A private address such as `10.0.0.5` or `127.0.0.1` is never a crawler's, so OpenRev counts it as unknown. The public
+  address of a CDN can't be told apart from a fake crawler's.
+- To check it, look at **Not real** after a day. If Googlebot is there with most of its requests, the address is wrong.
+  Requests that were already counted there don't move back.
+
 ## What OpenRev counts
 
-- One request is one hit. OpenRev keeps the number of hits per day, crawler and page, nothing else: no IP addresses
-  and no full user agents.
+- One request is one hit. OpenRev keeps the number of hits per day, crawler and page, and how many
+  of them were real or fake. It keeps no IP addresses and no full user agents.
 - Pages are stored like entry pages: the path, without the query string or a trailing slash.
 - Requests from user agents OpenRev doesn't recognize are ignored, and the response says how many
-  (`{"recorded": 12, "ignored": 3}`).
+  (`{"recorded": 12, "ignored": 3}`). If any request had an address, it also says how many were `verified` and `fake`.
+  The fake ones are part of `recorded`.
 - Days follow the website's time zone. Without a `timestamp`, a hit counts at the time OpenRev receives it.
 - Hits are stored per day, at midnight in the time zone the website had then. If you change the website's time zone
   later, hits already stored can show up a day earlier or later.
@@ -193,8 +269,8 @@ Googlebot, `NotGooglebot` doesn't. The list is in
 
 ## Limits
 
-- User agents can be copied, so a scraper can claim to be GPTBot. Some operators publish their IP ranges if you want to
-  check requests on your side before sending them.
+- User agents can be copied, so a scraper can claim to be GPTBot. OpenRev can only tell if your server
+  [sends the address](#real-or-fake) and the operator publishes a list.
 - Filters (country, campaign…) don't apply: crawler hits have no visitor attributes.
 - Every reported request is a call to OpenRev. On a busy site, send search engines' requests from logs in batches, or
   drop `Googlebot` and `bingbot` from your `CRAWLERS` expression.
@@ -203,8 +279,9 @@ Googlebot, `NotGooglebot` doesn't. The list is in
 ## API and MCP
 
 - `POST /api/v1/crawls` records requests: `{ "path": "/pricing", "user_agent": "…" }`, or `{ "hits": [...] }` with up to
-  1,000 of them. `url` and `userAgent` work too, and `timestamp` is optional (milliseconds, seconds or ISO 8601). See the
+  1,000 of them. `url` and `userAgent` work too, and `timestamp` (milliseconds, seconds or ISO 8601) and
+  `ip` are optional. See the
   [REST API](../api/README.md#post-crawls).
-- `GET /api/v1/analytics/crawlers?period=30d` returns the report: `summary`, `timeseries`, `crawlers`, `pages` and
-  `pattern`. `category` (`ai_training`, `ai_search`, `ai_user` or `search`) narrows the crawlers and pages.
+- `GET /api/v1/analytics/crawlers?period=30d` returns the report: `summary`, `timeseries`, `crawlers`, `fake`, `pages`
+  and `pattern`. `category` (`ai_training`, `ai_search`, `ai_user` or `search`) narrows the crawlers, the fake ones and the pages.
 - AI assistants can use the MCP tool `get_crawlers`, for example: *"Which pages did AI crawlers read most last month?"*

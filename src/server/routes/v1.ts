@@ -15,6 +15,7 @@ import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { crawlerLists } from "../services/crawler-lists";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -399,9 +400,11 @@ export function v1Routes() {
       const path = h?.path ?? h?.url;
       const userAgent = h?.user_agent ?? h?.userAgent;
       if (typeof path !== "string" || typeof userAgent !== "string") fail(422, "Each hit needs `path` (or `url`) and `user_agent`");
-      hits.push({ path, userAgent: userAgent.slice(0, 1000), timestamp: parseTimestamp(h.timestamp) });
+      hits.push({ path, userAgent: userAgent.slice(0, 1000), timestamp: parseTimestamp(h.timestamp), ip: typeof h.ip === "string" ? h.ip : null });
     }
-    return ok(c, await recordCrawls(c.get("rt").db, s, hits));
+    // Used here and dropped: it's not stored and not in any log.
+    const lists = hits.some((h) => h.ip) ? await crawlerLists(c.get("rt")) : null;
+    return ok(c, await recordCrawls(c.get("rt").db, s, hits, Date.now(), lists));
   });
 
   app.post("/goals", async (c) => {

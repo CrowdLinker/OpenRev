@@ -123,7 +123,7 @@ const TOOLS = [
   {
     name: "get_crawlers",
     description:
-      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other).",
+      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other). `verified` hits came from an address the operator publishes. `fake` ones didn't, and aren't in the totals. The other hits are unknown, not fake.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } } },
   },
   {

@@ -1,6 +1,7 @@
 import type { Database, SqlValue, Statement } from "../db/types";
 import { CRAWLER_CATEGORIES, CRAWLER_PATTERN, CRAWLERS, crawlerByName, matchCrawler, type CrawlerCategory } from "../lib/crawlers";
 import { localParts, planBuckets, startOfLocalDay, zonedTime, type Interval } from "../lib/time";
+import { checkCrawler, type CrawlerLists } from "./crawler-lists";
 import { splitRange, valueTotals, type Split } from "./rollup-reports";
 import type { Site } from "./sites";
 import { attributionColumn, includesRevenue, type StatsQuery } from "./stats";
@@ -11,6 +12,8 @@ export interface CrawlHit {
   userAgent: string;
   /** Epoch milliseconds; defaults to now. */
   timestamp?: number | null;
+  /** The address it came from. Only compared, never stored. */
+  ip?: string | null;
 }
 
 /** The path as OpenRev stores pages: no query string or fragment, decoded, without a trailing slash. */
@@ -30,13 +33,18 @@ export function crawlPath(input: string): string {
   return path.slice(0, 500) || "/";
 }
 
-const ROWS_PER_INSERT = 18; // 5 parameters each: D1 allows 100 per statement
+const ROWS_PER_INSERT = 14; // 7 parameters each: D1 allows 100 per statement
 const MAX_FUTURE_MS = 5 * 60_000;
 
-/** Counts the hits from known crawlers, per day, crawler and path. Others are ignored. */
-export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], now = Date.now()) {
-  const counts = new Map<string, { ts: number; bot: string; path: string; hits: number }>();
+/**
+ * Counts the hits from known crawlers, per day, crawler and path. Others are ignored. With `lists`, hits that say their
+ * address are checked: one that isn't real is counted apart. Without an address they count as before.
+ */
+export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], now = Date.now(), lists: CrawlerLists | null = null) {
+  const counts = new Map<string, { ts: number; bot: string; path: string; hits: number; verified: number; fake: number }>();
   let ignored = 0;
+  let verified = 0;
+  let fake = 0;
   for (const h of hits) {
     const crawler = matchCrawler(h.userAgent);
     if (!crawler) {
@@ -47,8 +55,16 @@ export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], n
     const ts = startOfLocalDay(site.timezone, at);
     const path = crawlPath(h.path);
     const key = `${ts}\u0000${crawler.name}\u0000${path}`;
-    const c = counts.get(key) ?? { ts, bot: crawler.name, path, hits: 0 };
-    c.hits++;
+    const c = counts.get(key) ?? { ts, bot: crawler.name, path, hits: 0, verified: 0, fake: 0 };
+    const real = lists && h.ip ? checkCrawler(crawler, h.ip, at, lists) : null;
+    if (real === false) {
+      c.fake++;
+      fake++;
+    } else c.hits++;
+    if (real) {
+      c.verified++;
+      verified++;
+    }
     counts.set(key, c);
   }
   const rows = [...counts.values()];
@@ -56,15 +72,16 @@ export async function recordCrawls(db: Database, site: Site, hits: CrawlHit[], n
   for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
     const part = rows.slice(i, i + ROWS_PER_INSERT);
     const params: SqlValue[] = [];
-    for (const r of part) params.push(site.id, r.ts, r.bot, r.path, r.hits);
+    for (const r of part) params.push(site.id, r.ts, r.bot, r.path, r.hits, r.verified, r.fake);
     statements.push({
-      sql: `INSERT INTO crawler_stats (site_id, ts, bot, path, hits) VALUES ${part.map(() => "(?, ?, ?, ?, ?)").join(", ")}
-            ON CONFLICT (site_id, ts, bot, path) DO UPDATE SET hits = crawler_stats.hits + excluded.hits`,
+      sql: `INSERT INTO crawler_stats (site_id, ts, bot, path, hits, verified_hits, fake_hits) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}
+            ON CONFLICT (site_id, ts, bot, path) DO UPDATE SET hits = crawler_stats.hits + excluded.hits,
+              verified_hits = crawler_stats.verified_hits + excluded.verified_hits, fake_hits = crawler_stats.fake_hits + excluded.fake_hits`,
       params,
     });
   }
   if (statements.length) await db.batch(statements);
-  return { recorded: hits.length - ignored, ignored };
+  return { recorded: hits.length - ignored, ignored, ...(lists ? { verified, fake } : {}) };
 }
 
 type ByCategory = Record<CrawlerCategory, number>;
@@ -109,17 +126,18 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
       `SELECT ${plan.sql("ts")} AS b, bot, SUM(hits) AS hits FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY b, bot`,
       base,
     ),
-    db.all<{ bot: string; hits: number; pages: number; last_seen: number }>(
-      `SELECT bot, SUM(hits) AS hits, COUNT(DISTINCT path) AS pages, MAX(ts) AS last_seen FROM crawler_stats
+    db.all<{ bot: string; hits: number; verified: number; fake: number; pages: number; last_seen: number | null; fake_seen: number | null }>(
+      `SELECT bot, SUM(hits) AS hits, SUM(verified_hits) AS verified, SUM(fake_hits) AS fake, COUNT(DISTINCT CASE WHEN hits > 0 THEN path END) AS pages,
+              MAX(CASE WHEN hits > 0 THEN ts END) AS last_seen, MAX(CASE WHEN fake_hits > 0 THEN ts END) AS fake_seen FROM crawler_stats
        WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY bot ORDER BY hits DESC`,
       base,
     ),
     db.all<{ path: string; hits: number }>(
-      `SELECT path, SUM(hits) AS hits FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ?${botFilter}
+      `SELECT path, SUM(hits) AS hits FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ? AND hits > 0${botFilter}
        GROUP BY path ORDER BY hits DESC, path LIMIT 50`,
       [...base, ...names],
     ),
-    db.first<{ n: number }>("SELECT COUNT(DISTINCT path) AS n FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ?", base),
+    db.first<{ n: number }>("SELECT COUNT(DISTINCT path) AS n FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ? AND hits > 0", base),
     split ? aiTotals(db, q, split, withRevenue ? { sql: `SELECT ${aiRevenue} AS revenue`, params: exact } : null) : db.first<{ visitors: number; sessions: number; revenue: number }>(
       `SELECT COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(DISTINCT s.id) AS sessions, ${aiRevenue} AS revenue
        FROM sessions s WHERE s.site_id = ? AND s.started_at >= ? AND s.started_at < ? AND s.channel = 'AI'`,
@@ -138,7 +156,7 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
   // The crawlers of the top pages only: 3 + 50 + at most a category's names parameters, under D1's 100.
   const pageBots = topPages.length
     ? await db.all<{ path: string; bot: string }>(
-        `SELECT DISTINCT path, bot FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ?${botFilter} AND path IN (${topPages.map(() => "?").join(", ")})`,
+        `SELECT DISTINCT path, bot FROM crawler_stats WHERE site_id = ? AND ts >= ? AND ts < ? AND hits > 0${botFilter} AND path IN (${topPages.map(() => "?").join(", ")})`,
         [...base, ...names, ...topPages.map((p) => p.path)],
       )
     : [];
@@ -149,7 +167,11 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
     summary: {
       hits: Object.values(totals).reduce((a, b) => a + b, 0),
       ...totals,
-      crawlers: bots.length,
+      // Of `hits`, those from an address of the operator. The rest came without an address, or can't be checked.
+      verified: bots.reduce((a, b) => a + Number(b.verified), 0),
+      // Not in `hits`.
+      fake: bots.reduce((a, b) => a + Number(b.fake), 0),
+      crawlers: bots.filter((b) => Number(b.hits) > 0).length,
       pages: Number(pageCount?.n) || 0,
       ai_visitors: Number(ai?.visitors) || 0,
       ai_sessions: Number(ai?.sessions) || 0,
@@ -157,11 +179,17 @@ export async function crawlerReport(db: Database, q: StatsQuery, opts: { timezon
     },
     timeseries: plan.buckets.map((b) => ({ date: b.label, start: b.start, ...(byBucket.get(b.key) ?? emptyCategories()) })),
     crawlers: bots
+      .filter((b) => Number(b.hits) > 0)
       .map((b) => {
         const c = crawlerByName(b.bot);
-        return { name: b.bot, operator: c?.operator ?? null, category: categoryOf(b.bot), hits: Number(b.hits), pages: Number(b.pages), last_seen: Number(b.last_seen) };
+        return { name: b.bot, operator: c?.operator ?? null, category: categoryOf(b.bot), hits: Number(b.hits), verified: Number(b.verified), checkable: !!c?.list, pages: Number(b.pages), last_seen: Number(b.last_seen) };
       })
       .filter((b) => !category || b.category === category),
+    // Requests that said they were a crawler, from an address its operator doesn't use.
+    fake: bots
+      .filter((b) => Number(b.fake) > 0 && (!category || categoryOf(b.bot) === category))
+      .map((b) => ({ name: b.bot, operator: crawlerByName(b.bot)?.operator ?? null, category: categoryOf(b.bot), hits: Number(b.fake), last_seen: Number(b.fake_seen) }))
+      .sort((a, b) => b.hits - a.hits),
     pages: topPages.map((p) => ({ path: p.path, hits: Number(p.hits), crawlers: (botsOf.get(p.path) ?? []).sort() })),
     pattern: CRAWLER_PATTERN,
   };

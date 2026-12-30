@@ -1330,6 +1330,16 @@ CREATE TABLE IF NOT EXISTS form_days (
 );
 `,
   },
+  {
+    id: 42,
+    name: "real and fake crawlers",
+    // What the crawler's address said, when the website's server sent it (services/crawler-lists.ts). `hits` stays what
+    // is counted: `verified_hits` are the ones of them from an address of the operator. `fake_hits` aren't in `hits`.
+    sql: `
+ALTER TABLE crawler_stats ADD COLUMN verified_hits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crawler_stats ADD COLUMN fake_hits INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

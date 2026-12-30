@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { configPath, main, parseLogLine, TRACE_REASONS, VERSION } from "../packages/openrev/index.mjs";
 import cliPackage from "../packages/openrev/package.json";
 import { createApp } from "../src/server/app";
@@ -76,6 +76,7 @@ describe("openrev CLI", () => {
 
   it("parses access log lines", () => {
     expect(parseLogLine(`1.2.3.4 - - [26/Oct/2026:09:12:00 +0000] "GET /pricing?x=1 HTTP/1.1" 200 5120 "-" "${GPTBOT}"`)).toEqual({
+      ip: "1.2.3.4",
       path: "/pricing?x=1",
       user_agent: GPTBOT,
       timestamp: Date.UTC(2026, 9, 26, 9, 12),
@@ -182,6 +183,24 @@ describe("openrev CLI", () => {
     const report = await cli(["crawlers", "-p", "today"]);
     expect(report.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+2\s+2/);
     expect((await cli(["crawls", "send", join(home, "missing.log")])).stderr).toContain("Can't read");
+
+    // The addresses only go along when asked: behind a proxy, a log may have the wrong ones.
+    const request = vi.spyOn(app, "request");
+    const sentIps = () => request.mock.calls.flatMap(([, init]) => (typeof init?.body === "string" ? (JSON.parse(init.body).hits ?? []) : [])).map((h: { ip?: string }) => h.ip);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ prefixes: [{ ipv4Prefix: "20.171.206.0/24" }] })));
+    try {
+      await cli(["crawls", "send", log]);
+      expect(sentIps()).toEqual([undefined, undefined]);
+      request.mockClear();
+      await cli(["crawls", "send", log, "--ip"]);
+      expect(sentIps()).toEqual(["1.2.3.4", "1.2.3.4"]);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    const checked = await cli(["crawlers", "-p", "today"]);
+    expect(checked.stdout).toMatch(/Not real, and not counted\s+2\s+GPTBot 2/);
+    expect(checked.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+4\s+0\s+2/);
   });
 
   it("leaves revenue out for a member who can't see it", async () => {
