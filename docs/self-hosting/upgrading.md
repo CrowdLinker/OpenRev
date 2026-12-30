@@ -14,6 +14,11 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.4.0: "Paid back" in Profit
+
+**Paid back** can come sooner than before: renewals that only name their subscription now count for the customer who started
+it. So do their refunds.
+
 ### Upgrading to 0.4.0: emails, forms and WooCommerce
 
 - **Alert emails:** each one now ends with a link that stops it for the reader. It needs `PUBLIC_URL`. With that set,
