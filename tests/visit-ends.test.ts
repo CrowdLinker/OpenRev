@@ -143,6 +143,8 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
         const [first, ...later] = v.events().filter((e) => e.type !== "engagement");
         expect(first.referrer).toBe("https://www.google.com/");
         expect(later.map((e) => e.referrer)).toEqual([null, null]);
+        // The server needs to know that they came back: inside a social app, the browser names the app again.
+        expect([first, ...later].map((e) => e.back)).toEqual([undefined, true, true]);
         // Nothing was loaded, so there's no status either: uptime goes by it.
         expect(first.status).toBe(200);
         expect(later[0]).not.toHaveProperty("status");

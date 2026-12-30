@@ -247,7 +247,8 @@ interface Payload {
       type,
       websiteId,
       href: address(),
-      referrer,
+      referrer: back ? null : d.referrer || null,
+      back,
       visitorId: visitorId(),
       screenWidth: w.screen ? screen.width : undefined,
       language: nav.language,
@@ -323,14 +324,16 @@ interface Payload {
   let hiddenAt = 0;
   /** A timer: they came back, but may only be going through their tabs. */
   let returning: number | undefined;
-  let referrer = d.referrer || null;
+  /** This is such a visit. The server needs to know: inside a social app, the browser names the app again. */
+  let back: true | undefined;
   let oldQuery = "";
   const address = () => (loc.search === oldQuery ? loc.href.replace(oldQuery, "") : loc.href);
   /** They stay, or do something. */
   function newVisit() {
     if (!returning) return;
     returning = undefined;
-    mem.s = lastPage = referrer = null;
+    mem.s = lastPage = null;
+    back = true;
     oldQuery = loc.search;
     pageview();
   }

@@ -24,7 +24,6 @@ visit went on, sometimes for days ([how it works now](../tracking/script-referen
 - **Down:** pages and time per visit.
 - **Sales** stay with the ad or link that brought the customer, unless you chose **Last touch**: then a sale after such a
   return goes to Direct. Goals after it count for Direct too.
-- In the browser inside a social app, the source of such a visit is that app instead of Direct.
 
 How much changes depends on how long your visitors keep your pages open. Older visits stay as they are.
 
