@@ -158,7 +158,7 @@ describe.each([
   it("has visitors whose visit began before the period and went on into it", async () => {
     const midnight = T0 + 40 * DAY;
     // [id, when the visit began, when it ended], in minutes from midnight.
-    for (const [id, began, ended] of [["on", -20, 15], ["before", -20, -5], ["long-ago", -3000, -2990], ["in", 10, 20]] as const) {
+    for (const [id, began, ended] of [["on", -20, 15], ["before", -20, -5], ["long-ago", -3000, -2990], ["in", 10, 20], ["open-tab", -20 * 1440, 30]] as const) {
       const [a, b] = [midnight + began * 60_000, midnight + ended * 60_000];
       await db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, sessions) VALUES ('site', ?, ?, ?, 1)", [id, a, a]);
       await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel) VALUES (?, 'site', ?, ?, ?, 'Direct')", [`visit-${id}`, id, a, b]);
@@ -166,11 +166,11 @@ describe.each([
     try {
       const { d, text } = await at.inParts("visitors", { format: "json", from: "2026-07-11" });
       const rows = JSON.parse(text) as { id: string; last_seen: number }[];
-      expect(rows.map((r) => r.id)).toEqual(["in", "on"]);
+      expect(rows.map((r) => r.id)).toEqual(["in", "on", "open-tab"]);
       expect(Number(rows[1].last_seen)).toBe(midnight + 15 * 60_000);
-      expect([d.total, d.rows]).toEqual([2, 2]);
+      expect([d.total, d.rows]).toEqual([3, 3]);
     } finally {
-      for (const table of ["visitors", "sessions"]) await db.run(`DELETE FROM ${table} WHERE ${table === "visitors" ? "id" : "visitor_id"} IN ('on', 'before', 'long-ago', 'in')`);
+      for (const table of ["visitors", "sessions"]) await db.run(`DELETE FROM ${table} WHERE ${table === "visitors" ? "id" : "visitor_id"} IN ('on', 'before', 'long-ago', 'in', 'open-tab')`);
     }
   }, 60_000);
 

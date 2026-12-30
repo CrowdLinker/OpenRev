@@ -82,15 +82,18 @@ function costs(site: Site, { fromDay, toDay }: ExportRange): ExportSource {
 
 const VISITOR_COLS = ["site_id", "id", "first_seen", "last_seen", "sessions", "user_id", "name", "email", "image", "props"];
 
-/** How long before the period a visit may have begun that went on into it. */
-const GOES_ON = 86_400_000;
+/**
+ * How long before the period a visit may have begun that went on into it. A tab that's left open goes on with its visit
+ * when someone comes back to it days later.
+ */
+const GOES_ON = 30 * 86_400_000;
 
 /**
  * Visitors who were first seen before the end of the range and last seen after its start. By id: when they were last
  * seen changes while the download runs, and someone could then be skipped. `started`: who comes later isn't in it.
  *
- * A visitor's row moves last_seen when a visit begins, and the visit has the last activity. So those last seen in the day
- * before the period are looked up in their visits.
+ * A visitor's row moves last_seen when a visit begins, and the visit has the last activity. So those last seen in the
+ * 30 days before the period are looked up in their visits.
  *
  * `+ 0`, or SQLite looks for each visitor through all visits of the website, by their last activity (as in stats.ts).
  */
