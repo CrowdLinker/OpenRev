@@ -108,13 +108,15 @@ interface Watched {
   /** As they are stored, to see whether they changed meanwhile. */
   settings: string;
   state: UptimeState;
-  /** A visit began since it failed. */
+  /** A visitor's browser loaded a page since it failed. */
   visitors: boolean;
 }
 
 /**
- * Whether a visit began since it failed: only asked then. One that began before says nothing, since an app that's already
- * open sends pageviews while its server is down. Also keeps whether the website has visits at all. Finding none
+ * Whether a visitor's browser loaded a page from the server since it failed: only asked then. Only such a pageview has a
+ * status. An app that's already open, or a tab someone comes back to, sends pageviews and begins visits while the server
+ * is down, but without one. Nor does an error page count. Some browsers never tell the status: their visitors are no sign
+ * either way. Also keeps whether the website has visits at all. Finding none
  * can take reading a whole month of those to other host names, so that's done once a day, and in between only the last
  * minutes are looked at.
  */
@@ -126,7 +128,7 @@ async function readVisits(db: Database, site: Site, state: UptimeState, now: num
     db,
     async () =>
       failed !== undefined &&
-      !!(await db.first("SELECT 1 AS n FROM sessions WHERE site_id = ? AND started_at > ? AND started_at <= ? AND hostname = ? LIMIT 1", [site.id, Math.max(failed, now - VISITOR_MS), now, site.domain])),
+      !!(await db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND hostname = ? AND status < 500 LIMIT 1", [site.id, Math.max(failed, now - VISITOR_MS), now, site.domain])),
     async () => (whole ? since(now - 30 * DAY) : state.visits || since(now - 2 * LOOK_EVERY)),
   );
   state.visits = any;

@@ -134,10 +134,10 @@ for (const [name, open] of databases) {
       const site = await add(settings);
       const look = (minutes = 0) => runUptime(rt, NOW + minutes * MINUTE, { pauseMs: 0 });
       const report = async (minutes = 0, id = site.id) => (await healthReport(db, await get(id), { revenue: true, errors: { texts: true, watch: true }, now: NOW + minutes * MINUTE } as never)) as Awaited<ReturnType<typeof healthReport>> & { problems: { kind: string; title: string; text: string }[] };
-      /** A visit that begins, with its page. */
-      const visit = async (id: string, ts: number, host = domain) => {
+      /** A visit that begins, with its page. In a tab someone comes back to, the page has no status: it wasn't loaded. */
+      const visit = async (id: string, ts: number, host = domain, status: number | null = 200) => {
         await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, hostname, source, channel) VALUES (?, ?, 'v', ?, ?, ?, 'Direct', 'Direct')", [`v${++nr}`, id, ts, ts, host]);
-        await view(id, ts, "/", host);
+        await view(id, ts, "/", host, status);
       };
       return { db, rt, web, asked, sent, site, add, view, visit, look, report, get };
     }
@@ -242,7 +242,7 @@ for (const [name, open] of databases) {
       expect(t.sent).toHaveLength(1);
     });
 
-    it("can't tell when it gets no answer and new visits begin", async () => {
+    it("can't tell when it gets no answer and visitors load pages", async () => {
       const t = await setup();
       await t.look();
       t.web["https://shop.test/"] = down;
@@ -253,7 +253,7 @@ for (const [name, open] of databases) {
       expect((await t.report(34)).uptime).toMatchObject({ state: "unknown", why: "visitors", outages: [] });
     });
 
-    it("isn't fooled by an open visit with new pageviews, one from before, or one on another host name", async () => {
+    it("isn't fooled by an open app, a tab someone comes back to, an error page, a page loaded before, or another host name", async () => {
       const t = await setup();
       await t.look();
       await t.visit(t.site.id, NOW + 9 * MINUTE);
@@ -261,6 +261,8 @@ for (const [name, open] of databases) {
       await t.look(10);
       for (const m of [11, 12, 13]) await t.view(t.site.id, NOW + m * MINUTE, `/app/${m}`, "shop.test", null);
       await t.visit(t.site.id, NOW + 12 * MINUTE, "docs.shop.test");
+      await t.visit(t.site.id, NOW + 12 * MINUTE, "shop.test", null);
+      await t.visit(t.site.id, NOW + 13 * MINUTE, "shop.test", 503);
       await t.look(14);
       expect(t.sent.map((s) => s.event)).toEqual(["health.problems"]);
       await t.view(t.site.id, NOW + 20 * MINUTE, "/app/20", "shop.test", null);

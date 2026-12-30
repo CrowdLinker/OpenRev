@@ -291,7 +291,7 @@ function Uptime({ up, onChange }: { up: HealthResponse["uptime"]; onChange: () =
   const measured = up.periods.some((p) => p.up !== null);
   const why = {
     refused: 'Your website turns OpenRev away, so there\'s no telling. If you use a firewall or bot protection, allow "OpenRevBot".',
-    visitors: 'OpenRev gets no answer, but new visits start, so it may be kept out. If you use a firewall or bot protection, allow "OpenRevBot".',
+    visitors: 'OpenRev gets no answer, but visitors can load your pages, so it may be kept out. If you use a firewall or bot protection, allow "OpenRevBot".',
     not_allowed: "Your robots.txt asks OpenRevBot to stay away from this page, so OpenRev doesn't ask for it.",
     no_visits: "OpenRev starts once visits to your website came in, so that it only opens websites with your tracking code.",
     never: "OpenRev couldn't reach your website yet. It says \"down\" only for a website that answered before.",

@@ -98,8 +98,9 @@ answers in a row, so a website that comes and goes doesn't send an alert each ti
 failure to the first good answer.
 
 **Visits don't mean that it's up**, because your error page can have the tracking code too. They only count the other
-way round: when OpenRev gets no answer at all while new visits start, it's probably OpenRev that's kept out. That's then "not
-measured", for a day or until it gets an answer again. An error, a certificate that isn't valid or a page that's gone counts as
+way round: when OpenRev gets no answer at all while visitors still load pages, it's probably OpenRev that's kept out. That's then
+"not measured", for a day or until it gets an answer again. Pages of an app that's already open don't count, nor do visitors
+whose browser doesn't tell a page's status. An error, a certificate that isn't valid or a page that's gone counts as
 down with or without visits.
 
 **How precise it is:** OpenRev looks every 10 minutes at best, from the one place your server runs in. So
@@ -111,7 +112,7 @@ down with or without visits.
 **What wasn't measured isn't counted**, neither as up nor as down, and the page says how much of the time was measured.
 Nothing is measured while
 
-- your website turns OpenRev away (401, 403, 429 or a firewall's test page, or no answer while new visits start), or
+- your website turns OpenRev away (401, 403, 429 or a firewall's test page, or no answer while visitors load pages), or
   robots.txt keeps `OpenRevBot` out,
 - OpenRev's own server has no network, or
 - the scheduled jobs run too rarely: with more than 35 minutes between two looks, the time in between isn't counted.
