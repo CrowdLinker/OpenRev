@@ -1,4 +1,4 @@
-import { cleanFile, cleanMessage, isNoise } from "../../shared/error-text";
+import { cleanFile, cleanMessage, isBlocked, isNoise } from "../../shared/error-text";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
@@ -25,7 +25,7 @@ import type { Site } from "./sites";
 const DAY = 86_400_000;
 /** Errors taken from one request: as many as the browser sends per page load. */
 const MAX_PER_REQUEST = 10;
-/** Different errors per website and day, and page loads with one that are counted. */
+/** Per website and day: how many different errors, and how many are counted. An error counts once per page load, so ten different ones on a page are ten. */
 export const MAX_DIFFERENT = 50;
 export const MAX_DAILY = 2000;
 /** In half an hour, one visit may send this many requests. What comes after that is left out, so one visit can't use up the day. */
@@ -50,17 +50,6 @@ export interface PageError {
   file: string;
   line: number | null;
 }
-
-/**
- * Ad blockers stop scripts from these on purpose, for a good part of all visitors. That isn't an error of the website,
- * and would fill the list. Only ads and analytics: a payment or checkout script that doesn't load costs sales, so nothing
- * a website sells with belongs here (the test has a list).
- */
-const BLOCKED = [
-  ...["google-analytics.com", "googletagmanager.com", "googlesyndication.com", "googleadservices.com", "doubleclick.net", "clarity.ms", "hotjar.com", "facebook.net", "segment.com", "segment.io"],
-  ...["mixpanel.com", "mxpnl.com", "amplitude.com", "fullstory.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "adroll.com", "licdn.com", "ads-twitter.com", "scorecardresearch.com", "quantserve.com"],
-];
-const isBlocked = (host: string) => BLOCKED.some((domain) => host === domain || host.endsWith(`.${domain}`));
 
 /** A build puts a new hash into the names of its files. The error is the same one after it. */
 const withoutHash = (file: string) => file.replace(/(^|[./-])(\w{6,})(?=[./])/g, (all, before, word) => (/\d/.test(word) || (word.length === 8 && /[A-Z]/.test(word) && /[a-z]/.test(word)) ? `${before}*` : all));
@@ -139,7 +128,7 @@ export async function recordErrors(
   const browser = session.browser ?? "";
   const room = `(SELECT t.loads FROM error_days t WHERE ${TOTAL}) < ${MAX_DAILY}`;
   const total = [site.id, day];
-  await rt.db.batch([
+  const storing = rt.db.batch([
     // Holds the visit until this is done: erasing its visitor waits, and then finds this.
     { sql: "UPDATE sessions SET last_seen_at = last_seen_at WHERE id = ? AND site_id = ?", params: [sessionId, site.id] },
     begin(site.id, sessionId, day, left),
@@ -173,6 +162,13 @@ export async function recordErrors(
       ];
     }),
   ]);
+  try {
+    await storing;
+  } catch (err) {
+    // Nothing was stored, and a busy database is tried again: that's still the same request.
+    requests.release(visit);
+    throw err;
+  }
   return { ok: true, visitorId: "", sessionId };
 }
 
