@@ -51,7 +51,7 @@ In cookieless mode the browser stores no cookies and no visitor id.
 
 - **Visitor id:** computed on the server for each request as a SHA-256 hash of a random daily salt, your website id and domain, the visitor's IP address and user agent. Only a shortened hash is stored.
 - **Daily salt:** a new random salt is created every day (UTC) and deleted after 3 days, so the hash can't be recomputed afterwards and the same person gets a different id each day.
-- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), expiring after 30 minutes of inactivity.
+- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), replaced by a new one [when the visit ends](script-reference.md#when-a-visit-ends).
 
 ### Trade-offs
 
@@ -176,7 +176,7 @@ line of what fails on your pages, with the page and browser, and which visits ha
 - **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
 - **Access and export:** **Settings → Data** exports raw data as CSV or JSON. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
 - **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
-- **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+- **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data. OpenRev counts how often a link was opened, and stores nothing about who opened it. The IP address is only held in the server's memory for a while, so that one visitor can't push the count up.
 
 ### Failed payments
 

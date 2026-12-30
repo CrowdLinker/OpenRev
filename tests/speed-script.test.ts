@@ -263,7 +263,8 @@ function browser(entries: Entry[], opts: { pages?: [string, number][]; backgroun
     addEventListener: (type: string, fn: () => void) => (on[type] = fn),
   };
   g.window = g;
-  state.session = opts.loadedIn ?? state.session;
+  // The visit of the last page: the ones before it belong to an earlier one.
+  if (opts.loadedIn) state.session = pages.at(-1)![2] = opts.loadedIn;
   vm.runInNewContext(speedCode, g);
   return {
     sent,
@@ -387,10 +388,10 @@ describe("measuring page speed", () => {
   });
 
   it("starts with the visit it was loaded in", () => {
-    const b = browser([nav(), fcp(700), lcp(900)], { loadedIn: "session-2" });
-    expect(b.hide()).toBeUndefined();
+    const b = browser([nav(), fcp(700), lcp(900)], { pages: [["https://shop.test/", 100], ["https://shop.test/again", 50_000]], loadedIn: "session-2" });
     b.view("/later", 70_000);
-    expect(b.hide()!.map((p) => p.href)).toEqual(["https://shop.test/later"]);
+    expect(b.hide()!.map((p) => p.href)).toEqual(["https://shop.test/again", "https://shop.test/later"]);
+    expect(b.sent.map((x) => x.data.sessionId)).toEqual(["session-2"]);
   });
 
   it("counts the interactions of the last page before a new visit", () => {

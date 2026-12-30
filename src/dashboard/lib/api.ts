@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { url } from "./base";
 import { BUSY_RETRIES, createLimiter, databaseTime, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
+import { noticeClosedLink, shareHeaders } from "./share-key";
 
 export class ApiError extends Error {
   constructor(
@@ -27,7 +28,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
   const send = async () => {
     const res = await fetch(url(path), {
       method,
-      headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: { ...shareHeaders(path), ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}) },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
       signal: opts.signal,
@@ -55,6 +56,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
     if (res.status === 401 && !path.startsWith("/api/auth") && !path.startsWith("/api/share")) {
       window.dispatchEvent(new CustomEvent("openrev:unauthorized"));
     }
+    noticeClosedLink(path, res.status, data);
     throw new ApiError(message, res.status, data);
   }
   return data as T;

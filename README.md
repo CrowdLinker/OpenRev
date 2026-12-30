@@ -12,7 +12,7 @@ See which channels, campaigns and pages make you money, and what's left after yo
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/CrowdLinker/OpenRev?color=5b4cf5)](https://github.com/CrowdLinker/OpenRev/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.7 kB gzipped](https://img.shields.io/badge/tracker-4.7%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Vercel, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Vercel%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -60,7 +60,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
       Broken, slow and lost pages, the worst first. Page speed, session replay and heatmaps are there when you turn them on.
     </td>
     <td valign="top">
-      <h4>🪶 A 4.5 kB script</h4>
+      <h4>🪶 A 4.7 kB script</h4>
       Cookies, cookieless, or cookieless until consent. No third-party trackers. Coming from DataFast? It understands your existing calls.
     </td>
   </tr>
@@ -219,7 +219,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server, next to the visitors and revenue that AI assistants send to each page. |
 | **Mobile apps** (beta) | SDKs for [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md), [Android](docs/tracking/android.md), and [React Native and Expo](docs/tracking/mobile-apps.md). Funnels from the website into the app, and [which ad or link led to an install](docs/tracking/app-installs.md). |
 | **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, answers to forms, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
-| **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A [live badge](docs/features/live-badge.md) for your site. |
+| **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A share link of its own for each client, with the tabs you pick. A [live badge](docs/features/live-badge.md) for your site. |
 | **[Selling your business](docs/features/seller-report.md)** | A dated report for a buyer: revenue by month and channel, and what stands behind every number. It names no customers. |
 | **Your data** | History from [Plausible or Google Analytics 4 (beta)](docs/guides/import-history.md), and CSV export. On [busy websites](docs/self-hosting/busy-websites.md), daily totals can replace the visits of old days. |
 | **Tracking options** | Subdomains and [cross-domain](docs/tracking/cross-domain.md) tracking, a [proxy](docs/tracking/proxy.md) through your own domain, and [exclusions](docs/tracking/exclusions.md) by IP address, path, country, hostname or browser. |
@@ -353,7 +353,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.7 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     C["Google Ads, Meta Ads,<br/>Search Console"] -- "costs and keywords" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]
