@@ -69,7 +69,7 @@ Owners and admins can erase someone who asks for it: **Erase this person** on a 
 - **Not covered:** your payment provider, alerts and emails already sent, your [notes](#notes), backups, and the archive of old visits, if you set one up (`ARCHIVE_DIR` or an R2 bucket). The archive has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came. [How to take someone out of it](../tracking/privacy-and-cookies.md#erasing-a-person-from-the-archive). If you restore a backup, erase the person again. In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) someone gets a new id every day, so OpenRev can't find their other visits.
 - **Is this the same person?** People share browsers, and anyone can send a wrong email to `identify`. So when a visitor, email or user id turns up that names someone else, OpenRev lists it for you to tick, and leaves it alone if you don't. That includes the second visitor id an app install can have, from before a link from your website said who it was. A payment with another email keeps its name, but not the link to the erased visit.
 - Sharing an email or user id doesn't always mean one person either: an app may send the same one for everybody. With more than 20 visitors or customers, or more than 3 names, OpenRev asks you to confirm. Someone who can't see revenue always has to, since OpenRev can't tell them who paid.
-- The same browser can be used by someone else afterwards. Their own email or user id counts as usual.
+- The same browser can be used by someone else afterwards. Their own email or user id counts as usual. A new visit with that browser counts too, also one that begins while you erase them: as a visitor without a name, with the browser's old id.
 
 ## Revenue
 
