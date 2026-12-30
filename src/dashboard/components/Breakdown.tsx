@@ -1,5 +1,6 @@
 import { ExternalLink, Maximize2, Target } from "lucide-react";
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, useMemo, useState, type ReactNode } from "react";
+import { Later } from "./Boundary";
 import { useApi, useLocalStorage } from "../lib/api";
 import { useSite } from "../lib/context";
 import { CHANNEL_COLORS, displayValue, UNATTRIBUTED } from "../lib/dims";
@@ -202,9 +203,9 @@ export function BreakdownPanel({ id, title, tabs, extra, usual = 10 }: { id: str
       )}
       <div className="flex-1 lg:min-h-[300px]">
         {tab.map ? (
-          <Suspense fallback={<div className="aspect-[2/1]" />}>
+          <Later fallback={<div className="aspect-[2/1]" />}>
             <WorldMap data={rows.map((r) => ({ country: r.value, visitors: r.visitors, revenue: r.revenue }))} onSelect={(c) => select({ value: c } as BreakdownRow)} />
-          </Suspense>
+          </Later>
         ) : !data && loading ? (
           <RowsWait rows={usual} />
         ) : rows.length === 0 && !loading ? (
