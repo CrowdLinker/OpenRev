@@ -8,6 +8,7 @@ import { productFilter, type Product, type Sold } from "../providers/products";
 import type { PaymentProvider, ProviderConfig } from "../providers/types";
 import type { FailedReason } from "../../shared/failed-reasons";
 import { isOfErased } from "./erase";
+import { announceFailed, sendFailedAlerts } from "./failed-alerts";
 import { decryptConfig, type IntegrationRow } from "./integrations";
 import { attributionSessions, resolveVisitor, type NormalizedPayment } from "./payments";
 import { leftOutOf } from "./products";
@@ -66,6 +67,8 @@ export interface FailedAnswer {
   settled?: Omit<Settled, "paymentId">;
   /** False when a payment like this isn't counted as a sale either. */
   sale: boolean;
+  /** When the provider tries again. Null when it won't, undefined when it doesn't say. */
+  nextTryAt?: number | null;
   reason?: FailedReason | null;
   products: Product[] | (() => Promise<Product[]>);
   visitorId?: string | null;
@@ -90,7 +93,9 @@ interface FailedRow {
   customer_id: string | null;
   subscription_id: string | null;
   visitor_id: string | null;
+  next_try_at: number | null;
   looks: number;
+  alerted_at: number | null;
 }
 
 const HOUR = 3_600_000;
@@ -103,6 +108,8 @@ export const FORGET_MS = 30 * DAY;
 export const FIRST_PER_DAY = 200;
 /** Payments a run asks a provider about. */
 export const ASKS_PER_RUN = 20;
+/** After this long nobody is asked any more whether a bill was tried again. */
+const GIVE_UP_MS = 90 * DAY;
 /** A provider that doesn't answer is asked again an hour later, this often in all. */
 const MAX_LOOKS = 5;
 const RUN_MS = 20_000;
@@ -294,12 +301,19 @@ const oldest = (rt: Runtime, now: number) => (rt.config.retentionDays && rt.conf
 const dayBefore = (cutoff: number) => new Date(cutoff - DAY).toISOString().slice(0, 10);
 
 /** Queries that one row may need, with room to spare. */
-const ROW_QUERIES = 13;
+const ROW_QUERIES = 16;
 
 export async function lookAtFailedPayments(rt: Runtime, now = Date.now()): Promise<typeof UNFINISHED | void> {
-  const { db } = rt;
   await forget(rt, now);
   const until = Date.now() + RUN_MS;
+  const looked = await lookAtAll(rt, now, until);
+  const sent = await sendFailedAlerts(rt, now, until);
+  return looked && sent ? undefined : UNFINISHED;
+}
+
+/** False when some are left for the next run. */
+async function lookAtAll(rt: Runtime, now: number, until: number): Promise<boolean> {
+  const { db } = rt;
   let asks = ASKS_PER_RUN;
   const rows = await db.all<FailedRow>("SELECT * FROM failed_payments WHERE look_at IS NOT NULL AND look_at <= ? ORDER BY look_at LIMIT 100", [now]);
   const connections = new Map<string, { row: IntegrationRow; config: ProviderConfig } | null>();
@@ -312,12 +326,12 @@ export async function lookAtFailedPayments(rt: Runtime, now = Date.now()): Promi
     return connections.get(id) ?? null;
   };
   for (const row of rows) {
-    if (queriesLeft(rt) < ROW_QUERIES || Date.now() > until || asks <= 0) return UNFINISHED;
+    if (queriesLeft(rt) < ROW_QUERIES || Date.now() > until || asks <= 0) return false;
     const site = await getSite(db, row.site_id);
     const found = await connection(row.integration_id);
     if (await look(rt, site, row, found, now)) asks--;
   }
-  if (rows.length === 100) return UNFINISHED;
+  return rows.length < 100;
 }
 
 /** Looks at one that's still open. True if the provider was asked. */
@@ -327,13 +341,24 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
   const same = "id = ? AND last_failed_at = ? AND status = ?";
   const mine = [row.id, Number(row.last_failed_at), row.status];
   const drop = () => db.run(`DELETE FROM failed_payments WHERE ${same}`, mine);
-  const done = () => db.run(`UPDATE failed_payments SET look_at = NULL WHERE ${same}`, mine);
+  const looks = Number(row.looks) + 1;
+  /** `next`: when it's tried again, as the provider just said. */
+  const done = async (next?: number | null) => {
+    const owed = row.status === "open" && row.kind === "renewal";
+    if (owed && next && now - Number(row.last_failed_at) < GIVE_UP_MS) {
+      // A try that nothing came of has no event, and the time can be a little in the past.
+      const again = Math.max(next, now) + (looks < MAX_LOOKS ? HOUR : DAY);
+      await db.run(`UPDATE failed_payments SET next_try_at = ?, look_at = ?, looks = ? WHERE ${same}`, [next, again, next > now ? 0 : looks, ...mine]);
+    } else if (owed && !next && !(next === undefined && row.next_try_at) && !row.alerted_at) await announceFailed(rt, site!, row.id, { sql: same, params: mine }, now);
+    else await db.run(`UPDATE failed_payments SET look_at = NULL WHERE ${same}`, mine);
+  };
   const provider = getProvider(row.provider);
   if (!site || !provider || !row.payment_id) return await drop(), false;
   if (row.status === "open" && (await isPaid(db, site.id, row.provider, row.payment_id))) return await drop(), false;
   const unknown = !Number(row.counts);
   const canAsk = !!connection?.row.enabled && !!provider.askFailed && !!connection.config.apiKey;
-  if (!canAsk || !(unknown || !row.reason)) return await (unknown ? drop() : done()), false;
+  // Of a bill, also whether it will be tried again.
+  if (!canAsk || !(unknown || !row.reason || (row.kind === "renewal" && row.status === "open"))) return await (unknown ? drop() : done()), false;
 
   try {
     const answer = await provider.askFailed!(connection.config, row.payment_id);
@@ -350,7 +375,7 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
     if (unknown && (await leftOutOf(db, site.id, row.provider, connection.config, { payments: [p], sold: { what: "payment", products: answer.products } }))) return await drop(), true;
     const who = row.visitor_id ? null : await trace(db, site, p);
     await db.run(
-      `UPDATE failed_payments SET counts = 1, look_at = NULL, reason = COALESCE(?, reason)${who ? `, ${WHO}` : ""} WHERE ${same}`,
+      `UPDATE failed_payments SET counts = 1, reason = COALESCE(?, reason)${who ? `, ${WHO}` : ""} WHERE ${same}`,
       [answer.reason ?? null, ...(who ? whoValues(who) : []), ...mine],
     );
     if (answer.settled && row.status === "open") await settleFailed(db, site.id, row.provider, { ...answer.settled, paymentId: row.payment_id });
@@ -359,9 +384,10 @@ async function look(rt: Runtime, site: Site | null, row: FailedRow, connection: 
       const sale = await db.first<{ ts: number }>("SELECT ts FROM payments WHERE site_id = ? AND visitor_id = ? AND type = 'new' AND ts >= ? ORDER BY ts LIMIT 1", [site.id, who.visitorId, Number(row.first_failed_at)]);
       if (sale) await boughtAfterAll(db, site.id, who.visitorId, Number(sale.ts));
     }
+    // Only if it's still open after that.
+    await done(answer.nextTryAt);
   } catch (err) {
     // No answer, or the key lacks a permission. Without the reason it's still a problem that's worth showing.
-    const looks = Number(row.looks) + 1;
     if (looks < MAX_LOOKS) await db.run(`UPDATE failed_payments SET looks = ?, look_at = ? WHERE ${same}`, [looks, now + HOUR, ...mine]);
     else await (unknown ? drop() : done());
     if (looks === MAX_LOOKS) console.error(`[openrev] ${provider.name} didn't say more about a failed payment: ${err instanceof Error ? err.message : String(err)}`);

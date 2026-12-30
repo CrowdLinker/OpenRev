@@ -13,7 +13,7 @@ import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderConfig, ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
-import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
+import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, PAYMENT_ALERT_TYPES, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
 import { clearBadgeCache } from "../services/badge";
@@ -1012,7 +1012,7 @@ export function siteRoutes() {
       db.all<Record<string, unknown>>("SELECT * FROM alert_history WHERE site_id = ? ORDER BY ts DESC LIMIT 50", [site.id]),
     ]);
     // Payment alerts are logged with their amount: without revenue, the history only keeps the other alerts.
-    const others = new Set(alerts.filter((a) => a.type !== "payment").map((a) => a.id));
+    const others = new Set(alerts.filter((a) => !PAYMENT_ALERT_TYPES.includes(a.type)).map((a) => a.id));
     const keys = alertKeys(c.get("rt"));
     return c.json({
       alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),

@@ -424,6 +424,8 @@ async function askFailed(config: ProviderConfig, paymentId: string): Promise<Fai
     return {
       sale: true,
       ...(as ? { settled: { as, at: toMs(times.paid_at ?? times.voided_at ?? times.marked_uncollectible_at) ?? Date.now() } } : {}),
+      // An event leaves it out when automations plan the tries.
+      nextTryAt: toMs(invoice.next_payment_attempt),
       reason: str(invoice.charge) ? await chargeReason(config, `charges/${encodeURIComponent(str(invoice.charge)!)}`) : null,
       products: () => allInvoiceProducts(config, paymentId),
       ...(from ? { visitorId: from.visitorId, sessionId: from.sessionId, ref: from.ref } : {}),

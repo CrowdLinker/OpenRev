@@ -3,6 +3,7 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { erasePerson } from "../src/server/services/erase";
+import { failedAlertsWaiting } from "../src/server/services/failed-alerts";
 import { ASKS_PER_RUN, failedDue, FIRST_PER_DAY, FORGET_MS, lookAtFailedPayments } from "../src/server/services/failed-payments";
 import { getSite } from "../src/server/services/sites";
 import { d1Db } from "./d1";
@@ -455,6 +456,143 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       await connect();
       await billPaid("other", T);
       expect(await shown()).toBeNull();
+    });
+  });
+
+  describe("the alert", () => {
+    const HOOK = "https://hooks.slack.com/services/T0/B0/xyz";
+    let posts: { url: string; body: any }[];
+    const alert = async (channel = "slack", config: object = { url: HOOK }) => {
+      const r = await call(`/api/sites/${siteId}/alerts`, { body: { type: "failed_payment", channel, config } });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      return r.json.alert.id as string;
+    };
+    /** What Stripe says about the bill when it's asked. */
+    const inStripe = (name: string, extra: object = {}) =>
+      (stripe.invoices[`in_${name}`] = { ...bill(name, { status: "open", charge: "ch_1", subscription: "sub_1", ...extra }), lines: [{ product: "prod_A" }] });
+    beforeEach(() => {
+      posts = [];
+      stripe.charges.ch_1 = { status: "failed", failure_code: "card_declined", outcome: { reason: "insufficient_funds" } };
+      vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
+        if (String(input).startsWith("https://api.stripe.com/")) return stripe.fetch(input, init);
+        posts.push({ url: String(input), body: JSON.parse(String(init.body)) });
+        return new Response("ok");
+      });
+    });
+
+    it("comes once, after the last try, and not while Stripe still tries", async () => {
+      await connect();
+      await customer();
+      await alert();
+      await alert("webhook", { url: "https://example.com/hook" });
+      const next = Date.now() + 2 * DAY;
+      // With automations, the event doesn't say that there's another try. Asked, Stripe does.
+      await billFailed("renewal", T);
+      inStripe("renewal", { next_payment_attempt: seconds(next) });
+      await look();
+      expect(posts).toEqual([]);
+      expect(Number((await one()).look_at)).toBe(seconds(next) * 1000 + HOUR);
+      await look(next);
+      expect(posts).toEqual([]);
+
+      // The second try was the last.
+      inStripe("renewal");
+      await billFailed("renewal", T + 90 * MINUTE, { attempt_count: 2 });
+      await look();
+      expect(posts.map((p) => p.url).sort()).toEqual(["https://example.com/hook", HOOK]);
+      const slack = JSON.stringify(posts.find((p) => p.url === HOOK)!.body);
+      for (const text of ["Bill still unpaid: $29.00", "Not enough money on the card or account", "Tried 2 times since", "google (Paid search)", "spring", "anna@example.com"]) expect(slack).toContain(text);
+      expect(posts.find((p) => p.url !== HOOK)!.body).toMatchObject({ event: "payment.failed", data: { amount: 29, currency: "USD", reason: "insufficient_funds", attempts: 2, transaction_id: "in_renewal", visitor_id: ANNA } });
+
+      // Tried by hand, it fails again: the same problem.
+      await billFailed("renewal", T + 100 * MINUTE, { attempt_count: 3 });
+      await look();
+      await look();
+      expect(posts).toHaveLength(2);
+      expect(await rt.db.all("SELECT key FROM instance WHERE key LIKE 'failed-alert:%'")).toEqual([]);
+    });
+
+    it("isn't sent for a bill that was paid or voided meanwhile, a first purchase, or another website's", async () => {
+      await connect("prod_A");
+      await customer();
+      await alert();
+      await billFailed("paid", T);
+      inStripe("paid", { status: "paid", status_transitions: { paid_at: seconds(T + 2 * HOUR) } });
+      await billFailed("void", T);
+      inStripe("void", { status: "void", status_transitions: { voided_at: seconds(T + 2 * HOUR) } });
+      await billFailed("first2", T, { billing_reason: "subscription_create" });
+      inStripe("first2", { billing_reason: "subscription_create" });
+      await billFailed("other", T, { lines: { data: [], has_more: true } });
+      stripe.invoices.in_other = { ...inStripe("other"), lines: [{ product: "prod_B" }] };
+      await look();
+      expect(posts).toEqual([]);
+      expect((await rows()).map((r) => [r.payment_id, r.status])).toEqual([["in_first2", "open"], ["in_paid", "paid"], ["in_void", "voided"]]);
+    });
+
+    it("goes by the event when there's no key to ask with", async () => {
+      await byHand();
+      await customer();
+      await alert();
+      await billFailed("tried", T, { next_payment_attempt: seconds(Date.now() + DAY) });
+      await billFailed("over", T);
+      await look();
+      expect(posts).toHaveLength(1);
+      expect(JSON.stringify(posts[0].body)).toContain("Why: Not known");
+    });
+
+    it("isn't sent late for what failed before there was an alert", async () => {
+      await byHand();
+      await customer();
+      await billFailed("over", T);
+      await look();
+      await alert();
+      await billFailed("over", T + 90 * MINUTE, { attempt_count: 2 });
+      await look();
+      expect(posts).toEqual([]);
+    });
+
+    it("sends 30 an hour, and the 30th says that more are paused", async () => {
+      await byHand();
+      await customer();
+      await alert();
+      for (let i = 0; i < 33; i++) await billFailed(`b${i}`, T);
+      await look();
+      expect(posts).toHaveLength(30);
+      expect(posts.filter((p) => JSON.stringify(p.body).includes("more are paused"))).toEqual([posts[29]]);
+      expect(await rt.db.all("SELECT key FROM instance WHERE key LIKE 'failed-alert:%'")).toEqual([]);
+    });
+
+    it("goes on in the next run when this one has no queries left, and nobody gets it twice", async () => {
+      await byHand();
+      await customer();
+      await alert();
+      await alert("discord", { url: "https://discord.com/api/webhooks/1/abc" });
+      await billFailed("over", T);
+      let left = 40;
+      const db = new Proxy(rt.db, { get: (o, k) => { const v = (o as any)[k]; return typeof v === "function" ? (...a: unknown[]) => (left--, v.apply(o, a)) : v; } });
+      const short = { ...rt, db, queriesLeft: () => left } as Runtime;
+      left = 26;
+      await lookAtFailedPayments(short, Date.now());
+      expect(posts.length).toBeLessThan(2);
+      const due = failedAlertsWaiting;
+      expect(await rt.db.first(due.sql, due.params)).toBeTruthy();
+      await look();
+      await look();
+      expect(posts.map((p) => new URL(p.url).host).sort()).toEqual(["discord.com", "hooks.slack.com"]);
+      expect(await rt.db.first(due.sql, due.params)).toBeNull();
+    });
+
+    it("needs the right to see revenue, and its log is hidden without it", async () => {
+      await byHand();
+      await customer();
+      const alertId = await alert();
+      await billFailed("over", T);
+      await look();
+      expect((await call(`/api/sites/${siteId}/alerts`)).json.history[0].message).toContain("$29.00");
+      await rt.db.run("UPDATE site_members SET role = 'admin', can_see_revenue = 0 WHERE site_id = ?", [siteId]);
+      expect((await call(`/api/sites/${siteId}/alerts`, { body: { type: "failed_payment", channel: "slack", config: { url: HOOK } } })).status).toBe(403);
+      expect((await call(`/api/sites/${siteId}/alerts/${alertId}/test`, { body: {} })).status).toBe(403);
+      expect((await call(`/api/sites/${siteId}/alerts`)).json).toMatchObject({ alerts: [{ id: alertId }], history: [] });
     });
   });
 });

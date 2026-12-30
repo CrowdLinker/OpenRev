@@ -156,6 +156,7 @@ OpenRev keeps payments that failed apart from sales, and [the Revenue page shows
 - **Checkout** doesn't say in this event which visitor it was. OpenRev asks for that too, with **Checkout Sessions: Read**. Without a key, a failed one-time payment is only kept when it carries the visitor id in its own metadata (`payment_intent_data.metadata` for Checkout).
 - **[Products to count](#products-to-count)** applies here too. If the event doesn't say what it was for, OpenRev waits until Stripe has said it.
 - **Many at once:** when someone tries out stolen cards, hundreds of payments can fail in minutes. OpenRev keeps up to 200 failed first purchases per website and day, and only counts the rest. Failed bills have no limit.
+- **An alert when Stripe has stopped trying:** [Payment failed for good](../features/alerts.md) in **Settings → Alerts**. It's sent once for each bill, an hour after the last try. OpenRev asks Stripe first whether the bill is still open and whether another try is planned. Without a key, it goes by Stripe's event. If you use [automations](https://docs.stripe.com/billing/automations) for the tries, that event doesn't say when the next one is, so add a key: without one, the alert comes after the first try. OpenRev never writes to your customers.
 - Test payments are left out where [test sales](README.md#test-payments) are.
 
 [What is kept about someone who never paid](../tracking/privacy-and-cookies.md#failed-payments) is little, and it goes after 30 days.
