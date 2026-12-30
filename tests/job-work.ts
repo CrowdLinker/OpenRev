@@ -3,7 +3,7 @@ import { CRAWLER_LISTS } from "../src/server/lib/crawlers";
 
 /** Something to do for each scheduled job that otherwise doesn't start (services/scheduled-work.ts). */
 export async function giveWork(db: Database): Promise<void> {
-  const settings = JSON.stringify({ siteCheck: true });
+  const settings = JSON.stringify({ siteCheck: true, uptime: true });
   await db.batch([
     { sql: "INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at, share_token) VALUES ('work', 'work.test', 'Work', 'UTC', 'USD', ?, 0, 'work-share-token')", params: [settings] },
     { sql: "INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES ('work', 'work', 'traffic_spike', 'webhook', '{}', 1, 0)" },

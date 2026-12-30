@@ -63,6 +63,8 @@ export interface AppConfig extends BasePathConfig {
   rawMaxGb?: number;
   /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
   siteChecksOff?: boolean;
+  /** The scheduled jobs don't run every 10 minutes by themselves (Vercel without a frequent cron job). */
+  jobsWait?: boolean;
   /**
    * For instances with made-up data only, like the live demo: public share links also show visitors,
    * recordings, heatmaps, speed and Site Health, which they otherwise never do, and browsers can't send in recordings or
@@ -163,7 +165,9 @@ export type AppEnv = {
     site: Site;
     /** True on public share links: personal data (names, emails) is hidden. */
     isPublic: boolean;
-    /** False on share links with "Hide revenue on share links" and for members without "Can see revenue" (lib/revenue.ts). */
+    /** On a share link: which one (services/share-links.ts). "" for the website's own. */
+    shareLinkId: string;
+    /** False on share links that hide revenue and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
     /** What the signed-in member, or the API key's creator, is on `site`. Not set on share links. */
     role?: Role;

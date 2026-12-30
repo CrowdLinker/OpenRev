@@ -64,6 +64,7 @@ import { deleteRefusal } from "../services/setup";
 import { updateSpeedRates } from "../services/speed";
 import { ignoreProblem } from "../services/health";
 import { stopSiteChecks } from "../services/health-check";
+import { stopUptime, watchedPath } from "../services/uptime";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
 import { exportRange, rawFromNote, sendExport } from "./export";
@@ -77,6 +78,7 @@ import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
+import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
 import { installRoutes } from "./installs";
 import { socialRoutes } from "./social";
@@ -262,6 +264,9 @@ export function siteRoutes() {
       if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.siteCheck && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
       if (s.siteCheck !== undefined) next.siteCheck = !!s.siteCheck;
+      if (s.uptime && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
+      if (s.uptime !== undefined) next.uptime = !!s.uptime;
+      if (s.uptimePath !== undefined) next.uptimePath = watchedPath(s.uptimePath, (why) => fail(400, why));
       if (s.errors !== undefined) next.errors = !!s.errors;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
@@ -342,6 +347,7 @@ export function siteRoutes() {
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
+    if ((body.settings?.uptime !== undefined && !updated.settings.uptime) || updated.domain !== site.domain || updated.settings.uptimePath !== site.settings.uptimePath) await stopUptime(rt.db, site.id, updated.domain !== site.domain);
     if (body.settings?.errors !== undefined && !updated.settings.errors) await rt.db.batch(deleteErrors(site.id));
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
@@ -380,27 +386,37 @@ export function siteRoutes() {
 
   app.post("/sites/:siteId/share", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
-    const body = await readJson<{ enabled?: boolean }>(c);
+    const body = await readJson<{ enabled?: boolean; new_address?: boolean }>(c);
     const db = c.get("rt").db;
-    const token = body.enabled ? site.share_token ?? randomId(20) : null;
-    if (token && !canSeeRevenue) {
-      // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
-      // anyone else, the link is written only while the stored settings still hide revenue.
+    let token: string | null = null;
+    if (body.enabled) {
+      // The address is written only while the stored one is still the one read here: a slower request would otherwise
+      // bring back an address that was replaced or switched off meanwhile.
       for (let attempt = 0; ; attempt++) {
-        const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [site.id]);
+        const stored = await db.first<{ settings: string; share_token: string | null }>("SELECT settings, share_token FROM sites WHERE id = ?", [site.id]);
         if (!stored) fail(404, "Website not found");
-        if (!(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
-        const res = await db.run("UPDATE sites SET share_token = ? WHERE id = ? AND settings = ?", [token, site.id, stored.settings]);
+        // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
+        // anyone else, the link is written only while the stored settings still hide revenue.
+        if (!canSeeRevenue && !(JSON.parse(stored.settings || "{}") as SiteSettings).hideRevenue) fail(403, REVENUE_SHARE);
+        token = (body.new_address === true ? null : stored.share_token) ?? randomId(20);
+        const res = await db.run(`UPDATE sites SET share_token = ? WHERE id = ? AND COALESCE(share_token, '') = ?${canSeeRevenue ? "" : " AND settings = ?"}`, [
+          token,
+          site.id,
+          stored.share_token ?? "",
+          ...(canSeeRevenue ? [] : [stored.settings]),
+        ]);
         if (res.changes > 0) break;
         if (attempt === 2) fail(409, "The settings changed while saving. Reload and try again.");
       }
     } else {
-      await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
+      await db.run("UPDATE sites SET share_token = NULL WHERE id = ?", [site.id]);
     }
     invalidateSite(site.id);
-    // The live badge caches counts per token; drop them so a turned-off link stops answering here at once. Every token is
+    // The live badge caches counts per token; drop them so an old address stops answering here at once. Every token is
     // cleared, as the link may have been created after this request read the website.
-    if (!token) clearBadgeCache();
+    if (token !== site.share_token) clearBadgeCache();
+    // A link made later starts counting from zero.
+    if (!token) await db.run("DELETE FROM share_opens WHERE site_id = ? AND link_id = ''", [site.id]);
     return c.json({ share_token: token, url: token ? `${publicUrl(c)}/share/${token}` : null });
   });
 
@@ -412,7 +428,7 @@ export function siteRoutes() {
     c.set("site", site);
     c.set("role", role);
     c.set("isPublic", false);
-    // Members follow their own "Can see revenue"; "Hide revenue on share links" doesn't apply here.
+    // Members follow their own "Can see revenue"; a share link's own choice doesn't apply here.
     c.set("canSeeRevenue", canSeeRevenue);
     await next();
   });
@@ -428,6 +444,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/installs", installRoutes());
   app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
+  app.route("/sites/:siteId/share-links", shareLinkRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -1240,10 +1257,10 @@ export function siteRoutes() {
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
+  const analytics = ["events", "sessions", "visitors", "payments", "failed_payments", "failed_payment_days", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days", "uptime_days", "uptime_outages"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

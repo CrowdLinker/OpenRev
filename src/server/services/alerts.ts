@@ -767,7 +767,7 @@ const HEALTH_ALERT_QUERIES = 9;
  * Who still has to hear of new problems. It's written together with the problems, which aren't new to the next run any
  * more: a run can be stopped at any moment, or have no queries left. One for each job that finds problems.
  */
-export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look" };
+export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look", uptime: "health-alerts-waiting-uptime" };
 type Waiting = { siteId: string; ids: string[]; msg: Message; at: number };
 
 /** Sends what's written under `key`, each taken off before it's sent, so that nobody gets it twice. False when some are left. */
@@ -794,7 +794,7 @@ const HEALTH_LATE_MS = 86_400_000;
 
 /** Sends what an earlier run couldn't. False when this run then has no queries for anything new. */
 export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Promise<boolean> {
-  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
+  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
   for (const { key, value } of rows) {
     const { siteId, ids, at } = JSON.parse(value) as Waiting;
     const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
@@ -823,6 +823,23 @@ export async function healthAlerts(rt: Runtime, site: Site, key: string, problem
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
+  return healthMessage(rt, site, key, alerts, msg);
+}
+
+/** A website that was down works again. */
+export async function backAlert(rt: Runtime, site: Site, key: string, outage: { began: number; at: number; lasted: string }): Promise<HealthNews | null> {
+  const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
+  if (!alerts.length) return null;
+  return healthMessage(rt, site, key, alerts, {
+    title: "✅ Your website is up again",
+    lines: [`It was down for about ${outage.lasted}.`, "OpenRev looks every few minutes, so this can be off by that much."],
+    url: dashboardUrl(rt, site, "/health"),
+    event: "health.recovered",
+    data: { kind: "offline", started_at: outage.began, ended_at: outage.at },
+  });
+}
+
+function healthMessage(rt: Runtime, site: Site, key: string, alerts: AlertRow[], msg: Message): HealthNews {
   const written = JSON.stringify({ siteId: site.id, ids: alerts.map((a) => a.id), msg, at: Date.now() } satisfies Waiting);
   return {
     statement: { sql: "INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params: [key, written] },
