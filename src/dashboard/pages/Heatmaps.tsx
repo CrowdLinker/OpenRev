@@ -1,6 +1,7 @@
 import { Flame } from "lucide-react";
-import { lazy, Suspense, useCallback, useState } from "react";
+import { lazy, useCallback, useState } from "react";
 import { useLocation, useSearch } from "wouter";
+import { Later } from "../components/Boundary";
 import { PeriodPicker } from "../components/Filters";
 import { PictureWait } from "../components/PictureWait";
 import { useReplay, WatchLink } from "../components/RecordingsLink";
@@ -152,9 +153,9 @@ export function HeatmapsPage() {
             <div className="min-w-0">
               {data.picture && base ? (
                 <>
-                  <Suspense fallback={<PictureWait device={device} />}>
+                  <Later fallback={<PictureWait device={device} />}>
                     <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} wait={<PictureWait device={device} />} />
-                  </Suspense>
+                  </Later>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                     <span>
                       The page as it was on {dateTime(data.picture.taken_at, meta.site.timezone)}

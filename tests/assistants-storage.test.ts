@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { migrations } from "../src/server/db/migrations";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -286,6 +287,26 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     expect(listed.last_used_at).not.toBeNull();
     // A refresh token isn't an access token, and the other way round.
     expect(await works(tokens.refreshToken)).toBe(false);
+  });
+
+  it("keeps names and emails for assistants connected before those had a permission, and gives them no written answers", async () => {
+    const { rt, db, user, allow, exchange, refresh } = await setup();
+    // As an earlier version stored it: its code and tokens are from before the upgrade.
+    const tokens = await exchange(await allow());
+    expect((await db.first<{ scope: string }>("SELECT scope FROM assistants"))!.scope).toBe("analytics:read");
+    await db.exec(migrations.find((m) => m.id === 48)!.sql);
+    const scopes = async (token: string) => (await verifyAccessToken(db, token, RESOURCE))!.connection!.scopes;
+    expect(await scopes(tokens.accessToken)).toEqual(["analytics:read", "people:read"]);
+    let next = await refresh(tokens.refreshToken);
+    for (let i = 0; i < 2; i++) {
+      expect(next.scope).toBe("analytics:read people:read");
+      expect(await scopes(next.accessToken)).toEqual(["analytics:read", "people:read"]);
+      next = await refresh(next.refreshToken);
+    }
+    expect(await listAssistants(rt, user.id)).toMatchObject([{ people: true, answers: false }]);
+    // One connected since then has what was ticked.
+    await exchange(await allow());
+    expect((await listAssistants(rt, user.id)).map((a) => a.people).sort()).toEqual([false, true]);
   });
 
   it("stores no code or token, only hashes", async () => {

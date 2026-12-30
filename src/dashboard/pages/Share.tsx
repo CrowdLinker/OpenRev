@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, useLocation } from "wouter";
+import { Boundary } from "../components/Boundary";
 import { Logo, useTheme } from "../components/Shell";
 import { Button, Empty, ErrorBox, Favicon, Loading } from "../components/ui";
 import { api, ApiError, useApi } from "../lib/api";
@@ -82,6 +83,7 @@ function AskPassword({ token, onOpen }: { token: string; onOpen: () => void }) {
 export function SharePage({ token }: { token: string }) {
   const meta = useApi<SiteMeta>(`/api/share/${token}/stats/meta`);
   const [dark, toggle] = useTheme();
+  const [location] = useLocation();
   const { reload } = meta;
   useEffect(() => {
     // A report was refused as if the link didn't exist: asks for the page's own data again, which shows what it is now.
@@ -151,27 +153,29 @@ export function SharePage({ token }: { token: string }) {
             speed={!!meta.data?.speed}
             sections={sections}
           />
-          <Switch>
-            {/* Without the Dashboard tab, the link opens on the first tab it shares. */}
-            <Route path="/">
-              {sections.includes("dashboard") ? <DashboardPage /> : first ? <Redirect to={SECTION_PATHS[first]} replace /> : <NotShared />}
-            </Route>
-            <Route path="/realtime" component={page("realtime", RealtimePage)} />
-            {/* Only on a demo instance (DEMO_MODE) that shares the tab: share links never list visitors otherwise. */}
-            <Route path="/visitors" component={meta.data?.visitors ? VisitorsPage : NotShared} />
-            <Route path="/visitors/:visitorId">{(p) => (meta.data?.visitors ? <VisitorProfilePage visitorId={p.visitorId} /> : <NotShared />)}</Route>
-            <Route path="/revenue">{() => (sections.includes("revenue") ? <RevenueOnly page={RevenuePage} /> : <NotShared />)}</Route>
-            <Route path="/mrr">{() => (sections.includes("mrr") ? <RevenueOnly page={MrrPage} /> : <NotShared />)}</Route>
-            <Route path="/funnels" component={page("funnels", FunnelsPage)} />
-            <Route path="/social" component={page("social", SocialPage)} />
-            <Route path="/crawlers" component={page("crawlers", CrawlersPage)} />
-            {/* These four too: only a demo instance has them among its sections. */}
-            <Route path="/recordings" component={page("recordings", RecordingsPage)} />
-            <Route path="/recordings/:id">{(p) => (sections.includes("recordings") ? <RecordingPage id={p.id} /> : <NotShared />)}</Route>
-            <Route path="/heatmaps" component={page("heatmaps", HeatmapsPage)} />
-            <Route path="/speed" component={page("speed", SpeedPage)} />
-            <Route path="/health" component={page("health", HealthPage)} />
-          </Switch>
+          <Boundary at={location}>
+            <Switch>
+              {/* Without the Dashboard tab, the link opens on the first tab it shares. */}
+              <Route path="/">
+                {sections.includes("dashboard") ? <DashboardPage /> : first ? <Redirect to={SECTION_PATHS[first]} replace /> : <NotShared />}
+              </Route>
+              <Route path="/realtime" component={page("realtime", RealtimePage)} />
+              {/* Only on a demo instance (DEMO_MODE) that shares the tab: share links never list visitors otherwise. */}
+              <Route path="/visitors" component={meta.data?.visitors ? VisitorsPage : NotShared} />
+              <Route path="/visitors/:visitorId">{(p) => (meta.data?.visitors ? <VisitorProfilePage visitorId={p.visitorId} /> : <NotShared />)}</Route>
+              <Route path="/revenue">{() => (sections.includes("revenue") ? <RevenueOnly page={RevenuePage} /> : <NotShared />)}</Route>
+              <Route path="/mrr">{() => (sections.includes("mrr") ? <RevenueOnly page={MrrPage} /> : <NotShared />)}</Route>
+              <Route path="/funnels" component={page("funnels", FunnelsPage)} />
+              <Route path="/social" component={page("social", SocialPage)} />
+              <Route path="/crawlers" component={page("crawlers", CrawlersPage)} />
+              {/* These four too: only a demo instance has them among its sections. */}
+              <Route path="/recordings" component={page("recordings", RecordingsPage)} />
+              <Route path="/recordings/:id">{(p) => (sections.includes("recordings") ? <RecordingPage id={p.id} /> : <NotShared />)}</Route>
+              <Route path="/heatmaps" component={page("heatmaps", HeatmapsPage)} />
+              <Route path="/speed" component={page("speed", SpeedPage)} />
+              <Route path="/health" component={page("health", HealthPage)} />
+            </Switch>
+          </Boundary>
         </main>
       </div>
     </SiteContext.Provider>

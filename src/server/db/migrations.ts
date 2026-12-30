@@ -1507,6 +1507,15 @@ CREATE TABLE IF NOT EXISTS uptime_outages (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    id: 48,
+    name: "assistants and names",
+    // Names, emails and single visitors have a permission of their own (lib/assistants.ts). Assistants connected before
+    // could read them, and keep that. They don't get what visitors wrote in forms.
+    sql: `
+UPDATE assistants SET scope = 'analytics:read people:read' WHERE scope = 'analytics:read';
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */
