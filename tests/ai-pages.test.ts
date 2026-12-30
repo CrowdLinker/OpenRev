@@ -141,6 +141,20 @@ describe.each([
     expect(busy.total).toBe(5);
   });
 
+  it("starts on a day of the website when the report is asked for in another time zone", async () => {
+    // Crawler reads are stored per day of the website (UTC here), so the visits have to start at that same midnight.
+    const start = Math.floor(Date.now() / DAY) * DAY - 30 * DAY;
+    await recordCrawls(db, site, [{ path: "/first-day", userAgent: bot("GPTBot"), timestamp: start + 3_600_000 }]);
+    await visit("/first-day");
+    await db.run("UPDATE sessions SET started_at = ? WHERE id = ?", [start + 2 * 3_600_000, `session-aipages-${nth}`]);
+    for (const timezone of ["America/New_York", "Asia/Tokyo"]) {
+      const range = resolveRange(timezone, { period: "90d" }, Date.now());
+      const seen = await table({}, { range, site: { ...site, timezone, rolled_until: start + 30 * DAY, raw_from: start } });
+      expect(seen.from, timezone).toBe(new Date(start).toISOString().slice(0, 10));
+      expect(seen.rows.find((r) => r.path === "/first-day"), timezone).toMatchObject({ reads: 1, visitors: 1 });
+    }
+  });
+
   it("is part of the API's report and of the MCP tool", async () => {
     const auth = { Authorization: `Bearer ${key}` };
     const { data } = (await call("/api/v1/analytics/crawlers?period=7d&page_sort=revenue&limit=1", undefined, auth)).json;

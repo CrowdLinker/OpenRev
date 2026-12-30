@@ -46,15 +46,15 @@ const FILES = ["txt", "xml", "json", "js", "css", "map", "ico", "png", "jpg", "j
 const FURTHER = 4;
 const LONGEST = 92;
 
-/** The first moment of the range whose visits are there, and few enough to read. */
-function readableFrom(q: StatsQuery): number {
+/** The first moment of the range whose visits are there, and few enough to read: a midnight in `timezone`, like the reads. */
+function readableFrom(q: StatsQuery, timezone: string): number {
   const { site, range } = q;
   if (!splitRange(site, range.from, range.to)) return range.from;
   const days = Math.min(LONGEST, (site.raw_days ?? Infinity) * FURTHER);
   const first = Math.max(site.raw_from ?? 0, range.to - days * DAY);
   if (first <= range.from) return range.from;
-  const day = startOfLocalDay(site.timezone, first);
-  return Math.min(day < first ? startOfLocalDay(site.timezone, day + 1.5 * DAY) : day, range.to);
+  const day = startOfLocalDay(timezone, first);
+  return Math.min(day < first ? startOfLocalDay(timezone, day + 1.5 * DAY) : day, range.to);
 }
 
 /**
@@ -63,7 +63,8 @@ function readableFrom(q: StatsQuery): number {
  * at the same day, or a page could look read and never visited only because its visits are gone.
  *
  * Both sides store a page as its path: decoded, without the query string and the slash at the end. Upper and lower case
- * are put together here. Language folders stay: /de/pricing is another page than /pricing.
+ * are put together here, for A to Z: SQLite's LOWER() knows no other letters. Language folders stay: /de/pricing is
+ * another page than /pricing.
  *
  * `unvisited`: only pages that AI read and that no visitor from AI started on.
  */
@@ -72,7 +73,7 @@ export async function aiPages(db: Database, q: StatsQuery, opts: { timezone: str
   const wanted = (AI_PAGE_SORTS as readonly string[]).includes(opts.sort ?? "") ? (opts.sort as AiPageSort) : "reads";
   const sort = !withRevenue && (wanted === "customers" || wanted === "revenue") ? "reads" : wanted;
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 500);
-  const from = readableFrom(q);
+  const from = readableFrom(q, opts.timezone);
   const { to } = q.range;
   const last = localParts(opts.timezone, to - 1);
   const days = [startOfLocalDay(opts.timezone, from), zonedTime(opts.timezone, last.year, last.month, last.day + 1)];
@@ -128,6 +129,6 @@ export async function aiPages(db: Database, q: StatsQuery, opts: { timezone: str
     })),
     total: n(rows[0]?.total),
     sort,
-    from: from > q.range.from ? formatLocalDate(q.site.timezone, from) : null,
+    from: from > q.range.from ? formatLocalDate(opts.timezone, from) : null,
   };
 }
