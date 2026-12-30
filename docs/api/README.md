@@ -167,7 +167,7 @@ How many customers still pay 1, 2, 3, 6 and 12 months after their first subscrip
 Each row in `data` has:
 - `value`, and with `group=source` its `channel`: null when some of the source's costs name no channel, so that all of its channels are one row.
 - `customers`, one-time buyers included, and `subscribers`, who the months are about.
-- `months`: for each `month`, how many were `asked` and are `still_paying`, and their `share` (0 to 1, null with fewer than `min_asked` people). `not_asked_yet` are people whose first payment still covers that month, such as a yearly plan in month 3, and `too_early` those for whom it isn't over. Neither is in the share.
+- `months`: for each `month`, how many were `asked` and are `still_paying`, and their `share` (0 to 1, null with fewer than `min_asked` people). `not_asked_yet` are people whose first payment still covers that month, such as a yearly plan in month 3, and `too_early` those for whom it isn't over. Neither is in the share. `canceled` says how many of `not_asked_yet` have canceled already.
 - `cost`, `cost_per_customer`, `paid_back` (a share of the costs) and `payback_days`: null without costs.
 
 `total` has the same for everyone, and `count` the number of rows before `limit` (default 50, at most 1,000). With a filter that costs can't follow, `unmatched_filters` names it and the costs are left out. `first_answer_at` is when the first subscriber with a known source is asked, or was. Amounts are in minor units.

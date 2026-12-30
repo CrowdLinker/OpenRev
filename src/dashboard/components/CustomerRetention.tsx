@@ -17,6 +17,7 @@ interface Month {
   still_paying: number;
   share: number | null;
   not_asked_yet: number;
+  canceled: number;
   too_early: number;
 }
 interface Numbers {
@@ -50,32 +51,40 @@ interface Report {
 const COLUMN: Record<Group, string> = { channel: "Channel", source: "Source", utm_campaign: "Campaign" };
 const monthName = (m: number) => `${m} ${m === 1 ? "month" : "months"}`;
 
-/** One month of one group. A share only stands where enough people were asked. */
-function MonthCell({ m, narrow }: { m: Month; narrow?: boolean }) {
+/** One month of one group. A share only stands where enough people were asked, always with how many that were. */
+function MonthCell({ m }: { m: Month }) {
   const details = [
     m.asked ? `${num(m.still_paying, false)} of ${num(m.asked, false)} still pay after ${monthName(m.month)}` : null,
     m.not_asked_yet ? `${num(m.not_asked_yet, false)} not asked yet: their first payment still covers this month` : null,
+    m.canceled ? `${num(m.canceled, false)} of them ${m.canceled === 1 ? "has" : "have"} canceled already` : null,
     m.too_early ? `${num(m.too_early, false)} too early to tell: this month isn't over for them` : null,
   ].filter(Boolean);
-  const count = `${num(m.still_paying, false)}${narrow ? "/" : " of "}${num(m.asked, false)}`;
   return (
-    <div className="tabular" title={details.join("\n")}>
-      {m.share !== null ? (
-        <>
-          <div className="font-medium">{pct(m.share, 0)}</div>
-          <div className="text-xs text-zinc-500">{count}</div>
-        </>
-      ) : m.asked ? (
-        <div className="text-zinc-400 dark:text-zinc-500">{count}</div>
-      ) : m.not_asked_yet ? null : (
-        <div className="text-zinc-400 dark:text-zinc-500">–</div>
-      )}
+    <div className="whitespace-nowrap tabular" title={details.join("\n")}>
+      {m.share !== null && <div className="font-medium">{pct(m.share, 0)}</div>}
+      {m.asked > 0 && <div className={m.share !== null ? "text-xs text-zinc-500" : "text-zinc-400 dark:text-zinc-500"}>{asked(m)}</div>}
+      {!m.asked && !m.not_asked_yet && <div className="text-zinc-400 dark:text-zinc-500">–</div>}
       {m.not_asked_yet > 0 && (
         <div className="text-xs text-zinc-500">
           {m.asked ? "+" : ""}
           {num(m.not_asked_yet, false)} not asked yet
         </div>
       )}
+      {m.canceled > 0 && <div className="text-xs text-zinc-500">{num(m.canceled, false)} of them canceled</div>}
+    </div>
+  );
+}
+
+const asked = (m: Month) => `${num(m.still_paying, false)} of ${num(m.asked, false)} asked`;
+
+/** The same on a phone: a line per month. */
+function MonthLine({ m }: { m: Month }) {
+  const waiting = m.not_asked_yet > 0 && `${num(m.not_asked_yet, false)} not asked yet${m.canceled ? ` (${num(m.canceled, false)}\u00a0canceled)` : ""}`;
+  return (
+    <div className="flex items-baseline gap-2 text-xs text-zinc-500 tabular">
+      <span className="w-16 shrink-0 whitespace-nowrap">{monthName(m.month)}</span>
+      <span className="w-10 shrink-0 text-right text-sm font-medium text-zinc-900 dark:text-zinc-100">{m.share !== null ? pct(m.share, 0) : <span className="font-normal text-zinc-400 dark:text-zinc-500">–</span>}</span>
+      <span>{[m.asked > 0 && asked(m), waiting].filter(Boolean).join(", ") || "Too early"}</span>
     </div>
   );
 }
@@ -161,12 +170,9 @@ export function CustomerRetention() {
                       </span>
                     </div>
                     {row.subscribers > 0 ? (
-                      <div className="mt-2 grid grid-cols-5 gap-2">
+                      <div className="mt-2 space-y-0.5">
                         {row.months.map((m) => (
-                          <div key={m.month}>
-                            <div className="text-xs text-zinc-500">{m.month} mo</div>
-                            <MonthCell m={m} narrow />
-                          </div>
+                          <MonthLine key={m.month} m={m} />
                         ))}
                       </div>
                     ) : (
@@ -181,7 +187,8 @@ export function CustomerRetention() {
                   </li>
                 ))}
               </ul>
-              <table className="hidden w-full text-sm md:table [&_td+td]:pl-3 [&_th+th]:pl-3">
+              <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-sm [&_td+td]:pl-3 [&_th+th]:pl-3">
                 <thead className="text-xs text-zinc-500">
                   <tr>
                     <th className="pb-2 text-left font-medium">{COLUMN[group]}</th>
@@ -208,11 +215,12 @@ export function CustomerRetention() {
                         </td>
                       ))}
                       {costs && <td className="py-2 text-right tabular">{perCustomer(row)}</td>}
-                      {costs && <td className="py-2 text-right tabular">{paidBack(row)}</td>}
+                      {costs && <td className="py-2 text-right whitespace-nowrap tabular">{paidBack(row)}</td>}
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
               <div className="mt-3 space-y-1 text-xs text-zinc-500">
                 {data.count > data.rows.length && (
                   <p>
@@ -223,8 +231,7 @@ export function CustomerRetention() {
                   <b className="font-medium">Still paying:</b> each month is checked a week later, as a renewal can be late. Someone who pays again within 30 days after their period ended counts as still paying. Payments refunded in full don&apos;t count.
                 </p>
                 <p>
-                  <b className="font-medium">Not asked yet:</b> their first payment still covers that month, such as a yearly plan after 3 months. They haven&apos;t stayed or left, so they aren&apos;t in the share. Months that aren&apos;t over
-                  aren&apos;t either.
+                  <b className="font-medium">Not asked yet:</b> their first payment still covers that month, such as a yearly plan after 3 months. They haven&apos;t stayed or left, so the share is only about those who were asked, mostly people who pay monthly. Months that aren&apos;t over don&apos;t count at all.
                 </p>
                 <p>
                   With fewer than {data.min_asked} people there is no share, only the count. One-time buyers only count as customers. The {COLUMN[group].toLowerCase()} is that of {CREDIT[data.attribution]}.

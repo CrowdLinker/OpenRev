@@ -157,7 +157,7 @@ describe.each([
     }
     const r = await s.report();
     expect(r.rows.map((v) => [v.value, v.customers, v.subscribers])).toEqual([["Paid Search", 12, 12], ["Social", 4, 4]]);
-    expect(month(r.rows[0], 1)).toEqual({ month: 1, asked: 12, still_paying: 9, share: 0.75, not_asked_yet: 0, too_early: 0 });
+    expect(month(r.rows[0], 1)).toEqual({ month: 1, asked: 12, still_paying: 9, share: 0.75, not_asked_yet: 0, canceled: 0, too_early: 0 });
     expect(month(r.rows[0], 3)).toMatchObject({ asked: 12, share: 0.75 });
     expect(month(r.rows[0], 6)).toMatchObject({ asked: 0, share: null, too_early: 12 });
     expect(month(r.rows[1], 1)).toMatchObject({ asked: 4, still_paying: 4, share: null });
@@ -185,9 +185,28 @@ describe.each([
     s.pay("import", 90, { type: "renewal", session: null });
     const r = await s.report();
     expect(r.rows.map((v) => [v.value, v.customers, v.subscribers])).toEqual([["Paid Search", 2, 1], ["__unattributed__", 1, 1]]);
-    expect(month(r.rows[0], 3)).toEqual({ month: 3, asked: 0, still_paying: 0, share: null, not_asked_yet: 1, too_early: 0 });
+    expect(month(r.rows[0], 3)).toEqual({ month: 3, asked: 0, still_paying: 0, share: null, not_asked_yet: 1, canceled: 0, too_early: 0 });
     // The first answer of a known source comes with the yearly renewal.
     expect(r.first_answer_at).toBe(markOf(NOW - 120 * DAY, 12));
+  });
+
+  it("says how many yearly customers have canceled already, unless they paid again", async () => {
+    const s = await website();
+    const goal = (who: string, daysAgo: number, name: string) =>
+      s.statements.push({ sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name) VALUES (?, ?, ?, ?, ?, 'goal', ?)", params: [`${s.id}-${who}-${name}`, s.id, `${s.id}-${who}`, `${s.id}-${who}`, NOW - daysAgo * DAY, name] });
+    for (const who of ["stays", "canceled", "ended", "back", "monthly"]) {
+      s.visit(who, 120, google);
+      s.pay(who, 120, { every: who === "monthly" ? "month" : "year", amount: 29_000 });
+    }
+    goal("stays", 119, "signup");
+    goal("canceled", 60, "subscription_cancel_scheduled");
+    goal("ended", 60, "subscription_ended");
+    goal("back", 60, "subscription_ended");
+    s.pay("back", 50, { sub: "sub-back-again", every: "year", amount: 29_000 });
+    goal("monthly", 100, "subscription_cancel_scheduled");
+    const r = await s.report();
+    expect(month(r.rows[0], 3)).toEqual({ month: 3, asked: 1, still_paying: 0, share: null, not_asked_yet: 4, canceled: 2, too_early: 0 });
+    expect(month(r.total, 12)).toMatchObject({ canceled: 0, too_early: 5 });
   });
 
   it("a payment refunded in full doesn't count, a part of it does", async () => {

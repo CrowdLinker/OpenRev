@@ -162,7 +162,7 @@ export function openApiSpec(base: string) {
       "/analytics/retention": {
         get: {
           summary:
-            "How many customers of each channel, source or campaign still pay 1, 2, 3, 6 and 12 months after their first subscription payment, and whether they paid back what they cost. `share` is `still_paying` ÷ `asked`, and null with fewer than `min_asked` people. `not_asked_yet` (such as a yearly plan in month 3) and `too_early` are in neither. The period, all time by default, says when the customers first paid.",
+            "How many customers of each channel, source or campaign still pay 1, 2, 3, 6 and 12 months after their first subscription payment, and whether they paid back what they cost. `share` is `still_paying` ÷ `asked`, and null with fewer than `min_asked` people. `not_asked_yet` (such as a yearly plan in month 3) and `too_early` are in neither, and `canceled` says how many of `not_asked_yet` have canceled already. The period, all time by default, says when the customers first paid.",
           parameters: [
             { ...rangeParams[0], description: "When the customers first paid (default all). They are followed up to today." },
             ...rangeParams.slice(1),

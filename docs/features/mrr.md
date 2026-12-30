@@ -47,8 +47,12 @@ There, a subscriber is one of these:
 | **Not asked yet** | Their first payment still covers it, such as a yearly plan in month 3. They haven't stayed or left. |
 | **Too early** | The month isn't over for them, or a late renewal may still come. |
 
-Only the first two are in the share. "Not asked yet" is shown next to it. "Too early" is only in the note you see when you
-point at a month, so a new month never looks like people leaving.
+Only the first two are in the share. With both monthly and yearly plans, it's mostly about the monthly ones, so the table
+always says what it rests on: "68 of 73 asked, 17 not asked yet". It also says how many of those not asked yet have
+canceled already, if the payment provider sends that as a [goal](../tracking/goals.md). If they change their mind before
+their period ends, they stay in that number until they pay again.
+
+"Too early" is in the note you see when you point at a month, so a new month never looks like people leaving.
 
 - **Failed payments:** someone who pays within 30 days after their period ended never left. Until they pay, they count as
   left once the renewal is 7 days late.

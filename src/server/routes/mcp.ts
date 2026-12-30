@@ -98,7 +98,7 @@ const TOOLS = [
     name: "get_retention",
     description:
       "Whether customers stay: of the customers won in a period, by the channel, source or campaign that brought them, how many still pay 1, 2, 3, 6 and 12 months after their first subscription payment. " +
-      "share is still_paying ÷ asked (0 to 1), and null when fewer than min_asked were asked: don't compare those. not_asked_yet are people whose first payment still covers that month, such as a yearly one in month 3, and too_early those for whom the month isn't over: neither has stayed or left. customers includes one-time buyers, who are in no month. " +
+      "share is still_paying ÷ asked (0 to 1), and null when fewer than min_asked were asked: don't compare those. not_asked_yet are people whose first payment still covers that month, such as a yearly one in month 3, and too_early those for whom the month isn't over: neither has stayed or left. canceled says how many of not_asked_yet won't renew: mention it, as the share leaves them out. customers includes one-time buyers, who are in no month. " +
       "With costs, cost_per_customer, paid_back (a share) and payback_days say whether they have paid back what they cost.",
     inputSchema: {
       type: "object",

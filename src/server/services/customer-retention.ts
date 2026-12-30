@@ -66,6 +66,8 @@ export interface RetentionMonth {
   share: number | null;
   /** Their first payment still covers this month, such as a yearly one in month 3. */
   not_asked_yet: number;
+  /** How many of those have canceled already, as far as the payment provider said so. They leave when their period ends. */
+  canceled: number;
   /** This month isn't over for them. */
   too_early: number;
 }
@@ -124,6 +126,7 @@ interface Paid {
   currency: string;
   refund_of: string | null;
   sid: string | null;
+  visitor: string | null;
 }
 
 /** The payments that were refunded in full, by id. A part of the money back doesn't end a subscription. */
@@ -163,15 +166,15 @@ const fold = (v: string | null | undefined) => (v ?? "").toLowerCase();
 interface Tally {
   customers: number;
   subscribers: number;
-  months: Record<Standing, number>[];
+  months: Record<Standing | "canceled", number>[];
 }
-const emptyTally = (): Tally => ({ customers: 0, subscribers: 0, months: RETENTION_MONTHS.map(() => ({ paying: 0, left: 0, not_asked: 0, too_early: 0 })) });
+const emptyTally = (): Tally => ({ customers: 0, subscribers: 0, months: RETENTION_MONTHS.map(() => ({ paying: 0, left: 0, not_asked: 0, too_early: 0, canceled: 0 })) });
 
 const monthsOf = (t: Tally): RetentionMonth[] =>
   RETENTION_MONTHS.map((month, i) => {
-    const { paying, left, not_asked, too_early } = t.months[i];
+    const { paying, left, not_asked, too_early, canceled } = t.months[i];
     const asked = paying + left;
-    return { month, asked, still_paying: paying, share: asked >= MIN_ASKED ? paying / asked : null, not_asked_yet: not_asked, too_early };
+    return { month, asked, still_paying: paying, share: asked >= MIN_ASKED ? paying / asked : null, not_asked_yet: not_asked, canceled, too_early };
   });
 
 export async function retentionReport(db: Database, q: StatsQuery, group: RetentionGroup, opts: { limit?: number; now?: number; /** False leaves the costs out, for viewers who don't see them. */ costs?: boolean } = {}): Promise<RetentionReport> {
@@ -180,7 +183,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   const attr = attributionColumn(q.site, q.attribution);
   // The same person as in the lifetime value report (customerLtv in stats.ts) and in Profit.
   const payments = await readPayments<Paid>(db, q.site.id, {
-    select: `COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck, p.type, p.provider, p.transaction_id, p.ref, p.subscription_id AS sub, p.amount, p.revenue, p.currency, p.refund_of, p.${attr} AS sid`,
+    select: `COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck, p.type, p.provider, p.transaction_id, p.ref, p.subscription_id AS sub, p.amount, p.revenue, p.currency, p.refund_of, p.${attr} AS sid, p.visitor_id AS visitor`,
     before: now + 1,
   });
   const refs = payments.some((p) => p.refund_of)
@@ -193,13 +196,14 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   const refunded = refundedInFull(payments, new Map(refs.map((r) => [`${r.provider}|${r.ref}`, r.transaction_id])));
 
   // A subscription's payments are all of the person who started it, even where a renewal doesn't say who paid.
-  const people = new Map<string, { first: Paid; subs: { key: string; first: Paid }[] }>();
+  const people = new Map<string, { first: Paid; lastPaid: number; subs: { key: string; first: Paid }[] }>();
   const owner = new Map<string, string>();
   for (const p of payments) {
     const key = p.sub && p.type !== "refund" && Number(p.revenue) > 0 ? `${p.provider}:${p.sub}` : null;
     const ck = (key && owner.get(key)) || p.ck;
     let person = people.get(ck);
-    if (!person) people.set(ck, (person = { first: p, subs: [] }));
+    if (!person) people.set(ck, (person = { first: p, lastPaid: 0, subs: [] }));
+    if (p.type !== "refund") person.lastPaid = Number(p.ts);
     if (key && !owner.has(key)) {
       owner.set(key, ck);
       person.subs.push({ key, first: p });
@@ -221,6 +225,18 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
       )
     : [];
   const visitOf = new Map(visits.map((v) => [v.id, named(v)]));
+
+  // Payment providers' goals for a cancellation, of those who paid for more than a month at once. The visits and events
+  // of people who paid are kept (raw-rows.ts). COALESCE keeps SQLite on the index by visitor.
+  const cancellations = won.length
+    ? await db.all<{ visitor_id: string; ts: number }>(
+        `SELECT e.visitor_id, MAX(e.ts) AS ts FROM events e
+         WHERE e.site_id = ? AND e.visitor_id IN (SELECT p.visitor_id FROM payments p WHERE p.site_id = ? AND p.ts >= ? AND p.type = 'new' AND (p.billing_interval = 'year' OR p.billing_interval_count > 1))
+           AND COALESCE(e.type, '') = 'goal' AND e.name IN ('subscription_cancel_scheduled', 'subscription_ended') GROUP BY e.visitor_id`,
+        [q.site.id, q.site.id, q.range.from],
+      )
+    : [];
+  const canceledAt = new Map(cancellations.map((r) => [r.visitor_id, Number(r.ts)]));
 
   const withCosts = opts.costs !== false && (await hasCosts(db, q.site.id));
   const profit = withCosts ? await profitReport(db, q, group, { limit: 1000, now, visits: false }) : null;
@@ -250,12 +266,18 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
     row.subscribers++;
     total.subscribers++;
     const theirs = person.subs.map((s) => subs.get(s.key)).filter((s) => s !== undefined);
+    // Who paid after canceling has come back.
+    const canceled = (canceledAt.get(start.visitor ?? "") ?? 0) >= person.lastPaid;
     let answered = false;
     RETENTION_MONTHS.forEach((month, i) => {
       const mark = markOf(Number(start.ts), month);
       const standing = standingAt(theirs, mark, now);
       row.months[i][standing]++;
       total.months[i][standing]++;
+      if (canceled && standing === "not_asked") {
+        row.months[i].canceled++;
+        total.months[i].canceled++;
+      }
       const end = theirs.length ? Math.min(...theirs.map((s) => s.segments[0]?.paidUntil ?? 0)) : 0;
       if (visit && !answered && end <= mark) {
         answered = true;
