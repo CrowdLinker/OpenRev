@@ -81,8 +81,14 @@ const ASK_MS = 300_000;
       /* nothing to do */
     }
   }
-  /** Another tab may have shown or answered a form since. */
-  const load = () => quietly(() => (seen = JSON.parse(storage().getItem(KEY) || "0") || seen));
+  /** Another tab may have shown or answered a form since. What was answered here stays answered. */
+  const load = () =>
+    quietly(() => {
+      const mine = seen;
+      // An empty object where nothing is stored.
+      seen = Object(JSON.parse(storage().getItem(KEY)!));
+      for (const id in mine) if (!seen[id] || mine[id][0] === "a") seen[id] = mine[id];
+    });
   const keep = () => quietly(() => storage().setItem(KEY, JSON.stringify(seen)));
   // Consent that was withdrawn on another part of the website, such as another subdomain.
   if (!tracker.visitorId()) quietly(() => localStorage.removeItem(KEY));
@@ -101,12 +107,11 @@ const ASK_MS = 300_000;
   const visit = () => page()[2];
   /** Consent was withdrawn on this page. The visit it was for is over, and the next one begins with the next page. */
   const stopped = () => tracker.dropped === tracker.pages.length;
-  const answered = (form: LiveForm) => !!seen[form.id] && seen[form.id][0] === "a" && (form.repeat !== "visit" || seen[form.id][1] === visit());
+  /** Nothing that was done with it counts any more, or nothing was. */
+  const anew = (form: LiveForm) => !seen[form.id] || (form.repeat === "visit" && seen[form.id][1] !== visit());
+  const answered = (form: LiveForm) => !anew(form) && seen[form.id][0] === "a";
   /** Whether it may open by itself. */
-  const wanted = (form: LiveForm) => {
-    const last = seen[form.id];
-    return !last || (form.repeat === "visit" ? last[1] !== visit() : form.repeat === "until" && last[0] === "s");
-  };
+  const wanted = (form: LiveForm) => anew(form) || (form.repeat === "until" && seen[form.id][0] === "s");
 
   // ---- sending ----------------------------------------------------------------------
 
@@ -127,8 +132,9 @@ const ASK_MS = 300_000;
   }
   /** Some websites have their pages in the hash. A click id of an ad can come after its "?", so it counts without that too. */
   const here = (form: Pick<LiveForm, "include" | "exclude">) => {
-    const path = pathOf(location.pathname);
-    return onPage(form, path, path + location.hash, path + location.hash.split("?")[0]);
+    const { pathname, hash } = location;
+    const path = pathOf(pathname);
+    return onPage(form, path, path + hash, path + hash.split("?")[0]);
   };
   const about = (o: Open, more: Record<string, unknown>) => Object.assign({ websiteId: tracker.site, formId: o.form.id, version: o.form.version, href: o.href, sessionId: o.visit, visitorId: tracker.visitorId() }, more);
   function answer(o: Open, answers: GivenAnswer[], completed: boolean, trap = "") {
@@ -226,9 +232,10 @@ const ASK_MS = 300_000;
     for (const form of forms) {
       if (!here(form) || !wanted(form)) continue;
       const { on, seconds } = form.when;
+      // A time that has passed already is no wait for setTimeout.
       const since = performance.now() - page()[1];
-      if (on === "seconds") setTimeout(() => soon(form, mine), Math.max(0, seconds * 1000 - since));
-      if (on === "leave") setTimeout(() => mine === turn && onLeave.push(form), Math.max(0, LEAVE_MS - since));
+      if (on === "seconds") setTimeout(() => soon(form, mine), seconds * 1000 - since);
+      if (on === "leave") setTimeout(() => mine === turn && onLeave.push(form), LEAVE_MS - since);
       if (on === "scroll") onScroll.push(form);
       if (on === "sale") void bought(form).then((yes) => yes && setTimeout(() => soon(form, mine), seconds * 1000));
     }
@@ -283,9 +290,8 @@ const ASK_MS = 300_000;
   /** openrev("showForm", id): from the website's own code. */
   function byCode(id: unknown) {
     const form = forms.find((f) => f.id === id);
-    if (!form || !here(form)) return;
     // Who asked not to be tracked only gets a form they clicked for.
-    if (!optedOut() || ((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation || {}).isActive) show(form, true);
+    if (form && here(form) && (!optedOut() || ((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation || {}).isActive)) show(form, true);
   }
 
   w.addEventListener("openrev", (e) => {
@@ -302,8 +308,11 @@ const ASK_MS = 300_000;
         reset();
       }
       quietly(() => sessionStorage.removeItem(KEY));
-      // With consent it's remembered for longer than the tab.
-      if (value) keep();
+      // With consent it's remembered for longer than the tab. Another tab may have begun with that.
+      if (value) {
+        load();
+        keep();
+      }
     }
   });
   // Someone leaves with the form half answered. If they come back, they can finish it.

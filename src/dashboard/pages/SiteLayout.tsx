@@ -143,7 +143,8 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />
-        <Route path="/forms">{() => <FormsPage key={siteId} />}</Route>
+        {/* By the website that has loaded: until then the page still shows, and saves to, the one before. */}
+        <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
         <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
         <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
         <Route path="/social" component={SocialPage} />

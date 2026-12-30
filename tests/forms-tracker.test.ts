@@ -603,6 +603,35 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     expect([kept.f1[0], kept.f2[0]]).toEqual(["a", "s"]);
   });
 
+  test.concurrent("consent given in a second tab keeps what the first one remembered", async ({ v }) => {
+    v.forms = ["f1", "f2", "f3"].map((id) => form(id, { when: { on: "code" } }));
+    await v.open({ script: "/js/script.consent.js" });
+    await v.ready();
+    const other = await v.page.context().newPage();
+    await other.goto(v.base);
+    await vi.waitFor(() => expect(v.asked.filter((a) => a.startsWith("GET /api/forms"))).toHaveLength(2));
+    await other.waitForTimeout(100);
+    const tell = (...args: unknown[]) => other.evaluate((a) => (window as unknown as { openrev: (...x: unknown[]) => void }).openrev(...a), args);
+    const card = other.locator("[data-openrev-form] dialog");
+    // Before consent, the second tab saw one form and answered another.
+    await tell("showForm", "f1");
+    await card.getByRole("button", { name: "Close" }).click();
+    await tell("showForm", "f2");
+    await card.getByText("Secret podcast").click();
+    await card.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
+    // The first tab consents and answers the one the second only saw.
+    await v.tell("consent", true);
+    await v.tell("showForm", "f1");
+    await v.shown();
+    await v.dialog().getByText("Secret podcast").click();
+    await v.button("Send").click();
+    await vi.waitFor(() => expect(v.answers()).toHaveLength(2));
+    await tell("consent", true);
+    const kept = JSON.parse((await v.stored())[0]!);
+    expect([kept.f1[0], kept.f2[0]]).toEqual(["a", "a"]);
+  });
+
   test.concurrent("consent withdrawn where no form is loaded takes it away too", async ({ v }) => {
     await v.open({ script: "/js/script.consent.js", init: `if (!sessionStorage.once) { sessionStorage.once = 1; localStorage.openrev_forms = '{"f1":["a","s"]}'; document.cookie = "openrev_consent=1"; }` });
     expect((await v.stored())[0]).not.toBeNull();
