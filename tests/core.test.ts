@@ -173,6 +173,22 @@ describe.each(DATABASES)("ingestion + stats (%s)", (_name, makeDb) => {
     }
   });
 
+  it("keeps a sale with the ad when the customer came back to the open tab, also inside a social app", async () => {
+    const instagram = meta(IPHONE + " Instagram 330.0.0.0");
+    const view = (sessionId: string, more: Record<string, unknown>) =>
+      ingestEvent(rt, { type: "pageview", websiteId: site.id, referrer: null, visitorId: "visitor-aaaa-1111", sessionId, ...more }, instagram);
+    await view("session-aaaa-1111", { href: "https://example.com/?utm_source=ig&utm_medium=paid_social" });
+    await rt.db.run("UPDATE sessions SET started_at = started_at - 7200000, last_seen_at = last_seen_at - 7200000");
+    await view("session-aaaa-2222", { href: "https://example.com/", back: true });
+    const visits = () => rt.db.all("SELECT id, source, channel FROM sessions ORDER BY started_at");
+    expect(await visits()).toEqual([
+      { id: "session-aaaa-1111", source: "Instagram", channel: "Paid Social" },
+      { id: "session-aaaa-2222", source: "Direct", channel: "Direct" },
+    ]);
+    await recordPayment(rt, site, { provider: "api", transactionId: "x1", type: "new", amount: 1000, currency: "USD", visitorId: "visitor-aaaa-1111" });
+    expect(await rt.db.first("SELECT touch_session_id AS touch, last_session_id AS last FROM payments")).toEqual({ touch: "session-aaaa-1111", last: "session-aaaa-2222" });
+  });
+
   it("filters customer lifetime value by the customer's first session", async () => {
     const day = 86_400_000;
     const visit = (n: string, path: string, country: string, referrer: string, session = n) =>

@@ -240,6 +240,17 @@ function rulesFor(robots: Robots, agent: string): Rule[] {
   return rules;
 }
 
+/** What robots.txt says to one crawler, short enough to keep. Of a longer one, only whether it may open `path`. */
+export function rulesToKeep(robots: Robots, agent: string, path: string): string {
+  if (robots.tooMany) return "User-agent: *\nDisallow: /";
+  const lines = rulesFor(robots, agent.toLowerCase()).map((r) => `${r.allow ? "Allow" : "Disallow"}: ${r.path}`);
+  const text = ["User-agent: *", ...lines].join("\n");
+  if (text.length <= 4000) return text;
+  // A `*` in a rule would open other pages too.
+  const open = path.includes("*") ? [] : [path, `${path}/`].filter((p) => robotsAllow(robots, agent, p));
+  return ["User-agent: *", "Disallow: /", ...open.map((p) => `Allow: ${p}$`)].join("\n");
+}
+
 /** Whether robots.txt lets a crawler open a path: its own group's rules or else those for everyone; the longest rule wins. */
 export function robotsAllow(robots: Robots, agent: string, address: string): boolean {
   const path = comparable(address);

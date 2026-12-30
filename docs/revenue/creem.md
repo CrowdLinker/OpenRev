@@ -23,6 +23,7 @@ OpenRev records Creem one-time payments, subscription payments (first charge and
    | `checkout.completed` | One-time purchases and first subscription payments |
    | `subscription.paid` | Subscription payments (renewals) |
    | `refund.created` | Refunds |
+   | `subscription.update` | Ends a subscription here that moves to another website's product. Only needed with [Products to count](#products-to-count) |
    | `subscription.trialing`, `subscription.scheduled_cancel`, `subscription.canceled` | Goals: `trial_started`, `subscription_cancel_scheduled`, `subscription_ended` (optional). `subscription.trialing` also tells OpenRev about a free trial |
 
 4. Make sure the secret in OpenRev matches the endpoint's signing secret.
@@ -74,6 +75,14 @@ Creem payment links accept `metadata[...]` query parameters. Tag the link before
 ### Success page detection
 
 Creem redirects to your success URL with `?checkout_id=…`. If that page runs the OpenRev script, the tracker reports the checkout id and OpenRev links the payment to the visitor even without metadata.
+
+## Products to count
+
+If one Creem account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Creem:
+
+- Every event names its product, so nothing needs a key. Paste the ids, one per line.
+- With `subscription.update` in your webhook's events, a subscription that moves to a product of another website ends here at once. Without it, that's the next renewal.
+- An id looks like `prod_d1AY2Sadk9YAvLI0pj97f`. In Creem, open **Products**.
 
 ## How payments are counted
 

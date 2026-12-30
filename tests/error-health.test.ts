@@ -10,7 +10,7 @@ import { describeError, errorAccess, MAX_COMPARED, salesVerdict, type ErrorDetai
 import { checkSite, healthReport, type HealthProblem } from "../src/server/services/health";
 import { deleteOldErrors } from "../src/server/services/page-errors";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
-import { d1Db } from "./d1";
+import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -70,7 +70,7 @@ describe("an error in words", () => {
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
-  ["d1", d1Db],
+  ["d1", sharedD1()],
   ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : []),
 ] as [string, () => Promise<Database>][])("errors in Site Health (%s)", (_name, makeDb) => {
   const NOW = Date.now();

@@ -9,8 +9,41 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Typecheck, test & build
+  tests:
+    name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Every part says what fails in it.
+      fail-fast: false
+      matrix:
+        # To have more or fewer parts, change this list only: each test file runs in exactly one of them.
+        part: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: openrev
+          POSTGRES_PASSWORD: openrev
+          POSTGRES_DB: openrev_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U openrev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+        env:
+          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
+
+  build:
+    name: Typecheck & build
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -33,9 +66,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
-        env:
-          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
       - run: npm run build
       - name: Smoke test the Node server
         run: |
@@ -51,6 +81,22 @@ jobs:
           node --input-type=module -e "import { createServer } from 'node:http'; const { default: handler } = await import('./.vercel/output/functions/api.func/index.mjs'); createServer(handler).listen(3001);" &
           for i in $(seq 1 30); do curl -sf http://localhost:3001/api/health && break; sleep 1; done
           curl -sf http://localhost:3001/api/health | grep -q '"platform":"vercel"'
+
+  # The check that pull requests need, by this name. It has to run whatever happens to the others: GitHub skips a job
+  # when one that it needs fails, and a skipped check counts as passed.
+  test:
+    name: Typecheck, test & build
+    if: always()
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part has passed
+        env:
+          TESTS: ${{ needs.tests.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "Tests: $TESTS. Typecheck and build: $BUILD."
+          [ "$TESTS" = success ] && [ "$BUILD" = success ]
 
   docker:
     name: Docker build
