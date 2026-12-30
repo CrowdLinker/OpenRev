@@ -230,7 +230,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.open({ path });
     await v.shown();
     // The page knows, so nobody asks the server.
-    expect(v.sent.map((s) => s.type)).toEqual(["shown"]);
+    await vi.waitFor(() => expect(v.sent.map((s) => s.type)).toEqual(["shown"]));
     await v.dialog().getByText("Secret podcast").click();
     await v.button("Send").click();
     await vi.waitFor(() => expect(v.answers()).toHaveLength(1));
@@ -278,7 +278,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.page.evaluate("location.hash = '#/pricing?oppref=abc'");
     await v.page.reload();
     await v.shown();
-    expect(v.sent[0]).toMatchObject({ type: "shown", href: expect.stringContaining("#/pricing") });
+    await vi.waitFor(() => expect(v.sent[0]).toMatchObject({ type: "shown", href: expect.stringContaining("#/pricing") }));
   });
 
   test.concurrent("doesn't ask about sales with Do Not Track", async ({ v }) => {
@@ -441,7 +441,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.tell("showForm", "f1");
     await v.shown();
     expect(v.rest.filter((r) => r.includes('"goal"'))).toEqual([]);
-    expect(v.sent.map((s) => s.formId)).toEqual(["f1", "f1"]);
+    await vi.waitFor(() => expect(v.sent.map((s) => s.formId)).toEqual(["f1", "f1"]));
   });
 
   test.concurrent("follows a single-page app: only on its pages, and it stays while someone answers", async ({ v }) => {
@@ -470,6 +470,8 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     v.forms = [form("f1")];
     await v.open();
     await v.shown();
+    // Or that one takes the answer that's meant for the first try.
+    await vi.waitFor(() => expect(v.sent).toHaveLength(1));
     v.early = 1;
     await v.dialog().getByText("Secret podcast").click();
     await v.button("Send").click();
@@ -528,11 +530,11 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.page.click("#own");
     await v.shown();
     // Not "f1": the server would refuse the answer.
-    expect(v.sent.map((s) => s.formId)).toEqual(["f2"]);
+    await vi.waitFor(() => expect(v.sent.map((s) => s.formId)).toEqual(["f2"]));
     await v.button("Close").click();
     await v.page.click("#ask");
     await v.shown();
-    expect(v.sent.map((s) => s.formId)).toEqual(["f2", "f3"]);
+    await vi.waitFor(() => expect(v.sent.map((s) => s.formId)).toEqual(["f2", "f3"]));
   });
 
   // ---- what the browser keeps ----------------------------------------------------------
@@ -545,7 +547,7 @@ describe.skipIf(!CHROME && !process.env.CI)("forms on a website", () => {
     await v.tell("showForm", "f1");
     await v.shown();
     expect(await v.stored()).toEqual([null, expect.stringContaining("f1")]);
-    expect(v.sent[0].visitorId).toBeNull();
+    await vi.waitFor(() => expect(v.sent[0].visitorId).toBeNull());
     await v.button("Close").click();
     await v.tell("consent", true);
     expect(await v.stored()).toEqual([expect.stringContaining('"c"'), null]);
