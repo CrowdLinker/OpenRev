@@ -79,7 +79,7 @@ gets the same answers as everyone else, without the revenue data:
 - Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
-Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
+Public share links that hide revenue get the same answers from `/api/share/<token>/stats/…`.
 
 ## Conventions
 
