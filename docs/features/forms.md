@@ -70,6 +70,10 @@ An answer never changes a source by itself. If a sale has no source, open it und
 
 **Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file, the newest 100,000 at most. If there are more, the file's name ends in `newest-100000`.
 
+### API and assistants
+
+The [API](../api/README.md#forms) reads results and single answers, and can delete an answer. [Assistants](../guides/assistants.md) read the results. They only read what people wrote if you tick **Written answers** when you connect them.
+
 ### Without cookies
 
 With [cookieless tracking](../tracking/privacy-and-cookies.md), OpenRev knows someone for one day only. The same person can be asked, and counted, again on another day. A purchase on a later day isn't linked to the answer.

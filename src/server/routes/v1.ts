@@ -23,9 +23,10 @@ import { speedReport } from "../services/speed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
-import { proxySitesFor, type Site } from "../services/sites";
+import { proxySitesFor, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
+import { addV1FormRoutes } from "./forms";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
@@ -165,14 +166,15 @@ export function v1Routes() {
   });
 
   /** The key's website. Keys act as the member who created them, so they see revenue when that member does. */
-  const site = async (c: Context<AppEnv>, min: "viewer" | "admin" = "viewer") => {
+  const member = async (c: Context<AppEnv>, min: Role = "viewer") => {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
-    const { site, canSeeRevenue } = await siteForUser(c, id, min);
-    c.set("canSeeRevenue", canSeeRevenue);
-    return site;
+    const found = await siteForUser(c, id, min);
+    c.set("canSeeRevenue", found.canSeeRevenue);
+    return found;
   };
+  const site = async (c: Context<AppEnv>, min?: Role) => (await member(c, min)).site;
   const query = (c: Context<AppEnv>, s: Site) => buildStatsQuery(c.get("rt").db, s, c.req.query(), { revenue: c.get("canSeeRevenue") });
   /** Success envelope, without revenue data for keys that can't see revenue (lib/revenue.ts). */
   const ok = (c: Context<AppEnv>, data: unknown, extra: Record<string, unknown> = {}, opts: { purchaseConversion?: boolean } = {}) => {
@@ -387,6 +389,7 @@ export function v1Routes() {
   });
 
   addV1CostRoutes(app, { site, query, ok });
+  addV1FormRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

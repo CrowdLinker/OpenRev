@@ -1,6 +1,6 @@
 import type { ApiKeyAuth, Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
-import { appFromDocument, documentUrl, isLoopback, OAuthError, READ, redirectAllowed, sameResource, verifierMatches, type AppDetails } from "../lib/assistants";
+import { appFromDocument, documentUrl, isLoopback, OAuthError, READ, PEOPLE, ANSWERS, EXTRAS, redirectAllowed, sameResource, verifierMatches, type AppDetails } from "../lib/assistants";
 import { sha256Hex } from "../lib/crypto";
 import { randomToken, uuid } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -180,7 +180,7 @@ export type SignedInBy = { session: string } | "proxy";
  */
 export async function allowApp(
   db: Database,
-  input: { userId: string; by: SignedInBy; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[] },
+  input: { userId: string; by: SignedInBy; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[]; /** What was ticked besides READ. */ extras?: readonly string[] },
   now = Date.now(),
 ): Promise<string | null> {
   const { userId, by, app, redirectUri } = input;
@@ -200,7 +200,7 @@ export async function allowApp(
     {
       sql: `INSERT INTO assistants (id, user_id, client_id, name, host, scope, resource, created_at)
             SELECT ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) WHERE ${signedIn.sql}`,
-      params: [id, userId, app.id, app.name, isLoopback(new URL(redirectUri)) ? "" : new URL(redirectUri).host, READ, input.resource, now, ...(signedIn.params ?? [])],
+      params: [id, userId, app.id, app.name, isLoopback(new URL(redirectUri)) ? "" : new URL(redirectUri).host, [READ, ...EXTRAS.filter((e) => input.extras?.includes(e))].join(" "), input.resource, now, ...(signedIn.params ?? [])],
     },
     {
       sql: "INSERT INTO assistant_codes (id, assistant_id, redirect_uri, challenge, expires_at) SELECT ?, id, ?, ?, CAST(? AS BIGINT) FROM assistants WHERE id = ?",
@@ -236,12 +236,15 @@ export interface ConnectedAssistant {
   ended_by: "app" | "openrev" | null;
   /** The websites it can read now. */
   sites: GrantableSite[];
+  /** Whether it can read names, emails and single visitors, and what visitors wrote in forms. */
+  people: boolean;
+  answers: boolean;
 }
 
 /** A person's connected assistants, newest first. */
 export async function listAssistants(rt: Runtime, userId: string): Promise<ConnectedAssistant[]> {
-  const rows = await rt.db.all<Omit<ConnectedAssistant, "sites">>(
-    "SELECT id, name, host, connected_at, last_used_at, ended_at, ended_by FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
+  const rows = await rt.db.all<Omit<ConnectedAssistant, "sites" | "people" | "answers"> & { scope: string }>(
+    "SELECT id, name, host, scope, connected_at, last_used_at, ended_at, ended_by FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
     [userId],
   );
   if (!rows.length) return [];
@@ -250,9 +253,10 @@ export async function listAssistants(rt: Runtime, userId: string): Promise<Conne
     [userId],
   );
   const now = await grantableSites(rt, userId);
-  return rows.map((row) => {
+  return rows.map(({ scope, ...row }) => {
+    const scopes = scope.split(" ");
     const own = new Map(picked.filter((p) => p.assistant_id === row.id).map((p) => [p.site_id, Number(p.revenue) === 1]));
-    return { ...row, sites: row.ended_at ? [] : now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
+    return { ...row, people: scopes.includes(PEOPLE), answers: scopes.includes(ANSWERS), sites: row.ended_at ? [] : now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
   });
 }
 

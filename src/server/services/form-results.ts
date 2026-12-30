@@ -1,10 +1,10 @@
 import { asksBuyers, OTHER_OPTION, type Question, type QuestionType } from "../../shared/forms";
 import type { Database } from "../db/types";
 import { csvRow } from "../lib/csv";
-import type { ResolvedRange } from "../lib/time";
-import type { Form } from "./forms";
+import { resolveRange, type ResolvedRange } from "../lib/time";
+import { formSettings, type Form } from "./forms";
 import { SET_BY_HAND } from "./match";
-import type { Site } from "./sites";
+import type { Role, Site } from "./sites";
 import { attributionColumn } from "./stats";
 
 /**
@@ -105,6 +105,23 @@ function labels(form: Form, q: Question): Map<string, { label: string; gone: boo
 
 /** Whether a form's numbers are numbers of customers that this member may not have. */
 export const hidesNumbers = (form: Form, revenue: boolean) => !revenue && asksBuyers(form);
+
+/** Why a member can't read single answers and what's written in them. */
+export const ANSWERS_CLOSED = "Only owners and admins can read single answers. They can change that in the settings of forms";
+
+/** What a member, or their key or assistant, may see of a form's answers. `hidden`: only percentages. */
+export function formAccess(site: Pick<Site, "settings">, form: Form, role: Role, revenue: boolean): { hidden: boolean; canRead: boolean } {
+  const hidden = hidesNumbers(form, revenue);
+  return { hidden, canRead: !hidden && (role !== "viewer" || formSettings(site.settings).viewers) };
+}
+
+/** A form's results for a period, as the dashboard, the API and assistants get them. All of the time unless they say. */
+export async function formReport(db: Database, site: Site, form: Form, given: { period?: string; from?: string; to?: string }, revenue: boolean, now = Date.now()) {
+  const hidden = hidesNumbers(form, revenue);
+  const range = resolveRange(site.timezone, hidden ? { period: "all" } : { ...given, period: given.period ?? "all" }, now, form.created_at);
+  const { config, gone: _gone, site_id: _site, ...rest } = form;
+  return { form: { ...rest, on: config.when.on }, currency: site.currency, period: range.period, ...(await formResults(db, site, form, range, { revenue })), hidden };
+}
 
 /**
  * The report. `revenue: false` is for a member who can't see revenue: no money and no customers. For a form that only

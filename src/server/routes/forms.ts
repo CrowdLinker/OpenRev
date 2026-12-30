@@ -3,15 +3,15 @@ import { bodyLimit } from "hono/body-limit";
 import { DEFAULT_FORM, FORM_LIMITS, FORM_SETTINGS_MAX, FormError } from "../../shared/forms";
 import type { AppEnv } from "../context";
 import { allForms, changeFormSettings, createForm, deleteForm, FormChanged, formSettings, getForm, listForms, updateForm, type FormChange } from "../services/forms";
-import { DatabaseBusyError, unlimitedReads } from "../db/types";
+import { DatabaseBusyError, unlimitedReads, type Database } from "../db/types";
 import { whileBusy } from "../db/while-busy";
 import { uuid } from "../lib/ids";
 import { RateLimiter } from "../lib/rate-limit";
 import { csvHeaders } from "../lib/csv";
 import { REVENUE_HIDDEN } from "../lib/revenue";
-import { resolveRange } from "../lib/time";
-import { answersOf, EXPORT_MAX, exportResponses, formResults, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
+import { ANSWERS_CLOSED, answersOf, EXPORT_MAX, exportResponses, formAccess, formReport, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
 import { clearOldText, deleteResponse, deleteResponses, publicForms, recentBuyer, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
+import type { Role, Site } from "../services/sites";
 import { fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 
@@ -150,29 +150,19 @@ export function formRoutes() {
     const { site, role, canSeeRevenue } = await siteForUser(c, siteId(c), min);
     const form = await getForm(c.get("rt").db, site.id, c.req.param("formId")!);
     if (!form) fail(404, NOT_FOUND);
-    const hidden = hidesNumbers(form, canSeeRevenue);
-    return { site, form, canEdit: role !== "viewer", canSeeRevenue, hidden, canRead: !hidden && (role !== "viewer" || formSettings(site.settings).viewers) };
+    return { site, form, canEdit: role !== "viewer", canSeeRevenue, ...formAccess(site, form, role, canSeeRevenue) };
   };
 
   app.get("/:formId/results", async (c) => {
-    const { site, form, canEdit, canSeeRevenue, hidden, canRead } = await answered(c);
-    const range = resolveRange(site.timezone, { period: hidden ? "all" : (c.req.query("period") ?? "all"), from: c.req.query("from"), to: c.req.query("to") }, Date.now(), form.created_at);
-    const { config, gone: _gone, site_id: _site, ...rest } = form;
-    return c.json({
-      form: { ...rest, on: config.when.on },
-      currency: site.currency,
-      period: range.period,
-      ...(await formResults(c.get("rt").db, site, form, range, { revenue: canSeeRevenue })),
-      hidden,
-      canEdit,
-      canRead,
-    });
+    const { site, form, canEdit, canSeeRevenue, canRead } = await answered(c);
+    const report = await formReport(c.get("rt").db, site, form, { period: c.req.query("period"), from: c.req.query("from"), to: c.req.query("to") }, canSeeRevenue);
+    return c.json({ ...report, canEdit, canRead });
   });
 
   app.get("/:formId/answers", async (c) => {
     const { form, hidden, canRead } = await answered(c);
     if (hidden) fail(403, REVENUE_HIDDEN);
-    if (!canRead) fail(403, "Only owners and admins can read single answers. They can change that in the settings of forms");
+    if (!canRead) fail(403, ANSWERS_CLOSED);
     return c.json(await listResponses(c.get("rt").db, form, { before: c.req.query("before"), written: c.req.query("written") === "1" }));
   });
 
@@ -208,3 +198,55 @@ export function formRoutes() {
 
   return app;
 }
+
+// ---- for the API and for assistants ------------------------------------------------------
+
+/** Forms as the API lists them. One that only buyers see has no numbers for who can't see revenue, and says so. */
+export async function formList(db: Database, siteId: string, revenue: boolean) {
+  return (await listForms(db, siteId, revenue)).map(({ shown, responses, ...form }) => (responses === null ? { ...form, hidden: true } : { ...form, shown, responses, hidden: false }));
+}
+
+/** Forms under /api/v1. Reading, and deleting an answer: they're made in the dashboard. */
+export function addV1FormRoutes(
+  app: Hono<AppEnv>,
+  { member, ok }: { member: (c: Context<AppEnv>, min?: Role) => Promise<{ site: Site; role: Role; canSeeRevenue: boolean }>; ok: (c: Context<AppEnv>, data: unknown, extra?: Record<string, unknown>) => Response },
+) {
+  app.get("/forms", async (c) => {
+    const { site, canSeeRevenue } = await member(c);
+    return ok(c, await formList(c.get("rt").db, site.id, canSeeRevenue));
+  });
+
+  const one = async (c: Context<AppEnv>, min?: Role) => {
+    const { site, role, canSeeRevenue } = await member(c, min);
+    const form = await getForm(c.get("rt").db, site.id, c.req.param("formId")!);
+    if (!form) fail(404, NOT_FOUND);
+    return { site, form, canSeeRevenue, ...formAccess(site, form, role, canSeeRevenue) };
+  };
+
+  app.get("/forms/:formId/results", async (c) => {
+    const { site, form, canSeeRevenue } = await one(c);
+    const { currency, ...report } = await formReport(c.get("rt").db, site, form, { period: c.req.query("period"), from: c.req.query("from"), to: c.req.query("to") }, canSeeRevenue);
+    return ok(c, report, { currency });
+  });
+
+  app.get("/forms/:formId/answers", async (c) => {
+    const { form, hidden, canRead } = await one(c);
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    if (!canRead) fail(403, ANSWERS_CLOSED);
+    const { responses, next } = await listResponses(c.get("rt").db, form, { before: c.req.query("before"), written: ["1", "true"].includes(c.req.query("written") ?? ""), limit: pageSize(c.req.query("limit")) });
+    return ok(c, responses, { form: { id: form.id, name: form.name }, next });
+  });
+
+  app.delete("/forms/:formId/answers/:id", async (c) => {
+    const { form, hidden } = await one(c, "admin");
+    if (hidden) fail(403, REVENUE_HIDDEN);
+    if (!(await deleteResponse(c.get("rt").db, form, c.req.param("id")))) fail(404, "Answer not found. It may have been deleted");
+    return ok(c, { deleted: true });
+  });
+}
+
+/** 1 to 50 answers, 50 unless it says. */
+export const pageSize = (v: unknown) => {
+  const n = Math.floor(Number(v));
+  return n >= 1 ? Math.min(n, 50) : 50;
+};
