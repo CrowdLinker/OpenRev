@@ -10,6 +10,7 @@ import { claimJob, dueBetween, giveUp, HOLD_MS, MAX_STOPS, readJob, SHORT_HOLD_M
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
+import { readDueNumbers } from "./public-numbers";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom, roomBudget } from "./raw-rows";
@@ -192,6 +193,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   job("explain-payments", 10 * 60_000, 16, () => explainOldPayments(rt));
   // Page views into the heatmaps' daily totals.
   job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
+
+  // Public numbers, once a day for each website that shows them. Waits for its payment provider.
+  job("public-numbers", 10 * 60_000, 12, () => readDueNumbers(rt, now));
 
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));

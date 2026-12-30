@@ -3,8 +3,8 @@ import { hmacHex, safeEqual } from "../lib/crypto";
 import { isValidClientId } from "../lib/ids";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
-import { num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RecentSales, RemoteWebhook, WebhookRequest } from "./types";
+import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -402,6 +402,37 @@ const oneKey: OneKey = {
   },
 };
 
+/**
+ * Every charge, so nothing that was only marked as paid counts. The version is the last one whose charges name their
+ * invoice, which is how OpenRev stores a subscription's payment.
+ */
+const recentSales: RecentSales = {
+  field: "apiKey",
+  async read(config, since, cursor) {
+    const list = await call<Obj>(`https://api.stripe.com/v1/charges?limit=100&created[gte]=${Math.floor(since / 1000)}${cursor ? `&starting_after=${encodeURIComponent(cursor)}` : ""}`, {
+      provider: "Stripe",
+      key: config.apiKey ?? "",
+      permission: "Charges and Refunds: Read",
+      headers: { "Stripe-Version": "2024-06-20" },
+      problem: (_status, body) => (parseJson<Obj>(body)?.error?.code === "api_key_expired" ? "expired" : undefined),
+    });
+    if (!Array.isArray(list?.data)) throw keyError("Stripe", "down");
+    const charges = list.data as Obj[];
+    const sales = charges
+      .filter((ch) => ch.paid && ch.status === "succeeded")
+      .map((ch) => ({
+        ids: [String(ch.id), str(ch.invoice), str(ch.payment_intent)].filter((id) => id !== null),
+        // A disputed charge counts for nothing, also while it's undecided.
+        amount: ch.disputed ? 0 : (num(ch.amount_captured) ?? 0) - (num(ch.amount_refunded) ?? 0),
+        currency: currencyCode(ch.currency) ?? "USD",
+        at: toMs(ch.created) ?? 0,
+        customer: str(ch.billing_details?.email)?.toLowerCase() ?? str(ch.customer),
+        test: ch.livemode === false,
+      }));
+    return { sales, nextCursor: list.has_more && charges.length ? String(charges[charges.length - 1].id) : null };
+  },
+};
+
 export const stripe: PaymentProvider = {
   id: "stripe",
   name: "Stripe",
@@ -442,6 +473,7 @@ export const stripe: PaymentProvider = {
 
   marksTests: true,
   oneKey,
+  recentSales,
 
   async verify(req: WebhookRequest, config) {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);

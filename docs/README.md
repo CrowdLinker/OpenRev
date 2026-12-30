@@ -46,6 +46,7 @@
 - [Team, access & public dashboards](features/team-and-sharing.md)
 - [Seller's report](features/seller-report.md) (a frozen link that shows a possible buyer your revenue by channel)
 - [Live badge](features/live-badge.md) (visitors online and today, linking to your public dashboard)
+- [Public numbers](features/public-numbers.md) (your revenue, read from Stripe, Polar or Paddle, for anyone to see)
 
 ## Developers
 - [REST API](api/README.md) · [MCP server](api/README.md#mcp-server) · [ChatGPT, Claude and other assistants](guides/assistants.md) · [CLI](guides/cli.md)

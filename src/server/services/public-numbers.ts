@@ -1,0 +1,211 @@
+import type { Runtime } from "../context";
+import { UNFINISHED } from "../db/query-budget";
+import type { Statement } from "../db/types";
+import { sha256Hex } from "../lib/crypto";
+import { convertMinor, getRates } from "../lib/currency";
+import { DEFAULT_SETTINGS, MIN_CUSTOMERS, MIN_LINKED, scaleOf, type Look, type LookProblem, type NumberSettings } from "../lib/public-numbers";
+import { getProvider } from "../providers";
+import { KeyError } from "../providers/one-key";
+import type { ListedSale } from "../providers/types";
+import { decryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
+import { SET_BY_HAND } from "./match";
+import { providerMode } from "./seller-report-check";
+import { getSite, type Site } from "./sites";
+import { attributionColumn } from "./stats";
+
+/**
+ * Revenue that a website's owner shows in public. It's added up from what the payment provider lists, read with the
+ * owner's key, and never from the payments stored here: an owner can write those. Stored payments only say which visit a
+ * listed sale came from. Off until an owner turns it on (docs/features/public-numbers.md).
+ */
+
+const DAY = 86_400_000;
+export const LOOK_EVERY = DAY;
+/** Pages read in one look, at all of a website's providers together. On Cloudflare's Free plan a run may send 50 requests. */
+const PAGES = 100;
+const PAGES_FREE = 30;
+const LOOK_TIME = 60_000;
+/** A payment can be stored a little before or after the provider's own time. */
+const SLACK = 3 * DAY;
+
+export interface NumbersRow {
+  site_id: string;
+  token: string;
+  /** Read once a day. */
+  enabled: number;
+  /** Anyone with the link sees it. */
+  shared: number;
+  settings: string;
+  look: string | null;
+  tried_at: number | null;
+  problem: string | null;
+  /** The connections as they were at the last look, hashed. */
+  connections: string | null;
+}
+export interface Problem {
+  code: LookProblem;
+  message: string;
+}
+
+class LookError extends Error {
+  constructor(
+    readonly code: LookProblem,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const settingsOf = (row: Pick<NumbersRow, "settings">): NumberSettings => ({ ...DEFAULT_SETTINGS, ...(JSON.parse(row.settings) as Partial<NumberSettings>) });
+export const lookOf = (row: Pick<NumbersRow, "look">): Look | null => (row.look ? (JSON.parse(row.look) as Look) : null);
+export const problemOf = (row: Pick<NumbersRow, "problem">): Problem | null => (row.problem ? (JSON.parse(row.problem) as Problem) : null);
+
+const connectionsOf = (rt: Runtime, siteId: string) => rt.db.all<IntegrationRow>("SELECT * FROM integrations WHERE site_id = ? AND enabled = 1 ORDER BY created_at, id", [siteId]);
+const hashOf = (rows: IntegrationRow[]) => sha256Hex(rows.map((r) => `${r.id} ${Number(r.test_mode)} ${r.config}`).join("\n"));
+
+/** Whether a look is due: once a day, or at once when a connection was changed after a look that failed. */
+export async function mayLook(rt: Runtime, row: NumbersRow, now = Date.now()): Promise<boolean> {
+  if (row.tried_at === null || now - Number(row.tried_at) >= LOOK_EVERY) return true;
+  return !!row.problem && row.connections !== (await hashOf(await connectionsOf(rt, row.site_id)));
+}
+
+/** The sales of the last 60 days at every provider that can list them. */
+async function readSales(rt: Runtime, connections: IntegrationRow[], since: number) {
+  const read = new Set<string>();
+  const leftOut: Look["leftOut"] = [];
+  // By id: one account can be connected twice, and a sale made meanwhile moves the pages on.
+  const sales = new Map<string, ListedSale & { provider: string }>();
+  const until = Date.now() + LOOK_TIME;
+  let pages = rt.freePlan ? PAGES_FREE : PAGES;
+  for (const row of connections) {
+    const provider = getProvider(row.provider);
+    const name = provider?.name ?? row.provider;
+    if (!provider?.recentSales) {
+      leftOut.push({ name, why: "unsupported" });
+      continue;
+    }
+    const config = await decryptConfig(rt, row);
+    if (!config) throw new LookError("key", UNREADABLE_CONFIG_ERROR);
+    if (!config[provider.recentSales.field]) {
+      leftOut.push({ name, why: "no_key" });
+      continue;
+    }
+    if (Number(row.test_mode) || providerMode(row.provider, config) === "test") {
+      leftOut.push({ name, why: "test" });
+      continue;
+    }
+    if (config.productIds?.trim() && !provider.recentSales.byProduct) {
+      throw new LookError("products", `${name} counts only some products here, and OpenRev can't read public numbers for those yet.`);
+    }
+    let cursor: string | null = null;
+    do {
+      if (!pages-- || Date.now() > until) throw new LookError("too_many", "There are more sales than OpenRev reads in one go, so today's numbers couldn't be read.");
+      const page = await provider.recentSales.read(config, since, cursor);
+      for (const s of page.sales) if (!s.test && s.at >= since) sales.set(`${row.provider} ${s.ids[0]}`, { ...s, provider: row.provider });
+      cursor = page.nextCursor;
+    } while (cursor);
+    read.add(name);
+  }
+  if (!read.size) throw new LookError("no_provider", "No connected provider can be read. It needs Stripe, Polar or Paddle with an API key, and not in test mode.");
+  return { read: [...read], leftOut, sales: [...sales.values()] };
+}
+
+/** The channel of each stored payment since a time, by every id its provider may list it under. Not what a person set by hand. */
+async function channelsOf(rt: Runtime, site: Site, since: number): Promise<Map<string, string>> {
+  const rows = await rt.db.all<{ provider: string; transaction_id: string; ref: string | null; other: string | null; channel: string }>(
+    `SELECT p.provider, p.transaction_id, p.ref, r.ref AS other, s.channel
+       FROM payments p JOIN sessions s ON s.id = p.${attributionColumn(site)}
+       LEFT JOIN payment_refs r ON r.site_id = p.site_id AND r.provider = p.provider AND r.transaction_id = p.transaction_id
+      WHERE p.site_id = ? AND p.ts >= ? AND p.type <> 'refund' AND s.channel IS NOT NULL AND NOT (${SET_BY_HAND})
+      ORDER BY p.ts DESC LIMIT 20000`,
+    [site.id, since],
+  );
+  const out = new Map<string, string>();
+  for (const r of rows) for (const id of [r.transaction_id, r.ref, r.other]) if (id) out.set(`${r.provider} ${id}`, r.channel);
+  return out;
+}
+
+export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRow[], now: number): Promise<Look> {
+  const month = now - 30 * DAY;
+  const { sales, read, leftOut } = await readSales(rt, connections, now - 60 * DAY);
+  const rates = await getRates(rt.db);
+  const channels = await channelsOf(rt, site, month - SLACK);
+  const sums = { revenue: 0, before: 0, linked: 0 };
+  const customers = new Set<string>();
+  const customersBefore = new Set<string>();
+  const byChannel = new Map<string, { revenue: number; who: Set<string> }>();
+  for (const s of sales) {
+    // A sale that was given back in full is no sale.
+    if (s.amount <= 0) continue;
+    const amount = convertMinor(s.amount, s.currency, site.currency, rates);
+    const who = s.customer && `${s.provider} ${s.customer}`;
+    if (s.at < month) {
+      sums.before += amount;
+      if (who) customersBefore.add(who);
+      continue;
+    }
+    sums.revenue += amount;
+    if (who) customers.add(who);
+    const channel = s.ids.map((id) => channels.get(`${s.provider} ${id}`)).find((c) => c);
+    if (!channel) continue;
+    sums.linked += amount;
+    const c = byChannel.get(channel) ?? { revenue: 0, who: new Set() };
+    c.revenue += amount;
+    if (who) c.who.add(who);
+    byChannel.set(channel, c);
+  }
+  const linked = sums.revenue ? sums.linked / sums.revenue : 0;
+  const best = [...byChannel].sort((a, b) => b[1].revenue - a[1].revenue)[0];
+  return {
+    at: now,
+    currency: site.currency,
+    scale: scaleOf(site.currency, rates),
+    revenue: sums.revenue,
+    customers: customers.size,
+    before: sums.before,
+    customersBefore: customersBefore.size,
+    channel: best && linked >= MIN_LINKED && best[1].who.size >= MIN_CUSTOMERS ? best[0] : null,
+    linked,
+    read,
+    leftOut,
+  };
+}
+
+/** Reads a website's numbers and stores them, or why they couldn't be read. False when another run did it meanwhile. */
+export async function look(rt: Runtime, row: NumbersRow, now = Date.now()): Promise<boolean> {
+  const site = await getSite(rt.db, row.site_id);
+  if (!site) return false;
+  const connections = await connectionsOf(rt, site.id);
+  // Noted before it starts: a run that is stopped in the middle doesn't begin with the same website again.
+  const claim = await rt.db.run(`UPDATE public_numbers SET tried_at = ?, connections = ? WHERE site_id = ? AND ${row.tried_at === null ? "tried_at IS NULL" : "tried_at = ?"}`, [
+    now,
+    await hashOf(connections),
+    site.id,
+    ...(row.tried_at === null ? [] : [Number(row.tried_at)]),
+  ]);
+  if (!claim.changes) return false;
+  try {
+    const found = await lookAt(rt, site, connections, now);
+    await rt.db.run("UPDATE public_numbers SET look = ?, problem = NULL WHERE site_id = ? AND tried_at = ?", [JSON.stringify(found), site.id, now]);
+  } catch (err) {
+    const problem: Problem =
+      err instanceof LookError
+        ? { code: err.code, message: err.message }
+        : err instanceof KeyError
+          ? { code: err.problem === "slow" || err.problem === "down" ? "no_answer" : "key", message: err.message }
+          : { code: "no_answer", message: "Something went wrong while reading the numbers. OpenRev tries again tomorrow." };
+    if (!(err instanceof LookError || err instanceof KeyError)) console.error(`[openrev] public numbers of ${site.id} failed:`, err);
+    // Without a provider to read, the old numbers have nothing behind them any more.
+    await rt.db.run(`UPDATE public_numbers SET problem = ?${problem.code === "no_provider" ? ", look = NULL" : ""} WHERE site_id = ? AND tried_at = ?`, [JSON.stringify(problem), site.id, now]);
+  }
+  return true;
+}
+
+export const numbersDue = (now: number): Statement => ({ sql: "SELECT 1 FROM public_numbers WHERE enabled = 1 AND (tried_at IS NULL OR tried_at <= ?)", params: [now - LOOK_EVERY] });
+
+/** One website per run: each look can send as many requests as a run may. */
+export async function readDueNumbers(rt: Runtime, now: number): Promise<typeof UNFINISHED | void> {
+  const due = await rt.db.all<NumbersRow>("SELECT * FROM public_numbers WHERE enabled = 1 AND (tried_at IS NULL OR tried_at <= ?) ORDER BY COALESCE(tried_at, 0), site_id LIMIT 2", [now - LOOK_EVERY]);
+  if (due[0]) await look(rt, due[0], now);
+  if (due[1]) return UNFINISHED;
+}

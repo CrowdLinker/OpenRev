@@ -26,6 +26,7 @@ import {
 } from "../components/OneKey";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
+import { PublicNumbersSettings } from "../components/PublicNumbers";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
@@ -379,6 +380,7 @@ function GeneralSettings({ site }: { site: Site }) {
         {/* Members who can't see a link that shows revenue don't manage it, its tabs included. */}
         {!site.share_link_hidden && <ShareSectionsSettings site={site} />}
       </Section>
+      <PublicNumbersSettings />
       <SearchConsoleSettings />
       <SocialSettings />
       <NotesSection site={site} />

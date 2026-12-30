@@ -1,7 +1,7 @@
 import { intervalFromPeriod, intervalMs, monthlyFactor, parseInterval, type BillingInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RecentSales, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -352,6 +352,23 @@ const oneKey: OneKey = {
   },
 };
 
+const recentSales: RecentSales = {
+  field: "apiKey",
+  async read(config, since, cursor) {
+    const query = `status=completed,paid&include=adjustments_totals&per_page=30&order_by=id%5BDESC%5D&billed_at%5BGTE%5D=${encodeURIComponent(new Date(since).toISOString())}`;
+    const list = await paddleCall(config, `transactions?${query}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`, { permission: "Transactions: Read" });
+    if (!Array.isArray(list?.data)) throw keyError("Paddle", "down");
+    const items = list.data as Obj[];
+    const sales = items.flatMap((t) => {
+      const p = transactionPayment(t);
+      if (!p) return [];
+      const back: Obj = t.adjustments_totals?.breakdown ?? {};
+      return [{ ids: [p.transactionId], amount: p.amount - (num(back.refund) ?? 0) - (num(back.chargeback) ?? 0), currency: p.currency, at: p.timestamp ?? 0, customer: p.customerId ?? null, test: isSandbox(config.apiKey ?? "") }];
+    });
+    return { sales, nextCursor: list.meta?.pagination?.has_more && items.length ? String(items[items.length - 1].id) : null };
+  },
+};
+
 export const paddle: PaymentProvider = {
   id: "paddle",
   name: "Paddle",
@@ -380,6 +397,7 @@ export const paddle: PaymentProvider = {
   events: ["transaction.completed", "adjustment.created", "adjustment.updated", "subscription.created", "subscription.canceled"],
   metadataHint: "customData: { openrev_visitor_id, openrev_session_id }",
   oneKey,
+  recentSales,
 
   async verify(req: WebhookRequest, config) {
     return verifyPaddleSignature(req.rawBody, req.headers.get("paddle-signature"), config.webhookSecret);

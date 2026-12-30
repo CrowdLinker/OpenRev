@@ -40,6 +40,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/mrr.ts": [["paid"], "the visits of subscribers"],
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
   "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
+  "services/public-numbers.ts": [["recent"], "which channel the sales of the last 30 days came from: what is left; the amounts come from the payment provider"],
   "services/raw-rows.ts": [["job"], "deletes a day's rows"],
   "services/recordings.ts": [["recent", "paid"], "the visits behind recordings: what is left. One kept for more than 35 days still plays, but can be without its pages, goals and source, as the guide says"],
   "services/replay.ts": [["recent"], "the visit that is being recorded; recordings keep what they need of it, and go after their own number of days"],

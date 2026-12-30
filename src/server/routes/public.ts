@@ -16,6 +16,7 @@ import { fail } from "./helpers";
 import { postbackRoutes } from "./installs";
 import { sharedHeatmapRoutes } from "./heatmaps";
 import { sharedReplayRoutes } from "./replay";
+import { numbersBadge, openNumbers } from "./public-numbers";
 import { openReport } from "./seller-reports";
 import { statsRoutes } from "./stats";
 
@@ -131,6 +132,11 @@ export function publicRoutes() {
   // ---- seller's report ------------------------------------------------------------------------------------
 
   app.post("/api/report/:token", openReport);
+
+  // ---- public numbers (docs/features/public-numbers.md) ---------------------------------------------------
+
+  app.get("/api/numbers/:token", openNumbers);
+  app.get("/api/numbers/:token/badge.svg", numbersBadge);
 
   // ---- live badge, embedded on other sites (docs/features/live-badge.md) --------------------------------
 

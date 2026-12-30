@@ -1,0 +1,260 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/server/app";
+import type { Database } from "../src/server/db/types";
+import { publicNumbers, rangeOf, revenueText, scaleOf, type Look } from "../src/server/lib/public-numbers";
+import { getProvider } from "../src/server/providers";
+import { encryptConfig } from "../src/server/services/integrations";
+import { readDueNumbers } from "../src/server/services/public-numbers";
+import { scheduledWork } from "../src/server/services/scheduled-work";
+import { d1Db } from "./d1";
+import { pgliteDb } from "./pglite";
+import { testDb, testRuntime } from "./helpers";
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const DAY = 86_400_000;
+const open: Database[] = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const db of open.splice(0)) await db.close?.();
+});
+
+const settings = { exact: false, growth: true, channel: true };
+const found = (o: Partial<Look> = {}): Look => ({ at: 0, currency: "USD", scale: 1, revenue: 1_234_567, customers: 9, before: 1_000_000, customersBefore: 9, channel: "Email", linked: 1, read: ["Stripe"], leftOut: [], ...o });
+
+describe("what is shown", () => {
+  it("shows a range, or two digits", () => {
+    expect(publicNumbers("a.test", settings, found(), false, 0)).toEqual({
+      status: "ok", website: "a.test", as_of: "1970-01-01T00:00:00.000Z", read_today: true, source: ["Stripe"], currency: "USD", revenue: { from: 10_000, to: 25_000 }, growth: 23, channel: "Email",
+    });
+    const exact = publicNumbers("a.test", { exact: true, growth: false, channel: false }, found(), false, 0);
+    expect(exact).toMatchObject({ revenue: { about: 12_000 }, growth: null, channel: null });
+    expect(revenueText(exact)).toBe("about $12K");
+    expect([0, 999, 1000, 2_000_000].map((n) => rangeOf(n, 1))).toEqual([{ from: 0, to: 1000 }, { from: 0, to: 1000 }, { from: 1000, to: 5000 }, { from: 1_000_000, to: null }]);
+    expect([500, 3000, 2_000_000].map((n) => revenueText(publicNumbers("a", settings, found({ revenue: n * 100 }), false, 0)))).toEqual(["under $1K", "$1K to $5K", "over $1M"]);
+    expect([scaleOf("JPY", { JPY: 150 }), scaleOf("EUR", { EUR: 0.9 }), scaleOf("KWD", { KWD: 0.3 })]).toEqual([100, 1, 1]);
+  });
+
+  it("shows nothing of fewer than five customers", () => {
+    expect(publicNumbers("a", settings, found({ customers: 4 }), false, 0)).toMatchObject({ status: "too_few_customers", currency: null, revenue: null, growth: null, channel: null });
+    expect(publicNumbers("a", settings, found({ customersBefore: 4 }), false, 0)).toMatchObject({ status: "ok", growth: null });
+  });
+
+  it("says when it's from another day, and forgets it after a week", () => {
+    expect(publicNumbers("a", settings, found(), true, 6 * DAY)).toMatchObject({ status: "ok", read_today: false });
+    expect(publicNumbers("a", settings, found(), true, 8 * DAY)).toMatchObject({ status: "not_read", as_of: null, revenue: null });
+  });
+});
+
+describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promise<Database>][])("public numbers (%s)", (_name, make) => {
+  async function setup() {
+    const db = await make();
+    open.push(db);
+    const rt = await testRuntime(db);
+    const app = createApp(() => rt);
+    let ip = 0;
+    const client = () => {
+      let cookie = "";
+      const from = `10.3.0.${++ip}`;
+      return async (path: string, body?: unknown, method?: string) => {
+        const res = await app.request(`http://openrev.test${path}`, {
+          method: method ?? (body === undefined ? "GET" : "POST"),
+          headers: { "X-Forwarded-For": from, ...(cookie ? { Cookie: cookie } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const set = res.headers.get("set-cookie");
+        if (set?.startsWith("openrev_auth=")) cookie = set.split(";")[0];
+        const text = await res.text();
+        return { status: res.status, text, json: (text.startsWith("{") ? JSON.parse(text) : null) as Json };
+      };
+    };
+    const owner = client();
+    await owner("/api/auth/signup", { email: "owner@example.com", password: "password123", name: "Owner" });
+    const site = (await owner("/api/sites", { domain: "shop.example", name: "Shop", timezone: "UTC", currency: "USD" })).json.site.id as string;
+    const connect = async (id: string, provider: string, config: Record<string, string>) =>
+      db.run("INSERT INTO integrations (id, site_id, provider, config, enabled, created_at) VALUES (?, ?, ?, ?, 1, 1)", [id, site, provider, await encryptConfig(rt, config)]);
+    const path = `/api/sites/${site}/public-numbers`;
+    return { db, rt, client, owner, site, connect, path };
+  }
+  const ago = (days: number) => Math.floor((Date.now() - days * DAY) / 1000);
+  const charge = (n: number, days: number, extra: Record<string, unknown> = {}) => ({
+    id: `ch_${n}_${days}`, paid: true, status: "succeeded", amount: 200_000, amount_captured: 200_000, amount_refunded: 0, disputed: false, currency: "usd", created: ago(days),
+    invoice: `in_${n}_${days}`, payment_intent: `pi_${n}_${days}`, customer: `cus_${n}`, livemode: true, ...extra,
+  });
+  const stripe = (pages: Json[][], calls: string[] = []) =>
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+      const u = String(url instanceof Request ? url.url : url);
+      if (!u.startsWith("https://api.stripe.com/")) throw new Error("offline");
+      calls.push(u);
+      const after = new URL(u).searchParams.get("starting_after");
+      const i = after ? pages.findIndex((p) => p[p.length - 1].id === after) + 1 : 0;
+      return Response.json({ data: pages[i], has_more: i + 1 < pages.length });
+    });
+
+  it("adds up what Stripe lists, never what is stored, and shows it only when the owner says so", async () => {
+    const s = await setup();
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    const calls: string[] = [];
+    const now = [1, 2, 3, 4, 5, 6].map((n) => charge(n, 3));
+    stripe([
+      [...now, charge(7, 4, { amount_refunded: 150_000 }), charge(8, 4, { disputed: true }), charge(9, 4, { paid: false, status: "failed" }), charge(10, 4, { livemode: false })],
+      [1, 2, 3, 4, 5].map((n) => charge(n, 40)),
+    ], calls);
+    // Six visits from the newsletter paid. The owner also wrote a big payment of their own.
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      await s.db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, pageviews, channel, source) VALUES (?, ?, ?, ?, ?, 1, 'Email', 'News')", [`s${n}`, s.site, `v${n}`, Date.now() - 4 * DAY, Date.now() - 4 * DAY]);
+    }
+    const pay = (id: string, amount: number, session: string | null) =>
+      s.db.run("INSERT INTO payments (id, site_id, provider, transaction_id, type, amount, currency, revenue, revenue_currency, ts, visitor_id, first_session_id, last_session_id, touch_session_id, received_via, created_at) VALUES (?, ?, 'stripe', ?, 'new', ?, 'USD', ?, 'USD', ?, ?, ?, ?, ?, 'webhook', 1)", [
+        id, s.site, id, amount, amount, Date.now() - 3 * DAY, session && `v${session}`, session && `s${session}`, session && `s${session}`, session && `s${session}`,
+      ]);
+    for (const n of [1, 2, 3]) await pay(`in_${n}_3`, 200_000, String(n));
+    for (const n of [4, 5]) await pay(`pi_${n}_3`, 200_000, String(n));
+    await pay("made-up", 99_999_999, "6");
+
+    expect((await s.owner(s.path)).json).toEqual({ on: false, shared: false });
+    expect((await s.owner(`${s.path}/read`, {})).status).toBe(409);
+    expect((await s.owner(s.path, { on: true, shared: true }, "PATCH")).status).toBe(409);
+    expect((await s.owner(s.path, { on: true, growth: true, channel: true }, "PATCH")).json).toMatchObject({ on: true, shared: false, waiting: true, public: { status: "not_read" } });
+    const read = (await s.owner(`${s.path}/read`, {})).json;
+    // 6 × $2,000, and $500 that was kept of the seventh.
+    expect(read.public).toMatchObject({ status: "ok", website: "shop.example", read_today: true, source: ["Stripe"], currency: "USD", revenue: { from: 10_000, to: 25_000 }, growth: 25, channel: "Email" });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain("/v1/charges?limit=100&created[gte]=");
+
+    const link = new URL(read.url).pathname;
+    const visitor = s.client();
+    expect((await visitor(link)).status).toBe(404);
+    expect((await s.owner(s.path, { shared: true, exact: true }, "PATCH")).json.public.revenue).toEqual({ about: 13_000 });
+    const seen = await visitor(link);
+    expect(seen.json).toEqual((await s.owner(s.path)).json.public);
+    expect(seen.text).not.toMatch(/cus_|in_\d|@|1250000|12500/);
+    expect((await visitor(`${link}/badge.svg`)).text).toContain("About $13K in 30 days · +25% · read from Stripe");
+
+    // One look a day.
+    await s.owner(`${s.path}/read`, {});
+    await readDueNumbers(s.rt, Date.now());
+    expect(calls).toHaveLength(2);
+    await readDueNumbers(s.rt, Date.now() + DAY + 1);
+    expect(calls).toHaveLength(4);
+
+    expect((await s.owner(s.path, { on: false }, "PATCH")).json).toEqual({ on: false, shared: false });
+    expect((await visitor(link)).status).toBe(404);
+    expect(await s.db.first(scheduledWork(s.rt, Date.now() + 9 * DAY)["public-numbers"].sql, [Date.now() + 9 * DAY])).toBeNull();
+    // On again: private again, and it doesn't read a second time that day.
+    expect((await s.owner(s.path, { on: true }, "PATCH")).json).toMatchObject({ on: true, shared: false });
+  });
+
+  it("is for owners only, and goes with its website", async () => {
+    const s = await setup();
+    await s.owner(s.path, { on: true }, "PATCH");
+    const other = s.client();
+    await s.db.run("DELETE FROM instance WHERE key = 'signups'");
+    expect((await other(s.path)).status).toBe(401);
+    const user = (await s.db.first<{ user_id: string }>("SELECT user_id FROM site_members WHERE site_id = ?", [s.site]))!.user_id;
+    await s.db.run("UPDATE users SET is_admin = 0 WHERE id = ?", [user]);
+    await s.db.run("UPDATE site_members SET role = 'admin' WHERE user_id = ?", [user]);
+    for (const res of [await s.owner(s.path), await s.owner(s.path, { shared: true }, "PATCH"), await s.owner(`${s.path}/read`, {})]) expect(res.status).toBe(403);
+    await s.db.run("UPDATE site_members SET role = 'owner' WHERE user_id = ?", [user]);
+    expect((await s.owner(s.path, { exact: "yes" }, "PATCH")).status).toBe(400);
+    expect((await s.owner(`/api/sites/${s.site}`, undefined, "DELETE")).status).toBe(200);
+    expect(await s.db.first("SELECT 1 FROM public_numbers")).toBeNull();
+  });
+
+  it("says what's wrong instead of showing zero", async () => {
+    const s = await setup();
+    await s.owner(s.path, { on: true }, "PATCH");
+    const read = async () => (await s.owner(`${s.path}/read`, {})).json;
+    expect((await read()).problem.code).toBe("no_provider");
+
+    // A changed connection may be tried at once.
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    await s.connect("i2", "gumroad", { token: "tok_1234567890" });
+    vi.stubGlobal("fetch", async () => Response.json({ error: { message: "rk_live_x may not", type: "invalid_request_error" } }, { status: 403 }));
+    let r = await read();
+    expect(r).toMatchObject({ problem: { code: "key", message: "The key lacks a permission: Charges and Refunds: Read. Edit the key in Stripe to add it, then try again." }, may_look: false, public: { status: "not_read", revenue: null } });
+    expect(JSON.stringify(r)).not.toContain("rk_live_x");
+
+    const change = async (config: Record<string, string>) => s.db.run("UPDATE integrations SET config = ? WHERE id = 'i1'", [await encryptConfig(s.rt, config)]);
+    await change({ apiKey: "rk_live_y" });
+    let n = 0;
+    vi.stubGlobal("fetch", async () => Response.json({ data: [charge(++n, 1)], has_more: true }));
+    r = await read();
+    expect([r.problem.code, n]).toEqual(["too_many", 100]);
+
+    await change({ apiKey: "rk_live_z", productIds: "prod_1" });
+    expect((await read()).problem.code).toBe("products");
+    await change({ apiKey: "rk_test_z" });
+    expect((await read()).problem.code).toBe("no_provider");
+
+    await change({ apiKey: "rk_live_ok" });
+    stripe([[1, 2, 3, 4, 5].map((i) => charge(i, 1))]);
+    r = await read();
+    expect(r).toMatchObject({ problem: null, public: { status: "ok" }, left_out: [{ name: "Gumroad", why: "unsupported" }] });
+    // The next day Stripe doesn't answer: the old numbers stay, and say so.
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 500 }));
+    await readDueNumbers(s.rt, Date.now() + DAY + 1);
+    expect((await s.owner(s.path)).json).toMatchObject({ problem: { code: "no_answer" }, public: { status: "ok", read_today: false } });
+  });
+
+  it("doesn't count one account twice, and names no channel that is only a guess", async () => {
+    const s = await setup();
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    await s.connect("i2", "stripe", { apiKey: "rk_live_x2" });
+    stripe([[1, 2, 3, 4, 5].map((i) => charge(i, 1, { amount_captured: 10_000 }))]);
+    await s.owner(s.path, { on: true, exact: true, channel: true }, "PATCH");
+    expect((await s.owner(`${s.path}/read`, {})).json.public).toMatchObject({ revenue: { about: 500 }, channel: null });
+  });
+});
+
+it("reads in the scheduled job on Cloudflare's own D1", async () => {
+  const db = await d1Db();
+  open.push(db);
+  const rt = await testRuntime(db);
+  await db.run("INSERT INTO sites (id, domain, name, timezone, currency, created_at) VALUES ('s', 'shop.example', 'Shop', 'UTC', 'USD', 1)");
+  await db.run("INSERT INTO integrations (id, site_id, provider, config, enabled, created_at) VALUES ('i', 's', 'stripe', ?, 1, 1)", [await encryptConfig(rt, { apiKey: "rk_live_x" })]);
+  await db.run("INSERT INTO public_numbers (site_id, token, enabled, settings, created_at) VALUES ('s', 't', 1, '{}', 1)");
+  let pages = 0;
+  vi.stubGlobal("fetch", async () => {
+    pages++;
+    return Response.json({ data: [1, 2, 3, 4, 5].map((n) => ({ id: `ch_${n}`, paid: true, status: "succeeded", amount_captured: 100_000, currency: "usd", created: Date.now() / 1000 - 60, customer: `c${n}`, livemode: true })), has_more: pages > 1 });
+  });
+  await readDueNumbers(rt, Date.now());
+  const row = () => db.first<{ look: string; problem: string | null }>("SELECT look, problem FROM public_numbers");
+  expect(JSON.parse((await row())!.look)).toMatchObject({ revenue: 500_000, customers: 5, read: ["Stripe"] });
+  // On the Free plan a run may send 50 requests, so a look stops at 30 pages.
+  await readDueNumbers({ ...rt, freePlan: true }, Date.now() + DAY + 1);
+  expect(pages).toBe(31);
+  expect(JSON.parse((await row())!.problem!).code).toBe("too_many");
+}, 60_000);
+
+describe("recent sales at the other providers", () => {
+  const since = Date.parse("2026-01-01T00:00:00Z");
+  it("reads Polar newest first, until the sales are too old", async () => {
+    const calls: string[] = [];
+    const order = (id: string, day: string, extra: Record<string, unknown> = {}) => ({ id, status: "paid", paid: true, total_amount: 1200, currency: "usd", created_at: `${day}T00:00:00Z`, customer_id: "c1", product_id: "p", ...extra });
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return Response.json({ items: calls.length === 1 ? [order("a", "2026-02-01"), order("b", "2026-01-20", { status: "partially_refunded", refunded_amount: 500, refunded_tax_amount: 100 })] : [order("c", "2025-12-01")], pagination: { max_page: 9 } });
+    });
+    const polar = getProvider("polar")!.recentSales!;
+    const one = await polar.read({ accessToken: "polar_oat_x" }, since, null);
+    expect(one.sales.map((s) => [s.ids, s.amount, s.customer])).toEqual([[["a"], 1200, "c1"], [["b"], 600, "c1"]]);
+    expect(one.nextCursor).toBe("2");
+    expect((await polar.read({ accessToken: "polar_oat_x" }, since, "2")).nextCursor).toBeNull();
+    expect(calls[0]).toContain("sorting=-created_at");
+  });
+
+  it("takes Paddle's refunds and chargebacks off the sale", async () => {
+    let asked = "";
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked = url;
+      return Response.json({
+        data: [{ id: "txn_1", status: "completed", customer_id: "ctm_1", currency_code: "EUR", billed_at: "2026-02-01T00:00:00Z", details: { totals: { grand_total: "5000" } }, items: [], adjustments_totals: { breakdown: { credit: "900", refund: "1000", chargeback: "500" } } }],
+        meta: { pagination: { has_more: true } },
+      });
+    });
+    const page = await getProvider("paddle")!.recentSales!.read({ apiKey: "pdl_live_apikey_x" }, since, null);
+    expect(page).toEqual({ sales: [{ ids: ["txn_1"], amount: 3500, currency: "EUR", at: Date.parse("2026-02-01T00:00:00Z"), customer: "ctm_1", test: false }], nextCursor: "txn_1" });
+    expect(decodeURIComponent(asked)).toContain("billed_at[GTE]=2026-01-01T00:00:00.000Z");
+  });
+});

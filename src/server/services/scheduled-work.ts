@@ -6,6 +6,7 @@ import { siteChecksDue } from "./health-check";
 import { PICTURE_WAIT_MS } from "./heat-pictures";
 import { answersKept } from "./form-answers";
 import { foldDue } from "./heatmap";
+import { numbersDue } from "./public-numbers";
 import { UPLOAD_MS } from "./replay";
 
 /**
@@ -32,6 +33,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     forms: answersKept,
     health: either(healthDue(now), waitingAlerts),
     "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
+    "public-numbers": numbersDue(now),
     "site-check": either(siteChecksDue(now), waitingAlerts),
   };
 }

@@ -111,6 +111,28 @@ export interface ImportPage {
   nextCursor: string | null;
 }
 
+/** A paid sale as the provider lists it. */
+export interface ListedSale {
+  /** The provider's own id first, then the others a stored payment may have. */
+  ids: string[];
+  /** In minor units, less what was refunded or disputed so far. */
+  amount: number;
+  currency: string;
+  /** When it was paid (ms). */
+  at: number;
+  customer: string | null;
+  test: boolean;
+}
+
+export interface RecentSales {
+  /** The setting that holds the key. */
+  field: string;
+  /** It follows "Products to count". */
+  byProduct?: boolean;
+  /** Reads one page, newest first or only what's new enough. Throws a KeyError, which never holds the provider's own words. */
+  read(config: ProviderConfig, since: number, cursor: string | null): Promise<{ sales: ListedSale[]; nextCursor: string | null }>;
+}
+
 export interface PaymentProvider {
   /** Stable identifier, also used in webhook URLs and the `payments.provider` column. */
   id: string;
@@ -141,6 +163,8 @@ export interface PaymentProvider {
   parse(req: WebhookRequest, config: ProviderConfig): Promise<ProviderResult>;
   /** Optional: import historical payments with API credentials (paginated). */
   importHistory?(config: ProviderConfig, cursor: string | null): Promise<ImportPage>;
+  /** Optional: what customers paid since a time and the seller kept, for public numbers. */
+  recentSales?: RecentSales;
   /** Optional: the last checkout opened since a time (ms), paid or not, with the API key in field `apiKey`. For trying the checkout. */
   lastCheckout?(config: ProviderConfig, since: number): Promise<NormalizedPayment | null>;
 }

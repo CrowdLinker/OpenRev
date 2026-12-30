@@ -1,0 +1,110 @@
+import { Hono, type Context } from "hono";
+import { publicUrl, type AppEnv } from "../context";
+import type { Database } from "../db/types";
+import { randomId } from "../lib/ids";
+import { growthText, publicNumbers, revenueText, type PublicNumbers } from "../lib/public-numbers";
+import { labelSvg } from "../services/badge";
+import { look, lookOf, mayLook, problemOf, settingsOf, type NumbersRow } from "../services/public-numbers";
+import type { Site } from "../services/sites";
+import { fail, readJson, siteForUser } from "./helpers";
+
+const rowOf = (db: Database, siteId: string) => db.first<NumbersRow>("SELECT * FROM public_numbers WHERE site_id = ?", [siteId]);
+const shown = (row: NumbersRow, domain: string, now: number): PublicNumbers => publicNumbers(domain, settingsOf(row), lookOf(row), !!row.problem, now);
+
+/** Turning public numbers on and off, and what they show. For owners only: it publishes what the website earns. */
+export function publicNumberRoutes() {
+  const app = new Hono<AppEnv>();
+  const owned = async (c: Context<AppEnv>) => (await siteForUser(c, c.req.param("siteId")!, "owner")).site;
+
+  const answer = async (c: Context<AppEnv>, site: Site) => {
+    const rt = c.get("rt");
+    const now = Date.now();
+    const row = await rowOf(rt.db, site.id);
+    if (!row || !Number(row.enabled)) return c.json({ on: false, shared: false });
+    const found = lookOf(row);
+    const base = `${publicUrl(c)}/api/numbers/${row.token}`;
+    return c.json({
+      on: true,
+      shared: !!Number(row.shared),
+      ...settingsOf(row),
+      /** Exactly what the public link answers. */
+      public: shown(row, site.domain, now),
+      waiting: row.tried_at === null,
+      problem: problemOf(row),
+      may_look: !!row.problem && (await mayLook(rt, row, now)),
+      left_out: found?.leftOut ?? [],
+      best_channel: found?.channel ?? null,
+      url: base,
+      badge_url: `${base}/badge.svg`,
+    });
+  };
+
+  app.get("/", async (c) => answer(c, await owned(c)));
+
+  app.patch("/", async (c) => {
+    const site = await owned(c);
+    const { db } = c.get("rt");
+    const body = await readJson(c);
+    for (const key of ["on", "shared", "exact", "growth", "channel"]) if (body[key] !== undefined && typeof body[key] !== "boolean") fail(400, `\`${key}\` must be true or false`);
+    let row = await rowOf(db, site.id);
+    if (body.on && !row) {
+      await db.run("INSERT INTO public_numbers (site_id, token, enabled, shared, settings, created_at) VALUES (?, ?, 1, 0, '{}', ?) ON CONFLICT (site_id) DO NOTHING", [site.id, randomId(24), Date.now()]);
+      row = await rowOf(db, site.id);
+    }
+    if (!row) return answer(c, site);
+    const on = (body.on as boolean | undefined) ?? !!Number(row.enabled);
+    const shared = on && ((body.shared as boolean | undefined) ?? !!Number(row.shared));
+    // Nothing goes public before its owner could see it.
+    if (shared && !Number(row.shared) && !row.look) fail(409, "There's nothing to show yet: OpenRev hasn't read your numbers.");
+    const settings = settingsOf(row);
+    for (const key of ["exact", "growth", "channel"] as const) if (body[key] !== undefined) settings[key] = body[key] as boolean;
+    await db.run("UPDATE public_numbers SET enabled = ?, shared = ?, settings = ? WHERE site_id = ?", [on ? 1 : 0, shared ? 1 : 0, JSON.stringify(settings), site.id]);
+    return answer(c, site);
+  });
+
+  /** Reads the numbers now, if a look is due. On Cloudflare the scheduled job does it: there a request may ask others too little. */
+  app.post("/read", async (c) => {
+    const site = await owned(c);
+    const rt = c.get("rt");
+    const row = await rowOf(rt.db, site.id);
+    if (!row || !Number(row.enabled)) fail(409, "Public numbers are off");
+    if (await mayLook(rt, row)) {
+      if (!rt.db.limitedQueries) await look(rt, row);
+      else await rt.db.run("UPDATE public_numbers SET tried_at = NULL WHERE site_id = ?", [site.id]);
+    }
+    return answer(c, site);
+  });
+
+  return app;
+}
+
+const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
+
+async function sharedNumbers(c: Context<AppEnv>): Promise<PublicNumbers | null> {
+  const token = c.req.param("token") ?? "";
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = await c.get("rt").db.first<NumbersRow & { domain: string }>(
+    "SELECT n.*, s.domain FROM public_numbers n JOIN sites s ON s.id = n.site_id WHERE n.token = ? AND n.enabled = 1 AND n.shared = 1",
+    [token],
+  );
+  return row && shown(row, row.domain, Date.now());
+}
+
+/** GET /api/numbers/:token */
+export async function openNumbers(c: Context<AppEnv>) {
+  const n = await sharedNumbers(c);
+  return n ? c.json(n, 200, HEADERS) : c.json({ error: "Not found" }, 404, HEADERS);
+}
+
+/** GET /api/numbers/:token/badge.svg */
+export async function numbersBadge(c: Context<AppEnv>) {
+  const n = await sharedNumbers(c);
+  if (!n) return c.text("Not found", 404, HEADERS);
+  const parts = n.status === "ok" ? ["in 30 days", ...(n.growth === null ? [] : [growthText(n.growth)]), `read from ${n.source.join(", ")}`] : [n.status === "not_read" ? "couldn't be read" : "too few customers to show"];
+  const strong = n.status === "ok" ? revenueText(n).replace(/^./, (l) => l.toUpperCase()) : "Revenue";
+  return c.body(labelSvg(strong, ` ${parts.join(" · ")}`, c.req.query("theme") === "dark" ? "dark" : "light"), 200, {
+    ...HEADERS,
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+  });
+}

@@ -1330,6 +1330,27 @@ CREATE TABLE IF NOT EXISTS form_days (
 );
 `,
   },
+  {
+    id: 46,
+    name: "public numbers",
+    // Revenue an owner shows in public (services/public-numbers.ts). enabled: it's read once a day. shared: anyone with
+    // the token sees it. settings: what's shown. look: what the last look that worked found. tried_at: when the last look
+    // began, NULL for now. problem: why it failed. connections: a hash of the connected providers it was done with.
+    sql: `
+CREATE TABLE IF NOT EXISTS public_numbers (
+  site_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  shared INTEGER NOT NULL DEFAULT 0,
+  settings TEXT NOT NULL,
+  look TEXT,
+  tried_at BIGINT,
+  problem TEXT,
+  connections TEXT,
+  created_at BIGINT NOT NULL
+);
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */
