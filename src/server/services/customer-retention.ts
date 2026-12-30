@@ -296,7 +296,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
     });
   }
 
-  // Paid back by the same payments as the months: Profit doesn't know whose a renewal is that only names its subscription.
+  // Paid back by the same payments as the months. Profit gives a subscription's payments to the same person.
   const money = (t: Tally, r: { cost: number; cost_per_customer: number | null; paid_back: number | null } | null | undefined) => {
     const { paid_back, payback_days } = paybackOf(t.byAge, r?.cost ?? 0);
     // Null in Profit: the costs can't be compared with these customers.
