@@ -1,4 +1,4 @@
-import { BarChart3, Bot, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
+import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import { useReplay } from "../components/RecordingsLink";
@@ -9,6 +9,9 @@ import { canEdit, SiteContext, useSite } from "../lib/context";
 import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
 import { CrawlersPage } from "./Crawlers";
 import { DashboardPage } from "./Dashboard";
+import { FormEditorPage } from "./FormEditor";
+import { FormResultsPage } from "./FormResults";
+import { FormsPage } from "./Forms";
 import { FunnelsPage } from "./Funnels";
 import { HealthPage } from "./Health";
 import { HeatmapsPage } from "./Heatmaps";
@@ -29,6 +32,7 @@ export function SiteNav({
   crawlers = true,
   social = true,
   visitors = !isPublic,
+  speed = !isPublic,
   sections,
 }: {
   isPublic?: boolean;
@@ -38,19 +42,20 @@ export function SiteNav({
   social?: boolean;
   /** Share links have no Visitors tab, except on a demo instance. */
   visitors?: boolean;
+  speed?: boolean;
   /** On a share link: the tabs its website shares (Settings → Public dashboard). */
   sections?: readonly ShareSection[];
 }) {
   const [location] = useLocation();
   const replay = useReplay();
-  const { site } = useSite();
+  const { pageBase } = useSite();
   const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean; reload?: string }[] = [
     { href: "/", label: "Dashboard", icon: BarChart3, section: "dashboard" as const, match: (l: string) => l === "/" || l === "" },
     { href: "/realtime", label: "Realtime", icon: Radio, section: "realtime" as const },
     ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users, section: "visitors" as const }] : []),
-    ...(replay.on && replay.watch ? [{ href: "/recordings", label: "Recordings", icon: Video }] : []),
+    ...(replay.on && replay.watch ? [{ href: "/recordings", label: "Recordings", icon: Video, section: "recordings" as const }] : []),
     // Loaded anew: it has a content policy of its own (lib/page-policy.ts).
-    ...(replay.heatmaps && replay.watch && site ? [{ href: "/heatmaps", label: "Heatmaps", icon: Flame, reload: url(`/sites/${site.id}/heatmaps`) }] : []),
+    ...(replay.heatmaps && replay.watch && pageBase ? [{ href: "/heatmaps", label: "Heatmaps", icon: Flame, section: "heatmaps" as const, reload: url(`${pageBase}/heatmaps`) }] : []),
     ...(hideRevenue
       ? []
       : [
@@ -58,9 +63,12 @@ export function SiteNav({
           { href: "/mrr", label: "MRR", icon: Repeat, section: "mrr" as const },
         ]),
     { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
+    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }]),
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
-    ...(isPublic ? [] : [{ href: "/speed", label: "Speed", icon: Gauge }, { href: "/health", label: "Health", icon: HeartPulse }]),
+    ...(speed ? [{ href: "/speed", label: "Speed", icon: Gauge, section: "speed" as const }] : []),
+    // On a share link only when `sections` has it.
+    ...(!isPublic || sections?.includes("health") ? [{ href: "/health", label: "Health", icon: HeartPulse, section: "health" as const }] : []),
     ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
   return (
@@ -110,6 +118,8 @@ export function SiteLayout({ siteId }: { siteId: string }) {
   if (site.error) return <ErrorBox error={site.error} />;
   const ctx = {
     statsBase: `/api/sites/${siteId}/stats`,
+    apiBase: `/api/sites/${siteId}`,
+    pageBase: `/sites/${siteId}`,
     site: site.data?.site ?? null,
     meta: meta.data ?? null,
     role: site.data?.role ?? null,
@@ -133,6 +143,10 @@ export function SiteLayout({ siteId }: { siteId: string }) {
         <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
         <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
         <Route path="/funnels" component={FunnelsPage} />
+        {/* By the website that has loaded: until then the page still shows, and saves to, the one before. */}
+        <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
+        <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
+        <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
         <Route path="/social" component={SocialPage} />
         <Route path="/crawlers" component={CrawlersPage} />
         <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>

@@ -27,6 +27,8 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
+  "services/form-results.ts": [["paid"], "which source the sales of people who answered are credited to"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
   "services/health.ts": [["recent", "paid"], "Site Health: visits of the last 30 days at most, and which pages the buyers of those days had seen before"],
   "services/heat-pictures.ts": [["recent"], "the visit that is going on: which page it's on, for a picture of it"],
@@ -56,6 +58,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/test-payments.ts": [["recent"], "the visit of a test payment"],
   "services/traced.ts": [["paid"], "how much revenue has a source"],
   "services/usage.ts": [["totals"], "pageviews per month"],
+  "services/weekly.ts": [["totals", "paid"], "since when there are visits (a day with totals counts too), and the visits of the sales of two weeks and of one source's 12 weeks before; visitors come from the reports in stats.ts"],
 };
 
 const ROOT = join(__dirname, "../src/server");

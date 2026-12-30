@@ -152,7 +152,8 @@
       ["link", "example://open?twclid=1"], ["screen", "Home"],
       ["link", "example://open?sccid=1"], ["screen", "Home"],
       ["link", "example://open?epik=1"], ["screen", "Home"],
-      ["link", "example://open?rdt_cid=1"], ["screen", "Home"]
+      ["link", "example://open?rdt_cid=1"], ["screen", "Home"],
+      ["link", "example://open?oppref=1"], ["screen", "Home"]
     ],
     "expect": [
       "v1 s1 pageview /Home?utm_source=1",
@@ -174,7 +175,8 @@
       "v1 s17 pageview /Home?twclid=1",
       "v1 s18 pageview /Home?sccid=1",
       "v1 s19 pageview /Home?epik=1",
-      "v1 s20 pageview /Home?rdt_cid=1"
+      "v1 s20 pageview /Home?rdt_cid=1",
+      "v1 s21 pageview /Home?oppref=1"
     ]
   },
   {

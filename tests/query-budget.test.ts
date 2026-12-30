@@ -8,6 +8,7 @@ import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 import { giveWork } from "./job-work";
+import { makeWeeks, MONDAY } from "./weekly-data";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -157,6 +158,27 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     expect(new Set(sent.map((r) => r.alert_id).filter((id) => id.startsWith("t"))).size).toBe(20);
     await base.close?.();
   }, 120_000);
+
+  it("takes no more for the costliest weekly digest than the job keeps for one", async () => {
+    offline();
+    const base = await testDb();
+    // A week that sold more than the one before, so that the source's earlier weeks are looked up too.
+    const sale = { source: "Google", amount: 5000 };
+    const site = await makeWeeks(base, { sales: [{ ...sale, week: 0, n: 12 }, { ...sale, week: 1, n: 5 }, ...[2, 3, 4, 5].map((week) => ({ ...sale, week, n: 3 })), { week: 0, source: null, n: 2, amount: 100 }], visits: [{ week: 0, source: "Google", n: 60 }, { week: 1, source: "Google", n: 60 }] });
+    await base.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ kpiGoal: "signup" }), site.id]);
+    for (const [id, revenue] of [["a", 1], ["b", 0]] as const) {
+      await base.run("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)", [id, `${id}@shop.test`]);
+      await base.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'viewer', ?, 0)", [site.id, id, revenue]);
+    }
+    await base.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES ('w', ?, 'digest', 'email', ?, 1, 0)", [site.id, JSON.stringify({ email: "a@shop.test,b@shop.test", hour: 8, frequency: "weekly" })]);
+    const { db, seen } = counted(base);
+    await runScheduledAlerts(await cloudflare(db, 50, { resendApiKey: "re_x", emailFrom: "openrev@shop.test" }), MONDAY);
+    const sent = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://api.resend.com/")).map(([, init]) => String(init?.body));
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain("best week for Google in");
+    expect(seen.n).toBeLessThanOrEqual(34);
+    await base.close?.();
+  });
 
   it("sends evening digests after midnight if need be, about the day they're for, and once", async () => {
     offline();

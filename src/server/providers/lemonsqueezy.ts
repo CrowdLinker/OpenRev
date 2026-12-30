@@ -1,7 +1,7 @@
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
 import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
-import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
+import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature, withoutKeys } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -213,7 +213,7 @@ async function lsGet(key: string, path: string): Promise<Obj> {
   });
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Lemon Squeezy API error ${res.status}: ${body.slice(0, 300)}`);
+    throw new Error(`Lemon Squeezy API error ${res.status}: ${withoutKeys(body, key).slice(0, 300)}`);
   }
   return res.json() as Promise<Obj>;
 }

@@ -4,7 +4,7 @@
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
+| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails (also their link to [stop them](../features/alerts.md#stopping-the-emails)), webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
 | `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials and alert destinations (webhook URLs, Telegram bot tokens) with AES-GCM. Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered: payment providers in **Settings → Revenue**, alert destinations in **Settings → Alerts**. Instances that share a database need the same value: one with another value, or none, can't read what the others encrypt. That includes alert destinations, which a scheduled job encrypts again with the current key. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
@@ -31,7 +31,7 @@
 | `REPLAY_S3_ACCESS_KEY_ID` / `REPLAY_S3_SECRET_ACCESS_KEY` | — | A key that can read, write and delete objects in that bucket, and nothing else. |
 | `REPLAY_PREFIX` | — | Comes before every recording's name in the bucket or folder, for a bucket that also holds other files. |
 | `REPLAY_MONTHLY_MAX` | — (no limit) | Session recordings a month (UTC) of all websites together, for an OpenRev for several people or teams. `0` records nothing. Each website's own limit still applies. See [Limits](../features/session-replay.md#limits). |
-| `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
+| `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show visitor profiles, recordings, heatmaps, page speed and Site Health ([details](../features/team-and-sharing.md#demo-instances)). Browsers can't send in recordings or page pictures while it's on. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
 | `GOOGLE_ADS_CONNECT` | off | `1` offers **Connect with Google** for [Google Ads](../revenue/ad-accounts.md) too. Set it once the OAuth client's project has access to the Google Ads API. |

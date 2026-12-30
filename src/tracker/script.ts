@@ -247,6 +247,11 @@ interface Payload {
       hash: hashMode || undefined,
       ...data,
     };
+    // For a form that asks buyers (forms.ts).
+    if (type === "payment") {
+      api$.paid = pages.length;
+      tell(type, 1);
+    }
     const body = JSON.stringify(payload);
     try {
       if (beacon && nav.sendBeacon) {
@@ -292,7 +297,7 @@ interface Payload {
     if (d.readyState === "complete") later();
     else w.addEventListener("load", later);
   }
-  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture", value }. */
+  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture" | "payment" | "showForm", value }. */
   function tell(type: string, value: unknown) {
     w.dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
   }
@@ -543,6 +548,8 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Consent mode (consent build only)
   // ---------------------------------------------------------------------------
+  /** Which forms the visitor saw (forms.ts). It needs consent, like the cookies. */
+  const forgetForms = __CONSENT__ ? () => localStorage.removeItem("openrev_forms") : null;
   /** The visit that had consent is over: nothing measured in it is sent any more, and its ids are gone from the page. */
   const endVisit = __CONSENT__
     ? () => {
@@ -563,6 +570,7 @@ interface Payload {
           }
         }
         try {
+          forgetForms!();
           sessionStorage.removeItem("openrev_cart");
         } catch {
           /* storage unavailable */
@@ -664,6 +672,10 @@ interface Payload {
     } else if (__CONSENT__ && cmd === "consent") {
       // openrev("consent", true | false | "granted" | "denied"), consent build only: elsewhere it's a goal named "consent".
       setConsent!((data as unknown) === true || (data as unknown) === "granted");
+    } else if (cmd === "showForm") {
+      // Kept too: the file that shows forms may not be there yet.
+      api$.forms!.push(data);
+      tell(cmd, data);
     } else {
       track(cmd, data);
     }
@@ -677,12 +689,17 @@ interface Payload {
     send?: typeof send;
     pages?: typeof pages;
     api?: string;
+    /** The page on which the visitor came back from paying, or the website said so: which one of the pages. */
+    paid?: number;
     /** How many of the pages were viewed before consent was withdrawn. */
     dropped?: number;
     /** The visitor said no, and not yes since. */
     denied?: boolean;
     /** Looks whether consent was withdrawn elsewhere. The optional files ask before they send. */
     check?: () => void;
+    site?: string;
+    /** The forms the page asked to show. */
+    forms?: unknown[];
   };
   api$.visitorId = api$.getVisitorId = visitorId;
   api$.sessionId = api$.getSessionId = sessionId;
@@ -690,6 +707,8 @@ interface Payload {
   api$.send = send;
   api$.pages = pages;
   api$.api = api;
+  api$.site = websiteId;
+  api$.forms = [];
   if (__CONSENT__) api$.check = checkConsent!;
 
   const queued: unknown[][] = [];

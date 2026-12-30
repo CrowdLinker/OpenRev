@@ -174,8 +174,9 @@ console.log(`Sent ${sent + batch.length} crawler requests`);
   later, hits already stored can show up a day earlier or later.
 - Because hits are counted per day, a report covers whole days: **Last 24 hours** shows yesterday's and today's hits.
 - **Visitors from AI** and **Revenue from AI** are visits and payments from the AI channel: people who came from
-  ChatGPT, Claude, Perplexity, Gemini, Copilot and other assistants. They come from the tracking script, like the rest
-  of the dashboard, and use your attribution model.
+  ChatGPT, Claude, Perplexity, Gemini, Copilot and other assistants. Clicks on
+  [ChatGPT ads](../tracking/channels.md#chatgpt-ads) aren't among them: those are paid. They come from the
+  tracking script, like the rest of the dashboard, and use your attribution model.
 
 ## Categories and crawlers
 

@@ -202,7 +202,7 @@ export function openApiSpec(base: string) {
       },
       "/analytics/crawlers": {
         get: {
-          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants",
+          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads)",
           parameters: [...rangeParams, { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } }],
           responses: ok("Crawler report"),
         },
@@ -261,7 +261,7 @@ export function openApiSpec(base: string) {
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Profile") } },
       "/erase": {
         post: {
-          summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          summary: "Erase a person: deletes their visits, events, identity, recordings and answers to forms. Their payments stay, without a name. Can't be undone.",
           parameters: [websiteId],
           requestBody: {
             required: true,

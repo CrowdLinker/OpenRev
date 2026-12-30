@@ -15,6 +15,7 @@ import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
 import { healthReport } from "../services/health";
+import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
 import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
@@ -240,16 +241,16 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q, "visits"), currency: q.site.currency, ...report });
   });
 
-  // For members only: how slow a website is isn't something a share link was made to show.
+  // How slow a website is isn't something a share link was made to show: only a demo instance's has this one and the next.
   app.get("/speed", async (c) => {
-    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    shared(c, "speed");
     const q = await statsQuery(c, c.get("site"));
     const report = await speedReport(c.get("rt").db, q, { timezone: c.get("site").timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
   app.get("/health", async (c) => {
-    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    shared(c, "health");
     const site = c.get("site");
     return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff })) });
   });
@@ -316,6 +317,7 @@ export function statsRoutes() {
     const db = c.get("rt").db;
     const tabs = sections(c);
     const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
+    const replay = replaySettings(site.settings);
     const [funnels, goals, imports, searchConsole, crawlers, social, installs, costs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       stats.goalNames(db, site),
@@ -359,6 +361,8 @@ export function statsRoutes() {
       showCosts: costs,
       /** Whether this dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
       visitors: showsVisitors(c) && has("visitors"),
+      // Share links of a demo instance only: shared dashboards show these pages when the website uses them.
+      ...(c.get("isPublic") && c.get("rt").config.demoMode ? { recordings: has("recordings") && replay.enabled, heatmaps: has("heatmaps") && replay.heatmaps, speed: has("speed") && !!site.settings.speed } : {}),
       /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */
       sections: tabs,
     });

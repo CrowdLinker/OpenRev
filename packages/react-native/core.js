@@ -2,7 +2,7 @@
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
@@ -18,7 +18,7 @@ const REQUEST_TIMEOUT = 30_000;
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 // The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
 // and could be the app's own. packages/sdk-cases/cases.json has the same names, and a test compares them with the server.
-const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid)$/;
+const SOURCE_PARAMS = /^(utm_(source|medium|campaign|term|content)|ref|via|source|gclid|gbraid|wbraid|gad_campaignid|msclkid|fbclid|ttclid|li_fat_id|twclid|sccid|epik|rdt_cid|oppref)$/;
 const AD_PARAMS = /^(utm_id|campaign_id|ad_group_id|ad_id)$/;
 // Same as the server accepts.
 const ID = /^[A-Za-z0-9_-]{8,64}$/;

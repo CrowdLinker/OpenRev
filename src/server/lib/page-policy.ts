@@ -27,10 +27,12 @@ function inlineScripts(html: string): Promise<string[]> {
  *
  * A recording is drawn in a frame without scripts, which has its page's policy. Recorded pages take styles and fonts
  * from other servers, so the pages of a recording and of heatmaps may load those too. Scripts stay as strict as everywhere.
+ * On a demo instance's share link they're as strict as every other share page: it's public, and may be in a frame. There a
+ * recorded page has the styles that are in the recording, and none from other servers.
  */
 export async function pagePolicy(html: string, path: string): Promise<string> {
   const scripts = (await inlineScripts(html)).map((hash) => ` 'sha256-${hash}'`).join("");
-  const elsewhere = /\/sites\/[^/]+\/(recordings\/[^/]+|heatmaps)$/.test(path) ? " https:" : "";
+  const elsewhere = !path.startsWith("/share/") && /\/sites\/[^/]+\/(recordings\/[^/]+|heatmaps)$/.test(path) ? " https:" : "";
   return [
     "default-src 'self'",
     `script-src 'self'${scripts}`,

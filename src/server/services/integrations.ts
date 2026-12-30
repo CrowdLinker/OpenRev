@@ -8,6 +8,7 @@ import { unnamePayments, withoutErased } from "./erase";
 import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
+import { managedOf, publicManaged } from "./one-key";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -69,10 +70,12 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
   const provider = getProvider(row.provider);
   const decrypted = await decryptConfig(rt, row);
   const config = decrypted ?? {};
+  const managed = await publicManaged(rt, row, config, baseUrl);
   const masked: Record<string, string | null> = {};
   for (const field of provider?.fields ?? []) {
     const v = config[field.key];
-    masked[field.key] = v ? (field.secret ? "••••" + v.slice(-4) : v) : null;
+    // A key that can make webhooks can do more than one that reads, so not even its end is sent.
+    masked[field.key] = v ? (field.secret ? "••••" + (managed && field.key === provider?.oneKey?.field ? "" : v.slice(-4)) : v) : null;
   }
   const missing = (provider?.fields ?? []).filter((f) => f.required && !config[f.key]).map((f) => f.label);
   const tokenQuery = config.token ? `?token=${encodeURIComponent(config.token)}` : "";
@@ -88,6 +91,8 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     last_error: decrypted ? row.last_error : UNREADABLE_CONFIG_ERROR,
     config: masked,
     webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
+    /** The webhook that OpenRev made with a key, or null when it was made by hand. */
+    managed,
   };
 }
 
@@ -140,18 +145,29 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
 
   const missing = provider.fields.filter((f) => f.required && !config[f.key]);
   if (missing.length) {
-    await setStatus(`Missing ${missing.map((f) => f.label).join(", ")} — add it in Settings → Revenue.`);
+    // It's being set up right now, or that stopped halfway, which the connection says itself.
+    if (!managedOf(config)) await setStatus(`Missing ${missing.map((f) => f.label).join(", ")} — add it in Settings → Revenue.`);
     return { status: 401, body: { error: "Integration is not fully configured" } };
   }
 
-  let valid = false;
-  try {
-    valid = await provider.verify(req, config);
-  } catch {
-    valid = false;
-  }
+  const verified = async (c: ProviderConfig) => {
+    try {
+      return await provider.verify(req, c);
+    } catch {
+      return false;
+    }
+  };
+  const managed = managedOf(config);
+  let valid = await verified(config);
+  /** Sent by the webhook that ours took over from. */
+  let old = false;
+  for (const webhookSecret of valid ? [] : (managed?.oldSecrets ?? [])) if (await verified({ ...config, webhookSecret })) old = valid = true;
   if (!valid) {
-    await setStatus("Invalid webhook signature — check the signing secret.");
+    await setStatus(
+      managed?.id
+        ? `Invalid webhook signature — another webhook in ${provider.name} may send to this address, or someone changed the secret there.`
+        : "Invalid webhook signature — check the signing secret.",
+    );
     return { status: 401, body: { error: "Invalid signature" } };
   }
 
@@ -174,7 +190,9 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     }
     // Trials and subscriptions of a test account aren't real either.
     const counted = !test || !!site.settings.countTestPayments;
-    const goals = counted ? (result.goals ?? []) : [];
+    // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
+    const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;
+    const goals = counted && !twice ? (result.goals ?? []) : [];
     if (counted) for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
     if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of goals) {

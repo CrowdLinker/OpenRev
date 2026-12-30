@@ -7,7 +7,7 @@ internal typealias Parameters = Map<String, String>
 
 private val SOURCES = setOf(
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "via", "source", "gclid", "gbraid", "wbraid",
-    "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid",
+    "gad_campaignid", "msclkid", "fbclid", "ttclid", "li_fat_id", "twclid", "sccid", "epik", "rdt_cid", "oppref",
 )
 private val AD_IDS = setOf("utm_id", "campaign_id", "ad_group_id", "ad_id")
 
