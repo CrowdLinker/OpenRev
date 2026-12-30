@@ -3,6 +3,7 @@ package io.github.crowdlinker.openrev
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,6 +172,86 @@ internal class ClientTest {
         val sent = installs.map { it.getJSONObject("install") }
         assertEquals(listOf("", "utm_source=newsletter"), sent.map { it.optString("referrer") })
         assertEquals(1, sent.map { it.getString("id") }.distinct().size)
+    }
+
+    private val state get() = File(app.folder, "state.json")
+    private fun savedInstall() = JSONObject(state.readText()).getJSONObject("install")
+    private val clickIdKept get() = app.folder.walk().any { it.isFile && "click-id-1" in it.readText() }
+
+    private fun installFrom(referrer: String) = FakePlay().also {
+        app.launch(referrer = it, times = times())
+        it.answer(referrer, false, 1_749_999_000_000)
+    }
+
+    @Test
+    fun theReferrerIsNotKeptOnceOpenRevHasIt() {
+        installFrom("gclid=click-id-1")
+        app.client!!.screen("Home")
+        assertEquals("gclid=click-id-1", installs.single().getJSONObject("install").getString("referrer"))
+        assertFalse(clickIdKept)
+        assertFalse(savedInstall().getJSONObject("facts").has("clickedAt"))
+        // The rest is still there for a link that names the visitor.
+        app.client!!.handleUrl("https://example.com/open?_or_vid=visitor-web-0001")
+        val again = installs.last().getJSONObject("install")
+        assertEquals(2, installs.size)
+        assertEquals(installs.first().getJSONObject("install").getString("id"), again.getString("id"))
+        assertEquals(setOf("id", "installedAt", "updatedAt"), again.keys().asSequence().toSet())
+    }
+
+    @Test
+    fun theReferrerStaysUntilTheReportIsAccepted() {
+        // Without a network, busy, a sign-in page, refused.
+        for (mode in listOf("offline", "503", "html", "202", "403")) {
+            FakeApp().use { phone ->
+                phone.server.mode = mode
+                val play = FakePlay()
+                val times = InstallTimes(phone.loop.time - 60_000, phone.loop.time - 60_000)
+                phone.launch(referrer = play, times = times)
+                play.answer("gclid=click-id-1", false)
+                repeat(2) {
+                    val saved = JSONObject(File(phone.folder, "state.json").readText()).getJSONObject("install")
+                    assertEquals(mode, "gclid=click-id-1", saved.getJSONObject("facts").optString("referrer"))
+                    phone.kill()
+                    phone.launch(referrer = play, times = times)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aReferrerThatAnOlderVersionLeftGoesAtTheNextLaunch() {
+        installFrom("gclid=click-id-1").also { app.client!!.screen("Home") }
+        app.kill()
+        val old = JSONObject(state.readText())
+        old.getJSONObject("install").apply {
+            remove("unanswered")
+            getJSONObject("facts").put("referrer", "gclid=click-id-1")
+        }
+        state.writeText(old.toString())
+        // Still to be sent when the app was updated.
+        val waiting = JSONObject(installs.single().toString())
+        val event = File(app.folder, "events/${Store.key(99, waiting.getString("id"))}.json").apply { writeText(waiting.toString()) }
+        app.server.mode = "offline"
+        app.launch(times = times())
+        assertTrue(savedInstall().getJSONObject("facts").has("referrer"))
+        app.kill()
+        event.delete()
+        app.launch(times = times())
+        assertFalse(clickIdKept)
+    }
+
+    @Test
+    fun aReportFromBeforeTheReferrerWasKnownDoesNotDropIt() {
+        val play = FakePlay()
+        app.launch(referrer = play, times = times())
+        app.server.mode = "offline"
+        play.answer(null, true)
+        app.client!!.setInstallReferrer("gclid=click-id-1")
+        app.server.mode = "ok"
+        app.server.poison = ""
+        app.loop.advance(120_000)
+        assertEquals(listOf("", "gclid=click-id-1"), installs.map { it.getJSONObject("install").optString("referrer") })
+        assertFalse(savedInstall().getJSONObject("facts").has("referrer"))
     }
 
     @Test
