@@ -76,7 +76,7 @@ jobs:
           cd "$RUNNER_TEMP/app/Probe/android"
           ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --console=plain
       - name: Start the emulator
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -86,10 +86,24 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           "$tools/sdkmanager" emulator "$image" < /dev/null > /dev/null
           echo no | "$tools/avdmanager" create avd --name test --package "$image" --device pixel_5
-          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH" && export PATH=$ANDROID_HOME/platform-tools:$PATH
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          # Now and then an emulator has no network for as long as it runs, and the app can't reach OpenRev. So start it again then.
+          reaches_openrev() {
+            for _ in $(seq 1 20); do
+              case "$(timeout 10 adb shell 'printf "GET /e2e/site HTTP/1.0\r\n\r\n" | nc -w 3 10.0.2.2 3999' 2>&1)" in *" 200 "*) return ;; esac
+              sleep 2
+            done
+            return 1
+          }
+          for boot in 1 2 3; do
+            "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator-$boot.log" 2>&1 &
+            timeout 300 adb wait-for-device
+            timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            reaches_openrev && break
+            [ "$boot" -lt 3 ] || { echo "::error::The emulator never reached OpenRev, in three boots"; exit 1; }
+            echo "::warning::The emulator has no network: starting it again"
+            adb emu kill && wait $! || true
+          done
           adb shell input keyevent 82
           adb install "$RUNNER_TEMP/app/Probe/android/app/build/outputs/apk/release/app-release.apk"
       - name: Drive it
@@ -97,7 +111,10 @@ jobs:
         run: node packages/react-native/e2e/drive.mjs android "$RUNNER_TEMP/shots" | tee "$RUNNER_TEMP/drive.log"
       - name: The device's log
         if: ${{ !cancelled() }}
-        run: timeout 30 adb logcat -d > "$RUNNER_TEMP/device.log"
+        run: |
+          # Only for reading along: the tests are over by now.
+          for _ in 1 2 3; do timeout 30 adb wait-for-device logcat -d > "$RUNNER_TEMP/device.log" && exit; sleep 5; done
+          echo "::warning::No log from the device"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
