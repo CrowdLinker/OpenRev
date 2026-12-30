@@ -86,7 +86,8 @@ const REPORTED_FROM = 40;
     /** Views before this one were sent. */
     let sent = api.dropped || 0;
     // Whether an earlier visit is measured, or its consent was taken back, isn't known: start with this one.
-    const session = api.sessionId();
+    // Not the one of api.sessionId(): that can begin a new visit, and nobody may be there.
+    const session = views[views.length - 1][2];
     while (sent < views.length && views[sent][2] !== session) sent++;
     /** By position in `views`. */
     const live: Record<number, Live> = { 0: { ...blank(), before: 0 } };

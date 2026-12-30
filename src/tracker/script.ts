@@ -322,14 +322,14 @@ interface Payload {
   // with a page view. What brought them the first time doesn't count again: neither the referrer nor the tags in the address.
   let hiddenAt = 0;
   /** A timer: they came back, but may only be going through their tabs. */
-  let returning = 0;
+  let returning: number | undefined;
   let referrer = d.referrer || null;
   let oldQuery = "";
   const address = () => (loc.search === oldQuery ? loc.href.replace(oldQuery, "") : loc.href);
   /** They stay, or do something. */
   function newVisit() {
     if (!returning) return;
-    returning = 0;
+    returning = undefined;
     mem.s = lastPage = referrer = null;
     oldQuery = loc.search;
     pageview();
@@ -387,12 +387,13 @@ interface Payload {
   d.addEventListener("visibilitychange", () => {
     if (d.visibilityState === "hidden") {
       flushEngagement();
-      if (returning) clearTimeout(returning);
+      // They only passed by: it's as if they hadn't come back.
+      if (returning) returning = clearTimeout(returning) as unknown as number;
       else hiddenAt = Date.now();
     } else {
       visibleSince = Date.now();
       if (__CONSENT__) checkConsent!();
-      if (returning || (hiddenAt && isOver(hiddenAt) && storedSession() !== pages[pages.length - 1][2])) returning = w.setTimeout(newVisit, 3000);
+      if (hiddenAt && isOver(hiddenAt) && storedSession() !== pages[pages.length - 1][2]) returning = w.setTimeout(newVisit, 3000);
     }
   });
   if (__CONSENT__) ["pageshow", "focus"].forEach((type) => w.addEventListener(type, checkConsent!));

@@ -167,9 +167,23 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
         await v.run(`show(false); dispatchEvent(new PageTransitionEvent("pagehide"))`);
         await v.page().waitForTimeout(3500);
         expect(v.list()).toEqual([`1 pageview ${AD}`]);
+        // The page itself does something, after the tab is hidden again. That's the old visit, as before they passed by.
+        await v.run(`openrev("timer")`);
+        await vi.waitFor(() => expect(v.list().slice(1)).toEqual([`1 goal ${AD}`]), soon);
+        await v.wait(31);
         // And one once they stay.
         await v.run("show(true)");
         await vi.waitFor(() => expect(v.views()).toEqual([`1 pageview ${AD}`, "2 pageview /"]), soon);
+      });
+
+      test.concurrent("begins none when a file loads while someone passes by", async ({ v }) => {
+        await v.open(kind);
+        await v.away(31);
+        await v.page().addScriptTag({ url: `${v.base}/js/script.speed.js` });
+        await v.page().waitForTimeout(300);
+        await v.run("show(false)");
+        await v.page().waitForTimeout(3300);
+        expect(v.views()).toEqual([`1 pageview ${AD}`]);
       });
 
       test.concurrent("goes on with the visit within 30 minutes, and while the page stays in view", async ({ v }) => {
@@ -212,6 +226,15 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
     await vi.waitFor(() => expect(v.views().at(-1)).toBe("4 pageview /b?utm_source=google&gclid=xyz2"), { timeout: 1500 });
     await v.page().waitForTimeout(3300);
     expect(v.views()).toHaveLength(5);
+  });
+
+  test.concurrent("doesn't count the ad again when they go back to the page it led to", async ({ v }) => {
+    await v.open();
+    await v.run(`history.pushState({}, "", "/pricing")`);
+    await vi.waitFor(() => expect(v.views()).toHaveLength(2), soon);
+    await v.away(31);
+    await v.run("history.back()");
+    await vi.waitFor(() => expect(v.views()).toEqual([`1 pageview ${AD}`, "1 pageview /pricing", "2 pageview /"]), { timeout: 1500 });
   });
 
   test.concurrent("a normal website: the next page is in the new visit", async ({ v }) => {

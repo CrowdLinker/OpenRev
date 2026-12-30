@@ -6,7 +6,7 @@ Every session gets a **source** (Google, Hacker News, newsletter…) and a **cha
 
 At the start of each session, from the landing URL and the referrer. A session ends after 30 minutes without activity. UTM tags or a different referrer later in the same session don't change it.
 
-Someone who comes back to a tab that was in the background for more than 30 minutes begins a new session, and its source is **Direct**: the ad or link that opened the tab brought them the first time, not this time ([more](script-reference.md#when-a-visit-ends)). With **Last non-direct touch**, a sale after that is still credited to the ad or link.
+Someone who comes back to a tab that was in the background for more than 30 minutes begins a new session, and its source is **Direct**: the ad or link that opened the tab brought them the first time, not this time ([more](script-reference.md#when-a-visit-ends)). In the browser inside a social app, it's still that app. With **Last non-direct touch**, a sale after that is still credited to the ad or link.
 
 The dashboard shows it in the sources panel: **Channel**, **Referrer**, **Campaign**, **UTM source**, **Medium** and **Ref** tabs.
 
