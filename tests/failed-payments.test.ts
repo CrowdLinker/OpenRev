@@ -392,19 +392,26 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       await failed("dan", "Email", { counts: 0 });
       await failed("fay", "Email", { first_failed_at: Date.now() - 10 * MINUTE });
       const r = await report();
-      expect(r.total).toMatchObject({ people: 5, first_purchase: 1, paid_later: 1, open_people: 2, open_amount: 8700 });
-      expect(r.rows.map((x: any) => [x.value, x.people, x.first_purchase, x.paid_later, x.open_people, x.open_amount, x.reason])).toEqual([
-        ["Email", 2, 1, 0, 1, 2900, "insufficient_funds"],
-        ["Paid Search", 2, 0, 1, 1, 5800, "expired"],
-        ["__unattributed__", 1, 0, 0, 0, 0, "insufficient_funds"],
+      expect(r.total).toMatchObject({ bill_people: 4, bill_paid_later: 1, open_people: 2, open_amount: 8700, first_people: 1, first_paid_later: 0 });
+      expect(r.rows.map((x: any) => [x.value, x.bill_people, x.bill_paid_later, x.open_people, x.open_amount, x.bill_reason, x.first_people, x.first_reason])).toEqual([
+        ["Paid Search", 2, 1, 1, 5800, "expired", 0, null],
+        ["Email", 1, 0, 1, 2900, "insufficient_funds", 1, null],
+        ["__unattributed__", 1, 0, 0, 0, "insufficient_funds", 0, null],
       ]);
       expect(r.reasons).toEqual([
-        { reason: "insufficient_funds", text: "Not enough money on the card or account", people: 3 },
-        { reason: "expired", text: "The card has expired", people: 1 },
-        { reason: null, text: "Not known", people: 1 },
+        { reason: "insufficient_funds", text: "Not enough money on the card or account", bill_people: 3, first_people: 0 },
+        { reason: "expired", text: "The card has expired", bill_people: 1, first_people: 0 },
+        { reason: null, text: "Not known", bill_people: 0, first_people: 1 },
       ]);
       expect((await call(`/api/sites/${siteId}/stats/overview?period=30d`)).json.current).toMatchObject({ revenue: 0, payments: 0, customers: 0 });
       expect((await report("", "7d")).rows).toEqual([]);
+    });
+
+    it("never adds up bills and first purchases, also of one person", async () => {
+      await failed("ann", "Email", { reason: "expired" });
+      await failed("ann", "Email", { kind: "first", status: "paid", reason: "declined" });
+      const r = await report();
+      expect(r.rows).toMatchObject([{ bill_people: 1, bill_paid_later: 0, open_amount: 2900, first_people: 1, first_paid_later: 1, bill_reason: "expired", first_reason: "declined" }]);
     });
 
     it("has the share of refunds next to it, and leaves out sources without either", async () => {
@@ -415,7 +422,7 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       await sale(ANNA, -2000, "refund");
       await sale("visitor-email-1", 2000);
       const r = await report();
-      expect(r.rows.map((x: any) => [x.value, x.people, x.sales, x.refunds, x.refunded_share])).toEqual([["Paid search", 0, 8000, 2000, 0.25]]);
+      expect(r.rows.map((x: any) => [x.value, x.bill_people, x.sales, x.refunds, x.refunded_share])).toEqual([["Paid search", 0, 8000, 2000, 0.25]]);
       expect(r.total).toMatchObject({ sales: 10000, refunds: 2000, refunded_share: 0.2 });
       expect((await report("&group=utm_campaign")).rows[0].value).toBe("spring");
     });

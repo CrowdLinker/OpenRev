@@ -103,13 +103,13 @@ The **Revenue** page has a card with the payments that failed, by channel, sourc
 
 | Column | What it says |
 | --- | --- |
-| **Payment failed** | People whose payment failed and wasn't paid within an hour. Someone whose card failed five times is one person. Those who didn't get through their first purchase are counted below it too |
-| **Paid later** | Of those people, the ones who have paid everything that failed |
-| **Still open** | What people owe for bills of their subscriptions. Someone who gave up at their first purchase owes nothing |
-| **Most common reason** | In plain words, from what the provider says |
+| **Bill failed** | People with a bill of a subscription that failed and wasn't paid within an hour. Someone whose card failed five times is one person |
+| **Paid later** | Of those people, the ones who have paid every bill that failed |
+| **Still open** | What people owe for those bills |
+| **First purchase failed** | People who didn't get through their first purchase, and how many of them bought after all. They owe nothing, so they're never added to the bills |
 | **Refunded** | Refunds ÷ sales in the period. A refund counts on the day it was made, so one of an older sale is in here too |
 
-Failed payments are never part of revenue, MRR or customers. The period is about when a payment failed first. Share links with the Revenue tab show the card too: it has totals, and nobody's name.
+The most common reason is in plain words, from what the provider says. Failed payments are never part of revenue, MRR or customers. The period is about when a payment failed first. Share links with the Revenue tab show the card too: it has totals, and nobody's name.
 
 ## Attribution models
 

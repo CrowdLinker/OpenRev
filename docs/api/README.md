@@ -190,13 +190,13 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 
 | Field | |
 |---|---|
-| `people`, `first_purchase` | People whose payment failed and wasn't paid within an hour, and how many of them at their first purchase only. |
-| `paid_later` | Those who have paid everything that failed. |
+| `bill_people`, `bill_paid_later` | People with a subscription bill that failed and wasn't paid within an hour, and how many of them have paid since. |
 | `open_people`, `open_amount` | People with a bill that's still open, and how much that is. |
+| `first_people`, `first_paid_later` | People whose first purchase failed, and how many of them bought after all. They owe nothing, so don't add them to the bills. |
 | `sales`, `refunds`, `refunded_share` | Of the range, and `refunds` ÷ `sales`. `null` without sales. |
-| `reason`, `reason_text` | The most common reason, such as `insufficient_funds`. |
+| `bill_reason`, `first_reason` | The most common reason, such as `insufficient_funds`. In plain words in `bill_reason_text` and `first_reason_text`. |
 
-`reasons` lists the reasons of everyone with how many `people` have each, `null` when the provider didn't say. `above_limit` counts failed first purchases above 200 a day, which are in no other number. None of this is part of `revenue`.
+`reasons` lists the reasons of everyone with how many people have each (`bill_people`, `first_people`), `null` when the provider didn't say. `above_limit` counts failed first purchases above 200 a day, which are in no other number. None of this is part of `revenue`.
 
 ### `GET /analytics/traced`
 

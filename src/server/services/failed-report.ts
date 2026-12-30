@@ -1,7 +1,7 @@
 import { failedReason } from "../../shared/failed-reasons";
 import type { Database, SqlValue } from "../db/types";
 import { handSiteId } from "./by-hand";
-import { FIRST_PER_DAY, SETTLES_MS } from "./failed-payments";
+import { FIRST_PER_DAY, SETTLES_MS, type FailedKind } from "./failed-payments";
 import type { AttributionModel } from "./sites";
 import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
 
@@ -9,8 +9,9 @@ import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, typ
  * Failed payments and refunds by where the customers came from: how many people's payment failed, how many of them paid
  * later, what's still open, why, and how much of the sales was given back. None of it is revenue.
  *
- * A person counts once in a row, however many of their payments failed, and has paid later when all of those were paid.
- * Only bills can be open: someone who gave up at their first purchase owes nothing.
+ * Bills of subscriptions and first purchases are two things, and nothing here adds them up: a bill is still owed, and
+ * someone who gave up at their first purchase owes nothing. In each of the two, a person counts once in a row, however
+ * many of their payments failed, and has paid later when all of those were paid.
  */
 
 const GROUPS = { channel: "channel", source: "source", utm_campaign: "campaign" } as const;
@@ -19,14 +20,15 @@ export const FAILED_GROUPS = Object.keys(GROUPS) as FailedGroup[];
 export const failedGroup = (v: unknown): FailedGroup => (FAILED_GROUPS.includes(v as FailedGroup) ? (v as FailedGroup) : "channel");
 
 interface Numbers {
-  /** People with a failed payment that wasn't paid within an hour. */
-  people: number;
-  /** Of those, the ones whose first purchase failed, and no bill. */
-  first_purchase: number;
-  paid_later: number;
+  /** People with a bill that failed and wasn't paid within an hour, and those of them who have paid since. */
+  bill_people: number;
+  bill_paid_later: number;
   /** People with a bill that's still open, and what they owe. */
   open_people: number;
   open_amount: number;
+  /** People whose first purchase failed, and those of them who bought after all. */
+  first_people: number;
+  first_paid_later: number;
   /** Sales and refunds of the period, apart from failed payments. */
   sales: number;
   refunds: number;
@@ -38,9 +40,11 @@ export interface FailedRow extends Numbers {
   /** The channel, source or campaign; "" for none, `__unattributed__` without a visit. */
   value: string;
   meta: string | null;
-  /** The reason most of them have. */
-  reason: string | null;
-  reason_text: string | null;
+  /** The most common reason of the bills, and of the first purchases. */
+  bill_reason: string | null;
+  bill_reason_text: string | null;
+  first_reason: string | null;
+  first_reason_text: string | null;
 }
 
 export interface FailedReport {
@@ -51,13 +55,12 @@ export interface FailedReport {
   /** Rows before `limit`. */
   count: number;
   /** Why, for everyone. `reason` is null when the provider didn't say. */
-  reasons: { reason: string | null; text: string; people: number }[];
+  reasons: { reason: string | null; text: string; bill_people: number; first_people: number }[];
   /** Failed first purchases that were only counted: they were above the limit of their day. In no other number. */
   above_limit: number;
 }
 
-const none = (): Numbers => ({ people: 0, first_purchase: 0, paid_later: 0, open_people: 0, open_amount: 0, sales: 0, refunds: 0, refunded_share: null });
-const FAILED = ["people", "first_purchase", "paid_later", "open_people", "open_amount"] as const;
+const none = (): Numbers => ({ bill_people: 0, bill_paid_later: 0, open_people: 0, open_amount: 0, first_people: 0, first_paid_later: 0, sales: 0, refunds: 0, refunded_share: null });
 const share = <T extends Numbers>(n: T): T => ({ ...n, refunded_share: n.sales > 0 ? n.refunds / n.sales : null });
 
 export async function failedReport(db: Database, q: StatsQuery, group: FailedGroup, opts: { limit?: number; now?: number } = {}): Promise<FailedReport> {
@@ -75,16 +78,15 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
   const value = `CASE WHEN s.id IS NOT NULL THEN COALESCE(s.${column}, '') WHEN x.channel IS NOT NULL THEN COALESCE(x.${GROUPS[group]}, '') ELSE '${UNATTRIBUTED}' END`;
   const person = "COALESCE(x.visitor_id, x.customer_id, x.id)";
   /** One row per person first, so that nobody counts twice. */
-  const perPerson = (key: string) => `SELECT ${key} AS value, MAX(s.referrer_domain) AS meta, ${person} AS who, MAX(CASE WHEN x.kind = 'renewal' THEN 1 ELSE 0 END) AS billed,
-       MIN(CASE WHEN x.status = 'paid' THEN 1 ELSE 0 END) AS paid, SUM(CASE WHEN x.status = 'open' AND x.kind = 'renewal' THEN x.value ELSE 0 END) AS owed ${from} GROUP BY 1, 3`;
-  const count = (key: string) => `SELECT value, MAX(meta) AS meta, COUNT(*) AS people, SUM(1 - billed) AS first_purchase, SUM(paid) AS paid_later, SUM(CASE WHEN owed > 0 THEN 1 ELSE 0 END) AS open_people, SUM(owed) AS open_amount
-       FROM (${perPerson(key)}) p GROUP BY value`;
-  type Counted = Record<(typeof FAILED)[number], number> & { value: string; meta: string | null };
+  const count = (key: string) => `SELECT value, kind, MAX(meta) AS meta, COUNT(*) AS people, SUM(paid) AS paid_later, SUM(CASE WHEN owed > 0 THEN 1 ELSE 0 END) AS open_people, SUM(owed) AS open_amount
+       FROM (SELECT ${key} AS value, x.kind AS kind, ${person} AS who, MAX(s.referrer_domain) AS meta, MIN(CASE WHEN x.status = 'paid' THEN 1 ELSE 0 END) AS paid,
+                    SUM(CASE WHEN x.status = 'open' AND x.kind = 'renewal' THEN x.value ELSE 0 END) AS owed ${from} GROUP BY 1, 2, 3) p GROUP BY value, kind`;
+  type Counted = { value: string; kind: FailedKind; meta: string | null; people: number; paid_later: number; open_people: number; open_amount: number };
 
   const [byGroup, everyone, reasonRows, money, days] = await Promise.all([
     db.all<Counted>(count(value), params),
     db.all<Counted>(count("'all'"), params),
-    db.all<{ value: string; reason: string | null; people: number }>(`SELECT ${value} AS value, x.reason, COUNT(DISTINCT ${person}) AS people ${from} GROUP BY 1, 2`, params),
+    db.all<{ value: string; kind: FailedKind; reason: string | null; people: number }>(`SELECT ${value} AS value, x.kind, x.reason, COUNT(DISTINCT ${person}) AS people ${from} GROUP BY 1, 2, 3`, params),
     // Like every report about revenue: credited to a visit of the website, or to a source that was named by hand.
     db.all<{ value: string; meta: string | null; sales: number; refunds: number }>(
       `SELECT CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(s.${column}, '') END AS value, MAX(s.referrer_domain) AS meta,
@@ -102,16 +104,20 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
   const rows = new Map<string, FailedRow>();
   const rowOf = (key: string, meta: string | null) => {
     let row = rows.get(key);
-    if (!row) rows.set(key, (row = { value: key, meta: null, reason: null, reason_text: null, ...none() }));
+    if (!row) rows.set(key, (row = { value: key, meta: null, bill_reason: null, bill_reason_text: null, first_reason: null, first_reason_text: null, ...none() }));
     row.meta ??= meta;
     return row;
   };
-  for (const r of byGroup) {
-    const row = rowOf(r.value, r.meta);
-    for (const k of FAILED) row[k] = Number(r[k]);
-  }
+  const add = (to: Numbers, r: Counted) =>
+    Object.assign(
+      to,
+      r.kind === "renewal"
+        ? { bill_people: Number(r.people), bill_paid_later: Number(r.paid_later), open_people: Number(r.open_people), open_amount: Number(r.open_amount) }
+        : { first_people: Number(r.people), first_paid_later: Number(r.paid_later) },
+    );
+  for (const r of byGroup) add(rowOf(r.value, r.meta), r);
   const total = none();
-  for (const k of FAILED) total[k] = Number(everyone[0]?.[k] ?? 0);
+  for (const r of everyone) add(total, r);
   for (const r of money) {
     const [sales, refunds] = [Number(r.sales), Number(r.refunds)];
     total.sales += sales;
@@ -121,20 +127,25 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
     Object.assign(rowOf(r.value, r.meta), { sales, refunds });
   }
 
-  const reasons = new Map<string | null, number>();
+  const reasons = new Map<string | null, { bill_people: number; first_people: number }>();
   const most = new Map<string, number>();
   // Of two that are as common, always the same one.
   for (const r of reasonRows.sort((a, b) => (a.reason ?? "").localeCompare(b.reason ?? ""))) {
     const people = Number(r.people);
-    reasons.set(r.reason, (reasons.get(r.reason) ?? 0) + people);
+    const kind = r.kind === "renewal" ? "bill" : "first";
+    const sum = reasons.get(r.reason) ?? { bill_people: 0, first_people: 0 };
+    sum[`${kind}_people`] += people;
+    reasons.set(r.reason, sum);
     const row = rows.get(r.value);
-    if (row && r.reason && people > (most.get(r.value) ?? 0)) {
-      most.set(r.value, people);
-      Object.assign(row, { reason: r.reason, reason_text: failedReason(r.reason) });
+    const key = `${kind}:${r.value}`;
+    if (row && r.reason && people > (most.get(key) ?? 0)) {
+      most.set(key, people);
+      row[`${kind}_reason`] = r.reason;
+      row[`${kind}_reason_text`] = failedReason(r.reason);
     }
   }
 
-  const sorted = [...rows.values()].sort((a, b) => Number(a.value === UNATTRIBUTED) - Number(b.value === UNATTRIBUTED) || b.people - a.people || b.refunds - a.refunds || a.value.localeCompare(b.value));
+  const sorted = [...rows.values()].sort((a, b) => Number(a.value === UNATTRIBUTED) - Number(b.value === UNATTRIBUTED) || b.bill_people - a.bill_people || b.first_people - a.first_people || b.refunds - a.refunds || a.value.localeCompare(b.value));
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 1000);
   return {
     group,
@@ -142,7 +153,9 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
     total: share(total),
     rows: sorted.slice(0, limit).map(share),
     count: sorted.length,
-    reasons: [...reasons].map(([reason, people]) => ({ reason, text: failedReason(reason), people })).sort((a, b) => Number(a.reason === null) - Number(b.reason === null) || b.people - a.people),
+    reasons: [...reasons]
+      .map(([reason, n]) => ({ reason, text: failedReason(reason), ...n }))
+      .sort((a, b) => Number(a.reason === null) - Number(b.reason === null) || b.bill_people - a.bill_people || b.first_people - a.first_people),
     above_limit: days.reduce((n, d) => n + Number(d.n), 0),
   };
 }
