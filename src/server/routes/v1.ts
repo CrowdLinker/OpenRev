@@ -19,6 +19,7 @@ import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { errorAccess } from "../services/error-health";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
@@ -236,6 +237,12 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     return ok(c, await stats.timeseries(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
+  });
+
+  app.get("/analytics/timing", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await timingReport(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: true });
   });
 
   app.get("/analytics/realtime", async (c) => {

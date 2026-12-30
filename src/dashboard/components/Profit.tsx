@@ -102,28 +102,29 @@ export function ProfitStrip() {
       </div>
     );
   }
-  if (!data) return null;
-  const t = data.totals;
+  // Until the numbers are there, others that nobody sees keep their room: on a phone they take several lines.
+  const t = data?.totals ?? { cost: 1_234_500, profit: 12_345_600, roas: 4.56, cost_per_customer: 2_345 };
+  const currency = data?.currency ?? meta.site.currency;
   const item = (label: string, value: ReactNode, hint?: string, tone?: string) => (
-    <span className="whitespace-nowrap" title={hint}>
+    <span className={cx("whitespace-nowrap", !data && "invisible")} title={hint}>
       {label} <b className={cx("font-semibold text-zinc-900 tabular dark:text-zinc-100", tone)}>{value}</b>
     </span>
   );
   return (
-    <div className={cx("mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-zinc-100 px-4 pt-3 text-sm text-zinc-500 dark:border-zinc-800", loading && "opacity-50")}>
-      {!data.costs_included ? (
+    <div className={cx("mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-zinc-100 px-4 pt-3 text-sm text-zinc-500 dark:border-zinc-800", data && loading && "opacity-50")}>
+      {data && !data.costs_included ? (
         <FilterNote filters={data.unmatched_filters} />
-      ) : !t.cost && data.costs_left_out ? null : !t.cost ? (
+      ) : !t.cost && data?.costs_left_out ? null : !t.cost ? (
         <span className="text-xs">No costs in this period.</span>
       ) : (
         <>
-          {item("Costs", money(t.cost, data.currency))}
-          {item("Profit", money(t.profit, data.currency), "Net revenue less costs", profitTone(t.profit))}
+          {item("Costs", money(t.cost, currency))}
+          {item("Profit", money(t.profit, currency), "Net revenue less costs", profitTone(t.profit))}
           {item("Return", times(t.roas), "All net revenue for each unit of costs")}
-          {item("Cost per new customer", t.cost_per_customer === null ? "–" : money(t.cost_per_customer, data.currency), "Costs ÷ everyone who paid for the first time")}
+          {item("Cost per new customer", t.cost_per_customer === null ? "–" : money(t.cost_per_customer, currency), "Costs ÷ everyone who paid for the first time")}
         </>
       )}
-      <LeftOut data={data} />
+      {data && <LeftOut data={data} />}
       {(!isPublic || meta.sections?.includes("revenue")) && (
         <Link href="/revenue" className="ml-auto text-xs font-medium text-brand-600 hover:underline">
           By channel and campaign →
@@ -185,7 +186,10 @@ export function Profit({ version = 0 }: { /** Changes when costs did. */ version
       </div>
       <ErrorBox error={error} />
       {loading && !data ? (
-        <Spinner />
+        // About the room that the numbers and a handful of channels take.
+        <div className="min-h-[720px] md:min-h-[460px]">
+          <Spinner />
+        </div>
       ) : !data || !t ? null : !data.costs_included ? (
         <FilterNote filters={data.unmatched_filters} />
       ) : !t.cost ? (

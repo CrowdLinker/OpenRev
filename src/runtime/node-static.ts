@@ -6,8 +6,9 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
-import type { AppEnv } from "../server/context";
+import { publicUrl, type AppEnv } from "../server/context";
 import { isDashboardRoute, withBaseHref } from "../server/lib/base-path";
+import { withDemoPage } from "../server/lib/demo-page";
 import { pagePolicy } from "../server/lib/page-policy";
 
 export function staticFiles(root: string): MiddlewareHandler<AppEnv> {
@@ -26,7 +27,8 @@ export function staticFiles(root: string): MiddlewareHandler<AppEnv> {
     if (!existsSync(indexPath)) return c.text("Not found", 404);
     const html = readFileSync(indexPath, "utf8");
     c.header("Content-Security-Policy", await pagePolicy(html, c.req.path));
-    return c.html(withBaseHref(html, c.get("basePath") ?? ""));
+    const demo = c.get("rt")?.config.demoPage;
+    return c.html(withBaseHref(demo ? withDemoPage(html, demo, publicUrl(c)) : html, c.get("basePath") ?? ""));
   };
   return async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();

@@ -8,13 +8,14 @@
 | Goal completed | A visitor completes the chosen goal | Goal, source, location, visitor |
 | Traffic spike | A source sends ≥ N× (default 4×) its usual hourly visitors, with at least M visitors (default 20) | Source, visitors last hour vs. average, landing page |
 | Daily / weekly digest | At the chosen hour in the website timezone (weekly: Mondays) | Visitors, revenue, payments, conversion rate, revenue/visitor, top sources — compared with the previous period. The weekly one also says [why the week was better or worse](#the-weekly-digest) |
+| New answer to a form | A visitor answers a [form](forms.md). You can pick one form, only low scores, or only one option | Form, what was picked, source and page. What people wrote only if you turn that on |
 | New problem (Site Health) | A check finds something new that is wrong, at most every 6 hours | What is wrong and what to do ([Site Health](site-health.md)). Nothing about revenue |
 
 Use **Send test** to check a destination. The last 50 deliveries (and errors) are listed under the alerts. Admins
-without **Can see revenue** don't see the deliveries of payment alerts there, since they carry the amount.
+without **Can see revenue** don't see the deliveries of payment alerts there, since they carry the amount, nor those of alerts with answers from buyers.
 
 New sale / refund alerts and digests send revenue wherever they go, so only members who can see revenue can set them
-up, change, pause or test them. The [weekly email for yourself](#the-weekly-digest) is the exception, since it follows your own permission. Admins without it can still add goal, traffic spike and Site Health alerts, and delete any alert.
+up, change, pause or test them. The [weekly email for yourself](#the-weekly-digest) is the exception, since it follows your own permission. Admins without it can still add goal, answer, traffic spike and Site Health alerts, and delete any alert.
 
 Limits, so that alerts can't be used to flood an inbox or a channel:
 
@@ -22,7 +23,21 @@ Limits, so that alerts can't be used to flood an inbox or a channel:
   [`ALERT_EMAILS_MEMBERS_ONLY`](../self-hosting/configuration.md#email) so they can only belong to people who can see the website;
 - **Send test** waits once the alert was sent 5 times in the last 10 minutes (tests and real alerts both count);
 - a goal alert is sent up to 30 times an hour. The 30th says that more are paused until the hour is up; the dashboard
-  still counts every completion. Goals come from the public tracker, so without this anyone could trigger them.
+  still counts every completion. Goals come from the public tracker, so without this anyone could trigger them;
+- alerts about answers have the same limit, and the next alert after the hour says how many answers were left out.
+
+## New answers
+
+Each answer is sent once, when the visitor finishes the form or closes it halfway.
+
+- **Only low scores** are 0 to 6 on a scale to 10, and 1 or 2 stars.
+- **Include written text** is off at first: the alert then only says that there is text. With it on, what visitors
+  wrote goes to the channel, and OpenRev can't delete it there later. In messages, addresses in it aren't links.
+- Email alerts follow who may read [single answers](forms.md#who-sees-what). Viewers who may not only get the form's
+  name. On a form that only buyers see, members without **Can see revenue** get no email.
+- An alert set up by an admin without **Can see revenue** never has answers from forms that only buyers see. One set up
+  by someone who can see revenue has them, so only members who can see revenue can change, pause or test it.
+- Other addresses, Slack, Discord, Telegram and webhooks get the whole alert.
 
 ## The weekly digest
 
@@ -95,7 +110,7 @@ Recipients who are members of the website without it:
 - get digests without revenue: visitors and the top sources by visitors, with no revenue, payments, conversion rate,
   revenue per visitor or customers. The weekly digest then explains the change in visitors, and doesn't mention sales
   without a source or payment providers;
-- get goal, traffic spike and Site Health alerts as usual.
+- get goal, traffic spike and Site Health alerts as usual, and [new answers](#new-answers) except to forms that only buyers see.
 
 Other recipients get every alert in full: owners, members with **Can see revenue**, and addresses that aren't members
 of the website. When members change their account email, their address in the website's email alerts changes with it.
@@ -125,7 +140,24 @@ recipient of a payment alert can see revenue, **Send test** says so.
 
 In a weekly digest, `data` also has `explanation` (the sentences) and `look_at` (`text` and `url` of each).
 
-Events: `payment.created`, `payment.refunded`, `goal.completed`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
+For `form.answered`, `data` looks like this. `text` is only there when written text is included, and is exactly what a
+visitor wrote: treat it as untrusted.
+
+```json
+{
+  "form": { "id": "k3v9…", "name": "How did you hear about us?" },
+  "answer_id": "5f0c…",
+  "finished": true,
+  "page": "/pricing",
+  "source": "Google",
+  "channel": "Organic Search",
+  "visitor_id": "…",
+  "answers": [{ "question": "How did you hear about us?", "picked": ["Podcast"], "score": null, "has_text": false }],
+  "left_out": 0
+}
+```
+
+Events: `payment.created`, `payment.refunded`, `goal.completed`, `form.answered`, `traffic.spike`, `health.problems`, `health.recovered`, `digest`, `test`. Use it with Zapier, Make, n8n or your own backend.
 
 These calls aren't signed, and one that fails isn't sent again. So put a long secret in the address, like
 `https://example.com/hooks/openrev?key=LONG-SECRET`, and refuse every call without it. Before you act on a payment, look

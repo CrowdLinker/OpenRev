@@ -78,6 +78,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/breakdown/source?period=today", ["dashboard", "revenue"]],
     ["/breakdown/goal?period=today", ["dashboard"]],
     ["/goals/signup/properties?period=today", ["dashboard"]],
+    ["/timing?period=today", ["dashboard"]],
     ["/live", ["dashboard"]],
     ["/search-keywords?period=today", ["dashboard"]],
     ["/notes?period=today", ["dashboard"]],

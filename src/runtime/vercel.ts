@@ -14,10 +14,11 @@ import { createApp } from "../server/app";
 import type { Runtime } from "../server/context";
 import { ensureMigrated } from "../server/db/migrations";
 import { postgresDatabase, statementTimeoutFromEnv } from "../server/db/postgres";
-import { basePathConfigFromEnv, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
+import { basePathConfigFromEnv, configuredPublicUrl, isDashboardRoute, requestBasePath, withBaseHref } from "../server/lib/base-path";
 import { pagePolicy } from "../server/lib/page-policy";
 import { isReportPath, REPORT_HEADERS } from "../server/lib/seller-report";
 import type { Database } from "../server/db/types";
+import { demoPageFromEnv, withDemoPage } from "../server/lib/demo-page";
 import { adsConfigFromEnv } from "../server/lib/ad-ids";
 import { googleOAuthConfigFromEnv } from "../server/lib/google";
 import { safeEqual } from "../server/lib/crypto";
@@ -75,6 +76,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
   const indexHtml = opts.indexHtml !== undefined ? opts.indexHtml : BUILT_INDEX_HTML;
   const prefixConfig = basePathConfigFromEnv(env);
   const proxyAuth = proxyAuthConfigFromEnv(env);
+  const demoPage = demoPageFromEnv(env);
   // A small pool per instance; idle connections close so Neon's compute can scale to zero.
   const open = opts.openDatabase ?? ((url: string) =>
       postgresDatabase(url, { max: Number(env.DATABASE_POOL_SIZE || 5), idleTimeout: 30, statementTimeout: statementTimeoutFromEnv(env) }));
@@ -101,6 +103,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
           jobsWait: !runsOften(env.CRON_SCHEDULE),
           siteChecksOff: env.SITE_CHECKS?.trim().toLowerCase() === "off",
           demoMode: env.DEMO_MODE === "true",
+          demoPage,
           // Vercel sets X-Forwarded-For to the visitor's address, replacing whatever the browser sent.
           trustProxy: true,
           ...prefixConfig,
@@ -161,7 +164,7 @@ export function createVercelHandler(opts: VercelHandlerOptions = {}) {
     // Public share pages may be embedded in other sites.
     if (!path.startsWith("/share/")) headers["X-Frame-Options"] = "DENY";
     if (isReportPath(path)) Object.assign(headers, REPORT_HEADERS);
-    return new Response(request.method === "HEAD" ? null : withBaseHref(indexHtml, basePath), { headers });
+    return new Response(request.method === "HEAD" ? null : withBaseHref(withDemoPage(indexHtml, demoPage, configuredPublicUrl(env.PUBLIC_URL, basePath) ?? new URL(request.url).origin + basePath), basePath), { headers });
   }
 
   async function fetch(request: Request): Promise<Response> {
