@@ -7,9 +7,9 @@ import type { Database } from "../src/server/db/types";
 import { mergeMonths, mergeSmall, MIN_CUSTOMERS, namesSomeone, type SellerReport } from "../src/server/lib/seller-report";
 import { createUser } from "../src/server/services/auth";
 import { encryptConfig } from "../src/server/services/integrations";
-import { linkSubscription } from "../src/server/services/payments";
+import { linkSubscription, recordPayment } from "../src/server/services/payments";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
-import { invalidateSite } from "../src/server/services/sites";
+import { getSite, invalidateSite } from "../src/server/services/sites";
 import { makeRoom } from "../src/server/services/raw-rows";
 import { fillSite, fullRuntime, rollUpAll } from "./rollup-data";
 import { pgliteDb } from "./pglite";
@@ -284,6 +284,42 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     // Marks of this check don't count for a report made without one.
     const again = await s.make();
     expect(again.data.evidence).toEqual([{ kind: "signed", share: 100 }]);
+  });
+
+  it("no longer calls a payment found at the provider when a webhook changes its amount", async () => {
+    const s = await setup(make);
+    await s.connect("i1", "stripe", { webhookSecret: "whsec_x", apiKey: "rk_live_x" });
+    const site = (await getSite(s.rt.db, s.site))!;
+    const refund = (i: number, amount: number) =>
+      recordPayment(s.rt, site, { provider: "stripe", transactionId: `refund_ch_${i}`, type: "refund", amount, currency: "USD", timestamp: at("2026-02-12"), customerId: `cus_c${i}`, cumulative: true, receivedVia: "webhook" });
+    const charge = (i: number, amount_refunded: number, livemode: boolean) => ({ id: `ch_${i}`, amount_refunded, currency: "usd", customer: `cus_c${i}`, created: at("2026-02-10") / 1000, livemode });
+    let charges = [charge(0, 100, true), charge(1, 100, true), charge(2, 100, false)];
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => Response.json({ data: String(url instanceof Request ? url.url : url).includes("/charges") ? charges : [], has_more: false }));
+    const lookUp = async () => {
+      const r = await s.start();
+      for (let done = false; !done; ) done = (await s.owner(`${s.reports}/${r.id}/checks/i1`, {})).json.check.done;
+      return r.id as string;
+    };
+    const marks = async () => (await s.rt.db.all<{ checked_as: string | null }>("SELECT checked_as FROM payments WHERE type = 'refund' ORDER BY transaction_id")).map((p) => p.checked_as);
+    for (let i = 0; i < 6; i++) await s.pay({ id: `in_${i}`, day: "2026-02-10", who: `c${i}` });
+    for (let i = 0; i < 3; i++) await refund(i, 100);
+    await refund(0, 200);
+    expect(await marks()).toEqual([null, null, null]); // never looked up
+    await refund(0, 100);
+
+    const id = await lookUp();
+    expect(await marks()).toEqual(["plain", "plain", "test"]);
+    await refund(1, 100); // the same again
+    await refund(0, 900);
+    await refund(2, 900); // still a test
+    expect(await marks()).toEqual(["different", "plain", "test"]);
+    const { data } = await s.freeze(id);
+    expect(data.checks[0].not_found).toBe(6); // the sales: the provider did list the refunds
+    expect(data.providers[0].found).toBe(2); // not the changed one
+
+    charges = [charge(0, 900, true), charge(1, 100, true), charge(2, 900, false)];
+    await lookUp();
+    expect(await marks()).toEqual(["plain", "plain", "test"]);
   });
 
   it("tells for how much of the linked money the provider holds the same visitor id", async () => {
