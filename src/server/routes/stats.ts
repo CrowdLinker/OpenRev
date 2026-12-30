@@ -13,6 +13,7 @@ import { hasCosts } from "../services/costs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
@@ -275,7 +276,7 @@ export function statsRoutes() {
   app.get("/health", async (c) => {
     shared(c, "health");
     const site = c.get("site");
-    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff })) });
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("isPublic") ? undefined : c.get("role"), site, !!c.get("apiKey")), checksOff: c.get("rt").config.siteChecksOff })) });
   });
 
   app.get("/search-keywords", async (c) => {

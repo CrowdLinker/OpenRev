@@ -18,7 +18,7 @@ const VISITOR = "visitor-laptop";
 /** Everything a visitor id or something the person wrote is stored in, but test payments: those may keep the ids of the test for 30 days. */
 const TABLES = [
   "visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "installs",
-  "replay_recordings", "heat_views", "heat_pictures", "form_responses", "form_answers",
+  "replay_recordings", "heat_views", "heat_pictures", "form_responses", "form_answers", "error_visits", "error_days",
 ];
 
 /**
@@ -48,7 +48,7 @@ describe.each([
     rt = { ...(await testRuntime(db)), waitUntil: (p) => void later.push(p) };
     rt.replay = { store: { put: async () => {}, get: async () => null, delete: async () => {} }, kind: "folder", prefix: "" };
     const id = `steps-${++n}`;
-    const settings = { appIds: ["com.example.app"], replay: { enabled: true, heatmaps: true, sample: 100 } };
+    const settings = { appIds: ["com.example.app"], replay: { enabled: true, heatmaps: true, sample: 100 }, errors: true };
     await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, 'example.com', 'Example', 'UTC', 'USD', ?, 0)", [id, JSON.stringify(settings)]);
     site = (await getSite(db, id))!;
     formId = (await createForm(db, id, { name: "Heard", config: { questions: [{ id: "more", type: "long", title: "Anything else?" }] } })).id;
@@ -75,6 +75,7 @@ describe.each([
     "the first page view of a new visit": () => send({ sessionId: `session-later-${n}` }),
     "a goal": () => send({ type: "goal", name: "signup" }),
     "a click on a link": () => send({ type: "outbound", url: "https://other.example/" }),
+    "an error on a page": () => send({ type: "errors", errors: [{ kind: "error", message: "No cart for Jane", file: "https://example.com/shop.js", line: 7 }] }),
     "a success page": () => send({ type: "payment", ref: "cs_jane" }),
     "a success page with an email": () => send({ type: "payment", email: JANE }),
     "identify in the browser": () => send({ type: "identify", userId: "usr-jane", email: JANE, props: { name: "Jane Doe" } }),

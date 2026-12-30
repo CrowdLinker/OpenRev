@@ -5,7 +5,7 @@ import { oneLine, unlinked } from "../lib/plain";
 import { localParts, resolveRange, zonedTime, type ResolvedRange } from "../lib/time";
 import { NO_SOURCE, risingSource, whyRevenue, whyVisitors, type Group, type Kind, type MoneyWeeks, type Part, type PastWeek, type VisitorWeeks, type Why } from "../lib/why";
 import { getProvider } from "../providers";
-import { describe, type Found, type ProblemRow } from "./health";
+import { describe, forAnyone, type Found, type ProblemRow } from "./health";
 import { SET_BY_HAND } from "./match";
 import { rangeNotes } from "./rollup-reports";
 import { setupSteps } from "./setup";
@@ -167,7 +167,7 @@ async function healthLook(db: Database, site: Site, since: number, url?: string)
   const row = rows[0];
   if (!row) return [];
   const found: Found = { kind: row.kind, target: row.target, level: row.level, visits: n(row.visits), revenue: 0, detail: JSON.parse(row.detail) };
-  const title = unlinked(oneLine(describe(found, site.timezone).title));
+  const title = unlinked(oneLine(describe(forAnyone(found), site.timezone).title));
   const total = n(row.total);
   return [{ text: total === 1 ? `Site Health found a new problem: ${title}.` : `Site Health found ${total} new problems. The first: ${title}.`, url }];
 }
