@@ -67,6 +67,21 @@ describe("who is still paying", () => {
     expect(after([], 200)).toEqual({ 1: "left", 2: "left", 3: "left", 6: "left", 12: "too_early" });
   });
 
+  it("a second subscription next to the first one says nothing until it's renewed", () => {
+    const now = T0 + 380 * DAY;
+    const both = (second: ReturnType<typeof paid>, first = paid([0])) => {
+      const subs = [buildSubscription("a", first, now), buildSubscription("b", second, now)];
+      return RETENTION_MONTHS.map((m) => standingAt(subs, markOf(T0, m), now));
+    };
+    // The first one ended, and the one of day 10 was renewed on day 40.
+    expect(both(paid([10, 40]))).toEqual(["not_asked", "paying", "left", "left", "left"]);
+    expect(both(paid([10], every("year")))).toEqual(["not_asked", "not_asked", "not_asked", "not_asked", "not_asked"]);
+    // The first one was renewed.
+    expect(both(paid([10], every("year")), paid([0, 31])).slice(0, 3)).toEqual(["paying", "not_asked", "not_asked"]);
+    // Two days before the end of the first one: they moved to a yearly plan.
+    expect(both(paid([28], every("year")))).toEqual(["paying", "paying", "paying", "paying", "paying"]);
+  });
+
   it("someone who moves to another subscription stays", () => {
     const now = T0 + 200 * DAY;
     const subs = [buildSubscription("old", paid([0, 31]), now), buildSubscription("new", paid([70, 100, 131, 161, 192]), now)];
@@ -272,6 +287,46 @@ describe.each([
     expect(r.rows.map((v) => [v.value, v.channel, v.customers, v.cost])).toEqual([["Google", null, 3, 20_000]]);
   });
 
+  it("counts a renewal towards the costs that only names its subscription, and a refund of it too", async () => {
+    const back = async (who: { visitor?: null; session?: null }) => {
+      const s = await website();
+      s.visit("ann", 70, google);
+      s.pay("ann", 70);
+      s.pay("ann", 40, { type: "renewal", ...who });
+      s.pay("ann", 10, { type: "renewal", tx: "last", ...who });
+      await s.save();
+      expect((await call(`/api/sites/${s.id}/costs`, { date: dayOf(NOW - 71 * DAY), amount: 58, source: "Google", channel: "Paid Search" })).status).toBe(200);
+      const before = await s.report("source");
+      s.pay("ann", 5, { type: "refund", amount: -2900, refundOf: "last", ...who });
+      s.pay("ann", 4, { type: "refund", amount: -2900, ...who });
+      const after = await s.report("source");
+      for (const r of [before, after]) expect(r.total).toMatchObject({ customers: 1, paid_back: r.rows[0].paid_back, payback_days: r.rows[0].payback_days });
+      return [before, after].map((r) => [r.rows[0].paid_back, r.rows[0].payback_days]);
+    };
+    const known = await back({});
+    expect(known).toEqual([[1.5, 30], [0.5, null]]);
+    expect(await back({ visitor: null, session: null })).toEqual(known);
+  });
+
+  it("finds a connected campaign by its name and by its tag", async () => {
+    const s = await website();
+    for (const [who, campaign] of [["ann", "brand"], ["ben", "other"]]) {
+      s.visit(who, 70, { ...google, campaign });
+      s.monthly(who, 70, 3);
+    }
+    await s.save();
+    await rt.db.run("UPDATE sessions SET ad_platform = 'google_ads', campaign_id = '1' WHERE id = ?", [`${s.id}-ann`]);
+    await rt.db.run("INSERT INTO ad_accounts (site_id, ad_platform, account_id, currency, timezone, config, created_at) VALUES (?, 'google_ads', '1', 'USD', 'UTC', 'x', 1)", [s.id]);
+    await rt.db.run("INSERT INTO ad_names (site_id, ad_platform, level, id, name) VALUES (?, 'google_ads', 'campaign', '1', 'Brand 2026')", [s.id]);
+    const by = async (op: Filter["op"], value: string) => (await s.report("utm_campaign", { filters: [{ dim: "utm_campaign", op, values: [value] }] })).rows.map((r) => [r.value, r.customers]);
+    expect((await s.report("utm_campaign")).rows.map((r) => r.value).sort()).toEqual(["Brand 2026", "other"]);
+    expect(await by("is", "Brand 2026")).toEqual([["Brand 2026", 1]]);
+    expect(await by("is", "brand")).toEqual([["Brand 2026", 1]]);
+    expect(await by("is_not", "Brand 2026")).toEqual([["other", 1]]);
+    // Other filters still go by the visit.
+    expect((await s.report("utm_campaign", { filters: [{ dim: "utm_campaign", op: "is", values: ["Brand 2026"] }, { dim: "country", op: "is", values: ["DE"] }] })).rows).toEqual([]);
+  });
+
   it("reads tens of thousands of payments in pages, each by the index on time", async () => {
     const s = await website();
     s.visit("one", 50, x);
@@ -296,7 +351,8 @@ describe.each([
     expect(r.total).toMatchObject({ customers: 10_101, subscribers: 10_101 });
     expect(month(r.total, 1)).toMatchObject({ asked: 10_101, still_paying: 1 });
     const pages = seen.filter((v) => /LIMIT 5000/.test(v.sql));
-    expect(pages).toHaveLength(6);
+    // Once, not again for the subscriptions.
+    expect(pages).toHaveLength(3);
     if (_name === "pglite" || _name === "postgres") return;
     for (const { sql, params } of [...pages, ...seen.filter((v) => /FROM sessions/.test(v.sql))]) {
       const plan = (await rt.db.all<{ detail: string }>("EXPLAIN QUERY PLAN " + sql, params as never)).map((v) => v.detail).join("\n");

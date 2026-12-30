@@ -153,16 +153,21 @@ const emptySums = (value: string, channel: string | null = null, meta: string | 
   value, channel, meta, ad: null, campaigns: new Set(), first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, app: { installs: 0, revenue: 0, customers: 0 }, byAge: new Map(),
 });
 
-function numbersOf(s: Sums): ProfitNumbers {
-  const revenue = s.first + s.renewal - s.refunds;
+/** What customers paid, by days since their first payment, against what they cost. */
+export function paybackOf(byAge: ReadonlyMap<number, number>, cost: number): { later: number; paid_back: number | null; payback_days: number | null } {
   let later = 0;
   let payback: number | null = null;
-  for (const [age, amount] of [...s.byAge].sort((a, b) => a[0] - b[0])) {
+  for (const [age, amount] of [...byAge].sort((a, b) => a[0] - b[0])) {
     later += amount;
-    if (payback === null && s.cost > 0 && later >= s.cost) payback = age;
+    if (payback === null && cost > 0 && later >= cost) payback = age;
   }
   // Refunds since then may have taken it below again.
-  if (later < s.cost) payback = null;
+  return { later, paid_back: cost > 0 ? later / cost : null, payback_days: later < cost ? null : payback };
+}
+
+function numbersOf(s: Sums): ProfitNumbers {
+  const revenue = s.first + s.renewal - s.refunds;
+  const { later, ...payback } = paybackOf(s.byAge, s.cost);
   return {
     revenue,
     new_revenue: s.first,
@@ -175,8 +180,7 @@ function numbersOf(s: Sums): ProfitNumbers {
     new_customers: s.customers,
     cost_per_customer: s.cost > 0 && s.customers > 0 ? Math.round(s.cost / s.customers) : null,
     new_customers_revenue: later,
-    paid_back: s.cost > 0 ? later / s.cost : null,
-    payback_days: payback,
+    ...payback,
   };
 }
 
@@ -240,13 +244,23 @@ export function adNaming(accounts: { ad_platform: AdPlatform }[], names: Map<str
   return { campaigns, visitsOf, named };
 }
 
+/** Filters by channel, source and campaign go by the names a report shows, so they're applied to its rows. The rest only visits know. */
+export const splitFilters = (filters: Filter[]) => ({ own: filters.filter((x) => x.dim in COST_FIELDS), others: filters.filter((x) => !(x.dim in COST_FIELDS)) });
+
+/** Whether a visit that went through `named` fits those filters: a campaign by its name or its tag. */
+export const fitsFilters = (r: Pick<Tagged, "channel" | "source" | "campaign" | "tag">, own: Filter[]): boolean =>
+  own.every((x) => {
+    if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
+    const either = [matches(r.campaign, x), matches(r.tag, x)];
+    return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
+  });
+
 export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean; /** False: only the money. Then `visitors` and `note` mean nothing. */ visits?: boolean } = {}): Promise<ProfitReport> {
   if (!includesRevenue(q)) throw new Error("Costs are only for viewers who see revenue");
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
-  // Channel, source and campaign are filtered here, the same way for costs and payments. The rest only visits know.
-  const own = q.filters.filter((x) => x.dim in COST_FIELDS);
-  const others = q.filters.filter((x) => !(x.dim in COST_FIELDS));
+  // The same way for costs and payments.
+  const { own, others } = splitFilters(q.filters);
   const unmatched = [...new Set(others.map((x) => x.dim as string))];
   const f = sessionFilterSql(others);
   const join = others.length ? "JOIN" : "LEFT JOIN";
@@ -282,12 +296,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   }
   const ads = [...merged.values()];
   const { campaigns, visitsOf, named } = adNaming(accounts, names);
-  const tagged = (r: Paid, x: Filter) => {
-    if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
-    const either = [matches(r.campaign, x), matches(r.tag ?? null, x)];
-    return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
-  };
-  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && own.every((x) => tagged(r, x)));
+  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && fitsFilters(r, own));
   const ids = level === "campaign" ? "s.ad_platform, s.campaign_id" : `s.ad_platform, s.campaign_id, s.ad_group_id${level === "ad" ? ", s.ad_id" : ""}`;
   // found: 1 with its visit, 0 without one, -1 when the visit has been deleted since (RETENTION_DAYS)
   const paidRows = await db.all<Paid & { fresh: number; renewal: number; refunds: number }>(

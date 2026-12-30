@@ -4,8 +4,8 @@ import { intervalMs } from "../lib/billing";
 import { adAccounts, adNames } from "./ads";
 import { handSiteId } from "./by-hand";
 import { hasCosts } from "./costs";
-import { GRACE_MS, loadSubscriptions, readPayments, type Subscription } from "./mrr";
-import { adNaming, profitReport } from "./profit";
+import { billedColumns, GRACE_MS, readPayments, subscriptionsOf, type BilledPayment, type Subscription } from "./mrr";
+import { adNaming, fitsFilters, paybackOf, profitReport, splitFilters } from "./profit";
 import type { AttributionModel } from "./sites";
 import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, type StatsQuery } from "./stats";
 
@@ -15,7 +15,8 @@ import { attributionColumn, includesRevenue, sessionFilterSql, UNATTRIBUTED, typ
  *
  * Each month is looked at a week late (GRACE_MS), as a renewal may come that much later. There, a subscriber is one of:
  *
- * - still paying: a payment covers that day, and they paid again after their first period.
+ * - still paying: a payment covers that day, and they paid again after their first period. The first payment of a second
+ *   subscription only counts as that when it came around the end of the first period, or later.
  * - left: nothing covers it. Paused, canceled and refunded in full all look like this. Who comes back within REJOIN_MS,
  *   such as after a failed payment, never left.
  * - not asked yet: their first payment still covers it, such as a yearly one in month 3. They haven't decided anything.
@@ -53,8 +54,11 @@ export function standingAt(subs: Pick<Subscription, "segments">[], mark: number,
   }
   // An open one whose period is over only waits for a late renewal.
   if (covering.every((s) => s.to === Infinity && s.paidUntil <= mark)) return "too_early";
-  const firstEnds = subs.flatMap((s) => (s.segments.length && s.segments[0].from <= mark ? [s.segments[0].paidUntil] : []));
-  return Math.min(...firstEnds) <= mark ? "paying" : "not_asked";
+  const firstEnd = Math.min(...subs.flatMap((s) => (s.segments.length ? [s.segments[0].paidUntil] : [])));
+  // Bought next to the first one, a second subscription says nothing about staying until its own renewal. A few days
+  // before the end, it takes the place of the first one.
+  const again = subs.some((s) => s.segments.some((x, i) => covering.includes(x) && (i > 0 || x.from >= firstEnd - GRACE_MS)));
+  return again && firstEnd <= mark ? "paying" : "not_asked";
 }
 
 export interface RetentionMonth {
@@ -112,20 +116,12 @@ export interface RetentionReport {
   first_answer_at: number | null;
 }
 
-interface Paid {
-  id: string;
-  ts: number;
+interface Paid extends BilledPayment {
   ck: string;
   type: string;
-  provider: string;
   transaction_id: string;
   ref: string | null;
-  sub: string | null;
-  amount: number;
-  revenue: number;
-  currency: string;
   refund_of: string | null;
-  sid: string | null;
   visitor: string | null;
 }
 
@@ -141,7 +137,7 @@ export function refundedInFull(payments: Paid[], refs: ReadonlyMap<string, strin
   const full = (p: Paid) => (back.get(p) ?? 0) >= Number(p.amount) - 1;
   /** Older refunds don't name their payment: the last one before it with the same amount, of the same subscription or person. */
   let same: Map<string, Paid[]> | null = null;
-  const keys = (p: Paid) => [p.sub ? `sub|${p.provider}|${p.sub}` : null, `person|${p.ck}`].filter((k) => k !== null).map((k) => `${k}|${p.currency}|${Math.abs(Number(p.amount))}`);
+  const keys = (p: Paid) => [p.subscription_id ? `sub|${p.provider}|${p.subscription_id}` : null, `person|${p.ck}`].filter((k) => k !== null).map((k) => `${k}|${p.currency}|${Math.abs(Number(p.amount))}`);
   const guess = (r: Paid) => {
     if (!same) {
       same = new Map();
@@ -167,8 +163,10 @@ interface Tally {
   customers: number;
   subscribers: number;
   months: Record<Standing | "canceled", number>[];
+  /** What the customers paid, by days since their first payment. */
+  byAge: Map<number, number>;
 }
-const emptyTally = (): Tally => ({ customers: 0, subscribers: 0, months: RETENTION_MONTHS.map(() => ({ paying: 0, left: 0, not_asked: 0, too_early: 0, canceled: 0 })) });
+const emptyTally = (): Tally => ({ customers: 0, subscribers: 0, byAge: new Map(), months: RETENTION_MONTHS.map(() => ({ paying: 0, left: 0, not_asked: 0, too_early: 0, canceled: 0 })) });
 
 const monthsOf = (t: Tally): RetentionMonth[] =>
   RETENTION_MONTHS.map((month, i) => {
@@ -182,8 +180,11 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
   // The same person as in the lifetime value report (customerLtv in stats.ts) and in Profit.
+  // All payments are read once, with what their subscriptions need: D1 allows only so many queries per request.
+  const billed = billedColumns(attr);
   const payments = await readPayments<Paid>(db, q.site.id, {
-    select: `COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck, p.type, p.provider, p.transaction_id, p.ref, p.subscription_id AS sub, p.amount, p.revenue, p.currency, p.refund_of, p.${attr} AS sid, p.visitor_id AS visitor`,
+    select: `${billed.select}, COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck, p.type, p.transaction_id, p.ref, p.refund_of, p.visitor_id AS visitor`,
+    joins: billed.joins,
     before: now + 1,
   });
   const refs = payments.some((p) => p.refund_of)
@@ -196,13 +197,15 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   const refunded = refundedInFull(payments, new Map(refs.map((r) => [`${r.provider}|${r.ref}`, r.transaction_id])));
 
   // A subscription's payments are all of the person who started it, even where a renewal doesn't say who paid.
-  const people = new Map<string, { first: Paid; lastPaid: number; subs: { key: string; first: Paid }[] }>();
+  const people = new Map<string, { first: Paid; lastPaid: number; all: Paid[]; subs: { key: string; first: Paid }[] }>();
   const owner = new Map<string, string>();
   for (const p of payments) {
-    const key = p.sub && p.type !== "refund" && Number(p.revenue) > 0 ? `${p.provider}:${p.sub}` : null;
-    const ck = (key && owner.get(key)) || p.ck;
+    const sub = p.subscription_id ? `${p.provider}:${p.subscription_id}` : null;
+    const key = p.type !== "refund" && Number(p.revenue) > 0 ? sub : null;
+    const ck = (sub && owner.get(sub)) || p.ck;
     let person = people.get(ck);
-    if (!person) people.set(ck, (person = { first: p, lastPaid: 0, subs: [] }));
+    if (!person) people.set(ck, (person = { first: p, lastPaid: 0, all: [], subs: [] }));
+    person.all.push(p);
     if (p.type !== "refund") person.lastPaid = Number(p.ts);
     if (key && !owner.has(key)) {
       owner.set(key, ck);
@@ -212,7 +215,9 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   // Whose first payment here is a renewal or a refund was won before OpenRev knew the payments: nobody knows when.
   const won = [...people.values()].filter(({ first }) => first.type === "new" && Number(first.ts) >= q.range.from && Number(first.ts) < q.range.to);
 
-  const f = sessionFilterSql(q.filters);
+  // A campaign can be filtered by its tag or by its name at the ad platform, as in Profit.
+  const { own, others } = splitFilters(q.filters);
+  const f = sessionFilterSql(others);
   const accounts = await adAccounts(db, q.site.id);
   const { named } = adNaming(accounts, accounts.length ? await adNames(db, q.site.id) : new Map());
   type Visit = { id: string; channel: string | null; source: string | null; campaign: string | null; meta: string | null; ad_platform: AdPlatform | null; campaign_id: string | null };
@@ -224,7 +229,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
         [q.site.id, q.range.from, q.range.to, q.site.id, handSiteId(q.site.id), ...f.params],
       )
     : [];
-  const visitOf = new Map(visits.map((v) => [v.id, named(v)]));
+  const visitOf = new Map(visits.map(named).filter((v) => fitsFilters(v, own)).map((v) => [v.id, v]));
 
   // Payment providers' goals for a cancellation, of those who paid for more than a month at once. The visits and events
   // of people who paid are kept (raw-rows.ts). COALESCE keeps SQLite on the index by visitor.
@@ -244,7 +249,8 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
   const rowKey = (value: string, channel: string | null | undefined) => JSON.stringify([fold(value), channel ?? null]);
   const costOf = new Map((costs?.rows ?? []).map((r) => [rowKey(r.value, r.channel), r]));
 
-  const subs = new Map((await loadSubscriptions(db, { ...q, filters: [], range: { ...q.range, to: now } }, now, undefined, refunded)).map((s) => [s.key, s]));
+  const charges = payments.filter((p) => p.subscription_id && p.type !== "refund" && Number(p.revenue) > 0 && Number(p.ts) < now && !refunded.has(p.id));
+  const subs = new Map((await subscriptionsOf(db, q.site.id, charges, now, now)).map((s) => [s.key, s]));
   const total = emptyTally();
   const rows = new Map<string, Tally & { value: string; channel: string | null; meta: string | null }>();
   let firstAnswer: number | null = null;
@@ -252,15 +258,19 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
     const visit = person.first.sid ? visitOf.get(person.first.sid) : undefined;
     if (!visit && q.filters.length) continue;
     const value = visit ? (visit[GROUPS[group]] ?? "") : UNATTRIBUTED;
-    const own = group === "source" && visit ? (visit.channel ?? "") : null;
+    const from = group === "source" && visit ? (visit.channel ?? "") : null;
     // Costs that name no channel are those of the whole source.
-    const channel = own !== null && costOf.has(rowKey(value, null)) ? null : own;
+    const channel = from !== null && costOf.has(rowKey(value, null)) ? null : from;
     const key = rowKey(value, channel);
     let row = rows.get(key);
     if (!row) rows.set(key, (row = { ...emptyTally(), value: costOf.get(key)?.value ?? value, channel, meta: null }));
     row.meta ??= visit?.meta ?? null;
     row.customers++;
     total.customers++;
+    for (const p of person.all) {
+      const age = Math.floor((Number(p.ts) - Number(person.first.ts)) / DAY);
+      for (const t of [row, total]) t.byAge.set(age, (t.byAge.get(age) ?? 0) + Number(p.revenue));
+    }
     const start = person.subs[0]?.first;
     if (start?.type !== "new") continue;
     row.subscribers++;
@@ -279,19 +289,19 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
         total.months[i].canceled++;
       }
       const end = theirs.length ? Math.min(...theirs.map((s) => s.segments[0]?.paidUntil ?? 0)) : 0;
-      if (visit && !answered && end <= mark) {
+      if (visit && !answered && standing !== "not_asked" && end <= mark) {
         answered = true;
         firstAnswer = Math.min(firstAnswer ?? Infinity, mark);
       }
     });
   }
 
-  const money = (r: { cost: number; cost_per_customer: number | null; paid_back: number | null; payback_days: number | null } | null | undefined) => ({
-    cost: r?.cost ? r.cost : null,
-    cost_per_customer: r?.cost_per_customer ?? null,
-    paid_back: r?.paid_back ?? null,
-    payback_days: r?.payback_days ?? null,
-  });
+  // Paid back by the same payments as the months: Profit doesn't know whose a renewal is that only names its subscription.
+  const money = (t: Tally, r: { cost: number; cost_per_customer: number | null; paid_back: number | null } | null | undefined) => {
+    const { paid_back, payback_days } = paybackOf(t.byAge, r?.cost ?? 0);
+    // Null in Profit: the costs can't be compared with these customers.
+    return { cost: r?.cost ? r.cost : null, cost_per_customer: r?.cost_per_customer ?? null, ...(r?.paid_back != null ? { paid_back, payback_days } : { paid_back: null, payback_days: null }) };
+  };
   const sorted = [...rows].sort(([, a], [, b]) => Number(a.value === UNATTRIBUTED) - Number(b.value === UNATTRIBUTED) || b.subscribers - a.subscribers || b.customers - a.customers || a.value.localeCompare(b.value));
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 1000);
   return {
@@ -299,7 +309,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
     attribution: attr === "first_session_id" ? "first_touch" : attr === "last_session_id" ? "last_touch" : "last_non_direct",
     months: [...RETENTION_MONTHS],
     min_asked: MIN_ASKED,
-    total: { customers: total.customers, subscribers: total.subscribers, months: monthsOf(total), ...money(costs?.totals) },
+    total: { customers: total.customers, subscribers: total.subscribers, months: monthsOf(total), ...money(total, costs?.totals) },
     rows: sorted.slice(0, limit).map(([key, r]) => ({
       value: r.value,
       ...(group === "source" ? { channel: r.channel } : {}),
@@ -307,7 +317,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
       customers: r.customers,
       subscribers: r.subscribers,
       months: monthsOf(r),
-      ...money(costOf.get(key)),
+      ...money(r, costOf.get(key)),
     })),
     count: sorted.length,
     costs_included: !!costs,

@@ -89,14 +89,18 @@ function MonthLine({ m }: { m: Month }) {
   );
 }
 
-/** How many of the customers each channel brought still pay after some months. */
-export function CustomerRetention() {
+/** How many of the customers each channel brought still pay after some months. `past`: only shown once there were subscribers. */
+export function CustomerRetention({ past = false }: { past?: boolean }) {
   const { statsBase, meta } = useSite();
   const [q] = useDashQuery();
   const [group, setGroup] = useState<Group>("channel");
   const [won, setWon] = useState<Won>("all");
   // This card has its own period: the page's is often too short for a month to pass.
   const { data, loading, error } = useApi<Report>(`${statsBase}/retention?${toSearch({ period: won, filters: q.filters }, { group })}`);
+  // Stays when another period or filter has none.
+  const [had, setHad] = useState(false);
+  if (!had && data?.total.subscribers) setHad(true);
+  if (past && !had) return null;
   const cur = data?.currency ?? meta?.site.currency ?? "USD";
   const costs = !!data?.total.cost;
   const label = (r: Row) => rowLabel(group, r as unknown as BreakdownRow) || (group === "utm_campaign" ? "No campaign" : group === "source" ? "No source" : "No channel");
@@ -150,7 +154,8 @@ export function CustomerRetention() {
       </div>
       <ErrorBox error={error} />
       {/* The last answer stays until the next one is there: its rows are another grouping's then. */}
-      {!data || data.group !== group ? (
+      {/* After an error it would be of another period or filter. */}
+      {!data || error || data.group !== group ? (
         loading && <Spinner />
       ) : !data.rows.length && (won !== "all" || q.filters.length > 0) ? (
         <Empty title={q.filters.length ? "No new customers with these filters" : "No new customers in this period"} />

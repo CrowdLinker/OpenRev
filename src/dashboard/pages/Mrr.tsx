@@ -85,6 +85,7 @@ export function MrrPage() {
       {report.loading && !report.data ? (
         <Spinner />
       ) : empty ? (
+        <>
         <Card className="p-6">
           <Empty title="No subscriptions yet" icon={<Repeat className="h-6 w-6" />}>
             MRR is built from subscription payments: first payments and renewals that carry a subscription id. Connect Stripe, Paddle, Polar,
@@ -92,6 +93,9 @@ export function MrrPage() {
             `interval` with the Payments API.
           </Empty>
         </Card>
+        {/* All of them may have ended before this period. */}
+        <CustomerRetention past />
+        </>
       ) : s ? (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

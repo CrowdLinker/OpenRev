@@ -193,52 +193,70 @@ export async function readPayments<T>(db: Database, siteId: string, query: { sel
   }
 }
 
+/** A payment, with what its bill says about the plan. */
+export interface BilledPayment {
+  id: string;
+  provider: string;
+  currency: string;
+  subscription_id: string | null;
+  ts: number;
+  revenue: number;
+  billing_interval: string | null;
+  billing_interval_count: number | null;
+  amount: number;
+  plan_amount: number | null;
+  partial_tax: number | null;
+  plan_change: number | null;
+  paid_until: number | null;
+  plan_interval: string | null;
+  plan_interval_count: number | null;
+  /** The visit it's credited to. */
+  sid: string | null;
+}
+
+/** What `readPayments` needs for a BilledPayment. `attr`: the column of the visit. */
+export const billedColumns = (attr: string) => ({
+  select: `p.provider, p.currency, p.subscription_id, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
+            l.plan_amount, l.partial_tax, l.plan_change, l.paid_until, l.plan_interval, l.plan_interval_count`,
+  joins: `LEFT JOIN payment_links l ON l.partial_tax IS NOT NULL AND l.site_id = p.site_id
+       AND l.provider = p.provider AND l.transaction_id = p.transaction_id AND l.subscription_id = p.subscription_id`,
+});
+
 /**
  * Loads the site's subscriptions (with filters applied to the session that brought each one in). `leaveOut` skips
- * charges by "provider currency", `refunded` skips payments by id.
+ * charges by "provider currency".
  */
-export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now(), leaveOut?: ReadonlySet<string>, refunded?: ReadonlySet<string>): Promise<Subscription[]> {
-  const attr = attributionColumn(q.site, q.attribution);
-  const rows = await readPayments<{
-    id: string;
-    provider: string;
-    currency: string;
-    subscription_id: string;
-    ts: number;
-    revenue: number;
-    billing_interval: string | null;
-    billing_interval_count: number | null;
-    amount: number;
-    plan_amount: number | null;
-    partial_tax: number | null;
-    plan_change: number | null;
-    paid_until: number | null;
-    plan_interval: string | null;
-    plan_interval_count: number | null;
-    sid: string | null;
-  }>(
-    db,
-    q.site.id,
-    {
-      select: `p.provider, p.currency, p.subscription_id, p.revenue, p.billing_interval, p.billing_interval_count, p.amount, p.${attr} AS sid,
-            l.plan_amount, l.partial_tax, l.plan_change, l.paid_until, l.plan_interval, l.plan_interval_count`,
-      joins: `LEFT JOIN payment_links l ON l.partial_tax IS NOT NULL AND l.site_id = p.site_id
-       AND l.provider = p.provider AND l.transaction_id = p.transaction_id AND l.subscription_id = p.subscription_id`,
-      // COALESCE: otherwise SQLite may go by the index on subscriptions, and sort all of them for every page.
-      where: " AND COALESCE(p.subscription_id, '') <> '' AND p.type <> 'refund' AND p.revenue > 0",
-      // Renewals up to the grace period after the range still tell whether a subscription was active at its end.
-      before: Math.min(q.range.to + GRACE_MS, now),
-    },
-  );
+export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.now(), leaveOut?: ReadonlySet<string>): Promise<Subscription[]> {
+  // Renewals up to the grace period after the range still tell whether a subscription was active at its end.
+  const before = Math.min(q.range.to + GRACE_MS, now);
+  const rows = await readPayments<BilledPayment>(db, q.site.id, {
+    ...billedColumns(attributionColumn(q.site, q.attribution)),
+    // COALESCE: otherwise SQLite may go by the index on subscriptions, and sort all of them for every page.
+    where: " AND COALESCE(p.subscription_id, '') <> '' AND p.type <> 'refund' AND p.revenue > 0",
+    before,
+  });
+  let subs = await subscriptionsOf(db, q.site.id, leaveOut ? rows.filter((r) => !leaveOut.has(`${r.provider} ${r.currency}`)) : rows, before, now);
+
+  if (q.filters.length) {
+    const f = sessionFilterSql(q.filters);
+    const visits = subscribersVisits(q);
+    const found = await db.all<{ id: string }>(`SELECT s.id FROM sessions s WHERE ${visits.sql}${f.sql}`, [...visits.params, ...f.params]);
+    const keep = new Set(found.map((r) => r.id));
+    subs = subs.filter((s) => s.session && keep.has(s.session));
+  }
+  return subs;
+}
+
+/** The subscriptions of these payments, which are sorted by time, before `before`, and none of them a refund or free. */
+export async function subscriptionsOf(db: Database, siteId: string, rows: BilledPayment[], before: number, now: number): Promise<Subscription[]> {
   // Bills that came to nothing (a downgrade, or credit paid for them) change the plan without a payment.
-  const unpaid = await db.all<Omit<(typeof rows)[number], "id" | "currency" | "revenue" | "amount" | "sid">>(
+  const unpaid = await db.all<Omit<BilledPayment, "id" | "currency" | "revenue" | "amount" | "sid">>(
     `SELECT provider, subscription_id, billed_at AS ts, billing_interval, billing_interval_count, plan_amount, partial_tax, plan_change, paid_until, plan_interval, plan_interval_count
      FROM payment_links WHERE site_id = ? AND billed_at < ? AND partial_tax IS NOT NULL ORDER BY billed_at`,
-    [q.site.id, Math.min(q.range.to + GRACE_MS, now)],
+    [siteId, before],
   );
   const byKey = new Map<string, (Charge & { rate: number })[]>();
   for (const r of rows) {
-    if (refunded?.has(r.id) || leaveOut?.has(`${r.provider} ${r.currency}`)) continue;
     const key = `${r.provider}:${r.subscription_id}`;
     const list = byKey.get(key) ?? [];
     const rate = Number(r.amount) ? Number(r.revenue) / Number(r.amount) : 0;
@@ -255,16 +273,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     const ends = b.paid_until !== null && Number(b.paid_until) === Number(b.ts);
     list.splice(i, 0, { ts: Number(b.ts), revenue: 0, ...billed(b, rate), session, rate, ...(ends ? { ends } : {}) });
   }
-  let subs = [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));
-
-  if (q.filters.length) {
-    const f = sessionFilterSql(q.filters);
-    const visits = subscribersVisits(q);
-    const found = await db.all<{ id: string }>(`SELECT s.id FROM sessions s WHERE ${visits.sql}${f.sql}`, [...visits.params, ...f.params]);
-    const keep = new Set(found.map((r) => r.id));
-    subs = subs.filter((s) => s.session && keep.has(s.session));
-  }
-  return subs;
+  return [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));
 }
 
 export interface MrrPoint extends Movements {
