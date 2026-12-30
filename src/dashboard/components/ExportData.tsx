@@ -44,7 +44,7 @@ export function ExportForm({ tables }: { tables: What[] }) {
       await download(r.d, (after) => fetch(url(partPath(r.what.path, r, after)), { credentials: "same-origin", signal: ctrl.signal }), () => redraw((n) => n + 1), ctrl.signal);
       save(r.d);
       r.d.parts = [];
-      setRun({ ...r, busy: false });
+      setRun({ ...r, error: undefined, busy: false });
     } catch (error) {
       if (!ctrl.signal.aborted) setRun({ ...r, error, busy: false });
     }
