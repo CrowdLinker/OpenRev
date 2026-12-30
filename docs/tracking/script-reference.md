@@ -54,6 +54,7 @@ The hash and cookieless variants are the same as `script.js` with `data-hash="tr
 | `/js/script.speed.js` | [Page speed](page-speed.md) is on for the website, and this visit is measured |
 | `/js/script.replay.js` | [Session replay](../features/session-replay.md) is on for the website, and this visit is recorded, or the page needs a new picture for its [heatmap](../features/heatmaps.md) |
 | `/js/script.heatmap.js` | [Heatmaps](../features/heatmaps.md) are on for the website, and this page view is measured |
+| `/js/script.errors.js` | [Errors on pages](../features/site-health.md#errors-on-your-pages) are collected for the website |
 
 You don't add these yourself. The answer to a pageview names the ones a visit needs (`{"ok":true,"load":["speed"]}`), and the script loads `script.<name>.js` from its own folder once the page has loaded. `openrev.send`, `openrev.pages`, `openrev.api` and the `openrev` event on `window` (a new page, a goal, a change of consent) are for these files; they can change at any time.
 

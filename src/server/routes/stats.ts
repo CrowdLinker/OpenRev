@@ -4,6 +4,7 @@ import { paced } from "../db/while-busy";
 import { withoutRevenue } from "../lib/revenue";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
@@ -12,6 +13,7 @@ import { hasCosts } from "../services/costs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
@@ -243,6 +245,19 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo({ ...q, filters: [] }), currency: q.site.currency, ...report });
   });
 
+  // Apart from the report, so sorting the table doesn't read all of it again.
+  app.get("/crawlers/pages", async (c) => {
+    shared(c, "crawlers");
+    const q = await statsQuery(c, c.get("site"));
+    const report = await aiPages(c.get("rt").db, q, {
+      timezone: c.get("site").timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return send(c, { currency: q.site.currency, ...report });
+  });
+
   app.get("/social", async (c) => {
     shared(c, "social");
     const q = await statsQuery(c, c.get("site"));
@@ -261,7 +276,7 @@ export function statsRoutes() {
   app.get("/health", async (c) => {
     shared(c, "health");
     const site = c.get("site");
-    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff })) });
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("isPublic") ? undefined : c.get("role"), site, !!c.get("apiKey")), checksOff: c.get("rt").config.siteChecksOff })) });
   });
 
   app.get("/search-keywords", async (c) => {

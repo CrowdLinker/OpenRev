@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
-import { unlimitedReads, type Database, type Statement } from "../db/types";
-import { csvHeaders, csvRow } from "../lib/csv";
+import type { Database, Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -29,7 +28,9 @@ import { withProduct } from "../providers/products";
 import { addressProblem, checkWebhook, connectWithKey, deleteOneKeyStatements, disconnect, isStale, lastSeen, managedOf, OneKeyError, removeKey, removeWithWebhooks } from "../services/one-key";
 import { KeyError } from "../providers/one-key";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
-import { recomputeRevenue, withoutBefore } from "../services/payments";
+import { EXPORT_KINDS, tableSource, type ExportKind } from "../services/export";
+import { deleteErrors } from "../services/page-errors";
+import { recomputeRevenue } from "../services/payments";
 import { deleteDrafts } from "../services/rollups";
 import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
@@ -65,6 +66,7 @@ import { ignoreProblem } from "../services/health";
 import { stopSiteChecks } from "../services/health-check";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
+import { exportRange, rawFromNote, sendExport } from "./export";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
@@ -260,6 +262,7 @@ export function siteRoutes() {
       if (s.speed !== undefined) next.speed = !!s.speed;
       if (s.siteCheck && rt.config.siteChecksOff) fail(400, "Whoever runs this server has turned this off (SITE_CHECKS).");
       if (s.siteCheck !== undefined) next.siteCheck = !!s.siteCheck;
+      if (s.errors !== undefined) next.errors = !!s.errors;
       if (s.allowLocalhost !== undefined) next.allowLocalhost = !!s.allowLocalhost;
       if (s.countTestPayments !== undefined) next.countTestPayments = !!s.countTestPayments;
       if (s.hideSetup !== undefined) next.hideSetup = !!s.hideSetup;
@@ -339,6 +342,7 @@ export function siteRoutes() {
     // How many visits to measure, so a busy website doesn't start with all of them.
     if (body.settings?.speed) await updateSpeedRates(rt.db, Date.now(), site.id);
     if ((body.settings?.siteCheck !== undefined && !body.settings.siteCheck) || updated.domain !== site.domain) await stopSiteChecks(rt.db, site.id);
+    if (body.settings?.errors !== undefined && !updated.settings.errors) await rt.db.batch(deleteErrors(site.id));
     if (currencyChanged) {
       rt.waitUntil(recomputeRevenue(rt, updated).catch(() => {}));
       rt.waitUntil(recomputeCosts(rt, updated).catch(() => {}));
@@ -404,8 +408,9 @@ export function siteRoutes() {
 
   const statsApp = statsRoutes();
   app.use("/sites/:siteId/stats/*", async (c, next) => {
-    const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
+    const { site, role, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
     c.set("site", site);
+    c.set("role", role);
     c.set("isPublic", false);
     // Members follow their own "Can see revenue"; "Hide revenue on share links" doesn't apply here.
     c.set("canSeeRevenue", canSeeRevenue);
@@ -1225,34 +1230,17 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
     if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
-    const tables: Record<string, string> = {
-      sessions: "SELECT * FROM sessions WHERE site_id = ? ORDER BY started_at DESC LIMIT 100000",
-      events: "SELECT * FROM events WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      payments: "SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      costs: "SELECT * FROM costs WHERE site_id = ? ORDER BY day_from DESC, id LIMIT 100000",
-      // A visitor's row moves last_seen once per session; the latest session has the last activity.
-      visitors: `SELECT v.site_id, v.id, v.first_seen,
-                   CASE WHEN ls.last_active > v.last_seen THEN ls.last_active ELSE v.last_seen END AS last_seen,
-                   v.sessions, v.user_id, v.name, v.email, v.image, v.props
-                 FROM visitors v
-                 LEFT JOIN (SELECT visitor_id, MAX(last_seen_at) AS last_active FROM sessions WHERE site_id = ? GROUP BY visitor_id) ls
-                   ON ls.visitor_id = v.id
-                 WHERE v.site_id = ? ORDER BY v.last_seen DESC LIMIT 100000`,
-    };
-    const sql = tables[kind];
-    if (!sql) fail(404, "Unknown export");
-    // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
-    const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-    const csv = [cols.join(","), ...rows.map((r) => csvRow(cols.map((k) => r[k])))].join("\n");
-    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-${kind}.csv`) });
+    if (!(EXPORT_KINDS as readonly string[]).includes(kind)) fail(404, "Unknown export");
+    const range = exportRange(site, c.req.query("from"), c.req.query("to"));
+    const days = `${range.fromDay ? `-from-${range.fromDay}` : ""}${range.toDay ? `-to-${range.toDay}` : ""}`;
+    return sendExport(c, `openrev-${site.domain}-${kind}${days}`, (started) => tableSource(kind as ExportKind, site, range, started), kind === "sessions" || kind === "events" ? rawFromNote(site, range) : {});
   });
 
   return app;
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days", "error_visits", "error_days"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
   const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];

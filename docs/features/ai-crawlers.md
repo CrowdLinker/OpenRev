@@ -5,6 +5,38 @@ See which AI crawlers read your website, which pages they read, and what the vis
 fetching a page for someone (ChatGPT-User, Claude-User…) and, for comparison, search engines. Next to them are the
 visitors and revenue that came from ChatGPT, Claude, Perplexity and other assistants (the AI channel).
 
+## What AI reads, and what it brings you
+
+One table puts it together, with a row for each page: how often AI read it, how many visitors AI assistants sent to it,
+how many of them bought, and the revenue. It answers two questions:
+
+- **Which pages does AI read without sending anyone?** Choose **Read, no visitors**.
+- **Which pages earn from AI?** Click **Revenue** to sort by it. Every column sorts.
+
+![The Crawlers page with the table of AI reads, visitors, buyers and revenue per page](../assets/screenshots/ai-pages.png)
+
+![The same table on a phone](../assets/screenshots/ai-pages-phone.png)
+
+What the columns mean:
+
+- **AI reads** are the requests of AI crawlers and assistants. On a wide screen you also see them apart: **Training**,
+  **AI search** and **For a person**, when an assistant fetched the page because someone asked about it. Search engines
+  aren't in it, and neither are files such as `robots.txt`, sitemaps, images and PDFs.
+- **Visitors** are people who came from an assistant and started their visit on this page. Clicks on
+  [ChatGPT ads](../tracking/channels.md#chatgpt-ads) aren't among them: those are paid.
+- **Buyers** are those of them who bought for the first time. **Revenue** is everything those visits brought in, less
+  refunds, by your [attribution model](../revenue/README.md). Members who can't see revenue have neither column.
+
+Reads and visits meet on the page's path. Both are stored without the query string and the slash at the end, and
+`/Pricing` and `/pricing` are one row. Language folders stay apart, because `/de/pricing` is another page than
+`/pricing`. If your website uses paths such as `/#/pricing`, your server only sees what's before the `#`, so all reads
+are on that page.
+
+Without the set-up below, the table still shows the visitors and the money. Only the reads are missing.
+
+On a very busy website, or when old visits were [deleted](../self-hosting/busy-websites.md), the table can start later
+than the period you chose. It says so, and all its columns start on the same day.
+
 ## Why your server reports them
 
 Crawlers don't run JavaScript, so the tracking script never sees them. Your website's server does: it receives every
@@ -45,7 +77,7 @@ export function proxy(req: NextRequest, event: NextFetchEvent) {
       fetch("https://analytics.example.com/api/v1/crawls", {
         method: "POST",
         headers: { Authorization: `Bearer ${OPENREV_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ path: req.nextUrl.pathname, user_agent: ua }),
+        body: JSON.stringify({ path: new URL(req.url).pathname, user_agent: ua }),
       }).catch(() => {}),
     );
   }
@@ -56,6 +88,9 @@ export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)
 ```
 
 The matcher leaves out Next.js's own assets but keeps `robots.txt` and `sitemap.xml`, which crawlers read first.
+
+If you added this code before and use `i18n` or `basePath` in your Next.js settings, change `req.nextUrl.pathname` to
+`new URL(req.url).pathname`. The old way leaves the language folder out, so `/de/pricing` counted as `/pricing`.
 
 ### Cloudflare Workers
 
@@ -205,6 +240,8 @@ Googlebot, `NotGooglebot` doesn't. The list is in
 - `POST /api/v1/crawls` records requests: `{ "path": "/pricing", "user_agent": "…" }`, or `{ "hits": [...] }` with up to
   1,000 of them. `url` and `userAgent` work too, and `timestamp` is optional (milliseconds, seconds or ISO 8601). See the
   [REST API](../api/README.md#post-crawls).
-- `GET /api/v1/analytics/crawlers?period=30d` returns the report: `summary`, `timeseries`, `crawlers`, `pages` and
-  `pattern`. `category` (`ai_training`, `ai_search`, `ai_user` or `search`) narrows the crawlers and pages.
-- AI assistants can use the MCP tool `get_crawlers`, for example: *"Which pages did AI crawlers read most last month?"*
+- `GET /api/v1/analytics/crawlers?period=30d` returns the report: `summary`, `timeseries`, `crawlers`, `pages`,
+  `ai_pages` and `pattern`. `category` (`ai_training`, `ai_search`, `ai_user` or `search`) narrows the crawlers and
+  pages. `ai_pages` is the table above: `page_sort` sorts it, and `unvisited=1` keeps the pages without visitors.
+- AI assistants can use the MCP tool `get_crawlers`, for example: *"Which pages did AI crawlers read most last month?"* or
+  *"Which pages does AI read without sending anyone?"*

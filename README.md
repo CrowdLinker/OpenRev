@@ -39,7 +39,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
   <tr>
     <td width="33%" valign="top">
       <h4>💸 Revenue by source</h4>
-      Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
+      Stripe, Lemon Squeezy, Polar, Paddle, Shopify, RevenueCat and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
       <h4>📈 Profit after costs</h4>
@@ -216,7 +216,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 |---|---|
 | **Traffic** | Goals from JavaScript, HTML attributes, scrolling or your server, with properties. UTM parameters, `?ref=` links, entry and exit pages, outbound links, cities, browsers and devices, all as filters. |
 | **[Forms](docs/features/forms.md)** | Ask buyers "How did you hear about us?" right after a sale. See the revenue of each answer, next to the source OpenRev tracked. Your own questions work too. |
-| **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server. |
+| **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server, next to the visitors and revenue that AI assistants send to each page. |
 | **Mobile apps** (beta) | SDKs for [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md), [Android](docs/tracking/android.md), and [React Native and Expo](docs/tracking/mobile-apps.md). Funnels from the website into the app, and [which ad or link led to an install](docs/tracking/app-installs.md). |
 | **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, answers to forms, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
 | **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A [live badge](docs/features/live-badge.md) for your site. |
@@ -239,6 +239,7 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | [Paystack](docs/revenue/paystack.md) | Charges, refunds | ✅ (beta) |
 | [Razorpay](docs/revenue/razorpay.md) | Payments, subscriptions, invoices, refunds | |
 | [WooCommerce](docs/revenue/woocommerce.md) | Orders, refunds | |
+| [RevenueCat](docs/revenue/revenuecat.md) (beta) | App subscriptions, renewals, one-time purchases, refunds | |
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
 

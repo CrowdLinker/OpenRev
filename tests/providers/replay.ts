@@ -22,6 +22,10 @@ const SIGN: Record<string, (raw: string) => Promise<Record<string, string>>> = {
   },
   lemonsqueezy: async (raw) => ({ "x-signature": await signHex("SHA-256", SECRET, raw) }),
   creem: async (raw) => ({ "creem-signature": await signHex("SHA-256", SECRET, raw) }),
+  revenuecat: async (raw) => {
+    const t = Math.floor(Date.now() / 1000);
+    return { "x-revenuecat-webhook-signature": `t=${t},v1=${await signHex("SHA-256", SECRET, `${t}.${raw}`)}` };
+  },
   polar: async (raw) => standardWebhookHeaders(raw, new TextEncoder().encode(SECRET), { id: `msg_${await signHex("SHA-256", SECRET, raw)}` }),
 };
 
@@ -41,10 +45,10 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
   onTestFinished(async () => void (await rt.db.close?.()));
   const app = createApp(() => rt);
   let cookie = "";
-  const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const call = async (path: string, body?: unknown, headers: Record<string, string> = {}, method = body === undefined ? "GET" : "POST") => {
     const raw = body === undefined || typeof body === "string" ? (body as string | undefined) : JSON.stringify(body);
     const res = await app.request(`http://openrev.test${path}`, {
-      method: raw === undefined ? "GET" : "POST",
+      method,
       headers: { "User-Agent": UA, "Content-Type": "application/json", "X-Forwarded-For": ip, ...(cookie ? { Cookie: cookie } : {}), ...headers },
       body: raw,
     });
@@ -73,6 +77,17 @@ export async function replay(provider: keyof typeof SIGN, makeDb: () => Promise<
       const raw = JSON.stringify(event);
       return call(`/api/webhooks/${integrationId}`, raw, await SIGN[provider](raw));
     },
+    /** Delivers a body with these headers, which may be signed wrong. */
+    async raw(ms: number, body: string, headers: Record<string, string>) {
+      at(ms);
+      return call(`/api/webhooks/${integrationId}`, body, headers);
+    },
+    /** An identify call of the tracker, now. */
+    identify: (visitorId: string, sessionId: string, userId: string) => call("/api/events", { websiteId: siteId, type: "identify", visitorId, sessionId, userId, href: "https://shop.example.com/" }),
+    /** Changes the connection's settings. */
+    configure: (config: Json) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { config }, {}, "PATCH"),
+    /** The connection as Settings shows it. */
+    settings: async () => ((await call(`/api/sites/${siteId}/integrations`)).integrations as Json[]).find((i) => i.id === integrationId)!,
     /** Stored payments, with the utm_source each one is credited to (last touch). */
     payments: () =>
       rt.db.all<PaymentRow & { source: string | null }>(
