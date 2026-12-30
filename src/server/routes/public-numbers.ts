@@ -5,12 +5,18 @@ import { getRates } from "../lib/currency";
 import { randomId } from "../lib/ids";
 import { growthText, inDollars, publicNumbers, revenueText, type PublicNumbers } from "../lib/public-numbers";
 import { labelSvg } from "../services/badge";
-import { look, lookOf, mayLook, problemOf, settingsOf, type NumbersRow } from "../services/public-numbers";
+import { look, lookOf, mayLook, problemOf, repeatedNumbers, settingsOf, type NumbersRow } from "../services/public-numbers";
 import type { Site } from "../services/sites";
 import { fail, readJson, siteForUser } from "./helpers";
 
 const rowOf = (db: Database, siteId: string) => db.first<NumbersRow>("SELECT * FROM public_numbers WHERE site_id = ?", [siteId]);
 const shown = (row: NumbersRow, domain: string, now: number): PublicNumbers => publicNumbers(domain, settingsOf(row), lookOf(row), !!row.problem, now);
+
+/** The public ones, the first that was turned on first. */
+const sharedRows = (db: Database) =>
+  db.all<NumbersRow & { domain: string }>(
+    "SELECT n.*, s.domain FROM public_numbers n JOIN sites s ON s.id = n.site_id WHERE n.enabled = 1 AND n.shared = 1 ORDER BY n.created_at, n.site_id",
+  );
 
 /** Turning public numbers on and off, and what they show. For owners only: it publishes what the website earns. */
 export function publicNumberRoutes() {
@@ -34,6 +40,8 @@ export function publicNumberRoutes() {
       problem: problemOf(row),
       may_look: !!row.problem && (await mayLook(rt, row, now)),
       left_out: found?.leftOut ?? [],
+      /** Another website shows the same sales already, so the list of all websites leaves this one out. */
+      repeated: !!Number(row.shared) && repeatedNumbers(await sharedRows(rt.db)).has(site.id),
       best_channel: found?.channel ?? null,
       url: base,
       badge_url: `${base}/badge.svg`,
@@ -79,15 +87,14 @@ export function publicNumberRoutes() {
   return app;
 }
 
-/** Only what the websites' own links show already. `usd` puts different currencies in order. */
+/** Only what the websites' own links show already, and one website for the same sales. `usd` puts currencies in order. */
 export async function allNumbers(c: Context<AppEnv>) {
   const { db } = c.get("rt");
   const now = Date.now();
   const rates = await getRates(db);
-  const rows = await db.all<NumbersRow & { domain: string }>(
-    "SELECT n.*, s.domain FROM public_numbers n JOIN sites s ON s.id = n.site_id WHERE n.enabled = 1 AND n.shared = 1 ORDER BY s.domain, s.id",
-  );
-  return rows.map((row) => {
+  const rows = await sharedRows(db);
+  const repeated = repeatedNumbers(rows);
+  return rows.filter((row) => !repeated.has(row.site_id)).map((row) => {
     const n = shown(row, row.domain, now);
     return { id: row.site_id, url: `${publicUrl(c)}/api/numbers/${row.token}`, ...n, usd: inDollars(n, rates) };
   });

@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 const settings = { exact: false, growth: true, channel: true };
-const found = (o: Partial<Look> = {}): Look => ({ at: 0, currency: "USD", scale: 1, revenue: 1_234_567, customers: 9, before: 1_000_000, customersBefore: 9, channel: "Email", linked: 1, read: ["Stripe"], leftOut: [], ...o });
+const found = (o: Partial<Look> = {}): Look => ({ at: 0, currency: "USD", scale: 1, revenue: 1_234_567, customers: 9, before: 1_000_000, customersBefore: 9, channel: "Email", linked: 1, read: ["Stripe"], leftOut: [], marks: [], ...o });
 
 describe("what is shown", () => {
   it("shows a range, or two digits", () => {
@@ -154,6 +154,39 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     expect(await s.db.first(scheduledWork(s.rt, Date.now() + 9 * DAY)["public-numbers"].sql, [Date.now() + 9 * DAY])).toBeNull();
     // On again: private again, and it doesn't read a second time that day.
     expect((await s.owner(s.path, { on: true }, "PATCH")).json).toMatchObject({ on: true, shared: false });
+  });
+
+  it("lists one payment account once, for the website that was turned on first", async () => {
+    const s = await setup();
+    const other = (await s.owner("/api/sites", { domain: "second.example", name: "Second", timezone: "UTC", currency: "EUR" })).json.site.id as string;
+    const second = s.path.replace(s.site, other);
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    // Another key of the same account, read later: a sale more, and the oldest one is gone.
+    await s.db.run("INSERT INTO integrations (id, site_id, provider, config, enabled, created_at) VALUES ('i2', ?, 'stripe', ?, 1, 1)", [other, await encryptConfig(s.rt, { apiKey: "rk_live_y" })]);
+    const sales = Array.from({ length: 60 }, (_, i) => charge(i, 1 + (i % 50)));
+    const publish = async (path: string) => {
+      await s.owner(path, { on: true }, "PATCH");
+      await s.owner(`${path}/read`, {});
+      return (await s.owner(path, { shared: true }, "PATCH")).json;
+    };
+    stripe([sales.slice(1)]);
+    expect(await publish(s.path)).toMatchObject({ shared: true, repeated: false });
+    await s.db.run("UPDATE public_numbers SET created_at = 1");
+    stripe([[charge(99, 0), ...sales.slice(0, 55)]]);
+    expect(await publish(second)).toMatchObject({ shared: true, repeated: true, public: { status: "ok" } });
+    const listed = async () => (await s.owner("/api/numbers")).json.websites.map((w: Json) => w.website);
+    expect(await listed()).toEqual(["shop.example"]);
+    expect((await s.owner("/api/numbers")).text).not.toContain("marks");
+    // The first one isn't public any more, so the second one takes its place.
+    await s.owner(s.path, { shared: false }, "PATCH");
+    expect(await listed()).toEqual(["second.example"]);
+    expect((await s.owner(second)).json.repeated).toBe(false);
+    // An account of its own.
+    await s.owner(s.path, { shared: true }, "PATCH");
+    stripe([[1, 2, 3, 4, 5].map((n) => charge(n + 1000, 2))]);
+    await s.db.run("UPDATE public_numbers SET tried_at = NULL WHERE site_id = ?", [other]);
+    await s.owner(`${second}/read`, {});
+    expect(await listed()).toEqual(["shop.example", "second.example"]);
   });
 
   it("is for owners only, and goes with its website", async () => {

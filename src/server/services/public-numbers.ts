@@ -69,10 +69,35 @@ export async function mayLook(rt: Runtime, row: NumbersRow, now = Date.now()): P
   return !!row.problem && row.connections !== (await hashOf(await connectionsOf(rt, row.site_id)));
 }
 
+/** Sales kept of each account, hashed, to tell when two websites show the same one. */
+const MARKS = 20;
+/**
+ * The same few sales of an account whenever it's read: those with the smallest hashes. A total can't tell, since two
+ * websites are read at different hours.
+ */
+async function marksOf(ids: string[]): Promise<string[]> {
+  const hashes: string[] = [];
+  for (let i = 0; i < ids.length; i += 500) hashes.push(...(await Promise.all(ids.slice(i, i + 500).map((id) => sha256Hex(id)))));
+  return hashes.map((h) => h.slice(0, 16)).sort().slice(0, MARKS);
+}
+
+/** Of rows in the order they were turned on: the websites that show the sales of an earlier one again. */
+export function repeatedNumbers(rows: Pick<NumbersRow, "site_id" | "look">[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const row of rows) {
+    const marks = lookOf(row)?.marks ?? [];
+    if (marks.some((m) => seen.has(m))) repeated.add(row.site_id);
+    else for (const m of marks) seen.add(m);
+  }
+  return repeated;
+}
+
 /** The sales of the last 60 days at every provider that can list them. */
 async function readSales(rt: Runtime, connections: IntegrationRow[], since: number) {
   const read = new Set<string>();
   const leftOut: Look["leftOut"] = [];
+  const marks: string[] = [];
   // By id: one account can be connected twice, and a sale made meanwhile moves the pages on.
   const sales = new Map<string, ListedSale & { provider: string }>();
   const until = Date.now() + LOOK_TIME;
@@ -97,17 +122,24 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
     if (config.productIds?.trim() && !provider.recentSales.byProduct) {
       throw new LookError("products", `${name} counts only some products here, and OpenRev can't read public numbers for those yet.`);
     }
+    const ids: string[] = [];
     let cursor: string | null = null;
     do {
       if (!pages-- || Date.now() > until) throw new LookError("too_many", "There are more sales than OpenRev reads in one go, so today's numbers couldn't be read.");
       const page = await provider.recentSales.read(config, since, cursor);
-      for (const s of page.sales) if (!s.test && s.at >= since) sales.set(`${row.provider} ${s.ids[0]}`, { ...s, provider: row.provider });
+      for (const s of page.sales) {
+        if (s.test || s.at < since) continue;
+        const id = `${row.provider} ${s.ids[0]}`;
+        sales.set(id, { ...s, provider: row.provider });
+        ids.push(id);
+      }
       cursor = page.nextCursor;
     } while (cursor);
     read.add(name);
+    marks.push(...(await marksOf(ids)));
   }
   if (!read.size) throw new LookError("no_provider", "No connected provider can be read. It needs Stripe, Polar or Paddle with an API key, and not in test mode.");
-  return { read: [...read], leftOut, sales: [...sales.values()] };
+  return { read: [...read], leftOut, marks, sales: [...sales.values()] };
 }
 
 /** The channel of each stored payment since a time, by every id its provider may list it under. Not what a person set by hand. */
@@ -127,7 +159,7 @@ async function channelsOf(rt: Runtime, site: Site, since: number): Promise<Map<s
 
 export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRow[], now: number): Promise<Look> {
   const month = now - 30 * DAY;
-  const { sales, read, leftOut } = await readSales(rt, connections, now - 60 * DAY);
+  const { sales, read, leftOut, marks } = await readSales(rt, connections, now - 60 * DAY);
   const rates = await getRates(rt.db);
   const channels = await channelsOf(rt, site, month - SLACK);
   const sums = { revenue: 0, before: 0, linked: 0 };
@@ -168,6 +200,7 @@ export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRo
     linked,
     read,
     leftOut,
+    marks,
   };
 }
 

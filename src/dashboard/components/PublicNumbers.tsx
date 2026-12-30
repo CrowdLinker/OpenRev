@@ -13,6 +13,7 @@ interface On extends NumberSettings {
   problem: { code: LookProblem; message: string } | null;
   may_look: boolean;
   left_out: { name: string; why: "unsupported" | "no_key" | "test" }[];
+  repeated: boolean;
   best_channel: string | null;
   url: string;
   badge_url: string;
@@ -90,6 +91,7 @@ export function PublicNumbersSettings() {
           </div>
           <div className="space-y-3 border-t border-zinc-100 pt-4 dark:border-zinc-800">
             <Toggle checked={state.shared} disabled={!!busy || (!state.shared && state.public.as_of === null)} onChange={(shared) => save({ shared })} label="Public" help="Anyone with the link sees exactly what's above. Turn it off at any time." />
+            {state.repeated && <p className="text-sm text-zinc-600 dark:text-zinc-400">The same payment account is already shown for another website, so a list of all your websites leaves this one out.</p>}
             {state.shared && (
               <>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">As an image:</p>

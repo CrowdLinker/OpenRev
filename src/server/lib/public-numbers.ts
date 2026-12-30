@@ -38,6 +38,8 @@ export interface Look {
   /** The names of the providers that were read, and of those that couldn't be. */
   read: string[];
   leftOut: { name: string; why: "unsupported" | "no_key" | "test" }[];
+  /** Hashes of a few sales, to tell when two websites show the same account. */
+  marks: string[];
 }
 
 /** Why the last look brought nothing. */

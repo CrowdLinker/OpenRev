@@ -89,6 +89,9 @@ answers the same callers as [instance usage](../api/README.md#instance-usage): a
 Each entry of `websites` has the data above, the website's `id`, its public link as `url`, and `usd`: the amount, or
 where the range starts, in US dollars. Use it to put websites with different currencies in order.
 
+Websites that show the same payment account would show the same money twice. The list then has only the one that was
+turned on first, and the settings of the others say so. OpenRev tells by a few of the sales it read, kept as hashes.
+
 No names, emails, customers or single payments leave OpenRev.
 
 ## What it doesn't prove
