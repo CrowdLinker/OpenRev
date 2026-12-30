@@ -216,7 +216,31 @@ function adFields(a: AdCost, level: "campaign" | "ad_group" | "ad") {
   };
 }
 
-export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean } = {}): Promise<ProfitReport> {
+/** A visit's campaign as its ad platform calls it. */
+interface Tagged {
+  channel: string | null;
+  source: string | null;
+  campaign: string | null;
+  ad_platform: AdPlatform | null;
+  campaign_id: string | null;
+  /** The campaign's tag, where the row now has its name at the ad platform. */
+  tag?: string | null;
+}
+
+/** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
+export function adNaming(accounts: { ad_platform: AdPlatform }[], names: Map<string, string>) {
+  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign" && !k.endsWith(`|${UNLISTED}`)).map(([k, name]) => [k.replace("|campaign|", "|"), name]));
+  const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
+  const named = <T extends Tagged>(r: T): T => {
+    // Tagged with the campaign's id instead of its name
+    if (!r.campaign_id && r.campaign) for (const p of visitsOf.keys()) if (campaigns.has(`${p}|${r.campaign}`)) r = { ...r, ad_platform: p, campaign_id: r.campaign };
+    const name = r.campaign_id ? campaigns.get(`${r.ad_platform}|${r.campaign_id}`) : undefined;
+    return name === undefined ? r : { ...r, tag: r.campaign, campaign: name, ...visitsOf.get(r.ad_platform!)! };
+  };
+  return { campaigns, visitsOf, named };
+}
+
+export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean; /** False: only the money. Then `visitors` and `note` mean nothing. */ visits?: boolean } = {}): Promise<ProfitReport> {
   if (!includesRevenue(q)) throw new Error("Costs are only for viewers who see revenue");
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
@@ -257,15 +281,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     merged.set(key, m ? { ...m, cost: m.cost + a.cost, clicks: m.clicks + a.clicks, impressions: m.impressions + a.impressions } : { ...a, ad_group_id, ad_id });
   }
   const ads = [...merged.values()];
-  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign" && !k.endsWith(`|${UNLISTED}`)).map(([k, name]) => [k.replace("|campaign|", "|"), name]));
-  const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
-  /** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
-  const named = <T extends Paid>(r: T): T => {
-    // Tagged with the campaign's id instead of its name
-    if (!r.campaign_id && r.campaign) for (const p of visitsOf.keys()) if (campaigns.has(`${p}|${r.campaign}`)) r = { ...r, ad_platform: p, campaign_id: r.campaign };
-    const name = r.campaign_id ? campaigns.get(`${r.ad_platform}|${r.campaign_id}`) : undefined;
-    return name === undefined ? r : { ...r, tag: r.campaign, campaign: name, ...visitsOf.get(r.ad_platform!)! };
-  };
+  const { campaigns, visitsOf, named } = adNaming(accounts, names);
   const tagged = (r: Paid, x: Filter) => {
     if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
     const either = [matches(r.campaign, x), matches(r.tag ?? null, x)];
@@ -443,14 +459,15 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   };
 
   const visits = new Map<string, number>();
-  const seenBy = { ...q, filters: await visitFilters(db, q), revenue: false };
-  const seen = level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
+  const withVisits = opts.visits !== false;
+  const seenBy = { ...q, filters: withVisits ? await visitFilters(db, q) : [], revenue: false };
+  const seen = withVisits && level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
   // Of days whose visits were deleted, those of people who paid are still there: counted alone, they'd say too little.
   const counting = rawWindow(q).range;
   // Visits that carry a campaign's id, whatever they're tagged with
   const byId = new Map<string, number>();
   const grouped = new Set<string>();
-  if (accounts.length) {
+  if (withVisits && accounts.length) {
     // Put together as in asRead before counting, or who came by two ads of one row would count twice.
     const days = [dayOf(Math.floor(span.from)), dayOf(Math.ceil(span.to) - 1)];
     const costsOf = (column: string, where: string) => `(SELECT c.${column} FROM ad_costs c WHERE c.site_id = ? AND c.ad_platform = 'meta_ads' AND c.day >= '${days[0]}' AND c.day <= '${days[1]}' AND ${where})`;
@@ -473,7 +490,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   }
   // Campaigns of one name are one row, and who came by several of them is one visitor. The ids are checked digits.
   const together = new Map<Sums, number>();
-  const several = group === "utm_campaign" ? [...sums.values()].filter((s) => s.campaigns.size > 1) : [];
+  const several = withVisits && group === "utm_campaign" ? [...sums.values()].filter((s) => s.campaigns.size > 1) : [];
   if (several.length) {
     const values = several.flatMap((s, i) => [...s.campaigns].map((c) => c.split("|")).filter(([, id]) => isAdId(id)).map(([p, id]) => `('${p}', '${id}', ${i})`));
     const counted = await db.all<{ nth: number; visitors: number }>(
@@ -496,7 +513,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   // Untagged ads arrive as the same source's free visits, so a source with a channel needs visits in that channel.
   const inChannel = new Map<string, Set<string>>();
   for (const s of sums.values()) {
-    if (gone || group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
+    if (!withVisits || gone || group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
     const some = await breakdown(db, { ...seenBy, filters: [...seenBy.filters, { dim: "channel", op: "is", values: [s.channel] }] }, "source", { limit: 1000, sort: "visitors" });
     inChannel.set(s.channel, new Set(some.map((v) => fold(v.value))));
   }

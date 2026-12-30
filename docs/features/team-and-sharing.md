@@ -76,7 +76,7 @@ A few reports appear on more than one tab, and stay available while any of those
 | Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
 | Realtime feed | Realtime |
 | Payments and lifetime value | Revenue |
-| MRR | MRR |
+| MRR | MRR, and whether customers stay (with what they cost only if costs are shared too) |
 | Social posts, crawlers | Social, Crawlers |
 
 Funnel definitions and goal names (the #1 KPI included) are only sent to links that show a tab using them. Revenue and MRR stay off while

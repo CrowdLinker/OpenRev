@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { RowIcon, rowLabel } from "../components/Breakdown";
 import { MrrChart, type MrrChartPoint } from "../components/Chart";
+import { CustomerRetention } from "../components/CustomerRetention";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { Card, Empty, ErrorBox, Spinner, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
@@ -180,6 +181,8 @@ export function MrrPage() {
               </div>
             )}
           </Card>
+
+          <CustomerRetention />
 
           {!isPublic && (
             <p className="text-xs text-zinc-500">
