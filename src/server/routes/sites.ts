@@ -13,6 +13,7 @@ import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
+import { answerAlertProblem, cleanAnswerAlert, leftOutJob } from "../services/answer-alerts";
 import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
@@ -975,8 +976,9 @@ export function siteRoutes() {
       db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
       db.all<Record<string, unknown>>("SELECT * FROM alert_history WHERE site_id = ? ORDER BY ts DESC LIMIT 50", [site.id]),
     ]);
-    // Payment alerts are logged with their amount: without revenue, the history only keeps the other alerts.
-    const others = new Set(alerts.filter((a) => a.type !== "payment").map((a) => a.id));
+    // Payment alerts are logged with their amount, and alerts about answers from buyers tell how many there are: without
+    // revenue, the history only keeps the other alerts.
+    const others = new Set(alerts.filter((a) => a.type !== "payment" && !(a.type === "answer" && needsRevenue(a.type, JSON.parse(a.config || "{}")))).map((a) => a.id));
     const keys = alertKeys(c.get("rt"));
     return c.json({
       alerts: await Promise.all(alerts.map((a) => publicAlert(c.get("rt"), a, keys))),
@@ -1045,7 +1047,8 @@ export function siteRoutes() {
       if (!g) fail(400, "Pick the goal to watch");
       cfg.goal = g;
     }
-    return { type, channel, config: cfg };
+    // Whether it may have answers from buyers is decided where it's saved.
+    return { type, channel, config: type === "answer" ? { ...cleanAnswerAlert(cfg), buyers: existing?.buyers === true } : cfg };
   };
 
   const recipientsOf = (config: Record<string, unknown>) => String(config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
@@ -1058,6 +1061,17 @@ export function siteRoutes() {
     if (unknown.length) fail(400, `Email alerts only go to people who can see this website. Add them as members first: ${unknown.join(", ")}`);
   };
 
+  /** An alert that only members who can see revenue may change: it sends revenue, or tells who is a customer. */
+  const needsRevenue = (type: string, config: Record<string, unknown>): string | null =>
+    REVENUE_ALERT_TYPES.includes(type) ? REVENUE_ALERT : type === "answer" && config.buyers === true ? "This alert also has answers from buyers. Only members who can see revenue can change or test it" : null;
+
+  /** What an alert about answers watches has to exist, when it's picked. A form can be deleted later: the alert can still be paused. */
+  const checkAnswers = async (rt: Runtime, siteId: string, a: { type: string; config: Record<string, unknown> }, canSeeRevenue: boolean, saved: Record<string, unknown> = {}) => {
+    if (a.type !== "answer" || (["form", "only", "question", "option"].every((k) => a.config[k] === saved[k]) && saved.form)) return;
+    const problem = await answerAlertProblem(rt.db, siteId, a.config, canSeeRevenue);
+    if (problem) fail(400, problem);
+  };
+
   // Payment alerts and digests send revenue wherever they're sent to, so only members who can see revenue set them up,
   // change or test them. Anyone who manages alerts can still delete them.
   app.post("/sites/:siteId/alerts", async (c) => {
@@ -1067,6 +1081,8 @@ export function siteRoutes() {
     if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(a.type)) fail(403, REVENUE_ALERT);
     const rt = c.get("rt");
     await checkRecipients(rt, site.id, a);
+    await checkAnswers(rt, site.id, a, canSeeRevenue);
+    if (a.type === "answer") a.config = { ...a.config, buyers: canSeeRevenue };
     const id = uuid();
     await rt.db.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)", [
       id,
@@ -1090,15 +1106,19 @@ export function siteRoutes() {
     const body = await readJson(c);
     // An alert keeps its type: the delivery history is filtered by it for members without revenue.
     if (body.type !== undefined && body.type !== row.type) fail(400, "An alert's type can't be changed. Create a new alert instead.");
-    if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
     // The change is applied to the stored alert and saved only if that hasn't changed since (a member's email change
     // moves their address in alerts meanwhile), so an old copy, with an old address, isn't written back.
     const keys = alertKeys(c.get("rt"));
     for (let attempt = 0; ; attempt++) {
       const config = JSON.parse(row.config || "{}") as Record<string, unknown>;
+      const refused = canSeeRevenue ? null : needsRevenue(row.type, config);
+      if (refused) fail(403, refused);
       const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
       const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
       await checkRecipients(c.get("rt"), site.id, a, row.channel === "email" ? recipientsOf(config) : []);
+      await checkAnswers(c.get("rt"), site.id, a, canSeeRevenue, config);
+      // Pausing someone's alert doesn't give it more. Saving what's in it does.
+      if (a.type === "answer" && body.config !== undefined) a.config = { ...a.config, buyers: canSeeRevenue };
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
       const res = await db.run("UPDATE alerts SET channel = ?, config = ?, enabled = ? WHERE id = ? AND channel = ? AND config = ? AND enabled = ?", [
         a.channel,
@@ -1126,7 +1146,7 @@ export function siteRoutes() {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     // The records of a digest's last scheduled send go with it.
-    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
+    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?, ?)", [...["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`), leftOutJob(c.req.param("alertId"))]);
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });
@@ -1136,7 +1156,8 @@ export function siteRoutes() {
     const rt = c.get("rt");
     const row = await rt.db.first<AlertRow>("SELECT * FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     if (!row) fail(404, "Alert not found");
-    if (!canSeeRevenue && REVENUE_ALERT_TYPES.includes(row.type)) fail(403, REVENUE_ALERT);
+    const refused = canSeeRevenue ? null : needsRevenue(row.type, JSON.parse(row.config || "{}"));
+    if (refused) fail(403, refused);
     // Every send, test or not, is logged: a few tests in 10 minutes is plenty, and the operator's email account and
     // the destination don't get flooded. A test takes its place in the log before it's sent.
     let sent: boolean;
