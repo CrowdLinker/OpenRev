@@ -168,6 +168,23 @@ async function channelsOf(rt: Runtime, site: Site, since: number): Promise<Map<s
   return out;
 }
 
+/** Who paid each sale, as one key per person: sales that share an id or an email are of the same one. */
+function payers(sales: (ListedSale & { provider: string })[]): (string | null)[] {
+  const parent = new Map<string, string>();
+  const root = (k: string): string => {
+    let top = k;
+    while (parent.get(top) !== top) top = parent.get(top)!;
+    parent.set(k, top);
+    return top;
+  };
+  const keys = sales.map((s) => s.customer.filter((c): c is string => !!c).map((c) => (c.includes("@") ? c.trim().toLowerCase() : `${s.provider} ${c}`)));
+  for (const own of keys) {
+    for (const k of own) if (!parent.has(k)) parent.set(k, k);
+    for (const k of own.slice(1)) parent.set(root(k), root(own[0]));
+  }
+  return keys.map((own) => (own.length ? root(own[0]) : null));
+}
+
 export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRow[], now: number): Promise<Look> {
   const month = now - 30 * DAY;
   const { sales, read, leftOut, marks, chosen } = await readSales(rt, connections, now - 60 * DAY);
@@ -177,24 +194,24 @@ export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRo
   const customers = new Set<string>();
   const customersBefore = new Set<string>();
   const byChannel = new Map<string, { revenue: number; who: Set<string> }>();
-  for (const s of sales) {
+  const who = payers(sales);
+  for (const [i, s] of sales.entries()) {
     // A sale that was given back in full is no sale.
     if (s.amount <= 0) continue;
     const amount = convertMinor(s.amount, s.currency, site.currency, rates);
-    const who = s.customer && `${s.provider} ${s.customer}`;
     if (s.at < month) {
       sums.before += amount;
-      if (who) customersBefore.add(who);
+      if (who[i]) customersBefore.add(who[i]);
       continue;
     }
     sums.revenue += amount;
-    if (who) customers.add(who);
+    if (who[i]) customers.add(who[i]);
     const channel = s.ids.map((id) => channels.get(`${s.provider} ${id}`)).find((c) => c);
     if (!channel) continue;
     sums.linked += amount;
     const c = byChannel.get(channel) ?? { revenue: 0, who: new Set() };
     c.revenue += amount;
-    if (who) c.who.add(who);
+    if (who[i]) c.who.add(who[i]);
     byChannel.set(channel, c);
   }
   const linked = sums.revenue ? sums.linked / sums.revenue : 0;
@@ -220,15 +237,16 @@ export async function lookAt(rt: Runtime, site: Site, connections: IntegrationRo
 export async function look(rt: Runtime, row: NumbersRow, now = Date.now()): Promise<boolean> {
   const site = await getSite(rt.db, row.site_id);
   if (!site) return false;
-  const connections = await connectionsOf(rt, site.id);
   // Noted before it starts: a run that is stopped in the middle doesn't begin with the same website again.
-  const claim = await rt.db.run(`UPDATE public_numbers SET tried_at = ?, connections = ? WHERE site_id = ? AND ${row.tried_at === null ? "tried_at IS NULL" : "tried_at = ?"}`, [
+  const claim = await rt.db.run(`UPDATE public_numbers SET tried_at = ? WHERE site_id = ? AND ${row.tried_at === null ? "tried_at IS NULL" : "tried_at = ?"}`, [
     now,
-    await hashOf(connections),
     site.id,
     ...(row.tried_at === null ? [] : [Number(row.tried_at)]),
   ]);
   if (!claim.changes) return false;
+  // Read after that: a list of products that changes from here on takes `tried_at` away, and nothing below is stored.
+  const connections = await connectionsOf(rt, site.id);
+  await rt.db.run("UPDATE public_numbers SET connections = ? WHERE site_id = ? AND tried_at = ?", [await hashOf(connections), site.id, now]);
   try {
     const found = await lookAt(rt, site, connections, now);
     await rt.db.run("UPDATE public_numbers SET look = ?, problem = NULL WHERE site_id = ? AND tried_at = ?", [JSON.stringify(found), site.id, now]);
@@ -247,10 +265,17 @@ export async function look(rt: Runtime, row: NumbersRow, now = Date.now()): Prom
 }
 
 /**
- * After a change of Products to count: what was read before is of other products, so it's gone at once, and the numbers
- * are read again within minutes. A look that's under way doesn't store what it found.
+ * Saves a connection's settings, `config` being the encrypted ones. With other Products to count (`relisted`), what was
+ * read before is of other products: in the same batch it goes, and the numbers are read again within minutes. A look
+ * that's under way doesn't store what it found.
  */
-export const forgetLook = (db: Database, siteId: string) => db.run("UPDATE public_numbers SET look = NULL, problem = NULL, tried_at = NULL WHERE site_id = ?", [siteId]);
+export async function saveConnection(db: Database, save: Statement, row: Pick<IntegrationRow, "id" | "site_id">, config: string, relisted: boolean): Promise<{ changes: number }> {
+  if (!relisted) return db.run(save.sql, save.params);
+  const forget = "UPDATE public_numbers SET look = NULL, problem = NULL, tried_at = NULL WHERE site_id = ? AND EXISTS (SELECT 1 FROM integrations WHERE id = ? AND config = ?)";
+  return (await db.batch([save, { sql: forget, params: [row.site_id, row.id, config] }]))[0];
+}
+/** Whether two settings of a connection count different products. */
+export const otherProducts = (a: { productIds?: string } | null | undefined, b: { productIds?: string } | null | undefined) => (a?.productIds ?? "") !== (b?.productIds ?? "");
 
 export const numbersDue = (now: number): Statement => ({ sql: "SELECT 1 FROM public_numbers WHERE enabled = 1 AND (tried_at IS NULL OR tried_at <= ?)", params: [now - LOOK_EVERY] });
 

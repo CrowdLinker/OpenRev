@@ -60,14 +60,21 @@ export function publicNumberRoutes() {
       await db.run("INSERT INTO public_numbers (site_id, token, enabled, shared, settings, created_at) VALUES (?, ?, 1, 0, '{}', ?) ON CONFLICT (site_id) DO NOTHING", [site.id, randomId(24), Date.now()]);
       row = await rowOf(db, site.id);
     }
-    if (!row) return answer(c, site);
-    const on = (body.on as boolean | undefined) ?? !!Number(row.enabled);
-    const shared = on && ((body.shared as boolean | undefined) ?? !!Number(row.shared));
-    // Nothing goes public before its owner could see it.
-    if (shared && !Number(row.shared) && !row.look) fail(409, "There's nothing to show yet: OpenRev hasn't read your numbers.");
-    const settings = settingsOf(row);
-    for (const key of ["exact", "growth", "channel"] as const) if (body[key] !== undefined) settings[key] = body[key] as boolean;
-    await db.run("UPDATE public_numbers SET enabled = ?, shared = ?, settings = ? WHERE site_id = ?", [on ? 1 : 0, shared ? 1 : 0, JSON.stringify(settings), site.id]);
+    for (let tries = 0; row; tries++) {
+      const on = (body.on as boolean | undefined) ?? !!Number(row.enabled);
+      const shared = on && ((body.shared as boolean | undefined) ?? !!Number(row.shared));
+      // Nothing goes public before its owner could see it.
+      if (shared && !Number(row.shared) && !row.look) fail(409, "There's nothing to show yet: OpenRev hasn't read your numbers.");
+      const settings = settingsOf(row);
+      for (const key of ["exact", "growth", "channel"] as const) if (body[key] !== undefined) settings[key] = body[key] as boolean;
+      // Only over what was read: someone else may have turned it off meanwhile, and that has to stay.
+      const saved = await db.run("UPDATE public_numbers SET enabled = ?, shared = ?, settings = ? WHERE site_id = ? AND enabled = ? AND shared = ? AND settings = ?", [
+        on ? 1 : 0, shared ? 1 : 0, JSON.stringify(settings), site.id, Number(row.enabled), Number(row.shared), row.settings,
+      ]);
+      if (saved.changes) break;
+      if (tries === 3) fail(409, "The settings were changed meanwhile. Reload the page and try again.");
+      row = await rowOf(db, site.id);
+    }
     return answer(c, site);
   });
 
@@ -122,7 +129,7 @@ export async function openNumbers(c: Context<AppEnv>) {
 export async function numbersBadge(c: Context<AppEnv>) {
   const n = await sharedNumbers(c);
   if (!n) return c.text("Not found", 404, HEADERS);
-  const parts = n.status === "ok" ? ["in 30 days", ...(n.growth === null ? [] : [growthText(n.growth)]), `read from ${n.source.join(", ")}`] : [n.status === "not_read" ? "couldn't be read" : "too few customers to show"];
+  const parts = n.status === "ok" ? ["in 30 days", ...(n.growth === null ? [] : [growthText(n.growth)]), ...(n.channel ? [`most from ${n.channel}`] : []), `read from ${n.source.join(", ")}${n.read_today ? "" : ` on ${n.as_of!.slice(0, 10)}, not today`}`] : [n.status === "not_read" ? "couldn't be read" : "too few customers to show"];
   const strong = n.status === "ok" ? revenueText(n).replace(/^./, (l) => l.toUpperCase()) : "Revenue";
   return c.body(labelSvg(strong, ` ${parts.join(" · ")}`, c.req.query("theme") === "dark" ? "dark" : "light"), 200, {
     ...HEADERS,

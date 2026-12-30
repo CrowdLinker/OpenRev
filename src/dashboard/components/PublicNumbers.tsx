@@ -71,7 +71,7 @@ export function PublicNumbersSettings() {
             <div className="flex flex-wrap items-center gap-3 text-sm text-amber-700 dark:text-amber-500">
               <span className="min-w-0 flex-1 basis-60">{state.problem.message}</span>
               {state.may_look && (
-                <Button size="sm" loading={busy === "read"} onClick={() => run("read", read)}>
+                <Button size="sm" disabled={!!busy} loading={busy === "read"} onClick={() => run("read", read)}>
                   Try again
                 </Button>
               )}
@@ -101,7 +101,7 @@ export function PublicNumbersSettings() {
               </>
             )}
           </div>
-          <Button size="sm" variant="ghost" loading={busy === "save"} onClick={() => save({ on: false })}>
+          <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === "save"} onClick={() => save({ on: false })}>
             Turn off
           </Button>
         </div>

@@ -685,7 +685,7 @@ const recentSales: RecentSales = {
         amount: ch.disputed ? 0 : (num(ch.amount_captured) ?? 0) - (num(ch.amount_refunded) ?? 0),
         currency: currencyCode(ch.currency) ?? "USD",
         at: toMs(ch.created) ?? 0,
-        customer: str(ch.billing_details?.email)?.toLowerCase() ?? str(ch.customer),
+        customer: [str(ch.customer), str(ch.billing_details?.email)],
         test: ch.livemode === false,
       }));
     return { sales, nextCursor: list.has_more && charges.length ? String(charges[charges.length - 1].id) : null };

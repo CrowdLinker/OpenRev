@@ -78,7 +78,7 @@ import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
 import { publicNumberRoutes } from "./public-numbers";
-import { forgetLook } from "../services/public-numbers";
+import { otherProducts, saveConnection } from "../services/public-numbers";
 import { sellerReportRoutes } from "./seller-reports";
 import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
@@ -878,18 +878,20 @@ export function siteRoutes() {
     const read = await rt.db.first<{ config: string }>("SELECT config FROM integrations WHERE id = ?", [row.id]);
     const same = read && (read.config === row.config || JSON.stringify(await decryptConfig(rt, { id: row.id, config: read.config })) === JSON.stringify(decrypted));
     // Otherwise the status isn't written, so a webhook that lands during this request keeps its own.
+    const next = !same || unchanged ? read?.config : await encryptConfig(rt, config);
     const saved = same
-      ? await rt.db.run(`UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`, [
-          name,
-          enabled,
-          testMode ? 1 : 0,
-          unchanged ? read.config : await encryptConfig(rt, config),
-          row.id,
-          read.config,
-        ])
+      ? await saveConnection(
+          rt.db,
+          {
+            sql: `UPDATE integrations SET name = ?, enabled = ?, test_mode = ?, config = ?${fixed ? ", last_error = NULL, last_event_at = NULL" : ""} WHERE id = ? AND config = ?`,
+            params: [name, enabled, testMode ? 1 : 0, next!, row.id, read.config],
+          },
+          row,
+          next!,
+          otherProducts(config, decrypted),
+        )
       : null;
     if (!saved?.changes) fail(409, "This connection was changed meanwhile. Reload the page and try again.");
-    if ((config.productIds ?? "") !== (decrypted?.productIds ?? "")) await forgetLook(rt.db, site.id);
     const updated = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [row.id]))!;
     return c.json({ integration: await publicIntegration(rt, updated, publicUrl(c)) });
   });

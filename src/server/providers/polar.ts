@@ -270,7 +270,7 @@ const recentSales: RecentSales = {
     const sales = orders.flatMap((o) => {
       const p = countsHere(config, orderSold(o)).counts === true ? orderPayment(o) : null;
       if (!p) return [];
-      return [{ ids: [p.transactionId], amount: p.amount - (orderRefund(o)?.amount ?? 0), currency: p.currency, at: p.timestamp ?? 0, customer: p.email?.toLowerCase() ?? p.customerId ?? null, test: config.environment === "sandbox" }];
+      return [{ ids: [p.transactionId], amount: p.amount - (orderRefund(o)?.amount ?? 0), currency: p.currency, at: p.timestamp ?? 0, customer: [p.customerId, p.email], test: config.environment === "sandbox" }];
     });
     const older = orders.some((o) => (toMs(o.created_at) ?? since) < since);
     return { sales, nextCursor: !older && page < (Number(list.pagination?.max_page) || page) ? String(page + 1) : null };

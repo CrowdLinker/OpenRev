@@ -133,7 +133,8 @@ export interface ListedSale {
   currency: string;
   /** When it was paid (ms). */
   at: number;
-  customer: string | null;
+  /** All that tells who paid: the provider's id and the email. One person can have several of each. */
+  customer: (string | null | undefined)[];
   test: boolean;
 }
 

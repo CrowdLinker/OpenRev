@@ -480,11 +480,15 @@ const oneKey: OneKey = {
   },
 };
 
+/** When the money came in. An invoice can be paid long after it was billed. */
+const paidAt = (t: Obj): number | null => Math.max(0, ...((t.payments ?? []) as Obj[]).filter((p) => p?.status === "captured").map((p) => toMs(p.captured_at) ?? 0)) || null;
+
 const recentSales: RecentSales = {
   field: "apiKey",
   byProduct: true,
   async read(config, since, cursor) {
-    const query = `status=completed,paid&include=adjustments_totals&per_page=30&order_by=id%5BDESC%5D&billed_at%5BGTE%5D=${encodeURIComponent(new Date(since).toISOString())}`;
+    // By the last update, as a sale can't be asked for by when it was paid. The older ones are left out later.
+    const query = `status=completed,paid&include=adjustments_totals&per_page=30&order_by=id%5BDESC%5D&updated_at%5BGTE%5D=${encodeURIComponent(new Date(since).toISOString())}`;
     let answer = "";
     const list = await paddleCall(config, `transactions?${query}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`, {
       problem: (_status, body) => {
@@ -505,7 +509,7 @@ const recentSales: RecentSales = {
       const p = countsHere(config, transactionSold(t, config)).counts === true ? transactionPayment(t) : null;
       if (!p) return [];
       const back: Obj = t.adjustments_totals?.breakdown ?? {};
-      return [{ ids: [p.transactionId], amount: p.amount - (num(back.refund) ?? 0) - (num(back.chargeback) ?? 0), currency: p.currency, at: p.timestamp ?? 0, customer: p.customerId ?? null, test: isSandbox(config.apiKey ?? "") }];
+      return [{ ids: [p.transactionId], amount: p.amount - (num(back.refund) ?? 0) - (num(back.chargeback) ?? 0), currency: p.currency, at: paidAt(t) ?? p.timestamp ?? 0, customer: [p.customerId], test: isSandbox(config.apiKey ?? "") }];
     });
     return { sales, nextCursor: list.meta?.pagination?.has_more && items.length ? String(items[items.length - 1].id) : null };
   },

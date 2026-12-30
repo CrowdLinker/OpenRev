@@ -52,7 +52,8 @@ came from that channel.
 
 ## When there's no number
 
-- **Fewer than five customers** paid in the last 30 days. A number would tell what single people paid. The growth also
+- **Fewer than five customers** paid in the last 30 days. A number would tell what single people paid. Sales with
+  the same customer id or email are one customer's. The growth also
   needs five in the 30 days before.
 - **The key can't read sales.** You see which permission is missing. It never shows zero instead.
 - **There are too many sales to read in one go.** OpenRev reads up to 100 pages a day: 10,000 charges at Stripe or

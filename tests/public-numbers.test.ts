@@ -130,7 +130,7 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     const seen = await visitor(link);
     expect(seen.json).toEqual((await s.owner(s.path)).json.public);
     expect(seen.text).not.toMatch(/cus_|in_\d|@|1250000|12500/);
-    expect((await visitor(`${link}/badge.svg`)).text).toContain("About $13K in 30 days · +25% · read from Stripe");
+    expect((await visitor(`${link}/badge.svg`)).text).toContain("About $13K in 30 days · +25% · most from Email · read from Stripe");
 
     // All public ones in one list, for an admin or the instance's own secret.
     s.rt.config.provisioningSecret = "p".repeat(40);
@@ -271,6 +271,66 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     expect((await s.owner(s.path)).json).toMatchObject({ problem: { code: "products" }, public: { status: "not_read", revenue: null } });
   });
 
+  it("takes sales with the same id or the same email for one person's", async () => {
+    const s = await setup();
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    const look = async (sales: Json[]) => {
+      stripe([sales]);
+      await s.db.run("UPDATE public_numbers SET tried_at = NULL");
+      return (await s.owner(`${s.path}/read`, {})).json.public.status;
+    };
+    await s.owner(s.path, { on: true }, "PATCH");
+    const by = (n: number, customer: string | null, email: string | null) => charge(n, 1, { customer, billing_details: { email } });
+    const five = [1, 2, 3, 4, 5];
+    expect(await look(five.map((n) => by(n, "cus_1", `a${n}@x.test`)))).toBe("too_few_customers");
+    // Stripe makes a new customer for each purchase as a guest.
+    expect(await look(five.map((n) => by(n, `cus_${n}`, n % 2 ? "A@x.test" : "a@x.test")))).toBe("too_few_customers");
+    // 1 and 2 share an id, 2 and 3 an email.
+    expect(await look([by(1, "cus_1", "a@x.test"), by(2, "cus_1", "b@x.test"), by(3, null, "b@x.test"), by(4, "cus_4", null), by(5, "cus_5", null), by(6, "cus_6", null)])).toBe("too_few_customers");
+    expect(await look(five.map((n) => by(n, `cus_${n}`, `a${n}@x.test`)))).toBe("ok");
+  });
+
+  it("stays off when it's turned off during another save, and says in the image when a number is old", async () => {
+    const s = await setup();
+    await s.connect("i1", "stripe", { apiKey: "rk_live_x" });
+    stripe([[1, 2, 3, 4, 5].map((n) => charge(n, 1))]);
+    await s.owner(s.path, { on: true }, "PATCH");
+    await s.owner(`${s.path}/read`, {});
+    const { badge_url } = (await s.owner(s.path, { shared: true }, "PATCH")).json;
+    const badge = async () => (await s.owner(new URL(badge_url).pathname)).text;
+    const day = new Date().toISOString().slice(0, 10);
+    expect(await badge()).not.toContain("not today");
+    await s.db.run("UPDATE public_numbers SET problem = ?", [JSON.stringify({ code: "no_answer", message: "x" })]);
+    expect(await badge()).toContain(`read from Stripe on ${day}, not today`);
+
+    const run = s.rt.db.run.bind(s.rt.db);
+    let once = true;
+    vi.spyOn(s.rt.db, "run").mockImplementation(async (sql, params) => {
+      if (once && sql.startsWith("UPDATE public_numbers SET enabled")) {
+        once = false;
+        await run("UPDATE public_numbers SET enabled = 0, shared = 0");
+      }
+      return run(sql, params);
+    });
+    expect((await s.owner(s.path, { exact: true }, "PATCH")).json).toEqual({ on: false, shared: false });
+    expect(once).toBe(false);
+    expect(await s.db.first("SELECT enabled, shared FROM public_numbers")).toEqual({ enabled: 0, shared: 0 });
+  });
+
+  it("doesn't store what it read when the products change meanwhile", async () => {
+    const s = await setup();
+    await s.connect("i1", "paddle", { apiKey: "pdl_live_apikey_x", webhookSecret: "pdl_ntfset_x" });
+    await s.owner(s.path, { on: true }, "PATCH");
+    const productIds = "pro_01h1vjes1y163xfj1rh1tkfb65";
+    vi.stubGlobal("fetch", async () => {
+      expect((await s.owner(`/api/sites/${s.site}/integrations/i1`, { config: { productIds } }, "PATCH")).status).toBe(200);
+      const data = [1, 2, 3, 4, 5].map((n) => ({ id: `txn_${n}`, status: "completed", customer_id: `ctm_${n}`, currency_code: "USD", billed_at: new Date().toISOString(), items: [], details: { totals: { grand_total: "10000" } } }));
+      return Response.json({ data, meta: { pagination: { has_more: false } } });
+    });
+    await readDueNumbers(s.rt, Date.now());
+    expect(await s.db.first("SELECT look, problem, tried_at FROM public_numbers")).toEqual({ look: null, problem: null, tried_at: null });
+  });
+
   it("lists websites that share a few sales, but not one that shows another's again", () => {
     const row = (site_id: string, marks: string[], chosen: boolean) => ({ site_id, look: JSON.stringify(found({ marks, chosen })) });
     const [a, b] = [["1", "2", "3", "4", "5"], ["5", "6", "7", "8", "9"]];
@@ -322,7 +382,7 @@ describe("recent sales at the other providers", () => {
     });
     const polar = getProvider("polar")!.recentSales!;
     const one = await polar.read({ accessToken: "polar_oat_x" }, since, null);
-    expect(one.sales.map((s) => [s.ids, s.amount, s.customer])).toEqual([[["a"], 1200, "c1"], [["b"], 600, "c1"]]);
+    expect(one.sales.map((s) => [s.ids, s.amount, s.customer])).toEqual([[["a"], 1200, ["c1", null]], [["b"], 600, ["c1", null]]]);
     expect(one.nextCursor).toBe("2");
     expect((await polar.read({ accessToken: "polar_oat_x" }, since, "2")).nextCursor).toBeNull();
     expect(calls[0]).toContain("sorting=-created_at");
@@ -338,8 +398,16 @@ describe("recent sales at the other providers", () => {
       });
     });
     const page = await getProvider("paddle")!.recentSales!.read({ apiKey: "pdl_live_apikey_x" }, since, null);
-    expect(page).toEqual({ sales: [{ ids: ["txn_1"], amount: 3500, currency: "EUR", at: Date.parse("2026-02-01T00:00:00Z"), customer: "ctm_1", test: false }], nextCursor: "txn_1" });
-    expect(decodeURIComponent(asked)).toContain("billed_at[GTE]=2026-01-01T00:00:00.000Z");
+    expect(page).toEqual({ sales: [{ ids: ["txn_1"], amount: 3500, currency: "EUR", at: Date.parse("2026-02-01T00:00:00Z"), customer: ["ctm_1"], test: false }], nextCursor: "txn_1" });
+    expect(decodeURIComponent(asked)).toContain("updated_at[GTE]=2026-01-01T00:00:00.000Z");
+  });
+
+  it("counts a Paddle invoice on the day it was paid, not billed", async () => {
+    const sale = { id: "txn_1", status: "completed", customer_id: "ctm_1", currency_code: "EUR", billed_at: "2025-11-01T00:00:00Z", details: { totals: { grand_total: "5000" } }, items: [] };
+    const payments = [{ status: "captured", captured_at: "2026-02-03T00:00:00Z" }, { status: "error", captured_at: null }];
+    vi.stubGlobal("fetch", async () => Response.json({ data: [{ ...sale, payments }, { ...sale, payments: [] }], meta: {} }));
+    const { sales } = await getProvider("paddle")!.recentSales!.read({ apiKey: "pdl_live_apikey_x" }, since, null);
+    expect(sales.map((x) => x.at)).toEqual([Date.parse("2026-02-03T00:00:00Z"), Date.parse("2025-11-01T00:00:00Z")]);
   });
 
   it("names both permissions when Paddle refuses the key, and never what else Paddle wrote", async () => {
