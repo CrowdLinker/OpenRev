@@ -313,23 +313,43 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const deleted = paidRows.filter((r) => Number(r.found) === -1).reduce((sum, r) => sum + n(r.fresh) + n(r.renewal) - n(r.refunds), 0);
   const payments = paidRows.map(named).filter(kept);
   // The customers won in the range, credited to the visit behind their first payment, and all they've paid since.
-  // A customer is the same person as in the lifetime value report (customerLtv in stats.ts). Whose first payment here
-  // is a renewal or a refund was won before OpenRev knew the payments. `w` finds who bought in the range, so that only
-  // their payments are read, each kind of customer by its own index.
+  // A customer is the same person as in the lifetime value report (customerLtv in stats.ts), and as in the retention
+  // report, a subscription's payments are all of who started it: a renewal or a refund may only name the subscription.
+  // Whose first payment here is a renewal or a refund was won before OpenRev knew the payments.
   const customer = "COALESCE(p.visitor_id, p.customer_id, p.email, p.id)";
-  const columns = `p.id, ${customer} AS ck, p.ts, p.type, p.revenue, p.${attr} AS session_id`;
-  const won = await db.all<Paid & { age: number; revenue: number; customers: number }>(
-    `WITH w AS (
+  const columns = `p.id, ${customer} AS ck, p.ts, p.type, p.revenue, p.${attr} AS session_id, p.provider, COALESCE(p.subscription_id, '') AS sub`;
+  const upToNow = `SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)}`;
+  // With payments from before the range, `w` finds who bought in it, so that only their payments are read, each kind of
+  // customer by its own index, and those of their subscriptions. Without, everyone was won since: one read has them all.
+  const since = await db.first("SELECT 1 AS yes FROM payments WHERE site_id = ? AND ts < ? LIMIT 1", [q.site.id, q.range.from]);
+  const theirs = since
+    ? `w AS (
        SELECT DISTINCT p.visitor_id, p.customer_id, p.email, ${customer} AS ck FROM payments p
        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.type = 'new'
-     ), h AS (
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IN (SELECT visitor_id FROM w WHERE visitor_id IS NOT NULL)
+     ), own AS (
+       ${upToNow} AND p.visitor_id IN (SELECT visitor_id FROM w WHERE visitor_id IS NOT NULL)
        UNION ALL
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IS NULL
+       ${upToNow} AND p.visitor_id IS NULL
          AND p.customer_id IN (SELECT customer_id FROM w WHERE visitor_id IS NULL AND customer_id IS NOT NULL)
        UNION ALL
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IS NULL AND p.customer_id IS NULL
+       ${upToNow} AND p.visitor_id IS NULL AND p.customer_id IS NULL
          AND COALESCE(p.email, p.id) IN (SELECT ck FROM w WHERE visitor_id IS NULL AND customer_id IS NULL)
+     ), a AS (
+       SELECT * FROM own
+       UNION
+       ${upToNow} AND p.subscription_id IN (SELECT sub FROM own WHERE sub <> '')
+     )`
+    : `a AS (${upToNow})`;
+  const started = "PARTITION BY a.provider, a.sub ORDER BY CASE WHEN a.type <> 'refund' AND a.revenue > 0 THEN 0 ELSE 1 END, a.ts, a.id";
+  const won = await db.all<Paid & { age: number; revenue: number; customers: number }>(
+    `WITH ${theirs}, o AS (
+       SELECT a.*, FIRST_VALUE(CASE WHEN a.type <> 'refund' AND a.revenue > 0 THEN a.ck END) OVER (${started}) AS starter,
+              FIRST_VALUE(a.ts) OVER (${started}) AS start_ts, FIRST_VALUE(a.id) OVER (${started}) AS start_id
+       FROM a
+     ), h AS (
+       SELECT o.id, o.ts, o.type, o.revenue, o.session_id,
+              CASE WHEN o.sub <> '' AND o.starter IS NOT NULL AND (o.ts > o.start_ts OR (o.ts = o.start_ts AND o.id > o.start_id)) THEN o.starter ELSE o.ck END AS ck
+       FROM o
      ), x AS (
        SELECT h.ts, h.revenue,
               MIN(h.ts) OVER (PARTITION BY h.ck) AS first_ts,
@@ -343,7 +363,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
      FROM x ${join} sessions s ON s.id = x.session_id
      WHERE x.first_type = 'new' AND x.first_ts >= ? AND x.first_ts < ?${f.sql}
      GROUP BY CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, s.channel, s.source, s.utm_campaign, ${ids}, (x.ts - x.first_ts) / 86400000`,
-    [q.site.id, q.range.from, q.range.to, q.site.id, q.site.id, q.site.id, q.range.from, q.range.to, ...f.params],
+    [...(since ? [q.site.id, q.range.from, q.range.to, q.site.id, q.site.id, q.site.id] : []), q.site.id, q.range.from, q.range.to, ...f.params],
   ).then((rows) => rows.map(named).filter(kept));
 
   // A filter on a campaign's tag also means the costs of that campaign, whose name may be another one. By platform and

@@ -472,6 +472,10 @@ for (const [name, open] of databases) {
     it("leaves the picked page out of share links", async () => {
       const t = await setup({ uptime: true, uptimePath: "/pricing" });
       expect(JSON.stringify(await healthReport(t.db, t.site, { revenue: false, now: NOW }))).not.toContain("/pricing");
+      // A demo instance's share links show errors, but not this.
+      const demo = await healthReport(t.db, t.site, { revenue: false, errors: { texts: true, watch: false }, shared: true, now: NOW });
+      expect(demo.uptime.on).toBe(true);
+      expect(JSON.stringify(demo)).not.toContain("/pricing");
     });
   });
 }
