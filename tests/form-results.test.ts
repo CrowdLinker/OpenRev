@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { withoutEmails, withoutLinks } from "../src/server/lib/plain";
 import { csvValue } from "../src/server/lib/csv";
 import { REVENUE_FIELDS } from "../src/server/lib/revenue";
 import { resolveRange } from "../src/server/lib/time";
-import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
+import { createApiKey, createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { createForm, getForm, updateForm } from "../src/server/services/forms";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite, invalidateSite } from "../src/server/services/sites";
@@ -22,6 +23,26 @@ const QUESTIONS = [
   { id: "score", type: "score", title: "Would you recommend us?", optional: true },
   { id: "more", type: "long", title: "Anything else?", optional: true },
 ];
+
+it("text from visitors has no links and, if need be, no emails for an assistant", () => {
+  const plain = (s: string) => withoutLinks(s).replaceAll("\u200b", "");
+  expect(plain("See [this](https://a.example/x?q=1) and http://me:pw@b.example:80/y, www.c.example/z. Or d.example/?k#f")).toBe("See [this]([link to a.example]) and [link to b.example:80] [link to www.c.example] Or [link to d.example]");
+  // The name of a website is often the answer. It stays, and isn't a link.
+  expect(plain("Reddit.com, 3.5 stars and/or more")).toBe("Reddit.com, 3.5 stars and/or more");
+  expect(withoutLinks("Reddit.com")).not.toContain("Reddit.com");
+  expect(withoutEmails("a.b+c@d.example, x%40y.example/z and jörg@müller.example")).toBe("[email], [email]/z and [email]");
+  // The rest of an address stays, and so does a name in one that isn't an email.
+  expect(withoutEmails("/invite/jane@b.example/ok?to=a%2Bb%40c.example&x=1")).toBe("/invite/[email]/ok?to=[email]&x=1");
+  expect(withoutEmails("https://posts.example/@some.name/1")).toBe("https://posts.example/@some.name/1");
+  // The name before the @ can be in quotes, with spaces and quotes in it.
+  expect(withoutEmails('I am "jane doe"@b.example, or "jane \\"jd\\" doe"@b.example.')).toBe("I am [email], or [email].");
+  expect(withoutEmails("/invite/%22jane%20doe%22%40b.example")).toBe("/invite/[email]");
+  expect(withoutEmails('We say "hello" @ work')).toBe('We say "hello" @ work');
+  // Long nonsense doesn't take long.
+  const start = performance.now();
+  for (const s of ["a", "a.", "é", "a-", "a@", "a@a.", "a%40a.", "%40", "://", "a://", '"', '"a', '"a"', '\\"']) for (const f of [withoutLinks, withoutEmails]) f(s.repeat(2000));
+  expect(performance.now() - start).toBeLessThan(1500);
+});
 
 it("text can't become a formula in a spreadsheet", () => {
   for (const bad of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1"]) expect(csvValue(bad)).toMatch(/^"?'/);
@@ -285,6 +306,73 @@ describe.each([
     // That Ann bought something is revenue.
     expect(await seen("admin")).toEqual([[false, ["Podcast", "Hi"]]]);
     expect(await seen("viewer")).toEqual([]);
+  });
+
+  describe("over the API and MCP", () => {
+    const keys: Record<string, string> = {};
+    const v1 = async (as: string, path: string, method = "GET") => {
+      keys[as] ??= (await createApiKey(db, { userId: as, siteId: "site", name: "k" })).key;
+      const res = await app.request(`http://openrev.test/api/v1/forms${path}`, { method, headers: { Authorization: `Bearer ${keys[as]}` } });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    const tool = async (as: string, name: string, args: Record<string, unknown> = {}) => {
+      keys[as] ??= (await createApiKey(db, { userId: as, siteId: "site", name: "k" })).key;
+      const res = await app.request("http://openrev.test/mcp", { method: "POST", headers: { Authorization: `Bearer ${keys[as]}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      const { content, isError } = ((await res.json()) as any).result;
+      return isError ? `Error: ${content[0].text}` : JSON.parse(content[0].text);
+    };
+    beforeEach(() => Object.keys(keys).forEach((k) => delete keys[k]));
+
+    it("a key sees what the person who made it sees", async () => {
+      const sale = await make("sale");
+      for (const form of [id, sale]) await answer("ann", { heard: ["pod"], more: "secret-words" }, NOW - DAY, form);
+      await pay("ann", "new", 5000);
+      const names = (v: unknown): string[] => (v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => [...(Array.isArray(v) ? [] : [k]), ...names(x)]) : []);
+
+      expect((await v1("owner", "")).json.data.map((f: any) => [f.id === sale, f.hidden, f.responses]).sort()).toEqual([[false, false, 1], [true, false, 1]]);
+      expect((await v1("owner", `/${id}/results`)).json).toMatchObject({ currency: "USD", data: { period: "all", totals: { people: 1, customers: 1, revenue: 5000, bought_after: 1 } } });
+      expect((await v1("owner", `/${id}/results?period=today`)).json.data.totals.people).toBe(0);
+      const [given] = (await v1("owner", `/${id}/answers`)).json.data;
+      expect(given).toMatchObject({ visitor_id: "visitor-ann", answers: [{ picked: ["Podcast"] }, { text: "secret-words" }] });
+
+      for (const who of ["admin", "viewer"]) {
+        const seen = [(await v1(who, "")).json, (await v1(who, `/${id}/results`)).json, (await v1(who, `/${sale}/results`)).json, await tool(who, "list_forms"), await tool(who, "get_form_results", { form_id: id }), await tool(who, "get_form_results", { form_id: sale })];
+        expect(names(seen).filter((k) => (REVENUE_FIELDS as readonly string[]).includes(k))).toEqual([]);
+        // A form for buyers has no numbers at all, and says why.
+        expect(seen[0].data.find((f: any) => f.id === sale)).not.toHaveProperty("responses");
+        for (const report of [seen[2].data, seen[5]]) expect(names(report).filter((k) => ["people", "responses", "shown", "written"].includes(k))).toEqual([]);
+        expect(seen[5]).toMatchObject({ hidden: true, note: expect.stringMatching(/Only buyers see this form.*can't see revenue/) });
+        expect([(await v1(who, `/${sale}/answers`)).status, await tool(who, "get_form_answers", { form_id: sale })]).toEqual([403, expect.stringMatching(/^Error: You can't see revenue/)]);
+      }
+      expect((await v1("admin", `/${id}/answers`)).json.data).toHaveLength(1);
+      for (const who of ["viewer", "paid"]) {
+        expect((await v1(who, `/${id}/answers`)).status).toBe(403);
+        expect(await tool(who, "get_form_answers", { form_id: id })).toMatch(/^Error: Only owners and admins/);
+      }
+      await db.run("UPDATE sites SET settings = '{\"forms\":{\"viewers\":true}}' WHERE id = 'site'");
+      invalidateSite("site");
+      expect((await v1("viewer", `/${id}/answers`)).json.data).toHaveLength(1);
+      expect((await tool("viewer", "get_form_answers", { form_id: id })).answers).toHaveLength(1);
+    });
+
+    it("gives answers in pages, and deletes one", async () => {
+      for (const [i, who] of ["ann", "bob", "cid"].entries()) await answer(who, { heard: ["pod"], ...(who === "bob" ? {} : { more: who }) }, NOW - DAY + i);
+      const first = await v1("owner", `/${id}/answers?limit=2`);
+      expect([first.json.data.map((r: any) => r.visitor_id), first.json.form]).toEqual([["visitor-cid", "visitor-bob"], { id, name: "Heard" }]);
+      const second = await v1("owner", `/${id}/answers?limit=2&before=${first.json.next}`);
+      expect([second.json.data.map((r: any) => r.visitor_id), second.json.next]).toEqual([["visitor-ann"], null]);
+      expect((await v1("owner", `/${id}/answers?written=1`)).json.data).toHaveLength(2);
+      const mcp = await tool("owner", "get_form_answers", { form_id: id, limit: 1, written_only: true });
+      expect((await tool("owner", "get_form_answers", { form_id: id, limit: 1, written_only: true, before: mcp.next })).answers[0].visitor_id).toBe("visitor-ann");
+
+      const one = `/${id}/answers/${second.json.data[0].id}`;
+      expect((await v1("viewer", one, "DELETE")).status).toBe(403);
+      expect((await v1("admin", one, "DELETE")).json).toEqual({ status: "success", data: { deleted: true } });
+      expect((await v1("admin", one, "DELETE")).status).toBe(404);
+      expect((await v1("owner", `/${id}/answers`)).json.data).toHaveLength(2);
+      expect((await v1("owner", "/nope/results")).status).toBe(404);
+      expect(await tool("owner", "get_form_results", { form_id: "nope" })).toMatch(/Form not found/);
+    });
   });
 
   it("can be saved as a file with more answers than are read at once", async () => {

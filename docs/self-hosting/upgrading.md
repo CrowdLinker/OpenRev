@@ -14,7 +14,7 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
-### After 0.4.0: tabs that stay open, and "Paid back"
+### Upgrading to 0.5.0: numbers that change
 
 **Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a
 new visit. Before, the old visit went on, sometimes for days
@@ -30,6 +30,25 @@ How much changes depends on how long your visitors keep your pages open. Older v
 
 **"Paid back" in Profit** can come sooner than before: renewals that only name their subscription now count for the customer
 who started it. So do their refunds.
+
+### Upgrading to 0.5.0: what to set up
+
+- **Failed payments, connected by hand:** add the events for them to your webhook, five in
+  [Stripe](../revenue/stripe.md#failed-payments) and two in [Paddle](../revenue/paddle.md#failed-payments). Without them,
+  sales come in as before. With one key, OpenRev adds them when someone opens **Settings → Revenue**.
+- **The script through your own domain:** [errors on pages](../features/site-health.md#errors-on-your-pages) are off until
+  you turn them on, and need one more file ([which one](../tracking/proxy.md#files-and-addresses-for-optional-features)).
+- **Dashboards that are open while you update** can go blank once more. Reload them. From the next update on, they do that
+  themselves.
+
+### Upgrading to 0.5.0: what assistants can read
+
+- When you connect an assistant, names and emails now have a box of their own, and so does what people wrote in your forms.
+  Both are off until you tick them. Assistants you connected before still read names and emails, and don't read written
+  answers. To change that, disconnect the assistant and connect it again
+  ([more](../guides/assistants.md#what-an-assistant-can-read)).
+- API keys stay as they are. With the new [form addresses](../api/README.md#forms), a key also reads written answers if the
+  person who made it may.
 
 ### Upgrading to 0.4.0: emails, forms and WooCommerce
 

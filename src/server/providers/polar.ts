@@ -1,8 +1,8 @@
 import { parseInterval } from "../lib/billing";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { normalizeProducts, PRODUCT_PAGES, productField, productsOf, type Product, type Sold } from "./products";
-import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
+import { countsHere, normalizeProducts, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RecentSales, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyStandardWebhook } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -36,7 +36,7 @@ const productIds = (value: string) => normalizeProducts(value.toLowerCase(), "Po
  * and the line items (base price, seats, metered usage, prorations) are prices of that product. Items carry a price id
  * but no product id today; one that names its product is matched too.
  */
-function orderSold(o: Obj, eventTime?: unknown): Sold {
+function orderSold(o: Obj, eventTime?: unknown): Sold & { products: Product[] } {
   const items: Obj[] = Array.isArray(o.items) ? o.items : [];
   const id = str(o.subscription_id);
   const at = toMs(o.created_at) ?? toMs(eventTime);
@@ -256,6 +256,27 @@ const oneKey: OneKey = {
   },
 };
 
+const recentSales: RecentSales = {
+  field: "accessToken",
+  byProduct: true,
+  async read(config, since, cursor) {
+    const page = Math.max(1, Number(cursor) || 1);
+    const products = productFilter(config);
+    const statuses = ["paid", "refunded", "partially_refunded"].map((s) => `&status=${s}`).join("");
+    const productQuery = products ? [...products].map((id) => `&product_id=${encodeURIComponent(id)}`).join("") : "";
+    const list = await polarCall(config, `orders/?page=${page}&limit=100&sorting=-created_at${statuses}${productQuery}`, { permission: "orders:read" });
+    if (!Array.isArray(list?.items)) throw keyError("Polar", "down");
+    const orders = list.items as Obj[];
+    const sales = orders.flatMap((o) => {
+      const p = countsHere(config, orderSold(o)).counts === true ? orderPayment(o) : null;
+      if (!p) return [];
+      return [{ ids: [p.transactionId], amount: p.amount - (orderRefund(o)?.amount ?? 0), currency: p.currency, at: p.timestamp ?? 0, customer: [p.customerId, p.email], test: config.environment === "sandbox" }];
+    });
+    const older = orders.some((o) => (toMs(o.created_at) ?? since) < since);
+    return { sales, nextCursor: !older && page < (Number(list.pagination?.max_page) || page) ? String(page + 1) : null };
+  },
+};
+
 export const polar: PaymentProvider = {
   id: "polar",
   name: "Polar",
@@ -295,6 +316,7 @@ export const polar: PaymentProvider = {
   events: ["order.paid", "order.refunded", "subscription.created", "subscription.canceled", "subscription.revoked"],
   metadataHint: "metadata: { openrev_visitor_id, openrev_session_id }",
   oneKey,
+  recentSales,
 
   async verify(req: WebhookRequest, config) {
     return verifyStandardWebhook(req, config.webhookSecret, 600, "auto");

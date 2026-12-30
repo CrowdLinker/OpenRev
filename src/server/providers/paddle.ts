@@ -3,8 +3,8 @@ import type { FailedReason } from "../../shared/failed-reasons";
 import type { FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { isListed, normalizeProducts, PRODUCT_PAGES, productField, productFilter, type Product, type Sold } from "./products";
-import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
+import { countsHere, isListed, normalizeProducts, PRODUCT_PAGES, productField, productFilter, type Product, type Sold } from "./products";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RecentSales, RemoteWebhook, WebhookRequest } from "./types";
 import { apiGet, currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, verifyHmacSignature } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -284,7 +284,7 @@ function linesOf(t: Obj): { product: Product; takenBack: boolean }[] {
  * What a transaction is for. A change of plan takes the rest of the old one back in a line below zero: the money is for
  * the new one, so only that counts.
  */
-function transactionSold(t: Obj, config: ProviderConfig, eventTime?: unknown): Sold {
+function transactionSold(t: Obj, config: ProviderConfig, eventTime?: unknown): Sold & { products: Product[] } {
   const lines = linesOf(t);
   const billed = lines.filter((l) => !l.takenBack);
   const id = str(t.subscription_id);
@@ -480,6 +480,41 @@ const oneKey: OneKey = {
   },
 };
 
+/** When the money came in. An invoice can be paid long after it was billed. */
+const paidAt = (t: Obj): number | null => Math.max(0, ...((t.payments ?? []) as Obj[]).filter((p) => p?.status === "captured").map((p) => toMs(p.captured_at) ?? 0)) || null;
+
+const recentSales: RecentSales = {
+  field: "apiKey",
+  byProduct: true,
+  async read(config, since, cursor) {
+    // By the last update, as a sale can't be asked for by when it was paid. The older ones are left out later.
+    const query = `status=completed,paid&include=adjustments_totals&per_page=30&order_by=id%5BDESC%5D&updated_at%5BGTE%5D=${encodeURIComponent(new Date(since).toISOString())}`;
+    let answer = "";
+    const list = await paddleCall(config, `transactions?${query}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`, {
+      problem: (_status, body) => {
+        const code = String(parseJson<Obj>(body)?.error?.code);
+        // Only a code we know: anything else could have a part of the key in it.
+        if (Object.hasOwn(PROBLEMS, code)) answer = code;
+        return PROBLEMS[code];
+      },
+    }).catch((err) => {
+      if (!(err instanceof KeyError) || err.problem !== "permission") throw err;
+      // Paddle doesn't say which one is missing. `include` needs the permission of what it includes.
+      const needs = "Transactions: Read and Adjustments: Read";
+      throw new KeyError("permission", `Paddle refused the key${answer && ` ("${answer}")`}. It needs two permissions: ${needs}. Edit the key in Paddle, then try again.`, needs);
+    });
+    if (!Array.isArray(list?.data)) throw keyError("Paddle", "down");
+    const items = list.data as Obj[];
+    const sales = items.flatMap((t) => {
+      const p = countsHere(config, transactionSold(t, config)).counts === true ? transactionPayment(t) : null;
+      if (!p) return [];
+      const back: Obj = t.adjustments_totals?.breakdown ?? {};
+      return [{ ids: [p.transactionId], amount: p.amount - (num(back.refund) ?? 0) - (num(back.chargeback) ?? 0), currency: p.currency, at: paidAt(t) ?? p.timestamp ?? 0, customer: [p.customerId], test: isSandbox(config.apiKey ?? "") }];
+    });
+    return { sales, nextCursor: list.meta?.pagination?.has_more && items.length ? String(items[items.length - 1].id) : null };
+  },
+};
+
 export const paddle: PaymentProvider = {
   id: "paddle",
   name: "Paddle",
@@ -510,6 +545,7 @@ export const paddle: PaymentProvider = {
   failedEvents: FAILED_EVENTS,
   metadataHint: "customData: { openrev_visitor_id, openrev_session_id }",
   oneKey,
+  recentSales,
 
   async verify(req: WebhookRequest, config) {
     return verifyPaddleSignature(req.rawBody, req.headers.get("paddle-signature"), config.webhookSecret);

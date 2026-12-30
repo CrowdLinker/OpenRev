@@ -2,6 +2,7 @@ import { HonoRequest } from "hono/request";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { v1Routes } from "../src/server/routes/v1";
+import { createForm } from "../src/server/services/forms";
 import { testDb, testRuntime } from "./helpers";
 
 // Keeps the API's own description (/api/v1/openapi.json) in step with the routes: the same paths, and for each one the
@@ -22,6 +23,7 @@ describe("the API's description", () => {
   let paths: Record<string, Record<string, Operation>>;
   let siteId = "";
   let funnelId = "";
+  let formId = "";
   let cookie = "";
 
   const call = (path: string, method = "GET", body?: unknown, headers: Record<string, string> = { Cookie: cookie }) =>
@@ -45,6 +47,7 @@ describe("the API's description", () => {
       JSON.stringify([{ type: "page", value: "/" }, { type: "page", value: "/pricing" }]),
       Date.now(),
     ]);
+    formId = (await createForm(rt.db, siteId, { name: "Form", config: {} })).id;
     paths = ((await (await call("/api/v1/openapi.json")).json()) as { paths: typeof paths }).paths;
   });
   afterEach(() => vi.restoreAllMocks());
@@ -70,7 +73,7 @@ describe("the API's description", () => {
         for (const name of key === undefined ? range : [key]) read.add(name);
         return original.call(this, key) as never;
       });
-      const url = path.replace("{funnelId}", funnelId).replace("{dimension}", "source").replace(/\{\w+\}/g, "unknown-id-0000");
+      const url = path.replace("{funnelId}", funnelId).replace("{formId}", formId).replace("{dimension}", "source").replace(/\{\w+\}/g, "unknown-id-0000");
       const res = await call(`/api/v1${url}?websiteId=${siteId}`, method.toUpperCase(), method === "get" || method === "delete" ? undefined : {}, auth);
       vi.restoreAllMocks();
       expect(res.status, `${method} ${path}`).toBeLessThan(500);

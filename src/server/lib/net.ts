@@ -5,7 +5,7 @@
 
 const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".intranet", ".corp"];
 
-function ipv4Parts(host: string): number[] | null {
+export function ipv4Parts(host: string): number[] | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!m) return null;
   const parts = m.slice(1).map(Number);
@@ -25,7 +25,7 @@ function isPublicIpv4([a, b, c]: number[]): boolean {
   return true;
 }
 
-function expandIpv6(host: string): number[] | null {
+export function expandIpv6(host: string): number[] | null {
   let h = host.toLowerCase();
   // IPv4-mapped / embedded forms such as ::ffff:10.0.0.1
   const v4 = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h);

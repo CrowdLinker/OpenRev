@@ -2,7 +2,7 @@
 
 [OpenRev](https://github.com/CrowdLinker/OpenRev) analytics in your terminal: visitors, revenue and profit, top pages
 and sources, live visitors, MRR, payments, app installs, page speed and what to fix on your website. No dependencies;
-Node.js 18.3 or later. Needs OpenRev 0.2.0 or later, and the commands with a star need 0.3.0.
+Node.js 18.3 or later. Needs OpenRev 0.2.0 or later, the commands with a star need 0.3.0, and `--ip` needs 0.5.0.
 
 ```bash
 npx openrev-cli login     # your OpenRev address and an API key (Settings → API & MCP)

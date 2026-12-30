@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { getPeerIp, requestProto, type AppEnv, type AuthUser } from "../context";
-import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
+import { ANSWERS, appFromRegistration, EXTRA_NAMES, EXTRAS, isChallenge, isLoopback, OAuthError, PEOPLE, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
 import { configuredPublicUrl } from "../lib/base-path";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { networkOf } from "../lib/net";
@@ -89,7 +89,7 @@ export function discoveryRoutes() {
     const found = (body: Record<string, unknown>) => c.json(body, 200, { "Cache-Control": "no-store" });
     const document = c.req.param("document");
     if (document === "oauth-protected-resource" && ["", "mcp", own, `${own}/mcp`].includes(path)) {
-      return found({ resource: `${base}/mcp`, resource_name: "OpenRev", authorization_servers: [base], scopes_supported: [READ], bearer_methods_supported: ["header"] });
+      return found({ resource: `${base}/mcp`, resource_name: "OpenRev", authorization_servers: [base], scopes_supported: [READ, ...EXTRAS], bearer_methods_supported: ["header"] });
     }
     if (document === "oauth-authorization-server" && ["", own].includes(path)) {
       return found({
@@ -104,7 +104,7 @@ export function discoveryRoutes() {
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         revocation_endpoint_auth_methods_supported: ["none"],
-        scopes_supported: [READ],
+        scopes_supported: [READ, ...EXTRAS],
         client_id_metadata_document_supported: true,
         authorization_response_iss_parameter_supported: true,
       });
@@ -285,7 +285,8 @@ async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): 
   if (!isChallenge(challenge) || params.get("code_challenge_method") !== "S256") refuse("invalid_request", "The app didn't protect its request with PKCE (S256), so OpenRev can't connect it");
   const resource = params.get("resource");
   if (resource !== undefined && !sameResource(resource, `${base}/mcp`)) refuse("invalid_target", `The app asked for another address than ${base}/mcp`);
-  // Scopes aren't checked: every connection gets READ and nothing else, and the app is told so with its tokens.
+  // Scopes aren't checked: every connection gets READ and what the person ticks, whatever the app asked for. It's told so
+  // with its tokens.
   return { app, redirectUri, challenge: challenge!, back };
 }
 
@@ -329,6 +330,7 @@ export function assistantRoutes() {
       },
       user: { id: user.id, email: user.email },
       sites: await grantableSites(c.get("rt"), user.id),
+      names: { people: EXTRA_NAMES[PEOPLE], answers: EXTRA_NAMES[ANSWERS] },
       cancel: request.back({ error: "access_denied", error_description: "The person didn't allow it" }),
     });
   });
@@ -336,7 +338,7 @@ export function assistantRoutes() {
   /** The person pressed Allow. Everything is checked again: the page only sends back what it was opened with. */
   app.post("/allow", async (c) => {
     const user = requireUser(c);
-    const body = await readJson<{ query?: unknown; user?: unknown; sites?: unknown }>(c);
+    const body = await readJson<{ query?: unknown; user?: unknown; sites?: unknown; people?: unknown; answers?: unknown }>(c);
     // The page names an account. If someone else signed in meanwhile in another tab, that isn't who agreed.
     if (body.user !== user.id) fail(409, "You're signed in with another account now. Reload the page.");
     const request = await readConsent(c, user, body.query);
@@ -353,6 +355,7 @@ export function assistantRoutes() {
       challenge: request.challenge,
       resource: mcpAddress(c),
       sites,
+      extras: [...(body.people === true ? [PEOPLE] : []), ...(body.answers === true ? [ANSWERS] : [])],
     });
     if (!code) fail(401, "You were signed out. Sign in and try again.");
     return c.json({ url: request.back({ code }) });

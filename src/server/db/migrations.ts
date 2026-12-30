@@ -1370,6 +1370,18 @@ CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
 `,
   },
   {
+    id: 42,
+    name: "real and fake crawlers",
+    // What the crawler's address said, when the website's server sent it (services/crawler-lists.ts). `hits` stays what
+    // is counted: `verified_hits` are the ones of them from an address of the operator. `fake_hits` aren't in `hits`.
+    sql: `
+ALTER TABLE crawler_stats ADD COLUMN verified_hits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crawler_stats ADD COLUMN fake_hits INTEGER NOT NULL DEFAULT 0;
+-- When a website last had a real one, before another is called fake.
+CREATE INDEX IF NOT EXISTS crawler_stats_verified ON crawler_stats (site_id, ts) WHERE verified_hits > 0;
+`,
+  },
+  {
     id: 43,
     name: "failed payments",
     // Payments that failed (services/failed-payments.ts), one row for each invoice or one-time payment, however often it
@@ -1465,12 +1477,32 @@ CREATE TABLE IF NOT EXISTS share_opens (
 `,
   },
   {
-    // 42 is taken by other work.
     id: 45,
     name: "the part of a payment that counts",
     // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
     sql: `
 ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
+  {
+    id: 46,
+    name: "public numbers",
+    // Revenue an owner shows in public (services/public-numbers.ts). enabled: it's read once a day. shared: anyone with
+    // the token sees it. settings: what's shown. look: what the last look that worked found. tried_at: when the last look
+    // began, NULL for now. problem: why it failed. connections: a hash of the connected providers it was done with.
+    sql: `
+CREATE TABLE IF NOT EXISTS public_numbers (
+  site_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  shared INTEGER NOT NULL DEFAULT 0,
+  settings TEXT NOT NULL,
+  look TEXT,
+  tried_at BIGINT,
+  problem TEXT,
+  connections TEXT,
+  created_at BIGINT NOT NULL
+);
 `,
   },
   {
@@ -1494,6 +1526,15 @@ CREATE TABLE IF NOT EXISTS uptime_outages (
   sure INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (site_id, started_at)
 ) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 48,
+    name: "assistants and names",
+    // Names, emails and single visitors have a permission of their own (lib/assistants.ts). Assistants connected before
+    // could read them, and keep that. They don't get what visitors wrote in forms.
+    sql: `
+UPDATE assistants SET scope = 'analytics:read people:read' WHERE scope = 'analytics:read';
 `,
   },
 ];
