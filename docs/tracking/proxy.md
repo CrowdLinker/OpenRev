@@ -42,6 +42,7 @@ These are off until you turn them on for a website. If your proxy forwards only 
 | [Page speed](page-speed.md) | `GET /js/script.speed.js` |
 | [Session replay](../features/session-replay.md) | `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/replay/*` with its query string |
 | [Heatmaps](../features/heatmaps.md) | `GET /js/script.heatmap.js` and `POST /api/heat`. For the pictures of your pages, with recordings on or off, also `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/heat/*` |
+| Forms | `GET /js/script.forms.js`, and `GET` and `POST /api/forms` with its query string |
 
 - The files come from the same folder as `script.js` and can be cached for as long. The addresses under `/api/` come from the same place as `/api/events`, so with `data-api-url="/_or/api/events"` they're under `/_or/api/`.
 - Forward the visitor's `User-Agent` and address with them, like for events.

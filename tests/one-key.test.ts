@@ -1,17 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
-import { d1Database, type D1DatabaseBinding } from "../src/server/db/d1";
-import { migrate } from "../src/server/db/migrations";
 import type { Database } from "../src/server/db/types";
 import { decryptString } from "../src/server/lib/crypto";
 import { getProvider } from "../src/server/providers";
 import { withoutKeys } from "../src/server/providers/util";
+import { digestMessage } from "../src/server/services/alerts";
 import { addressProblem } from "../src/server/services/one-key";
+import { getSite } from "../src/server/services/sites";
+import { d1Db } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { ALL, FakeStripe, sale, signed } from "./providers/fake-stripe";
@@ -22,20 +19,10 @@ const OTHER = "rk_live_Zz9Zz9Zz9Zz98765";
 const TEST = "rk_test_AbCdEfGh1234KeyEnd";
 const EVENTS = getProvider("stripe")!.events;
 
-/** Cloudflare's own D1, run by workerd on this machine. */
-async function d1(): Promise<Database> {
-  const dir = mkdtempSync(join(tmpdir(), "openrev-d1-"));
-  writeFileSync(join(dir, "wrangler.json"), JSON.stringify({ name: "d1-test", compatibility_date: "2025-09-01", d1_databases: [{ binding: "DB", database_name: "test", database_id: "test" }] }));
-  const proxy = await getPlatformProxy<{ DB: D1DatabaseBinding }>({ configPath: join(dir, "wrangler.json"), persist: false });
-  const db = d1Database(proxy.env.DB);
-  await migrate(db);
-  return { ...db, close: async () => (await proxy.dispose(), rmSync(dir, { recursive: true, force: true })) };
-}
-
 const DATABASES: [string, () => Promise<Database>][] = [
   ["sqlite", testDb],
   ["pglite", pgliteDb],
-  ["d1", d1],
+  ["d1", d1Db],
   ...(TEST_DATABASE_URL ? ([["postgres", realPostgresDb]] as [string, () => Promise<Database>][]) : []),
 ];
 
@@ -505,6 +492,31 @@ describe.each(DATABASES)("connecting with one key (%s)", (_name, makeDb) => {
       stripe.before = () => res.clone();
       expect(await step()).toMatchObject({ state: "done" });
     }
+  });
+
+  it("says in the weekly email what's wrong, without asking the provider for it", async () => {
+    const look = async () => {
+      const m = await digestMessage(rt, (await getSite(rt.db, siteId))!, "weekly", Date.now());
+      await Promise.all(work.splice(0));
+      return m.look!.map((l) => l.text);
+    };
+    const see = async () => {
+      await later();
+      await call(`/api/sites/${siteId}/setup`);
+      await Promise.all(work.splice(0));
+    };
+    await connect();
+    stripe.webhooks[0].status = "disabled";
+    await see();
+    await later();
+    const asked = stripe.calls.length;
+    expect(await look()).toEqual([]);
+    expect(stripe.calls.length).toBe(asked);
+    await see();
+    expect(await look()).toEqual(["Stripe switched the webhook off, so new sales don't come in."]);
+    stripe.webhooks = [];
+    await see();
+    expect(await look()).toEqual(["The webhook that OpenRev made was deleted in Stripe, so new sales don't come in."]);
   });
 
   it("adds events that a new release needs, only to its own webhook, and shows them", async () => {

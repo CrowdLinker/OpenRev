@@ -56,12 +56,15 @@ const visible = (row: Row, revenue: boolean): Row => {
 /** What D1 takes in one query. A long funnel repeats the filters for each step. */
 const MAX_PARAMS = 100;
 
-/** The recordings that match, newest first. Null when the funnel doesn't have the step, "too_many" with too many filters. */
-export async function listRecordings(db: Database, q: StatsQuery, filter: RecordingFilter, opts: { revenue: boolean; offset: number; limit?: number }, now = Date.now()) {
+/**
+ * The recordings that match, newest first. Null when the funnel doesn't have the step, "too_many" with too many filters.
+ * With `mark: false` it only reads: the latest visits then get their marks in the hourly run.
+ */
+export async function listRecordings(db: Database, q: StatsQuery, filter: RecordingFilter, opts: { revenue: boolean; offset: number; limit?: number; mark?: boolean }, now = Date.now()) {
   const site = q.site;
   const limit = opts.limit ?? PAGE;
   if (opts.offset > LAST) return { recordings: [], more: false };
-  if (!opts.offset) await markVisits(db, site.id, replaySettings(site.settings), now - FRESH, now);
+  if (!opts.offset && opts.mark !== false) await markVisits(db, site.id, replaySettings(site.settings), now - FRESH, now);
   const params: SqlValue[] = [];
   let with_ = "";
   let where = "";

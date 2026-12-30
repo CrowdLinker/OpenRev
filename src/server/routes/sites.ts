@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
 import { unlimitedReads, type Database, type Statement } from "../db/types";
+import { csvHeaders, csvRow } from "../lib/csv";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -66,6 +67,7 @@ import { importRoutes } from "./imports";
 import { deleteSiteRecordings } from "../services/replay";
 import { heatmapRoutes } from "./heatmaps";
 import { eraseRoute } from "./erase";
+import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
 import { searchConsoleRoutes } from "./search-console";
@@ -410,6 +412,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/social", socialRoutes());
   app.route("/sites/:siteId/replay", replayRoutes());
   app.route("/sites/:siteId/heatmaps", heatmapRoutes());
+  app.route("/sites/:siteId/forms", formRoutes());
   app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
   app.route("/sites/:siteId/costs", costRoutes());
   app.route("/sites/:siteId/installs", installRoutes());
@@ -1171,29 +1174,18 @@ export function siteRoutes() {
     // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
     const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
     const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-    const esc = (v: unknown) => {
-      if (v === null || v === undefined) return "";
-      let s = String(v);
-      // Neutralise spreadsheet formulas in visitor-controlled text (paths, referrers, UTM values, goal names).
-      if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
-      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const csv = [cols.join(","), ...rows.map((r) => cols.map((k) => esc(r[k])).join(","))].join("\n");
-    return new Response(csv, {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="openrev-${site.domain}-${kind}.csv"`,
-      },
-    });
+    const csv = [cols.join(","), ...rows.map((r) => csvRow(cols.map((k) => r[k])))].join("\n");
+    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-${kind}.csv`) });
   });
 
   return app;
 }
 
 export function deleteSiteStatements(siteId: string, includeSite: boolean): Statement[] {
-  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks"];
-  // A reset keeps the list of erased people: they stay out when payments are imported again.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings"];
+  const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days"];
+  // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
+  // deletes what was answered.
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [

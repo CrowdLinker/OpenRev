@@ -5,7 +5,8 @@
  * owner hides or leaves out it only says that they were clicked, not where: the keys of a keypad would spell the code.
  */
 import { matchPath } from "../server/lib/validate";
-import { optedOut, paths, watchClicks } from "./clicks";
+import { paths, watchClicks } from "./clicks";
+import { optedOut } from "./page";
 
 interface OptionalApi {
   api: string;

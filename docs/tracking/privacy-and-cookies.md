@@ -10,7 +10,7 @@ For each visit, OpenRev records:
 
 | Data | Details |
 | --- | --- |
-| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` aren't stored. |
+| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` and `oppref` aren't stored. |
 | Referrer | Origin and path of the referring page (no query string). Referrals from your own domains are ignored. |
 | Device | Browser and version, OS and version, device type (from the user agent and screen width), browser language. The raw user agent is not stored. |
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |
@@ -148,6 +148,7 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 | --- | --- | --- |
 | `openrev_session_id`, `openrev_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
 | `openrev_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
+| `openrev_forms` | `localStorage`, or `sessionStorage` without cookies | Only on websites that show forms: which ones this browser has seen, so that nobody is asked twice, and when it last asked whether there was a sale. Withdrawing consent deletes it |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).

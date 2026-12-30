@@ -11,6 +11,7 @@ import { InstallGuide } from "./InstallGuide";
 import { TestCheckout } from "./TestCheckout";
 import { CheckoutCode } from "./Traced";
 import { Button, Card, cx } from "./ui";
+import { WeeklyEmail } from "./WeeklyEmail";
 
 interface Step {
   id: "script" | "visit" | "provider" | "checkout" | "sale";
@@ -87,6 +88,7 @@ function Checklist({ site }: { site: Site }) {
           </li>
         ))}
       </ol>
+      {steps.some((s) => s.id === "visit" && s.state === "done") && <WeeklyEmail site={site} hideWhenOn />}
     </Card>
   );
 }

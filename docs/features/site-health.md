@@ -112,7 +112,7 @@ to 5 problems in `data.problems`, and how many there are in `data.total`.
 
 ## Who sees it
 
-Members of the website. Share links don't show it. Members without **Can see revenue** see no revenue and no problems
+Members of the website. Share links don't show it (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only). Members without **Can see revenue** see no revenue and no problems
 with payments.
 
 The API has it as `GET /api/v1/analytics/health`, and the MCP server as `get_site_health`.

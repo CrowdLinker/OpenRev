@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
 import { uuid } from "../lib/ids";
-import { replaySettings } from "./replay";
+import { replaySettings, takesUploads } from "./replay";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -134,7 +134,7 @@ const pictureFile = (rt: Runtime, siteId: string, id: string) => `${rt.replay?.p
 /** Stores a picture that was asked for. `data` is gzipped, and hostile like every part of a recording. */
 export async function addPicture(rt: Runtime, id: string, data: Uint8Array, now = Date.now()): Promise<boolean> {
   const store = rt.replay?.store;
-  if (!store || data[0] !== 0x1f || data[1] !== 0x8b) return false;
+  if (!store || !takesUploads(rt) || data[0] !== 0x1f || data[1] !== 0x8b) return false;
   // The website as it is now, not as this server remembers it: more may be hidden since the page was asked for.
   const asked = await rt.db.first<{ site_id: string }>("SELECT site_id FROM heat_pictures WHERE id = ? AND taken_at = 0 AND deleted_at IS NULL", [id]);
   const site = asked && (await getSite(rt.db, asked.site_id));

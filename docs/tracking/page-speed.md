@@ -33,7 +33,7 @@ Every number is the 75th percentile: three out of four page loads were this fast
 
 A lower conversion rate for slow visits is a link, not proof. People with an old phone or a poor connection may also buy less for other reasons.
 
-The device tabs narrow everything but the list of devices. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it. Members who can't see revenue get the page without amounts and purchases.
+The device tabs narrow everything but the list of devices. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it (except on a [demo instance](../features/team-and-sharing.md#demo-instances), which has made-up data only). Members who can't see revenue get the page without amounts and purchases.
 
 The same report is in the [API](../api/README.md#get-analyticsspeed) and the MCP tool `get_page_speed`.
 
