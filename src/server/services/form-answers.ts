@@ -261,11 +261,11 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
       params: [id, r.question, r.n, site.id, form.id, r.choice, r.score, r.text, id, requestId],
     })),
   ]);
-  const accepted = (again: boolean): AnswerResult => {
-    rt.waitUntil(notifyAnswer(rt, site.id, form, id, rows, again).catch(() => {}));
+  const accepted = (): AnswerResult => {
+    rt.waitUntil(notifyAnswer(rt, site.id, form.id, id, rows).catch(() => {}));
     return { ok: true };
   };
-  if (stored.changes) return accepted(!!begun);
+  if (stored.changes) return accepted();
   const why = await db.first<{ mine: string | null; other: string | null; today: number }>(
     `SELECT (SELECT request_id FROM form_responses WHERE id = ?) AS mine,
             (SELECT id FROM form_responses WHERE site_id = ? AND visitor_id = ? AND form_id = ? LIMIT 1) AS other,
@@ -273,7 +273,7 @@ export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: Requ
     [id, site.id, owner, form.id, site.id, day],
   );
   // An earlier try stored it, and may have ended before it told anyone.
-  if (why?.mine === requestId) return accepted(true);
+  if (why?.mine === requestId) return accepted();
   if (why?.mine || (why?.other && !often)) return no("answered");
   return no(Number(why?.today) >= dailyMax ? "daily_limit" : "no_visit");
 }

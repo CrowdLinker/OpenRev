@@ -3,7 +3,7 @@ import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
 import { nameText, oneLine, unlinked } from "../lib/plain";
-import { ALERTS_PER_HOUR, dashboardUrl, reserveSend, siteAlerts, trigger, type AlertConfig, type Message } from "./alerts";
+import { ALERTS_PER_HOUR, dashboardUrl, reserveSend, siteAlerts, trigger, type AlertConfig, type AlertRow, type Message } from "./alerts";
 import { listResponses, type GivenAnswer } from "./form-results";
 import { formSettings, getForm, type Form } from "./forms";
 import { getSite, seesRevenue } from "./sites";
@@ -39,12 +39,14 @@ export function cleanAnswerAlert(cfg: Record<string, unknown>): Record<string, u
   return { ...rest, form: text(form), only: which, ...(which === "option" ? { question: text(question), option: text(option) } : {}), includeText: includeText === true };
 }
 
+export const BUYERS_ONLY = "Only buyers see this form. Only members who can see revenue can set up its alerts";
+
 /** What's wrong with an alert's choice of form and answers, or null. */
 export async function answerAlertProblem(db: Database, siteId: string, cfg: AlertConfig, revenue: boolean): Promise<string | null> {
   if (!cfg.form) return cfg.only === "option" ? "Pick the form and the answer to watch" : null;
   const form = await getForm(db, siteId, cfg.form);
   if (!form) return "Form not found. It may have been deleted";
-  if (!revenue && asksBuyers(form)) return "Only buyers see this form. Only members who can see revenue can set up its alerts";
+  if (!revenue && asksBuyers(form)) return BUYERS_ONLY;
   if (cfg.only === "low" && !form.config.questions.some((q) => q.type === "score" || q.type === "stars")) return "This form has no question with stars or a score";
   if (cfg.only === "option" && !offers(form, cfg.question, cfg.option)) return "Pick the answer to watch";
   return null;
@@ -65,25 +67,31 @@ const line = (a: GivenAnswer, withText: boolean) => {
   return `${oneLine(a.question, 150)} ${parts.join(" ")}`;
 };
 
-/** How many answers an alert left out since its last message. Counted in `jobs`, like the times of digests. */
-export const leftOutJob = (alertId: string) => `answers-left-out:${alertId}`;
-const countLeftOut = (db: Database, alertId: string, n: number) =>
-  db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET last_run_at = jobs.last_run_at + excluded.last_run_at", [leftOutJob(alertId), n]);
-/** Takes the number, so that one message says it. */
-async function takeLeftOut(db: Database, alertId: string): Promise<number> {
-  const n = Number((await db.first<{ last_run_at: number }>("SELECT last_run_at FROM jobs WHERE name = ?", [leftOutJob(alertId)]))?.last_run_at ?? 0);
-  if (n <= 0) return 0;
-  const { changes } = await db.run("UPDATE jobs SET last_run_at = 0 WHERE name = ? AND last_run_at = ?", [leftOutJob(alertId), n]);
-  // Another message took it, or another answer was left out just now: the next one says it.
-  return changes ? n : 0;
-}
-
 /**
- * Tells about an answer that was just stored. Safe to call again for the same one: an alert goes out once per answer.
- * `again`: it was stored before, and now has more in it.
+ * The answers an alert left out since its last message, one row each in `jobs`, so that none counts twice. Those from
+ * buyers are apart: not everyone who gets the alert may know that there were some.
  */
-export async function notifyAnswer(rt: Runtime, siteId: string, form: Form, answerId: string, given: Given[], again: boolean): Promise<void> {
-  const alerts = (await siteAlerts(rt, siteId)).filter((a) => a.type === "answer" && wants(JSON.parse(a.config || "{}") as AlertConfig, form, given));
+export const leftOutJobs = (alertId: string) => `answers-left-out:${alertId}:`;
+const leaveOut = (db: Database, names: string[]) =>
+  Promise.all(
+    Array.from({ length: Math.ceil(names.length / 45) }, (_, i) => names.slice(i * 45, i * 45 + 45)).map((some) =>
+      db.run(`INSERT INTO jobs (name, last_run_at) VALUES ${some.map(() => "(?, ?)").join(", ")} ON CONFLICT (name) DO NOTHING`, some.flatMap((name) => [name, Date.now()])),
+    ),
+  );
+/** Takes them, so that one message says how many. Without LIKE: D1 refuses patterns of more than 50 characters. */
+export const takeLeftOut = async (db: Database, names: string) => (await db.all<{ name: string }>("DELETE FROM jobs WHERE SUBSTR(name, 1, CAST(? AS INTEGER)) = ? RETURNING name", [names.length, names])).map((r) => r.name);
+
+/** Tells about an answer that was just stored. Safe to call again for the same one: an alert goes out once per answer. */
+export async function notifyAnswer(rt: Runtime, siteId: string, formId: string, answerId: string, given: Given[]): Promise<void> {
+  if (!(await siteAlerts(rt, siteId)).some((a) => a.type === "answer")) return;
+  // What decides who gets what is read now, not from a cache or from before the answer was stored: the text can have been
+  // turned off, or the form made one for buyers.
+  const [rows, form] = await Promise.all([
+    rt.db.all<AlertRow>("SELECT * FROM alerts WHERE site_id = ? AND enabled = 1 AND type = 'answer'", [siteId]),
+    getForm(rt.db, siteId, formId),
+  ]);
+  if (!form) return;
+  const alerts = rows.filter((a) => wants(JSON.parse(a.config || "{}") as AlertConfig, form, given));
   if (!alerts.length) return;
   // Read now: who may read answers can have changed, and the visitor can be erased.
   const [site, { responses }] = await Promise.all([getSite(rt.db, siteId), listResponses(rt.db, form, { id: answerId })]);
@@ -131,13 +139,17 @@ export async function notifyAnswer(rt: Runtime, siteId: string, form: Form, answ
   await Promise.allSettled(
     alerts.map(async (a) => {
       const id = (await sha256Hex(`${a.id}|${answer.id}`)).slice(0, 32);
+      const jobs = leftOutJobs(a.id);
+      const mine = `${jobs}${buyers ? "buyer" : "any"}:${id}`;
       const slot = await reserveSend(rt, a, Date.now(), title, 3_600_000, ALERTS_PER_HOUR, id);
       if (!slot) {
-        // One that's finished after it was left out was counted then.
-        if (!again && !(await rt.db.first("SELECT 1 AS yes FROM alert_history WHERE id = ?", [id]))) await countLeftOut(rt.db, a.id, 1);
+        // Without a slot because it had one before: it wasn't left out.
+        if (!(await rt.db.first("SELECT 1 AS yes FROM alert_history WHERE id = ?", [id]))) await leaveOut(rt.db, [mine]);
         return;
       }
-      const missed = await takeLeftOut(rt.db, a.id).catch(() => 0);
+      // Some readers of an email may not know of buyers. An answer from a buyer doesn't go to them.
+      const taken = (await takeLeftOut(rt.db, buyers || a.channel !== "email" ? jobs : `${jobs}any:`).catch(() => [])).filter((name) => name !== mine);
+      const missed = taken.length;
       const more = [
         ...(missed ? [`⏸ ${missed} ${missed === 1 ? "answer" : "answers"} before this one came without an alert.`] : []),
         ...(slot.last ? [`⏸ ${ALERTS_PER_HOUR} alerts in the last hour: more are paused until the hour is up. The next one says how many were left out. All answers are in the dashboard.`] : []),
@@ -149,7 +161,7 @@ export async function notifyAnswer(rt: Runtime, siteId: string, form: Form, answ
           buyers && !seesRevenue(m.role ?? "", m.can_see_revenue) ? "none" : m.role === "viewer" && !viewers ? "restricted" : "full",
         );
       } finally {
-        if (!sent && missed) await countLeftOut(rt.db, a.id, missed);
+        if (!sent) await leaveOut(rt.db, taken);
       }
     }),
   );

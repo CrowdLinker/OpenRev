@@ -13,7 +13,9 @@ import { isEmail, sanitizeGoalName } from "../lib/validate";
 import { getProvider, providerCatalog } from "../providers";
 import type { ProviderField } from "../providers/types";
 import { memberAlertScope, removeWithAlerts } from "../services/account-email";
-import { answerAlertProblem, cleanAnswerAlert, leftOutJob } from "../services/answer-alerts";
+import { asksBuyers } from "../../shared/forms";
+import { getForm } from "../services/forms";
+import { answerAlertProblem, BUYERS_ONLY, cleanAnswerAlert, leftOutJobs, takeLeftOut } from "../services/answer-alerts";
 import { ALERT_CHANNELS, ALERT_SECRET_FIELDS, ALERT_TYPES, alertChanged, alertKeys, alertSecrets, CHANNEL_SECRET, invalidateAlerts, MASK, maskAlertConfig, notMembers, REVENUE_ALERT_TYPES, sealAlertConfig, secretsAsText, sendTestAlert, TELEGRAM_TOKEN, type AlertChannel, type AlertRow, type AlertSecrets } from "../services/alerts";
 import { archiveDeleteStatement } from "../services/archive";
 import { createApiKey } from "../services/auth";
@@ -1065,9 +1067,17 @@ export function siteRoutes() {
   const needsRevenue = (type: string, config: Record<string, unknown>): string | null =>
     REVENUE_ALERT_TYPES.includes(type) ? REVENUE_ALERT : type === "answer" && config.buyers === true ? "This alert also has answers from buyers. Only members who can see revenue can change or test it" : null;
 
-  /** What an alert about answers watches has to exist, when it's picked. A form can be deleted later: the alert can still be paused. */
-  const checkAnswers = async (rt: Runtime, siteId: string, a: { type: string; config: Record<string, unknown> }, canSeeRevenue: boolean, saved: Record<string, unknown> = {}) => {
-    if (a.type !== "answer" || (["form", "only", "question", "option"].every((k) => a.config[k] === saved[k]) && saved.form)) return;
+  /**
+   * What an alert about answers watches has to exist, when it's picked. A form can be deleted later: the alert can still
+   * be paused, and changed otherwise. But not by who can't see revenue, once only buyers see the form.
+   */
+  const checkAnswers = async (rt: Runtime, siteId: string, a: { type: string; config: Record<string, unknown> }, canSeeRevenue: boolean, saved: Record<string, unknown> = {}, pausing = false) => {
+    if (a.type !== "answer") return;
+    if (saved.form && ["form", "only", "question", "option"].every((k) => a.config[k] === saved[k])) {
+      const form = canSeeRevenue || pausing ? null : await getForm(rt.db, siteId, String(saved.form));
+      if (form && asksBuyers(form)) fail(400, BUYERS_ONLY);
+      return;
+    }
     const problem = await answerAlertProblem(rt.db, siteId, a.config, canSeeRevenue);
     if (problem) fail(400, problem);
   };
@@ -1116,7 +1126,7 @@ export function siteRoutes() {
       const stored = { channel: row.channel, config, secrets: await alertSecrets(c.get("rt"), config, keys) };
       const a = cleanAlert({ channel: row.channel, ...body, type: row.type }, stored);
       await checkRecipients(c.get("rt"), site.id, a, row.channel === "email" ? recipientsOf(config) : []);
-      await checkAnswers(c.get("rt"), site.id, a, canSeeRevenue, config);
+      await checkAnswers(c.get("rt"), site.id, a, canSeeRevenue, config, body.config === undefined);
       // Pausing someone's alert doesn't give it more. Saving what's in it does.
       if (a.type === "answer" && body.config !== undefined) a.config = { ...a.config, buyers: canSeeRevenue };
       const enabled = body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0;
@@ -1146,7 +1156,10 @@ export function siteRoutes() {
     const { site } = await siteForUser(c, c.req.param("siteId"), "admin");
     const res = await c.get("rt").db.run("DELETE FROM alerts WHERE id = ? AND site_id = ?", [c.req.param("alertId"), site.id]);
     // The records of a digest's last scheduled send go with it.
-    if (res.changes) await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?, ?)", [...["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`), leftOutJob(c.req.param("alertId"))]);
+    if (res.changes) {
+      await c.get("rt").db.run("DELETE FROM jobs WHERE name IN (?, ?, ?)", ["digest", "digest-tried", "digest-changed"].map((k) => `${k}:${c.req.param("alertId")}`));
+      await takeLeftOut(c.get("rt").db, leftOutJobs(c.req.param("alertId")));
+    }
     invalidateAlerts(site.id);
     return c.json({ ok: true });
   });

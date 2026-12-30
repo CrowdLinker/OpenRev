@@ -165,7 +165,7 @@ describe.each([
     await answer(POD);
     expect(hooks.at(-1).data.left_out).toBe(0);
     // A message that didn't arrive doesn't lose the number.
-    await db.run("UPDATE jobs SET last_run_at = 2 WHERE name LIKE 'answers-left-out:%'");
+    for (const i of [1, 2]) await db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, 0)", [`answers-left-out:${id}:any:${i}`]);
     rt.postPublic = async () => ({ status: 500, body: "" });
     await answer(POD);
     rt.postPublic = async (_url, body) => (hooks.push(JSON.parse(body)), { status: 200, body: "" });
@@ -173,6 +173,49 @@ describe.each([
     expect(hooks.at(-1).data.left_out).toBe(2);
     await call("owner", `/${id}`, "DELETE");
     expect(await db.all("SELECT name FROM jobs WHERE name LIKE 'answers-left-out:%'")).toEqual([]);
+  });
+
+  it("count an answer that was left out once, and not with its own alert", async () => {
+    await add({ only: "low" });
+    for (let i = 0; i < ALERTS_PER_HOUR; i++) await db.run("INSERT INTO alert_history (id, alert_id, site_id, ts, status) SELECT ?, id, 'site', ?, 'sent' FROM alerts", [`x${i}`, Date.now()]);
+    const left = async () => (await db.all("SELECT name FROM jobs WHERE name LIKE 'answers-left-out:%'")).length;
+    const low = [...POD, { q: "stars", score: 1 }];
+    // Only what's added at the end makes it one with a low score.
+    await answer(POD, { visitor: "visitor-a", completed: false });
+    expect(await left()).toBe(0);
+    await answer(low, { visitor: "visitor-a" });
+    expect(await left()).toBe(1);
+    await answer(low, { visitor: "visitor-b", completed: false });
+    expect(await left()).toBe(2);
+    await db.run("UPDATE alert_history SET ts = ts - 3600001");
+    await answer([...low, { q: "score", score: 1 }], { visitor: "visitor-b" });
+    expect(hooks.map((h) => h.data.left_out)).toEqual([1]);
+    expect(await left()).toBe(0);
+  });
+
+  it("don't count answers from buyers for who may not know of them", async () => {
+    const { id } = await add({ email: "owner@team.example, admin@team.example" }, "email");
+    for (const k of ["any:1", "buyer:2", "buyer:3"]) await db.run("INSERT INTO jobs (name, last_run_at) VALUES (?, 0)", [`answers-left-out:${id}:${k}`]);
+    await answer(POD);
+    expect(emails.map((e) => [e.to[0].split("@")[0], /1 answer before this one/.test(e.text)]).sort()).toEqual([["admin", true], ["owner", true]]);
+    emails = [];
+    await answer(POD, { form: sale });
+    expect(emails.map((e) => [e.to[0].split("@")[0], /2 answers before this one/.test(e.text)])).toEqual([["owner", true]]);
+  });
+
+  it("follow what's set now, not what another server process still has in its cache", async () => {
+    const { id } = await add({ includeText: true });
+    const theirs = await add({}, "webhook", "admin");
+    await answer([...POD, { q: "more", text: "secret-words" }]);
+    expect(hooks.filter((h) => JSON.stringify(h).includes("secret-words"))).toHaveLength(1);
+    // Changed by another process, so this one's cache still has the alerts as they were.
+    const row = (await db.first<{ config: string }>("SELECT config FROM alerts WHERE id = ?", [id]))!;
+    await db.run("UPDATE alerts SET config = ? WHERE id = ?", [JSON.stringify({ ...JSON.parse(row.config), includeText: false }), id]);
+    await db.run("UPDATE alerts SET enabled = 0 WHERE id = ?", [theirs.id]);
+    hooks = [];
+    await answer([...POD, { q: "more", text: "secret-words" }]);
+    expect(hooks).toHaveLength(1);
+    expect(JSON.stringify(hooks)).not.toContain("secret-words");
   });
 
   it("give email readers only what they may see", async () => {
@@ -207,8 +250,12 @@ describe.each([
     // Pausing it doesn't change that, and neither does turning a form into one for buyers.
     await call("owner", `/${theirs.id}`, "PATCH", { enabled: false });
     await call("owner", `/${theirs.id}`, "PATCH", { enabled: true });
+    const chosen = await add({ form }, "webhook", "admin");
     await updateForm(db, "site", form, { config: { questions: QUESTIONS, when: { on: "sale" } } });
     invalidateSite("site");
+    const changed = await call("admin", `/${chosen.id}`, "PATCH", { config: { form, includeText: true } });
+    expect([changed.status, changed.json.error]).toEqual([400, expect.stringMatching(/Only buyers see this form/)]);
+    expect((await call("admin", `/${chosen.id}`, "PATCH", { enabled: false })).status).toBe(200);
     await answer(POD);
     await answer(POD, { form: sale });
     expect(hooks).toHaveLength(1);

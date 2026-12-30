@@ -22,7 +22,7 @@ export function AnswerAlert({ site, config, onChange }: { site: Site; config: Co
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Form">
-          <select className="input" value={id} onChange={(e) => pickForm(e.target.value)}>
+          <select className="input" aria-label="Form" value={id} onChange={(e) => pickForm(e.target.value)}>
             <option value="">All forms</option>
             {forms.map((f) => (
               <option key={f.id} value={f.id}>
@@ -33,7 +33,7 @@ export function AnswerAlert({ site, config, onChange }: { site: Site; config: Co
           </select>
         </Field>
         <Field label="Answers">
-          <select className="input" value={only} onChange={(e) => set({ only: e.target.value, question: "", option: "" })}>
+          <select className="input" aria-label="Answers" value={only} onChange={(e) => set({ only: e.target.value, question: "", option: "" })}>
             <option value="">All answers</option>
             <option value="low">Only low scores</option>
             {(choices.length > 0 || only === "option") && <option value="option">Only one option</option>}
@@ -45,6 +45,7 @@ export function AnswerAlert({ site, config, onChange }: { site: Site; config: Co
         <Field label="Option">
           <select
             className="input"
+            aria-label="Option"
             value={config.option ? `${config.question} ${config.option}` : ""}
             onChange={(e) => {
               const [question, option] = e.target.value.split(" ");
