@@ -127,6 +127,37 @@ class TurnsTests {
         assertNull(Turns.databaseTime("cdn;dur=9"))
         assertEquals(1.84, Turns.databaseTime("db;dur=1840"))
         assertEquals(0.02, Turns.databaseTime("cdn;dur=9, db;dur=20"))
-        assertEquals(30.0, Turns.databaseTime("db;dur=99999999"))
+    }
+
+    @Test fun neverRestsLongerThanAMinute() {
+        val pace = Pace()
+        // Two long answers that come together.
+        pace.worked(30.0, 100.0)
+        pace.worked(30.0, 100.0)
+        assertEquals(60.0, pace.rest(100.0), 0.0)
+        assertEquals(30.0, pace.rest(130.0), 0.0)
+        // Or a server that says anything at all, later or from the start.
+        val endless = checkNotNull(Turns.databaseTime("db;dur=" + "9".repeat(400)))
+        for (any in listOf(pace, Pace())) {
+            any.worked(endless, 200.0)
+            assertEquals(60.0, any.rest(200.0), 0.0)
+            assertEquals(0.0, any.rest(260.0), 0.0)
+        }
+    }
+
+    @Test fun twoLongAnswersAtOnceRestAMinute() = runTest {
+        val turns = turns()
+        val slow = List(2) {
+            launch {
+                turns.take(server) {
+                    delay(30_000)
+                    answer("db;dur=30000")
+                }
+            }
+        }
+        slow.forEach { it.join() }
+        assertEquals(30_000L, currentTime)
+        turns.take(server) { answer() }
+        assertEquals(90_000L, currentTime)
     }
 }

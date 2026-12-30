@@ -45,12 +45,15 @@ class Turns internal constructor(
         internal const val AT_ONCE = 2
         private val database = Regex("""(?:^|,)\s*db;dur=(\d+)""")
 
-        /** `db;dur=1840`: how long the server's database worked for an answer, in seconds. More than 30 count as 30, whatever a server says. */
-        internal fun databaseTime(timing: String?): Double? = timing?.let(database::find)?.let { minOf(it.groupValues[1].toDouble(), 30_000.0) / 1000 }
+        /** `db;dur=1840`: how long the server's database worked for an answer, in seconds. */
+        internal fun databaseTime(timing: String?): Double? = timing?.let(database::find)?.let { it.groupValues[1].toDouble() / 1000 }
     }
 }
 
-/** How long to leave a database alone: twice as long as it worked, once that's more than 2 seconds. The same rule as in src/shared/pace.ts. */
+/**
+ * How long to leave a database alone: twice as long as it worked, once that's more than 2 seconds. The same rule as in
+ * src/shared/pace.ts, but never longer than a minute, whatever a server says: someone is waiting. Times are in seconds.
+ */
 internal class Pace {
     /** When the database has had its rest for everything so far, and when the last work was done. */
     private var rested = Double.NEGATIVE_INFINITY
@@ -58,7 +61,10 @@ internal class Pace {
 
     /** Adds work that was done just now. Only the time in between was a rest. */
     fun worked(seconds: Double, now: Double) {
-        rested = maxOf(rested, now - seconds) + minOf(seconds, maxOf(0.0, now - last)) + seconds * REST
+        val most = FREE * REST + LONGEST
+        // This much work already takes the longest rest. A server could also say a number without an end.
+        val work = minOf(seconds, most)
+        rested = minOf(maxOf(rested, now - work) + minOf(work, maxOf(0.0, now - last)) + work * REST, now + most)
         last = now
     }
 
@@ -67,5 +73,6 @@ internal class Pace {
     private companion object {
         const val FREE = 2.0
         const val REST = 2.0
+        const val LONGEST = 60.0
     }
 }
