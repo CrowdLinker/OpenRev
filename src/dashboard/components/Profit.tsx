@@ -63,19 +63,19 @@ const NOTES: Record<NonNullable<ProfitRow["note"]>, string> = {
 };
 /** Ads that lead to an app have no visits either. Which ones do isn't known while their installs aren't. */
 const noteOf = (r: ProfitRow) => r.note && (r.app_installs?.installs === null && (r.note === "costs_without_visits" || r.note === "ad_groups_not_tagged") ? "No visits like this. If these ads don't lead to your app, check their links." : NOTES[r.note]);
-const CREDIT: Record<AttributionModel, string> = {
+export const CREDIT: Record<AttributionModel, string> = {
   last_non_direct: "the customer's last visit before paying that wasn't direct",
   last_touch: "the customer's last visit before paying",
   first_touch: "the customer's first visit",
 };
 
 const times = (x: number | null) => (x === null ? "–" : `${x >= 100 ? Math.round(x) : x.toFixed(x >= 10 ? 1 : 2)}×`);
-const payback = (r: Numbers) =>
+export const payback = (r: Pick<Numbers, "paid_back" | "payback_days" | "new_customers">) =>
   r.paid_back === null ? "–" : r.payback_days !== null ? (r.payback_days === 0 ? "First day" : `${num(r.payback_days, false)} ${r.payback_days === 1 ? "day" : "days"}`) : r.new_customers ? `Not yet, ${pct(Math.max(0, r.paid_back), 0)} back` : "No customers yet";
 const profitTone = (n: number) => (n < 0 ? "text-red-500" : "text-money-600 dark:text-money-400");
 
 /** Filters like a country or a page have no costs of their own. */
-const FilterNote = ({ filters }: { filters: string[] }) => (
+export const FilterNote = ({ filters }: { filters: string[] }) => (
   <p className="text-xs text-zinc-500">
     Costs aren&apos;t known by {filters.map((f) => f.replace(/_/g, " ")).join(" or ")}, so they&apos;re left out while that filter is on.
   </p>

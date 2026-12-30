@@ -119,7 +119,7 @@ export const TRACE_REASONS = {
   cookieless: "Cookieless mode",
   unknown: "Reason unknown",
 };
-const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments" };
+const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments", revenuecat: "RevenueCat" };
 const providerName = (id) => PROVIDERS[id] ?? String(id).charAt(0).toUpperCase() + String(id).slice(1);
 const AD_PLATFORMS = { google_ads: "Google Ads", meta_ads: "Meta Ads", apple_ads: "Apple Ads", tiktok_ads: "TikTok Ads" };
 

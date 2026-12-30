@@ -5,11 +5,12 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
-import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
+import { boughtAfterAll, recordFailed, settleFailed } from "./failed-payments";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, visitorOfUser, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
 import { managedOf, publicManaged } from "./one-key";
-import { endSubscription, leftOutOf, onlyListed, rememberLeftOut } from "./products";
+import { endSubscription, failedSeenKey, leftOutOf, onlyListed, rememberLeftOut } from "./products";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -94,6 +95,8 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
     /** The webhook that OpenRev made with a key, or null when it was made by hand. */
     managed,
+    /** Events a webhook made by hand may lack, until one of them has come. */
+    add_events: !managed && provider?.failedEvents && row.last_event_at && !(await getInstanceValue(rt.db, failedSeenKey(row.id))) ? provider.failedEvents : null,
   };
 }
 
@@ -112,6 +115,8 @@ async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: 
     const r = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [site.id, g.ref]);
     if (r) return r.visitor_id;
   }
+  const user = await visitorOfUser(db, site.id, g.userIds);
+  if (user) return user;
   if (g.email) {
     // Emails can be claimed from the tracker, so only use one that a single visitor has (as resolveVisitor does).
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND LOWER(email) = ? LIMIT 2", [site.id, g.email.toLowerCase()]);
@@ -175,6 +180,13 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
   try {
     const parsed = await provider.parse(req, config);
     const test = !!row.test_mode || !!parsed.test;
+    // First, as finding out what was sold can fail.
+    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled, provider.askFailed ? undefined : row.id);
+    if (parsed.failed && !managedOf(config)) await db.run("INSERT INTO instance (key, value) SELECT ?, '1' FROM integrations WHERE id = ? ON CONFLICT (key) DO NOTHING", [failedSeenKey(row.id), row.id]);
+    if (parsed.failed && (!test || site.settings.countTestPayments)) {
+      const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
+      if (problem) parsed.ignored = problem;
+    }
     const out = await leftOutOf(db, site.id, provider.id, config, parsed);
     const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
     // Trials and subscriptions of a test account aren't real either.
@@ -194,7 +206,10 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       }
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
-      if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // A refund of 0 was taken back before OpenRev heard of it.
+      if (created && (payment.type !== "refund" || Number(payment.amount))) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // Also when the event comes again, as this may have failed the first time.
+      if (payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
     // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
     const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;
@@ -203,7 +218,7 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
     if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of goals) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
-      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
+      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp, eventId: g.eventId ? `${provider.id}:${g.eventId}` : null });
     }
     if (!result.unsigned) await setStatus(null);
     return {

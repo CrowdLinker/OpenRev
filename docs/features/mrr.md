@@ -21,7 +21,54 @@ subscribers who stay.
   each subscriber in. Each subscription is credited to the session of its first payment, using the website's
   attribution model.
 
+- **Do customers stay?** The share of subscribers still paying 1, 2, 3, 6 and 12 months after their first payment, by
+  the channel, source or campaign that brought them ([below](#do-customers-stay)).
+
 Filters work here too: filter by country or campaign, for example, to see the MRR of subscribers who came from it.
+
+## Do customers stay?
+
+A cheap customer who leaves in the second month wasn't cheap. This table shows, for each channel, source or campaign:
+
+- **Customers:** everyone whose first payment is a new sale in the period, one-time buyers included. The table has its own
+  period (all time, 12 months or 90 days), which says when they first paid. They are followed up to today.
+- **Subscribers:** those of them who subscribed. The months are about them.
+- **1 to 12 months:** the share still paying, with the numbers behind it.
+- **Cost per customer** and **Paid back:** when there are [costs](../revenue/costs.md), as in the Profit report. Paid back
+  is how long after their first payment these customers had paid what they cost. It includes renewals that only name
+  their subscription, which the Profit report can't assign to a customer, so it can be shorter here.
+
+The months start at someone's first subscription payment. Each month is checked a week later, as a renewal can be late.
+There, a subscriber is one of these:
+
+| | |
+| --- | --- |
+| **Still paying** | A payment covers that day, and they paid again after their first period. Changing the plan counts as paying again. A second subscription bought next to the first one doesn't, until it's renewed. |
+| **Left** | No payment covers it. A pause looks the same, until they pay again. |
+| **Not asked yet** | Their first payment still covers it, such as a yearly plan in month 3. They haven't stayed or left. |
+| **Too early** | The month isn't over for them, or a late renewal may still come. |
+
+Only the first two are in the share. With both monthly and yearly plans, it's mostly about the monthly ones, so the table
+always says what it rests on: "68 of 73 asked, 17 not asked yet". It also says how many of those not asked yet have
+canceled already, if the payment provider sends that as a [goal](../tracking/goals.md). If they change their mind before
+their period ends, they stay in that number until they pay again.
+
+"Too early" is in the note you see when you point at a month, so a new month never looks like people leaving.
+
+- **Failed payments:** someone who pays within 30 days after their period ended never left. Until they pay, they count as
+  left once the renewal is 7 days late.
+- **Refunds:** a payment refunded in full doesn't count, so a yearly customer who got the money back has left. A partial
+  refund changes nothing.
+- **Small groups:** with fewer than 10 people asked there is no share, only the count, in gray.
+- **Unknown beginnings:** someone whose first known payment is a renewal isn't in the table, as nobody knows when they
+  started.
+- **Shopify and WooCommerce:** their orders don't name a subscription, so these buyers only count as customers.
+- **Which channel:** that of the visit behind the first payment, by the website's attribution model. "Lifetime value" on
+  the Revenue tab goes by the first visit instead, so the two can differ.
+
+Sales from before OpenRev was on your website have no source and stand under "Unattributed". Until the first subscriber
+with a known source is due to renew, the table says so, with the date of the first answer. For a monthly plan that's about
+five weeks after the first payment.
 
 ## Where the numbers come from
 
@@ -41,7 +88,7 @@ webhook event so that a subscription's first payment counts ([details](../revenu
 - **A later payment** with the same subscription id counts as a reactivation.
 - **Upgrades and downgrades** show up as expansion or contraction when a payment for a new amount arrives.
 - **A subscription that moves to another website's product** ends here at that moment, if you use
-  [Products to count](../revenue/README.md#several-products-in-one-account). Stripe reports the move at once, Polar with the
+  [Products to count](../revenue/README.md#several-products-in-one-account). Stripe reports the move at once, Polar and RevenueCat with the
   first payment for the new product. If the change itself costs nothing, that's the next renewal.
 - **Refunds don't change MRR.** It measures recurring commitments; [Revenue](dashboard.md) shows refunds.
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
@@ -79,6 +126,8 @@ interval of the payment before them and end with the period that's already paid.
 - `GET /api/v1/analytics/mrr` returns the summary and the time series.
 - `GET /api/v1/analytics/mrr/breakdown?group=channel|source|utm_campaign|country` returns MRR by acquisition.
 
-See the [REST API](../api/README.md#get-analyticsmrr). AI assistants can ask through the MCP tools `get_mrr` and
-`get_mrr_breakdown`, for example: *"How much MRR did we lose to churn last month, and which channel's subscribers churn
+- `GET /api/v1/analytics/retention?group=channel|source|utm_campaign` returns who stays.
+
+See the [REST API](../api/README.md#get-analyticsmrr). AI assistants can ask through the MCP tools `get_mrr`,
+`get_mrr_breakdown` and `get_retention`, for example: *"How much MRR did we lose to churn last month, and which channel's subscribers churn
 most?"*

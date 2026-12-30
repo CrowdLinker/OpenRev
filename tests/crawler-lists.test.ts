@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { migrate } from "../src/server/db/migrations";
 import { CRAWLER_LISTS, CRAWLERS, crawlerByName, type CrawlerListId } from "../src/server/lib/crawlers";
 import { checkCrawler, crawlerLists, listsWanted, parseList, refreshCrawlerLists, toList, type CrawlerLists } from "../src/server/services/crawler-lists";
 import { runScheduled } from "../src/server/services/scheduler";
@@ -76,6 +77,7 @@ describe("comparing an address", () => {
   });
 });
 
+let signups = 0;
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
@@ -87,6 +89,9 @@ describe.each([
   let auth: Record<string, string> = {};
   beforeEach(async () => {
     rt = await testRuntime(await makeDb());
+    // Each from its own address: 20 may sign up from the same one.
+    const address = `203.0.113.${++signups}`;
+    rt.remoteAddress = () => address;
     app = createApp(() => rt);
     let cookie = "";
     const post = async (path: string, body: unknown) => {
@@ -205,6 +210,21 @@ describe.each([
     const plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${asked[0][0]}`, asked[0][1] as never)).map((r) => r.detail).join("; ");
     expect(plan).toMatch(/crawler_stats_verified \(site_id=\?\)/);
     expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+  });
+
+  it("adds its counters to a database that already has later migrations", async () => {
+    await rt.db.run("DROP INDEX crawler_stats_verified");
+    for (const column of ["verified_hits", "fake_hits"]) await rt.db.run(`ALTER TABLE crawler_stats DROP COLUMN ${column}`);
+    await rt.db.run("DELETE FROM _migrations WHERE id = 42");
+    await rt.db.run("INSERT INTO crawler_stats (site_id, ts, bot, path, hits) VALUES (?, ?, 'GPTBot', '/old', 3)", [siteId, Math.floor(Date.now() / DAY) * DAY]);
+    const ids = async () => (await rt.db.all<{ id: number }>("SELECT id FROM _migrations ORDER BY id")).map((r) => Number(r.id));
+    expect(Math.max(...(await ids()))).toBeGreaterThan(42);
+    await migrate(rt.db);
+    expect(await ids()).toContain(42);
+    operators({ gptbot: file("20.171.206.0/24") });
+    await refreshCrawlerLists(rt);
+    await send({ hits: [{ path: "/", user_agent: ua("GPTBot"), ip: "20.171.206.7" }, { path: "/", user_agent: ua("GPTBot"), ip: "9.9.9.9" }] });
+    expect((await report()).summary).toMatchObject({ hits: 4, verified: 1, fake: 1, pages: 2 });
   });
 
   it("writes many pages at once, and adds up what comes later", async () => {

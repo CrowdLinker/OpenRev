@@ -180,6 +180,24 @@ line of what fails on your pages, with the page and browser, and which visits ha
 - **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
 
+### Failed payments
+
+When a payment fails, the person may never become a customer. OpenRev then stores no name, email or customer id. What it keeps:
+
+- the amount and currency, when it failed, how often it was tried and when the next try is
+- the reason, such as "The card has expired"
+- the payment provider, and the payment's id there
+- the visitor id, if the visitor is known, with the visits that led to the purchase
+- the channel, source and campaign they came from, as text
+
+30 days after the last try, the payment's id, the visitor id and the link to the visits are deleted. The rest stays for the reports and names nobody.
+
+For someone who has paid you before, that's different: OpenRev keeps those ids, and their customer and subscription id at the provider, as it does for their sales.
+
+When Paddle cancels a payment, OpenRev keeps its id for 30 days, with nothing about the person. Otherwise a late event could show it as still owed.
+
+Erasing a person deletes their failed payments, and so do resetting and deleting the website. With `RETENTION_DAYS`, all failed payments go after that many days.
+
 ### Erasing a person from the archive
 
 This is only for you if you set [`RAW_MAX_GB`](../self-hosting/busy-websites.md) and keep an archive of the visits it

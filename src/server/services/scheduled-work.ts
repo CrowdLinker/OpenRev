@@ -1,6 +1,8 @@
 import type { Runtime } from "../context";
 import type { SqlValue, Statement } from "../db/types";
 import { HEALTH_WAITING } from "./alerts";
+import { failedAlertsWaiting } from "./failed-alerts";
+import { failedDue } from "./failed-payments";
 import { healthDue } from "./health";
 import { siteChecksDue } from "./health-check";
 import { PICTURE_WAIT_MS } from "./heat-pictures";
@@ -33,6 +35,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     heatmaps: foldDue(rt, now),
     forms: answersKept,
     "crawler-lists": listsWanted,
+    "failed-payments": either(failedDue(rt, now), failedAlertsWaiting),
     errors: errorsKept,
     health: either(healthDue(now), waitingAlerts),
     "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
