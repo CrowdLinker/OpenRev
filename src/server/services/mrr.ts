@@ -37,6 +37,8 @@ interface Charge {
    * known, how much the subscription's monthly price changed, when the charge only tells that, and when its period ends.
    */
   partial?: { plan: number | null; interval: BillingInterval | null; change?: number | null; until?: number | null };
+  /** Not a charge: another website counts the subscription from here on (services/products.ts). */
+  ends?: boolean;
   session: string | null;
 }
 
@@ -61,10 +63,11 @@ export interface Subscription {
 export function buildSubscription(key: string, charges: Charge[], now: number): Subscription {
   const known = charges.map((c) => c.interval ?? c.partial?.interval).find(Boolean) ?? null;
   let fallback = known;
-  if (!fallback && charges.length > 1) {
-    const gaps = charges
+  const paid = charges.filter((c) => !c.ends);
+  if (!fallback && paid.length > 1) {
+    const gaps = paid
       .slice(1)
-      .map((c, i) => (c.ts - charges[i].ts) / DAY)
+      .map((c, i) => (c.ts - paid[i].ts) / DAY)
       .filter((d) => d > 0.5)
       .sort((a, b) => a - b);
     fallback = gaps.length ? intervalFromDays(gaps[Math.floor(gaps.length / 2)]) : null;
@@ -77,6 +80,11 @@ export function buildSubscription(key: string, charges: Charge[], now: number): 
   let current = base;
   let paidUntil = 0;
   charges.forEach((c, i) => {
+    // The charge before it stops here. A later one starts anew.
+    if (c.ends) {
+      paidUntil = c.ts;
+      return;
+    }
     const interval = c.interval ?? c.partial?.interval ?? current;
     current = interval;
     const length = intervalMs(interval);
@@ -244,7 +252,8 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
     // It says nothing before the first payment, whose exchange rate it needs as well.
     if (!list || i === 0) continue;
     const { rate, session } = list[i - 1];
-    list.splice(i, 0, { ts: Number(b.ts), revenue: 0, ...billed(b, rate), session, rate });
+    const ends = b.paid_until !== null && Number(b.paid_until) === Number(b.ts);
+    list.splice(i, 0, { ts: Number(b.ts), revenue: 0, ...billed(b, rate), session, rate, ...(ends ? { ends } : {}) });
   }
   let subs = [...byKey].map(([key, charges]) => buildSubscription(key, charges, now));
 
