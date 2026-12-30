@@ -68,7 +68,7 @@ An answer never changes a source by itself. If a sale has no source, open it und
 
 ### Single answers and files
 
-**Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file, the newest 100,000 at most. If there are more, the file's name ends in `newest-100000`.
+**Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **Export** saves them as a CSV or JSON file, all of them or those from a period. It works like the [other exports](../self-hosting/upgrading.md#exporting-data).
 
 ### Without cookies
 

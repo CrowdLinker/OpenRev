@@ -2,6 +2,7 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLi
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
@@ -1660,19 +1661,7 @@ function DataSettings({ site }: { site: Site }) {
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>

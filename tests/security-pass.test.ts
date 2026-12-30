@@ -537,10 +537,9 @@ describe("reads that may take long on a big website have no time limit", () => {
   it("CSV exports", async () => {
     const { rt, owner, siteId } = await setup();
     const db = rt.db;
-    rt.db = limitedReads(db, /LIMIT 100000/);
+    rt.db = limitedReads(db, /FROM events WHERE/);
     try {
-      const res = await owner(`/api/sites/${siteId}/export/events`);
-      expect(res.status).toBe(200);
+      for (const part of ["", "?part=1"]) expect((await owner(`/api/sites/${siteId}/export/events${part}`)).status).toBe(200);
     } finally {
       rt.db = db;
     }

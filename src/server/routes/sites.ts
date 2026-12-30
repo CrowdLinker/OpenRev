@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Runtime } from "../context";
-import { unlimitedReads, type Database, type Statement } from "../db/types";
-import { csvHeaders, csvRow } from "../lib/csv";
+import type { Database, Statement } from "../db/types";
 import { isValidCurrency } from "../lib/currency";
 import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
@@ -24,7 +23,8 @@ import { decryptConfig, encryptConfig, importPage, publicIntegration, type Integ
 import { addressProblem, checkWebhook, connectWithKey, deleteOneKeyStatements, disconnect, isStale, lastSeen, managedOf, OneKeyError, removeKey, removeWithWebhooks } from "../services/one-key";
 import { KeyError } from "../providers/one-key";
 import { lockAdAccounts, resyncAdStatements } from "../services/ads";
-import { recomputeRevenue, withoutBefore } from "../services/payments";
+import { EXPORT_KINDS, tableSource, type ExportKind } from "../services/export";
+import { recomputeRevenue } from "../services/payments";
 import { deleteDrafts } from "../services/rollups";
 import { recomputeCosts } from "../services/costs";
 import { resyncStatements } from "../services/search-console";
@@ -60,6 +60,7 @@ import { ignoreProblem } from "../services/health";
 import { stopSiteChecks } from "../services/health-check";
 import { lastTestPayments } from "../services/test-payments";
 import * as stats from "../services/stats";
+import { exportRange, rawFromNote, sendExport } from "./export";
 import { fail, optionalText, readJson, requireUser, siteForUser, stringList } from "./helpers";
 import { adRoutes } from "./ads";
 import { costRoutes } from "./costs";
@@ -1155,27 +1156,10 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
     const kind = c.req.param("kind");
     if ((kind === "payments" || kind === "costs") && !canSeeRevenue) fail(403, REVENUE_HIDDEN);
-    const tables: Record<string, string> = {
-      sessions: "SELECT * FROM sessions WHERE site_id = ? ORDER BY started_at DESC LIMIT 100000",
-      events: "SELECT * FROM events WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      payments: "SELECT * FROM payments WHERE site_id = ? ORDER BY ts DESC LIMIT 100000",
-      costs: "SELECT * FROM costs WHERE site_id = ? ORDER BY day_from DESC, id LIMIT 100000",
-      // A visitor's row moves last_seen once per session; the latest session has the last activity.
-      visitors: `SELECT v.site_id, v.id, v.first_seen,
-                   CASE WHEN ls.last_active > v.last_seen THEN ls.last_active ELSE v.last_seen END AS last_seen,
-                   v.sessions, v.user_id, v.name, v.email, v.image, v.props
-                 FROM visitors v
-                 LEFT JOIN (SELECT visitor_id, MAX(last_seen_at) AS last_active FROM sessions WHERE site_id = ? GROUP BY visitor_id) ls
-                   ON ls.visitor_id = v.id
-                 WHERE v.site_id = ? ORDER BY v.last_seen DESC LIMIT 100000`,
-    };
-    const sql = tables[kind];
-    if (!sql) fail(404, "Unknown export");
-    // Up to 100,000 rows: an export can take longer than the read limit for the dashboard.
-    const rows = await unlimitedReads(c.get("rt").db).all<Record<string, unknown>>(sql, kind === "visitors" ? [site.id, site.id] : [site.id]);
-    const cols = Object.keys(withoutBefore(rows[0] ?? {}));
-    const csv = [cols.join(","), ...rows.map((r) => csvRow(cols.map((k) => r[k])))].join("\n");
-    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-${kind}.csv`) });
+    if (!(EXPORT_KINDS as readonly string[]).includes(kind)) fail(404, "Unknown export");
+    const range = exportRange(site, c.req.query("from"), c.req.query("to"));
+    const days = `${range.fromDay ? `-from-${range.fromDay}` : ""}${range.toDay ? `-to-${range.toDay}` : ""}`;
+    return sendExport(c, `openrev-${site.domain}-${kind}${days}`, (started) => tableSource(kind as ExportKind, site, range, started), kind === "sessions" || kind === "events" ? rawFromNote(site, range) : {});
   });
 
   return app;

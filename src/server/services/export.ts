@@ -1,0 +1,103 @@
+import type { Database, SqlValue } from "../db/types";
+import { withoutBefore } from "./payments";
+import type { Site } from "./sites";
+
+/**
+ * What a download reads (routes/export.ts sends it). Rows are read in pages, so a table of any size takes the memory of
+ * one page. A page starts where the last one ended, at a row rather than after a number of rows, so it costs the same at
+ * the end of a table as at its start.
+ */
+
+/** Rows read at once. D1 answers with all of a query's rows as one text, and a Worker has 128 MB. */
+export const PAGE = 2000;
+
+/** The last row of a page: what the rows are sorted by, and its id. */
+export type At = [value: string | number, id: string];
+
+export interface ExportPage {
+  /** Names of the columns. Empty when a page has no rows and doesn't know them. */
+  cols: string[];
+  rows: unknown[][];
+  /** The rows for JSON, when they aren't just the columns with their names. */
+  json?: unknown[];
+  /** Null: this was the last page. */
+  next: At | null;
+}
+
+export interface ExportSource {
+  count(db: Database): Promise<number>;
+  page(db: Database, at: At | null): Promise<ExportPage>;
+}
+
+export interface ExportRange {
+  /** Days in the website's timezone, both included. */
+  fromDay: string | null;
+  toDay: string | null;
+  from: number;
+  /** Not included. */
+  to: number;
+}
+
+/** Tables with a time, the newest rows first: what comes in during a download is before its first row. */
+function byTime(table: "sessions" | "events" | "payments", col: "started_at" | "ts", site: Site, range: ExportRange): ExportSource {
+  const which = `site_id = ? AND ${col} >= ? AND ${col} < ?`;
+  return newestFirst(table, col, which, [site.id, range.from, range.to]);
+}
+
+function newestFirst(table: string, col: string, which: string, params: SqlValue[]): ExportSource {
+  return {
+    count: async (db) => Number((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${which}`, params))?.n ?? 0),
+    page: async (db, at) => {
+      const rows = await db.all<Record<string, unknown>>(
+        // `col <= ?` on its own, so the index is used up to there.
+        `SELECT * FROM ${table} WHERE ${which}${at ? ` AND ${col} <= ? AND (${col} < ? OR id < ?)` : ""} ORDER BY ${col} DESC, id DESC LIMIT ${PAGE}`,
+        [...params, ...(at ? [at[0], at[0], at[1]] : [])],
+      );
+      const last = rows.at(-1);
+      const cols = Object.keys(withoutBefore(rows[0] ?? {}));
+      return { cols, rows: rows.map((r) => cols.map((k) => r[k])), next: last && rows.length === PAGE ? [last[col] as string | number, String(last.id)] : null };
+    },
+  };
+}
+
+/** Costs whose days touch the range. One without a last day goes on. */
+function costs(site: Site, { fromDay, toDay }: ExportRange): ExportSource {
+  const which = `site_id = ?${fromDay ? " AND (day_to IS NULL OR day_to >= ?)" : ""}${toDay ? " AND day_from <= ?" : ""}`;
+  return newestFirst("costs", "day_from", which, [site.id, ...(fromDay ? [fromDay] : []), ...(toDay ? [toDay] : [])]);
+}
+
+const VISITOR_COLS = ["site_id", "id", "first_seen", "last_seen", "sessions", "user_id", "name", "email", "image", "props"];
+
+/**
+ * Visitors who were first seen before the end of the range and last seen after its start. By id: when they were last
+ * seen changes while the download runs, and someone could then be skipped. `started`: who comes later isn't in it.
+ */
+function visitors(site: Site, range: ExportRange, started: number): ExportSource {
+  const to = Math.min(range.to, started);
+  return {
+    count: async (db) => Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM visitors WHERE site_id = ? AND last_seen >= ? AND first_seen < ?", [site.id, range.from, to]))?.n ?? 0),
+    page: async (db, at) => {
+      // All visitors in turn, and which are in the range: a short range of a big website would otherwise read all of
+      // them in one query. A visitor's row moves last_seen once per session; the sessions have the last activity.
+      const rows = await db.all<Record<string, unknown>>(
+        `SELECT v.site_id, v.id, v.first_seen, v.last_seen, v.sessions, v.user_id, v.name, v.email, v.image, v.props,
+                CASE WHEN v.last_seen >= ? AND v.first_seen < ?
+                     THEN COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.site_id = v.site_id AND s.visitor_id = v.id), v.last_seen) END AS active
+         FROM visitors v WHERE v.site_id = ?${at ? " AND v.id > ?" : ""} ORDER BY v.id LIMIT ${PAGE}`,
+        [range.from, to, site.id, ...(at ? [at[1]] : [])],
+      );
+      const last = rows.at(-1);
+      const wanted = rows.filter((r) => r.active !== null).map((r) => ({ ...r, last_seen: Math.max(Number(r.last_seen), Number(r.active)) }) as Record<string, unknown>);
+      return { cols: wanted.length ? VISITOR_COLS : [], rows: wanted.map((r) => VISITOR_COLS.map((k) => r[k])), next: last && rows.length === PAGE ? ["", String(last.id)] : null };
+    },
+  };
+}
+
+export const EXPORT_KINDS = ["sessions", "events", "payments", "costs", "visitors"] as const;
+export type ExportKind = (typeof EXPORT_KINDS)[number];
+
+export function tableSource(kind: ExportKind, site: Site, range: ExportRange, started: number): ExportSource {
+  if (kind === "costs") return costs(site, range);
+  if (kind === "visitors") return visitors(site, range, started);
+  return byTime(kind, kind === "sessions" ? "started_at" : "ts", site, range);
+}
