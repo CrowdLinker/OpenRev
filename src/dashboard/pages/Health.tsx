@@ -1,5 +1,5 @@
 import { CheckCircle2, HeartPulse, Info } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Button, Card, cx, Empty, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -19,7 +19,7 @@ interface Problem {
   level: "high" | "medium" | "low";
   visits: number;
   revenue?: number;
-  detail: { from?: From[] };
+  detail: { from?: From[]; recording?: string };
   title: string;
   text: string;
   fix: string;
@@ -36,6 +36,8 @@ interface HealthResponse {
   enough: boolean;
   status_share: number | null;
   site_check: { on: boolean; checked_at: number | null; outcome: "ok" | "refused" | "not_allowed" | "no_answer" | "no_visits" | "slow" | null; pages: number };
+  /** Not on share links. */
+  page_errors?: { on: boolean; collected: boolean; left_out: { day: string; errors: number }[] };
   problems: Problem[];
   ignored: Problem[];
   ended: Problem[];
@@ -104,11 +106,16 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
             Open Speed
           </Link>
         )}
+        {p.detail.recording && (
+          <Link href={`/recordings/${p.detail.recording}`} className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">
+            Watch a recording with it
+          </Link>
+        )}
         {canEdit(role) && (
           <Button
             size="sm"
             variant="ghost"
-            className={openSpeed ? undefined : "-ml-2.5"}
+            className={openSpeed || p.detail.recording ? undefined : "-ml-2.5"}
             loading={busy}
             onClick={async () => {
               setBusy(true);
@@ -132,11 +139,66 @@ function ProblemCard({ p, currency, ignored, onChange }: { p: Problem; currency:
   );
 }
 
-/** The daily look at the website itself: off until an admin turns it on. */
-function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; onChange: () => void }) {
+/** A setting of the website that finds more problems: off until an admin turns it on. `said`: how it goes. `sure`: asked before it's turned off. */
+function Extra({ name, checked, label, help, said, sure, onChange }: { name: "siteCheck" | "errors"; checked: boolean; label: string; help: string; said: ReactNode; sure?: string; onChange: () => void }) {
   const { site, role, reloadSite } = useSite();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  return (
+    <Card className="space-y-2 p-4">
+      <Toggle
+        checked={checked}
+        disabled={busy || !canEdit(role)}
+        label={label}
+        help={help}
+        onChange={async (on) => {
+          if (!on && sure && !confirm(sure)) return;
+          setBusy(true);
+          setError(null);
+          try {
+            await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { [name]: on } } });
+            reloadSite();
+            onChange();
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      {said && <p className="text-xs text-zinc-500">{said}</p>}
+      <ErrorBox error={error} />
+    </Card>
+  );
+}
+
+/** A day as the server names it, in the website's timezone. */
+const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function PageErrors({ errors, onChange }: { errors: NonNullable<HealthResponse["page_errors"]>; onChange: () => void }) {
+  const left = errors.left_out.reduce((sum, d) => sum + d.errors, 0);
+  const said = !errors.on ? null : left ? (
+    `OpenRev only takes so many errors a day, and left out ${num(left)}: on ${errors.left_out.map((d) => dayName(d.day)).join(", ")}. Problems from ${errors.left_out.length === 1 ? "that day" : "those days"} can be missing here.`
+  ) : !errors.collected ? (
+    <>
+      No error came in within the last 7 days. If your website loads OpenRev through a proxy of its own, that has to forward <code className="code">/js/script.errors.js</code> too.
+    </>
+  ) : null;
+  return (
+    <Extra
+      name="errors"
+      checked={errors.on}
+      label="Find errors on your pages"
+      help="When a script fails, or a script or stylesheet doesn't load, OpenRev collects the message, file and line with the page, the browser and the visit. Errors that several visitors had are listed here. Turning this off deletes them all."
+      said={said}
+      sure="Stop collecting errors, and delete those collected so far? This can't be undone."
+      onChange={onChange}
+    />
+  );
+}
+
+/** The daily look at the website itself. */
+function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; onChange: () => void }) {
   const said = !check.on
     ? null
     : !check.checked_at
@@ -150,29 +212,14 @@ function SiteCheck({ check, onChange }: { check: HealthResponse["site_check"]; o
           no_answer: `Your website didn't answer ${timeAgo(check.checked_at)}. OpenRev tries again soon.`,
         }[check.outcome ?? "ok"];
   return (
-    <Card className="space-y-2 p-4">
-      <Toggle
-        checked={check.on}
-        disabled={busy || !canEdit(role)}
-        label="Look at the website itself every day"
-        help="OpenRev opens a few pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
-        onChange={async (siteCheck) => {
-          setBusy(true);
-          setError(null);
-          try {
-            await api(`/api/sites/${site!.id}`, { method: "PATCH", body: { settings: { siteCheck } } });
-            reloadSite();
-            onChange();
-          } catch (err) {
-            setError(err);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
-      {said && <p className="text-xs text-zinc-500">{said}</p>}
-      <ErrorBox error={error} />
-    </Card>
+    <Extra
+      name="siteCheck"
+      checked={check.on}
+      label="Look at the website itself every day"
+      help="OpenRev opens a few pages of your website a day, without a browser, and tells you when it's down, its certificate is about to end, pages in your sitemap are gone, redirects drop campaign tags, or pages are hidden from search engines."
+      said={said}
+      onChange={onChange}
+    />
   );
 }
 
@@ -216,6 +263,8 @@ export function HealthPage() {
 
       {/* A share link has nothing to turn on. */}
       {(!isPublic || d.site_check.on) && <SiteCheck check={d.site_check} onChange={reload} />}
+
+      {d.page_errors && <PageErrors errors={d.page_errors} onChange={reload} />}
 
       {!!d.ignored.length && (
         <details>

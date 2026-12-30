@@ -1,4 +1,5 @@
 import { VERSION } from "../context";
+import { AI_PAGE_SORTS } from "../services/ai-pages";
 import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
 import { costPaths } from "./costs";
 
@@ -211,8 +212,14 @@ export function openApiSpec(base: string) {
       },
       "/analytics/crawlers": {
         get: {
-          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads)",
-          parameters: [...rangeParams, { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } }],
+          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads), and all of it per page",
+          parameters: [
+            ...rangeParams,
+            { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } },
+            { name: "page_sort", in: "query", description: "What `ai_pages` is sorted by, most first", schema: { type: "string", enum: [...AI_PAGE_SORTS], default: "reads" } },
+            { name: "unvisited", in: "query", description: "1: only pages that AI read and that no visitor from AI started on", schema: { type: "string", enum: ["1"] } },
+            { name: "limit", in: "query", description: "Rows of `ai_pages`", schema: { type: "integer", default: 50, maximum: 500 } },
+          ],
           responses: ok("Crawler report"),
         },
       },
