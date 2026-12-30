@@ -3,6 +3,7 @@ import "@rrweb/replay/dist/style.css";
 import { AlertTriangle, DollarSign, ExternalLink, Eye, MousePointerClick, Pause, Play, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { url } from "../lib/base";
+import { shareHeaders } from "../lib/share-key";
 import { money } from "../lib/format";
 import { clockDifference, idleTimes, MAX_BYTES, placeOf, readPart, toPlayable, type Mark, type Part, type Playable } from "../lib/recording";
 import type { Row } from "../lib/types";
@@ -46,7 +47,7 @@ async function loadParts(base: string, count: number, signal: AbortSignal, onPar
   const work = async () => {
     while (next <= Math.min(count, MAX_PARTS)) {
       const n = next++;
-      const res = await fetch(url(`${base}/parts/${n}`), { credentials: "same-origin", signal });
+      const res = await fetch(url(`${base}/parts/${n}`), { headers: shareHeaders(`${base}/`), credentials: "same-origin", signal });
       parts[n] = res.ok ? await readPart(new Uint8Array(await res.arrayBuffer())) : null;
       if (!parts[n]) failed++;
       bytes += parts[n]?.bytes ?? 0;

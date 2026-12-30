@@ -1,9 +1,9 @@
 import { Hono, type Context } from "hono";
 import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import type { Database } from "../db/types";
-import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
+import { sha256Hex } from "../lib/crypto";
 import { randomId, uuid } from "../lib/ids";
-import { RateLimiter } from "../lib/rate-limit";
+import { goodLinkPassword, hashLinkPassword, PASSWORD_RULE, tryLinkPassword } from "../lib/link-password";
 import { REVENUE_HIDDEN } from "../lib/revenue";
 import { REPORT_SECTIONS, type ReportSection } from "../lib/seller-report";
 import { formatLocalDate } from "../lib/time";
@@ -35,7 +35,6 @@ type Checks = Record<string, CheckState>;
 const MAX_MONTHS = 120;
 /** Reports per website. Each holds its data, so they don't pile up without end. */
 const MAX_REPORTS = 50;
-const MIN_PASSWORD = 8;
 
 /** Everything but the data, which is sent on its own. */
 const LIST = "id, site_id, token, month_from, month_to, sections, checks, fingerprint, made_at, shared, password_hash, expires_at, opens, last_opened_at, created_at";
@@ -189,8 +188,8 @@ export function sellerReportRoutes() {
       next.expires_at = body.expires_at as number | null;
     }
     if (body.password !== undefined) {
-      if (body.password !== null && (typeof body.password !== "string" || body.password.length < MIN_PASSWORD || body.password.length > 200)) fail(400, `The password needs at least ${MIN_PASSWORD} characters`);
-      next.password_hash = body.password === null ? null : await hashPassword(body.password as string);
+      if (body.password !== null && !goodLinkPassword(body.password)) fail(400, PASSWORD_RULE);
+      next.password_hash = body.password === null ? null : await hashLinkPassword(body.password as string);
     }
     const columns = Object.keys(next);
     if (columns.length) await db.run(`UPDATE seller_reports SET ${columns.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(next), row.id]);
@@ -206,10 +205,6 @@ export function sellerReportRoutes() {
   return app;
 }
 
-const WINDOW = 15 * 60_000;
-const TRIES_PER_ADDRESS = 10;
-const TRIES_PER_REPORT = 60;
-const tries = new RateLimiter(WINDOW);
 /** One answer for a link that never existed, was switched off, or ended: it tells nobody which. */
 const CLOSED = "This report isn't open. The link may have ended or been switched off. Ask the person who sent it.";
 
@@ -225,12 +220,8 @@ export async function openReport(c: Context<AppEnv>) {
   if (row.password_hash) {
     const { password } = await readJson(c);
     if (typeof password !== "string" || !password) return c.json({ error: "This report needs a password", password: true }, 403);
-    const keys: [string, number][] = [[`${row.id} ${getPeerIp(c)}`, TRIES_PER_ADDRESS], [row.id, TRIES_PER_REPORT]];
-    if (keys.some(([key, max]) => tries.limited(key, max))) return c.json({ error: "Too many tries. Wait 15 minutes.", password: true }, 429);
-    // Counted before the check, so tries sent at once can't all pass the limit.
-    for (const [key] of keys) tries.record(key);
-    if (password.length > 200 || !(await verifyPassword(password, row.password_hash))) return c.json({ error: "Wrong password", password: true }, 403);
-    for (const [key] of keys) tries.release(key);
+    const refused = await tryLinkPassword(row.id, getPeerIp(c) ?? "", password, row.password_hash);
+    if (refused) return c.json({ error: refused.error, password: true }, refused.status);
   }
   await db.run("UPDATE seller_reports SET opens = opens + 1, last_opened_at = ? WHERE id = ?", [Date.now(), row.id]);
   return c.json({ data: row.data, fingerprint: row.fingerprint });

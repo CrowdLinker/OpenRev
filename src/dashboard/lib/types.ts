@@ -51,12 +51,12 @@ export interface SiteSettings {
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;
-  /** "Hide revenue on share links". Members follow their own "Can see revenue" instead. */
+  /** "Hide revenue on the public dashboard". Members follow their own "Can see revenue" instead. */
   hideRevenue?: boolean;
   shareCosts?: boolean;
   /** Mobile apps (bundle ids, package names) allowed to send events with the SDK. */
   appIds?: string[];
-  /** The tabs the public share link shows. Unset: all of them. */
+  /** The tabs the public dashboard shows. Unset: all of them. */
   shareSections?: ShareSection[];
 }
 
@@ -213,7 +213,7 @@ export interface SiteMeta {
     created_at: number;
   };
   /**
-   * Whether this viewer sees revenue: off on share links with "Hide revenue on share links", and for members without
+   * Whether this viewer sees revenue: off on share links that hide it, and for members without
    * "Can see revenue". The server then leaves revenue out of every response (amounts, payments, customer counts).
    */
   canSeeRevenue: boolean;

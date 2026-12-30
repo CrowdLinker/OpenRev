@@ -1330,6 +1330,40 @@ CREATE TABLE IF NOT EXISTS form_days (
 );
 `,
   },
+  {
+    id: 44,
+    name: "share links for clients",
+    // More share links for a website, next to the one in sites.share_token, which stays where it is (services/share-links.ts).
+    // sections: the tabs, as a JSON list. show_revenue and show_costs: 0 or 1. active: 0 while it's switched off.
+    // share_opens: how often a link was opened and when last, and nothing about who did. link_id is '' for the website's
+    // own link. On its own, because a link's cached answers are kept until its row changes.
+    sql: `
+CREATE TABLE IF NOT EXISTS share_links (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  token TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sections TEXT NOT NULL,
+  show_revenue INTEGER NOT NULL DEFAULT 0,
+  show_costs INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  password_hash TEXT,
+  expires_at BIGINT,
+  created_by TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS share_links_token ON share_links (token);
+CREATE INDEX IF NOT EXISTS share_links_site ON share_links (site_id);
+
+CREATE TABLE IF NOT EXISTS share_opens (
+  site_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  opens BIGINT NOT NULL,
+  last_opened_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, link_id)
+);
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

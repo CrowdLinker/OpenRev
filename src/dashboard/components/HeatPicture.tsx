@@ -2,6 +2,7 @@ import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import { Component, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { url } from "../lib/base";
+import { shareHeaders } from "../lib/share-key";
 import { num, pct } from "../lib/format";
 import { bodyOf, drawSpots, heatColor, reached, rootOf, spotsOf, type Place, type Spot, type Who } from "../lib/heat";
 import { readPart, toPlayable, type Playable } from "../lib/recording";
@@ -26,7 +27,7 @@ export default function HeatPicture({ src, places, depth, map, who, selected, on
     onSpots(null);
     setError("");
     (async () => {
-      const res = await fetch(url(src), { credentials: "same-origin", signal: stop.signal });
+      const res = await fetch(url(src), { headers: shareHeaders(src), credentials: "same-origin", signal: stop.signal });
       const part = res.ok ? await readPart(new Uint8Array(await res.arrayBuffer())) : null;
       const playable = part && toPlayable([part]);
       if (stop.signal.aborted) return;

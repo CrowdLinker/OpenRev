@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { url } from "./base";
 import { BUSY_RETRIES, createLimiter, databaseTime, isStatsRequest, MAX_STATS_REQUESTS, retryDelayMs, sleep } from "./requests";
+import { shareHeaders } from "./share-key";
 
 export class ApiError extends Error {
   constructor(
@@ -27,7 +28,7 @@ export async function api<T = unknown>(path: string, opts: { method?: Method; bo
   const send = async () => {
     const res = await fetch(url(path), {
       method,
-      headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: { ...shareHeaders(path), ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}) },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
       signal: opts.signal,

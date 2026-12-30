@@ -70,6 +70,7 @@ import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
 import { replayRoutes } from "./replay";
 import { sellerReportRoutes } from "./seller-reports";
+import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
 import { installRoutes } from "./installs";
 import { socialRoutes } from "./social";
@@ -371,9 +372,9 @@ export function siteRoutes() {
 
   app.post("/sites/:siteId/share", async (c) => {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId"), "admin");
-    const body = await readJson<{ enabled?: boolean }>(c);
+    const body = await readJson<{ enabled?: boolean; new_address?: boolean }>(c);
     const db = c.get("rt").db;
-    const token = body.enabled ? site.share_token ?? randomId(20) : null;
+    const token = body.enabled ? (body.new_address === true ? null : site.share_token) ?? randomId(20) : null;
     if (token && !canSeeRevenue) {
       // A link that shows revenue publishes it, and its token reads it: only members who can see revenue get one. For
       // anyone else, the link is written only while the stored settings still hide revenue.
@@ -389,9 +390,11 @@ export function siteRoutes() {
       await db.run("UPDATE sites SET share_token = ? WHERE id = ?", [token, site.id]);
     }
     invalidateSite(site.id);
-    // The live badge caches counts per token; drop them so a turned-off link stops answering here at once. Every token is
+    // The live badge caches counts per token; drop them so an old address stops answering here at once. Every token is
     // cleared, as the link may have been created after this request read the website.
-    if (!token) clearBadgeCache();
+    if (token !== site.share_token) clearBadgeCache();
+    // A link made later starts counting from zero.
+    if (!token) await db.run("DELETE FROM share_opens WHERE site_id = ? AND link_id = ''", [site.id]);
     return c.json({ share_token: token, url: token ? `${publicUrl(c)}/share/${token}` : null });
   });
 
@@ -402,7 +405,7 @@ export function siteRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, c.req.param("siteId")!);
     c.set("site", site);
     c.set("isPublic", false);
-    // Members follow their own "Can see revenue"; "Hide revenue on share links" doesn't apply here.
+    // Members follow their own "Can see revenue"; a share link's own choice doesn't apply here.
     c.set("canSeeRevenue", canSeeRevenue);
     await next();
   });
@@ -418,6 +421,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/installs", installRoutes());
   app.route("/sites/:siteId/ads", adRoutes());
   app.route("/sites/:siteId/reports", sellerReportRoutes());
+  app.route("/sites/:siteId/share-links", shareLinkRoutes());
 
   // ---- team -------------------------------------------------------------------
 
@@ -1185,7 +1189,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
   const analytics = ["events", "sessions", "visitors", "payments", "test_payments", "payment_links", "payment_refs", "customers", "checkout_refs", "imported_stats", "imports", "search_stats", "crawler_stats", "social_posts", "social_links", "replay_days", "heat_views", "heat_totals", "heat_days", "costs", "cost_versions", "ad_costs", "installs", "ad_postbacks", "form_answers", "form_responses", "form_days"];
   // A reset keeps the list of erased people: they stay out when payments are imported again. It keeps the forms too, and
   // deletes what was answered.
-  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
+  const config = ["erased", "site_members", "invites", "api_keys", "assistant_sites", "integrations", "funnels", "notes", "alerts", "alert_history", "search_console", "social_config", "google_connections", "google_oauth_states", "seller_reports", "share_links", "share_opens", "ad_accounts", "ad_names", "ad_tags", "install_settings", "forms"];
   analytics.push("speed_stats", "health_problems", "health_runs");
   const tables = includeSite ? [...analytics, ...config] : analytics;
   const out: Statement[] = [
