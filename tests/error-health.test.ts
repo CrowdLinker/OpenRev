@@ -378,14 +378,26 @@ describe.each([
     expect(await as("viewer", 1)).toEqual([[false, true, true], [false, true, false], [false, true, false]]);
     expect(await as("viewer", 0)).toEqual([[false, false, true], [false, false, false], [false, false, false]]);
     expect(errorAccess("viewer", { ...site, settings: {} }, false)).toEqual({ texts: false, watch: false });
-    // A share link has no Health, but on a demo instance, and then without errors.
+    // A share link has no Health, but on a demo instance. Its data is made up, so the errors are there with their texts.
     const share = () => app.request("http://openrev.test/api/share/sharetokenabcdefgh/stats/health");
     expect((await share()).status).toBe(403);
     rt.config.demoMode = true;
     const res = await share();
     expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).not.toMatch(/script_error|page_errors|secret/);
+    const shown = (await res.json()) as any;
+    expect(shown.page_errors).toMatchObject({ on: true });
+    const shared = JSON.stringify(shown.problems.find((p: any) => p.kind === "script_error"));
+    expect(shared).toMatch(/secret/);
+    expect(shared).toMatch(/bought/);
+    expect(shared).not.toContain("rec-1");
+    // With revenue hidden, nothing tells of sales.
+    await settings({ replay: { enabled: true, viewers: true }, hideRevenue: true });
+    const hidden = JSON.stringify((await (await share()).json()) as any);
+    expect(hidden).toMatch(/script_error/);
+    expect(hidden).not.toMatch(/bought|"sales"|"high"/);
+    // Turned off, none of it is there.
+    await db.run("UPDATE sites SET settings = '{}' WHERE id = 'site'");
+    expect(await (await share()).text()).not.toMatch(/script_error|secret/);
   });
 
   it("aren't compared while someone waits for the page", async () => {
