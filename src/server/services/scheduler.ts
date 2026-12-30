@@ -19,6 +19,7 @@ import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from ".
 import { deleteBudget, deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
 import { type JobRows, readJobs, scheduledWork } from "./scheduled-work";
+import { refreshCrawlerLists } from "./crawler-lists";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -205,6 +206,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Public numbers, once a day for each website that shows them. Waits for its payment provider.
   job("public-numbers", 10 * 60_000, 12, () => readDueNumbers(rt, now));
+
+  // Which addresses crawlers have, once a day. Every hour, for the ones that couldn't be fetched.
+  job("crawler-lists", 3_600_000, 19, () => refreshCrawlerLists(rt, now));
 
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));

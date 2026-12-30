@@ -58,6 +58,8 @@ came from that channel.
 - **The key can't read sales.** You see which permission is missing. It never shows zero instead.
 - **There are too many sales to read in one go.** OpenRev reads up to 100 pages a day: 10,000 charges at Stripe or
   orders at Polar in 60 days, or 3,000 at Paddle. On Cloudflare's Free plan it's 30 pages.
+  Paddle can't list sales by when they were paid, so OpenRev asks for all that changed in 60 days. Old sales that
+  changed lately count toward its limit too, but not toward your number.
 
 OpenRev reads once a day. If that fails, the last number stays for up to seven days with its date, marked as not read
 today. After you change the connection, you can try again at once.

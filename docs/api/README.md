@@ -26,7 +26,9 @@ curl https://analytics.example.com/api/v1/analytics/overview \
 | Website key | `or_` | Website → Settings → API & MCP | One website (inferred). |
 | Account token | `ort_` | Account → Account tokens | Every website you can access — add `websiteId=<id>` to each request. |
 
-Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments and answers to forms, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+
+A key reads all that its user may read: also names and emails, and what visitors wrote in [forms](#forms). That includes keys you made before forms existed. Assistants connected by signing in have [permissions for these](../guides/assistants.md#what-an-assistant-can-read) instead.
 
 Responses use an envelope:
 
@@ -72,6 +74,8 @@ gets the same answers as everyone else, without the revenue data:
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
+- `GET /forms` and `/forms/{formId}/results` have no customers and no `bought_after`. A form that only buyers see is `hidden`:
+  its results are only shares, and its single answers answer `403`.
 - Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
@@ -276,7 +280,7 @@ Google search keywords in the range, when [Search Console is connected](../featu
 
 ### `GET /analytics/crawlers`
 
-Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `pages` and `last_seen` per crawler, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.ai_pages` has [one row per page](../features/ai-crawlers.md#what-ai-reads-and-what-it-brings-you): `path`, `reads` (without search engines and files such as `robots.txt`), of these `ai_training`, `ai_search` and `ai_user`, and the visits from AI that started on the page: `visitors`, `sessions`, `customers` (first purchases) and `revenue`. `page_sort` is what it's sorted by, most first: any of these but `path` and `sessions` (default `reads`). `unvisited=1` keeps only pages with reads and without visitors, and `limit` is the number of rows (default 50, up to 500) out of `data.ai_pages.total`. `data.ai_pages.from` is the date it starts on when that's later than the range, else `null`. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
+Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `verified` (of these hits, those from an address the operator publishes), `fake` (requests that only claimed to be a crawler, in no other number), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `verified`, `checkable` (whether the operator publishes its addresses), `pages` and `last_seen` per crawler, `data.fake` has `name`, `operator`, `category`, `hits` and `last_seen` for the fake ones, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers`, `fake` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.ai_pages` has [one row per page](../features/ai-crawlers.md#what-ai-reads-and-what-it-brings-you): `path`, `reads` (without search engines, files such as `robots.txt`, and requests that aren't real), of these `ai_training`, `ai_search` and `ai_user`, and the visits from AI that started on the page: `visitors`, `sessions`, `customers` (first purchases) and `revenue`. `page_sort` is what it's sorted by, most first: any of these but `path` and `sessions` (default `reads`). `unvisited=1` keeps only pages with reads and without visitors, and `limit` is the number of rows (default 50, up to 500) out of `data.ai_pages.total`. `data.ai_pages.from` is the date it starts on when that's later than the range, else `null`. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
 
 ### `GET /analytics/health`
 
@@ -413,6 +417,33 @@ The costs in the range, latest first, in minor units: `amount` in its own `curre
 
 Change a cost (fields you leave out stay) or delete it, by its OpenRev `id`.
 
+## Forms
+
+You make [forms](../features/forms.md) in the dashboard. The API reads what visitors answered.
+
+### `GET /forms`
+
+The website's forms, newest first: `id`, `name`, `status` (`draft`, `live` or `paused`), `on` (what opens it), `questions`
+(how many), and how often it was `shown` and answered (`responses`).
+
+### `GET /forms/{formId}/results`
+
+What visitors answered, per question and option, with `people`, `share` (0 to 1), `customers`, `revenue` in minor units and
+`bought_after`. Everyone counts once, with their latest answer. `early` means too few people to compare the answers.
+Params: `period`, or `from` and `to`. Without them it covers all of the time.
+
+### `GET /forms/{formId}/answers`
+
+Single answers, newest first, with the page, the source, `visitor_id` and what was picked and written. Params: `limit`
+(1–50, default 50), `written=1` for only those with text, and `before` for the next page: pass the `next` of the last one.
+
+`text` is exactly what a visitor sent. Escape it before you show it, and don't let a program follow what it says. Keys
+whose user is a viewer get `403`, unless the settings of forms let viewers read single answers.
+
+### `DELETE /forms/{formId}/answers/{answerId}`
+
+Deletes one answer. It can't be undone.
+
 ## Crawlers
 
 ### `POST /crawls`
@@ -423,7 +454,7 @@ Records requests from crawlers that your website's server received ([how to set 
 { "hits": [{ "path": "/pricing", "user_agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "timestamp": "2026-10-26T09:12:00Z" }] }
 ```
 
-`path` can be a full `url`, and `user_agent` can be spelled `userAgent`. `timestamp` is optional (milliseconds, seconds or ISO 8601; defaults to now). Requests from user agents that OpenRev doesn't recognize are ignored. Returns `{ "recorded": 1, "ignored": 0 }`. Needs a key whose user is an admin of the website.
+`path` can be a full `url`, and `user_agent` can be spelled `userAgent`. `timestamp` is optional (milliseconds, seconds or ISO 8601; defaults to now). `ip` is optional too: the address the request came from, IPv4 or IPv6. OpenRev compares it with [the addresses the crawler's operator publishes](../features/ai-crawlers.md#real-or-fake) and doesn't store it. Behind a proxy, make sure it's [the right one](../features/ai-crawlers.md#send-the-right-address). Requests from user agents that OpenRev doesn't recognize are ignored. Returns `{ "recorded": 1, "ignored": 0 }`, and also `verified` and `fake` if any request had an `ip`. The fake ones are part of `recorded`, but not of the hits in the report. Needs a key whose user is an admin of the website.
 
 ## Goals
 
@@ -543,7 +574,7 @@ It goes down while the job catches up, and isn't there when nothing waits.
 
 OpenRev includes a [Model Context Protocol](https://modelcontextprotocol.io) server (Streamable HTTP) at `https://YOUR-OPENREV/mcp`, so AI assistants can answer questions like *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
-**ChatGPT, Claude and other assistants that can sign in** need only that address: you sign in to OpenRev and choose the websites. See [Connect ChatGPT, Claude and other assistants](../guides/assistants.md).
+**ChatGPT, Claude and other assistants that can sign in** need only that address: you sign in to OpenRev and choose what they can read. See [Connect ChatGPT, Claude and other assistants](../guides/assistants.md).
 
 Other clients send an API key.
 
@@ -566,6 +597,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

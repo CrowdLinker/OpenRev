@@ -1,4 +1,5 @@
 import type { Database } from "../src/server/db/types";
+import { CRAWLER_LISTS } from "../src/server/lib/crawlers";
 
 /** Something to do for each scheduled job that otherwise doesn't start (services/scheduled-work.ts). */
 export async function giveWork(db: Database): Promise<void> {
@@ -15,6 +16,9 @@ export async function giveWork(db: Database): Promise<void> {
     { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at) VALUES ('work', 'work', 'stripe', 'work', 0, 'new', 1, 'USD', 1, 'USD', 0)" },
     { sql: "INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, loads, left_out, different, shared) VALUES ('gone', '2999-01-01', '', '', '', '', '', '', 0, 0, 0, 1)" },
     { sql: "INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES ('x', 'v', 'gone', 'v', '/', 'desktop', 0, 0, '{}')" },
+    // Fetched later than any test's clock, so nobody is asked for a list.
+    { sql: "INSERT INTO instance (key, value) VALUES ('crawler-lists:wanted', '1')" },
+    ...Object.keys(CRAWLER_LISTS).map((id) => ({ sql: "INSERT INTO instance (key, value) VALUES (?, ?)", params: [`crawler-list:${id}`, '{"at":99999999999999,"prefixes":[]}'] })),
   ]);
 }
 

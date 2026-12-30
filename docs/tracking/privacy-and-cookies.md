@@ -25,6 +25,8 @@ For each visit, OpenRev records:
 
 OpenRev uses the IP address while it processes the request, for three things: geolocation, IP [exclusion rules](exclusions.md), and the anonymous visitor id in cookieless mode. It's never written to the database.
 
+Your website's server can also send the addresses of [AI crawlers](../features/ai-crawlers.md#real-or-fake). OpenRev compares them with the lists that the crawlers' operators publish, and doesn't store them either.
+
 ### Geolocation
 
 - **Node / Docker:** OpenRev looks up the IP in a local database file. By default it downloads the free [DB-IP](https://db-ip.com) Lite City database (CC BY 4.0) into its data folder when the server starts and the file is missing or more than 35 days old. You can point it to your own DB-IP or MaxMind GeoLite2 `.mmdb` file, or turn off the download; see the [configuration options](../self-hosting/configuration.md). If no database is loaded, location headers from your host (Vercel, Netlify, CloudFront, Google Cloud, Cloudflare) are used when present.

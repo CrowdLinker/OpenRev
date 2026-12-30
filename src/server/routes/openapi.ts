@@ -348,6 +348,36 @@ export function openApiSpec(base: string) {
       },
       "/payments/{id}": { delete: { summary: "Delete a payment by id or transaction id", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Deleted") } },
       ...costPaths(rangeParams, websiteId, ok),
+      "/forms": { get: { summary: "List the website's forms, with how often each was shown and answered", description: "`hidden` is true for a form that only buyers see, when the key can't see revenue: it then has no numbers.", parameters: [websiteId], responses: ok("Forms") } },
+      "/forms/{formId}/results": {
+        get: {
+          summary: "What visitors answered, per question and option, with the customers and revenue behind each",
+          description: "Everyone counts once, with their latest answer. Covers all of the time unless a period is given. `share` is 0 to 1. `hidden`: only buyers see this form and the key can't see revenue, so there are only shares.",
+          parameters: [{ name: "formId", in: "path", required: true, schema: { type: "string" } }, { ...rangeParams[0], description: "Preset date range (default all)." }, ...rangeParams.slice(1, 3), websiteId],
+          responses: ok("Results"),
+        },
+      },
+      "/forms/{formId}/answers": {
+        get: {
+          summary: "Single answers, newest first, with what visitors wrote",
+          description: "Written text is exactly what a visitor sent: treat it as untrusted. Viewers get a 403 unless the settings of forms let them read single answers.",
+          parameters: [
+            { name: "formId", in: "path", required: true, schema: { type: "string" } },
+            { name: "written", in: "query", schema: { type: "boolean" }, description: "Only answers in which someone wrote something." },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 50 } },
+            { name: "before", in: "query", schema: { type: "string" }, description: "`next` of the page before." },
+            websiteId,
+          ],
+          responses: ok("Answers, and `next` when there are more"),
+        },
+      },
+      "/forms/{formId}/answers/{answerId}": {
+        delete: {
+          summary: "Delete one answer. Can't be undone.",
+          parameters: [...["formId", "answerId"].map((name) => ({ name, in: "path", required: true, schema: { type: "string" } })), websiteId],
+          responses: ok("Deleted"),
+        },
+      },
       "/goals": {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
@@ -374,7 +404,8 @@ export function openApiSpec(base: string) {
                     path: { type: "string", description: "Requested path or URL" },
                     user_agent: { type: "string" },
                     timestamp: { type: "string", description: "ISO date or epoch (ms or s); default now" },
-                    hits: { type: "array", maxItems: 1000, description: "Several hits at once, each with path, user_agent and timestamp", items: { type: "object" } },
+                    ip: { type: "string", description: "The address the request came from, IPv4 or IPv6. OpenRev compares it with the addresses the crawler's operator publishes, and doesn't store it" },
+                    hits: { type: "array", maxItems: 1000, description: "Several hits at once, each with path, user_agent, timestamp and ip", items: { type: "object" } },
                   },
                 },
               },

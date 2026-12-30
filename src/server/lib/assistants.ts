@@ -8,6 +8,14 @@ import { publicHttpsUrl } from "./net";
 
 /** Read a website's numbers. Every connection has it. */
 export const READ = "analytics:read";
+/** Who the numbers are about: names, emails, and what one visitor or buyer did. */
+export const PEOPLE = "people:read";
+/** What visitors wrote in forms. */
+export const ANSWERS = "answers:read";
+/** What a person can add to READ on the consent page: a box each, off until they tick it. */
+export const EXTRAS = [PEOPLE, ANSWERS] as const;
+/** What the boxes are called, there and in the answer an assistant gets without them. */
+export const EXTRA_NAMES: Record<(typeof EXTRAS)[number], string> = { [PEOPLE]: "Names, emails and single visitors", [ANSWERS]: "Written answers" };
 /**
  * Change something. Reserved: no connection can get it yet, and tools that write are hidden from connections without
  * it. Before a connection can have it, the consent page needs a box for it that is off until the person ticks it.
