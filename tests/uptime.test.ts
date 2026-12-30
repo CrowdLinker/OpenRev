@@ -134,7 +134,12 @@ for (const [name, open] of databases) {
       const site = await add(settings);
       const look = (minutes = 0) => runUptime(rt, NOW + minutes * MINUTE, { pauseMs: 0 });
       const report = async (minutes = 0, id = site.id) => (await healthReport(db, await get(id), { revenue: true, errors: { texts: true, watch: true }, now: NOW + minutes * MINUTE } as never)) as Awaited<ReturnType<typeof healthReport>> & { problems: { kind: string; title: string; text: string }[] };
-      return { db, rt, web, asked, sent, site, add, view, look, report, get };
+      /** A visit that begins, with its page. */
+      const visit = async (id: string, ts: number, host = domain) => {
+        await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, hostname, source, channel) VALUES (?, ?, 'v', ?, ?, ?, 'Direct', 'Direct')", [`v${++nr}`, id, ts, ts, host]);
+        await view(id, ts, "/", host);
+      };
+      return { db, rt, web, asked, sent, site, add, view, visit, look, report, get };
     }
     const down = new Error("connect ECONNREFUSED");
 
@@ -237,23 +242,30 @@ for (const [name, open] of databases) {
       expect(t.sent).toHaveLength(1);
     });
 
-    it("can't tell when it gets no answer and visits come in", async () => {
+    it("can't tell when it gets no answer and new visits begin", async () => {
       const t = await setup();
       await t.look();
       t.web["https://shop.test/"] = down;
-      await t.view(t.site.id, NOW + 8 * MINUTE);
       await t.look(10);
-      await t.view(t.site.id, NOW + 12 * MINUTE);
+      await t.visit(t.site.id, NOW + 12 * MINUTE);
       for (const m of [14, 24, 34]) await t.look(m);
       expect(t.sent).toEqual([]);
       expect((await t.report(34)).uptime).toMatchObject({ state: "unknown", why: "visitors", outages: [] });
-      // One from before it failed says nothing.
-      const u = await setup();
-      await u.look();
-      u.web["https://shop.test/"] = down;
-      await u.view(u.site.id, NOW + 9 * MINUTE);
-      for (const m of [10, 14]) await u.look(m);
-      expect(u.sent).toHaveLength(1);
+    });
+
+    it("isn't fooled by an open visit with new pageviews, one from before, or one on another host name", async () => {
+      const t = await setup();
+      await t.look();
+      await t.visit(t.site.id, NOW + 9 * MINUTE);
+      t.web["https://shop.test/"] = down;
+      await t.look(10);
+      for (const m of [11, 12, 13]) await t.view(t.site.id, NOW + m * MINUTE, `/app/${m}`, "shop.test", null);
+      await t.visit(t.site.id, NOW + 12 * MINUTE, "docs.shop.test");
+      await t.look(14);
+      expect(t.sent.map((s) => s.event)).toEqual(["health.problems"]);
+      await t.view(t.site.id, NOW + 20 * MINUTE, "/app/20", "shop.test", null);
+      await t.look(24);
+      expect((await t.report(24)).uptime.state).toBe("down");
     });
 
     it("asks for the page that was picked", async () => {

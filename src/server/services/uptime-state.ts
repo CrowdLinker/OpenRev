@@ -24,7 +24,7 @@ const APART = 3 * MINUTE;
 export const MAX_GAP = 35 * MINUTE;
 /** An outage that nobody could look at for this long is over: there's no telling when it ended. */
 const LOST = DAY;
-/** For how long no answer says nothing, after visits came in while OpenRev got none. */
+/** For how long no answer says nothing, after visits began while OpenRev got none. */
 const BLIND = DAY;
 const PERIODS = [7, 30, 90] as const;
 /** Days kept: the longest period, and a bit for time zones. */
@@ -36,7 +36,7 @@ export type Reason = "unreachable" | "certificate" | "circles" | number;
 /** Why a look couldn't tell. */
 export type Why = "refused" | "visitors" | "not_allowed" | "no_visits" | "never" | "server";
 /**
- * `visitors`: visits came in since the look before. That never means "up": an error page can have the tracking code too. It
+ * `visitors`: a visit began since the look before. That never means "up": an error page can have the tracking code too. It
  * only means that no answer at all may be OpenRev's own problem.
  */
 export type Look = { visitors?: boolean } & ({ saw: "up" } | { saw: "down"; reason: Reason } | { saw: "nothing"; why: Why });
@@ -54,7 +54,7 @@ export interface UptimeState {
   down?: number;
   reason?: Reason;
   better?: number;
-  /** Visits came in while OpenRev got no answer: when. */
+  /** A visit began while OpenRev got no answer: when. */
   blind?: number;
   /** Where it answered (https or not, with or without www.), which robots.txt it had, and when that was read. */
   base?: string;

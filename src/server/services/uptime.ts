@@ -108,12 +108,13 @@ interface Watched {
   /** As they are stored, to see whether they changed meanwhile. */
   settings: string;
   state: UptimeState;
-  /** Visits came in since it failed. */
+  /** A visit began since it failed. */
   visitors: boolean;
 }
 
 /**
- * Whether visits came in since it failed: only asked then. Also keeps whether the website has visits at all. Finding none
+ * Whether a visit began since it failed: only asked then. One that began before says nothing, since an app that's already
+ * open sends pageviews while its server is down. Also keeps whether the website has visits at all. Finding none
  * can take reading a whole month of those to other host names, so that's done once a day, and in between only the last
  * minutes are looked at.
  */
@@ -123,7 +124,9 @@ async function readVisits(db: Database, site: Site, state: UptimeState, now: num
   const failed = state.failing ?? (state.down !== undefined ? state.at : undefined);
   const [recent, any] = await together(
     db,
-    async () => failed !== undefined && since(Math.max(failed, now - VISITOR_MS)),
+    async () =>
+      failed !== undefined &&
+      !!(await db.first("SELECT 1 AS n FROM sessions WHERE site_id = ? AND started_at > ? AND started_at <= ? AND hostname = ? LIMIT 1", [site.id, Math.max(failed, now - VISITOR_MS), now, site.domain])),
     async () => (whole ? since(now - 30 * DAY) : state.visits || since(now - 2 * LOOK_EVERY)),
   );
   state.visits = any;
