@@ -145,6 +145,10 @@ describe.each([
     expect(d.fake[0].last_seen).toBeGreaterThan(0);
     expect((await report("&category=ai_search")).fake.map((f: { name: string }) => f.name)).toEqual(["PerplexityBot"]);
 
+    // The table of pages leaves them out too: a page that only fake ones asked for isn't in it.
+    expect(d.ai_pages.rows).toMatchObject([{ path: "/", reads: 4, ai_training: 4, ai_search: 0 }]);
+    expect((await report("&unvisited=1")).ai_pages.total).toBe(1);
+
     const stored = JSON.stringify([await rt.db.all("SELECT * FROM crawler_stats"), await rt.db.all("SELECT * FROM instance")]);
     expect(stored).not.toContain("45.83.12.99");
     expect(stored).not.toContain("20.171.206.7");

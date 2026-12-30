@@ -11,6 +11,7 @@ import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../ser
 import { installGroup, installReport } from "../services/installs";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { tracedRevenue } from "../services/traced";
+import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -123,8 +124,18 @@ const TOOLS = [
   {
     name: "get_crawlers",
     description:
-      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other). `verified` hits came from an address the operator publishes. `fake` ones didn't, and aren't in the totals. The other hits are unknown, not fake.",
-    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } } },
+      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other). `verified` hits came from an address the operator publishes. `fake` ones didn't, and aren't in any other number. The other hits are unknown, not fake. `ai_pages` has one row per page: how often AI read it, how many visitors AI assistants sent to it, how many of them bought and the revenue. Sort it with page_sort; unvisited lists only pages that AI reads and sends nobody to.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...websiteProp,
+        ...rangeProps,
+        category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"], description: "Narrows `crawlers`, `fake` and `pages`, not `ai_pages`" },
+        page_sort: { type: "string", enum: [...AI_PAGE_SORTS], description: "What `ai_pages` is sorted by, most first. Default: reads" },
+        unvisited: { type: "boolean", description: "Only pages that AI read and that no visitor from AI started on" },
+        limit: { type: "number", description: "Rows of `ai_pages`, up to 500. Default: 20" },
+      },
+    },
   },
   {
     name: "get_social_posts",
@@ -279,7 +290,13 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });
-      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report };
+      const ai_pages = await aiPages(rt.db, q, {
+        timezone: site.timezone,
+        sort: typeof args.page_sort === "string" ? args.page_sort : null,
+        unvisited: args.unvisited === true,
+        limit: Number(args.limit ?? 20),
+      });
+      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report, ai_pages };
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
