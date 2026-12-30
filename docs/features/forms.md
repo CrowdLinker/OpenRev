@@ -27,7 +27,7 @@ Don't ask for health, religion, passwords or card numbers. What people write is 
 
 - At most one form opens by itself on a page, and none while someone is typing.
 - It's shown again until someone answers or closes it, one time only, or in every visit. That's your choice.
-- Visitors with Do Not Track or Global Privacy Control only get a form they click for.
+- Visitors with Do Not Track or Global Privacy Control only get a form they click for. It has to be set to open "With a click" or "From your code".
 - A page without a live form loads nothing more. With one, a file of at most 6 KB is loaded.
 
 If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also has to forward `/js/script.forms.js` and `/api/forms`.
@@ -68,7 +68,7 @@ An answer never changes a source by itself. If a sale has no source, open it und
 
 ### Single answers and files
 
-**Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file.
+**Single answers** has every answer with its page and source. You can delete one, or all from a time range after a wave of spam. **CSV** saves them as a file, the newest 100,000 at most. If there are more, the file's name ends in `newest-100000`.
 
 ### Without cookies
 

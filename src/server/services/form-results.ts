@@ -281,16 +281,16 @@ export async function listResponses(db: Database, form: Form, opts: { before?: s
 }
 
 /** As many answers as an export has. */
-const EXPORT_MAX = 100_000;
+export const EXPORT_MAX = 100_000;
 const EXPORT_PAGE = 1000;
 
-/** The answers as a CSV file, one column per question. */
-export async function exportResponses(db: Database, form: Form): Promise<string> {
+/** The newest answers as a CSV file, one column per question. `cut`: there are more than it has. */
+export async function exportResponses(db: Database, form: Form, max = EXPORT_MAX): Promise<{ csv: string; cut: boolean }> {
   const questions = allQuestions(form);
   const names = new Map(questions.map((q) => [q.id, labels(form, q)]));
   const out = [csvRow(["answered_at", "finished", "page", "source", "channel", "visitor_id", ...questions.map((q) => q.title)])];
   let at: [number, string] | null = null;
-  while (out.length <= EXPORT_MAX) {
+  while (out.length <= max + 1) {
     // Both have the same range of answers, so the second needs no list of ids.
     const which: string = `r.site_id = ? AND r.form_id = ?${at ? " AND (r.ts < ? OR (r.ts = ? AND r.id < ?))" : ""}`;
     const params: (string | number)[] = [form.site_id, form.id, ...(at ? [at[0], at[0], at[1]] : [])];
@@ -317,5 +317,5 @@ export async function exportResponses(db: Database, form: Form): Promise<string>
     if (rows.length < EXPORT_PAGE) break;
     at = [Number(last.ts), last.id];
   }
-  return out.slice(0, EXPORT_MAX + 1).join("\n");
+  return { csv: out.slice(0, max + 1).join("\n"), cut: out.length > max + 1 };
 }
