@@ -148,10 +148,10 @@ export function ShareLinks({ site, list }: { site: Site; list: ApiState<ShareLin
       }
     >
       {editing === "new" && <LinkForm base={base} demo={demo} onDone={done} onCancel={() => setEditing(undefined)} />}
-      {list.error ? (
-        <ErrorBox error={list.error} />
-      ) : !links ? (
-        <Loading />
+      {/* A list that can't be loaded again stays, with the form that may be open in it. */}
+      {!!list.error && <ErrorBox error={list.error} />}
+      {!links ? (
+        !list.error && <Loading />
       ) : !links.length ? (
         editing !== "new" && <p className="text-sm text-zinc-500">No links yet.</p>
       ) : (
