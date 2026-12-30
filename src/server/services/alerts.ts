@@ -19,10 +19,12 @@ import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
 import { lastWeek, weekLabel, weekly, type Look } from "./weekly";
 
-export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest", "health", "answer"] as const;
+export const ALERT_TYPES = ["payment", "failed_payment", "goal", "traffic_spike", "digest", "health", "answer"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
+/** Alerts about one payment. Their log has the amount, and members without revenue get none of them. */
+export const PAYMENT_ALERT_TYPES: readonly string[] = ["payment", "failed_payment"];
 /** Alerts that send revenue: payment alerts carry the amount, digests the revenue figures. */
-export const REVENUE_ALERT_TYPES: readonly string[] = ["payment", "digest"];
+export const REVENUE_ALERT_TYPES: readonly string[] = [...PAYMENT_ALERT_TYPES, "digest"];
 export const ALERT_CHANNELS = ["slack", "discord", "telegram", "webhook", "email"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
@@ -1120,11 +1122,11 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
       data: { alert_id: alert.id, type: alert.type },
     };
     // Like the real thing, a payment alert's test skips members who can't see revenue.
-    sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
+    sent = await trigger(rt, alert, site, msg, PAYMENT_ALERT_TYPES.includes(alert.type) ? null : undefined, slot.id);
   }
   if (!sent) {
     throw new Error(
-      alert.type === "payment"
+      PAYMENT_ALERT_TYPES.includes(alert.type)
         ? "None of these recipients can see revenue on this website, so they don't get payment alerts"
         : "None of these recipients can see this website, so they don't get its alerts",
     );

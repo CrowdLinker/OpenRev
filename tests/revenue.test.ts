@@ -103,9 +103,11 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
     ...ALL_DIMENSIONS.map((d): [string] => [`/breakdown/${d}?period=today&sort=revenue&limit=50`]),
     ["/breakdown/channel?period=today&sort=conversion_rate"],
     ["/goals/signup/properties?period=today"],
+    ["/timing?period=today"],
     ["/live"],
     ["/realtime"],
     ["/crawlers?period=today"],
+    ["/crawlers/pages?period=today"],
     ["/social?period=today"],
     ["/search-keywords?period=today&sort=revenue"],
     [`/funnels/${funnelId}?period=today`],
@@ -116,7 +118,7 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
   ];
 }
 /** Reports that are revenue as a whole: refused when revenue is hidden. */
-const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today", "/traced?period=today"];
+const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today", "/retention?period=today", "/traced?period=today"];
 
 describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
   let rt: Runtime;
@@ -275,6 +277,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     for (const path of [
       `/api/v1/analytics/overview?${q}`,
       `/api/v1/analytics/timeseries?${q}`,
+      `/api/v1/analytics/timing?${q}`,
       `/api/v1/analytics/realtime?${q}`,
       ...ALL_DIMENSIONS.map((d) => `/api/v1/analytics/${d}?${q}&sort=revenue`),
       `/api/v1/analytics/search-keywords?${q}&sort=revenue`,
@@ -292,7 +295,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
+    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/retention", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/analytics/failed-payments", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
       const r = await call(`${path}${path.includes("?") ? "&" : "?"}${q}`, { headers: auth });
       expect(r.status, path).toBe(403);
       expect(r.json.error.message).toContain("Can see revenue");
@@ -311,7 +314,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       if (name === "add_note") continue;
       const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name.startsWith("get_form") ? { form_id: form.id } : {};
       const result = await rpc(name, args);
-      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
+      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
         expect(result.content[0].text).toContain("Can see revenue");
       } else {

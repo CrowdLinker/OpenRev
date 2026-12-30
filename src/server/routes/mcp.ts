@@ -7,16 +7,22 @@ import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { deleteCosts, listCosts, MAX_COSTS_PER_REQUEST, saveCosts } from "../services/costs";
 import { ANSWERS_CLOSED, formAccess, formReport, listResponses } from "../services/form-results";
 import { getForm } from "../services/forms";
 import { installGroup, installReport } from "../services/installs";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
+import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
+import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
@@ -72,6 +78,12 @@ const TOOLS = [
       properties: { ...websiteProp, ...rangeProps, dimension: { type: "string" }, limit: { type: "number" }, sort: { type: "string", enum: ["visitors", "revenue", "conversion_rate"] } },
     },
   },
+  {
+    name: "get_timing",
+    description:
+      "When people come and buy, and who comes back: visitors and purchases (without renewals) by weekday and hour in the website's timezone, 24 numbers per weekday from midnight on, and new against returning visitors with what they bought. Use it to say when to post, send an email or run an ad. Weekdays aren't in a range equally often: divide by `times` before you compare hours. When `enough` is false, say that it's too early to read a pattern, and don't name a best time.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps } },
+  },
   { name: "get_realtime", description: "Visitors online right now with their current page, location, source and buyer-intent score.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   {
     name: "list_visitors",
@@ -97,11 +109,28 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "country"] } } },
   },
   {
+    name: "get_retention",
+    description:
+      "Whether customers stay: of the customers won in a period, by the channel, source or campaign that brought them, how many still pay 1, 2, 3, 6 and 12 months after their first subscription payment. " +
+      "share is still_paying ÷ asked (0 to 1), and null when fewer than min_asked were asked: don't compare those. not_asked_yet are people whose first payment still covers that month, such as a yearly one in month 3, and too_early those for whom the month isn't over: neither has stayed or left. canceled says how many of not_asked_yet won't renew: mention it, as the share leaves them out. customers includes one-time buyers, who are in no month. " +
+      "With costs, cost_per_customer, paid_back (a share) and payback_days say whether they have paid back what they cost.",
+    inputSchema: {
+      type: "object",
+      properties: { ...websiteProp, ...rangeProps, period: { ...rangeProps.period, description: "When the customers first paid (default all). They are followed up to today." }, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } },
+    },
+  },
+  {
     name: "get_profit",
     description:
       "Marketing costs next to the revenue they brought in, by channel, source or campaign: profit, return on costs (roas, and new_roas without renewals), cost per new customer, and whether the customers won in the period have paid the costs back (paid_back is a share, payback_days how long it took). " +
       "Subscriptions pay back over time, so a low return without renewals isn't a loss yet: look at paid_back. `note` says when a row has costs without visits (usually a tagging problem) or revenue without costs. With filters other than channel, source and utm_campaign the costs are left out (costs_included is false). costs_left_out is what doesn't name a filtered field, and deleted_visits_revenue is revenue no row can have as its visit was deleted. ad_platforms are the ad accounts OpenRev reads itself: don't add their costs again. Their rows have ad_platform, campaign_id, ad_group_id, clicks and impressions; group_by ad_group (at Meta: ad set) and ad work only for them, and note ad_groups_not_tagged there means the links don't say which one, not that nobody came. By utm_campaign, ad_group and ad, their rows also have app_installs: installs, cost_per_install, and the revenue from those people since, which is no part of the row's revenue, so don't add the two. When complete is false, some installs don't say which ad it was: there may be more, and each may have cost less. unmatched_installs says how many and why.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign", "ad_group", "ad"] }, limit: { type: "number" } } },
+  },
+  {
+    name: "get_failed_payments",
+    description:
+      "Payments that failed and refunds in a period, by channel, source or campaign: people with a subscription bill that failed (bill_people), how many of them paid since (bill_paid_later), how many still owe one (open_people) and how much (open_amount); apart from that, people whose first purchase failed (first_people) and how many bought after all (first_paid_later); the most common reason of each, and refunds as a share of sales (refunded_share). Never add up bills and first purchases: nobody owes a first purchase. reasons has the reasons of everyone. A payment that was paid within an hour isn't in here. None of this is part of revenue, so never subtract it. Only Stripe and Paddle report failed payments so far, from when the webhook got the events. above_limit are failed first purchases that were only counted, usually someone trying out stolen cards.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, group_by: { type: "string", enum: ["channel", "source", "utm_campaign"] }, limit: { type: "number" } } },
   },
   {
     name: "get_revenue_traced",
@@ -127,8 +156,18 @@ const TOOLS = [
   {
     name: "get_crawlers",
     description:
-      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other).",
-    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } } },
+      "Crawler traffic reported by the website's server: hits from AI training crawlers (GPTBot, ClaudeBot…), AI search crawlers, AI assistants fetching pages for a user (ChatGPT-User, Claude-User…) and search engines, per crawler and page, plus visitors and revenue from AI assistants (the AI channel; clicks on ChatGPT ads are paid, normally in Paid Other). `ai_pages` has one row per page: how often AI read it, how many visitors AI assistants sent to it, how many of them bought and the revenue. Sort it with page_sort; unvisited lists only pages that AI reads and sends nobody to.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...websiteProp,
+        ...rangeProps,
+        category: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"], description: "Narrows `crawlers` and `pages`, not `ai_pages`" },
+        page_sort: { type: "string", enum: [...AI_PAGE_SORTS], description: "What `ai_pages` is sorted by, most first. Default: reads" },
+        unvisited: { type: "boolean", description: "Only pages that AI read and that no visitor from AI started on" },
+        limit: { type: "number", description: "Rows of `ai_pages`, up to 500. Default: 20" },
+      },
+    },
   },
   {
     name: "get_social_posts",
@@ -145,7 +184,7 @@ const TOOLS = [
   {
     name: "get_site_health",
     description:
-      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
+      "What's wrong with the website now and how to fix it, worst first: no more pageviews, pages visitors reach that don't exist or give an error (and where they came from), pages whose visits stopped, slow pages, errors on pages that several visitors had (and whether those visitors bought less than others who saw the same page: a link, not proof), and payments that can't be linked to a visit; plus problems that ended in the last 30 days.",
     inputSchema: { type: "object", properties: { ...websiteProp } },
   },
   { name: "list_funnels", description: "List the funnels defined for a website.", inputSchema: { type: "object", properties: { ...websiteProp } } },
@@ -180,8 +219,9 @@ const TOOLS = [
  */
 const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
-  ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
+  ...["get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
+  "get_timing",
   "get_site_health",
   ...["list_forms", "get_form_results", "get_form_answers"],
 ]);
@@ -241,7 +281,7 @@ async function resolveSite(rt: Runtime, key: ApiKeyAuth, args: Args): Promise<{ 
 }
 
 /** Tools that are revenue as a whole: refused to keys that can't see revenue. */
-const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
+const REVENUE_TOOLS = new Set(["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"]);
 
 function queryArgs(args: Args): Record<string, string | undefined> {
   return {
@@ -272,7 +312,7 @@ async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args):
   if (canSeeRevenue) return result;
   // Without revenue the reports skip payments, and what's left of the revenue fields is removed here (lib/revenue.ts).
   const dimension = name === "get_breakdown" ? String(args.dimension ?? "") : "";
-  return withoutRevenue(result, { purchaseConversion: name === "get_overview" || (name === "get_breakdown" && resolveDimension(dimension) !== "goal") });
+  return withoutRevenue(result, { purchaseConversion: name === "get_overview" || name === "get_timing" || (name === "get_breakdown" && resolveDimension(dimension) !== "goal") });
 }
 
 /** The tools about forms, or undefined for another one. */
@@ -325,6 +365,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       if (!dim) throw new Error(`Unknown dimension ${args.dimension}`);
       return { range: rangeInfo(q), ...money, rows: await stats.breakdown(rt.db, q, dim, { limit: Number(args.limit ?? 20), sort: args.sort as never }) };
     }
+    case "get_timing":
+      return { range: rangeInfo(q), ...money, ...(await timingReport(rt.db, q)) };
     case "get_realtime": {
       const r = await stats.realtime(rt.db, site, Date.now(), { revenue: canSeeRevenue });
       if (!people) return { visitors_online: r.visitors, ...leftOut("The visits and the latest payments aren't included."), ...money };
@@ -352,8 +394,15 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const group = mrrGroup(args.group_by);
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
+    case "get_retention": {
+      const db = forReports(rt.db, site);
+      const since = await buildStatsQuery(db, site, { ...queryArgs(args), period: (args.period as string | undefined) ?? "all" }, { revenue: canSeeRevenue });
+      return { range: rangeInfo(since, "payments"), ...money, ...(await retentionReport(db, since, retentionGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+    }
     case "get_profit":
       return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
+    case "get_failed_payments":
+      return { range: rangeInfo(q, "payments"), ...money, ...(await failedReport(rt.db, q, failedGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
       return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":
@@ -364,7 +413,13 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });
-      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report };
+      const ai_pages = await aiPages(rt.db, q, {
+        timezone: site.timezone,
+        sort: typeof args.page_sort === "string" ? args.page_sort : null,
+        unvisited: args.unvisited === true,
+        limit: Number(args.limit ?? 20),
+      });
+      return { range: rangeInfo({ ...q, filters: [] }), ...money, ...report, ai_pages };
     }
     case "get_social_posts": {
       const report = await socialReport(rt.db, q, { platform: typeof args.platform === "string" ? args.platform : null, limit: Number(args.limit ?? 20) });
@@ -375,7 +430,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...report };
     }
     case "get_site_health":
-      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, checksOff: rt.config.siteChecksOff })) };
+      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: errorAccess(role, site, true), checksOff: rt.config.siteChecksOff })) };
     case "list_funnels": {
       const rows = await rt.db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ?", [site.id]);
       return rows.map((r) => ({ ...r, steps: JSON.parse(r.steps) }));

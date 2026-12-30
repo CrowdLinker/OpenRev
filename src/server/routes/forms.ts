@@ -3,15 +3,15 @@ import { bodyLimit } from "hono/body-limit";
 import { DEFAULT_FORM, FORM_LIMITS, FORM_SETTINGS_MAX, FormError } from "../../shared/forms";
 import type { AppEnv } from "../context";
 import { allForms, changeFormSettings, createForm, deleteForm, FormChanged, formSettings, getForm, listForms, updateForm, type FormChange } from "../services/forms";
-import { DatabaseBusyError, unlimitedReads, type Database } from "../db/types";
+import { DatabaseBusyError, type Database } from "../db/types";
 import { whileBusy } from "../db/while-busy";
 import { uuid } from "../lib/ids";
 import { RateLimiter } from "../lib/rate-limit";
-import { csvHeaders } from "../lib/csv";
 import { REVENUE_HIDDEN } from "../lib/revenue";
-import { ANSWERS_CLOSED, answersOf, EXPORT_MAX, exportResponses, formAccess, formReport, hidesNumbers, listResponses, whatTheySaid } from "../services/form-results";
+import { ANSWERS_CLOSED, answersOf, formAccess, formReport, hidesNumbers, listResponses, responsesSource, whatTheySaid } from "../services/form-results";
 import { clearOldText, deleteResponse, deleteResponses, publicForms, recentBuyer, recordAnswer, recordShown, type IncomingAnswer } from "../services/form-answers";
 import type { Role, Site } from "../services/sites";
+import { exportRange, sendExport } from "./export";
 import { fail, readJson, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
 
@@ -169,9 +169,8 @@ export function formRoutes() {
   app.get("/:formId/export", async (c) => {
     const { site, form, hidden } = await answered(c, "admin");
     if (hidden) fail(403, REVENUE_HIDDEN);
-    const { csv, cut } = await exportResponses(unlimitedReads(c.get("rt").db), form);
-    // In the name: a line in the file would look like an answer to a program.
-    return new Response(csv, { headers: csvHeaders(`openrev-${site.domain}-form-${form.id}${cut ? `-newest-${EXPORT_MAX}` : ""}.csv`) });
+    const range = exportRange(site, c.req.query("from"), c.req.query("to"));
+    return sendExport(c, `openrev-${site.domain}-form-${form.id}`, () => responsesSource(form, range));
   });
 
   app.delete("/:formId/answers/:id", async (c) => {

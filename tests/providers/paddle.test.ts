@@ -126,3 +126,34 @@ describe("paddle.parse", () => {
     expect(canceled.goals?.[0].name).toBe("subscription_ended");
   });
 });
+
+describe("paddle: failed payments", () => {
+  const attempt = (error_code: string | null, created_at: string) => ({ payment_attempt_id: created_at, status: error_code ? "error" : "captured", error_code, created_at, amount: "65215" });
+  const event = (type: string, overrides: Record<string, unknown> = {}) => ({ ...transaction({ status: "past_due", origin: "subscription_recurring", custom_data: null, ...overrides }), event_type: type });
+
+  it("reads the newest try of a renewal, and how many there were", async () => {
+    const r = await paddle.parse(
+      await signed(event("transaction.payment_failed", { payments: [attempt("expired_card", "2024-04-14T10:00:00Z"), attempt("not_enough_balance", "2024-04-12T10:00:00Z")] })),
+      {},
+    );
+    expect(r.payments).toEqual([]);
+    expect(r.settled).toBeUndefined();
+    expect(r.failed).toMatchObject({ paymentId: "txn_01hv8wptq8987qeep44cyrewp9", kind: "renewal", amount: 65215, currency: "USD", attempts: 2, reason: "expired", customerId: "ctm_01hv6y1jedq4p1n0yqn5ba3ky4" });
+  });
+
+  it("knows a first purchase by its origin, with the visitor from custom data", async () => {
+    const r = await paddle.parse(await signed(event("transaction.payment_failed", { status: "ready", origin: "web", custom_data: { openrev_visitor_id: VISITOR }, payments: [attempt("unknown", "2024-04-12T10:00:00Z")] })), {});
+    expect(r.failed).toMatchObject({ kind: "first", visitorId: VISITOR, reason: null });
+  });
+
+  it("ignores a failed try of a transaction that's paid, and one of zero", async () => {
+    expect((await paddle.parse(await signed(event("transaction.payment_failed", { status: "completed" })), {})).failed).toBeUndefined();
+    expect((await paddle.parse(await signed(event("transaction.payment_failed", { details: { totals: { grand_total: "0" } } })), {})).failed).toBeUndefined();
+  });
+
+  it("says when a transaction was paid or canceled after all", async () => {
+    expect((await paddle.parse(await signed(event("transaction.completed", { status: "completed" })), {})).settled).toMatchObject({ paymentId: "txn_01hv8wptq8987qeep44cyrewp9", as: "paid" });
+    const canceled = await paddle.parse(await signed(event("transaction.canceled", { status: "canceled" })), {});
+    expect([canceled.payments, canceled.settled?.as]).toEqual([[], "voided"]);
+  });
+});

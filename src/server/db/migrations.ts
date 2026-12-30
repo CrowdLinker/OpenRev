@@ -1331,6 +1331,114 @@ CREATE TABLE IF NOT EXISTS form_days (
 `,
   },
   {
+    id: 41,
+    name: "errors on pages",
+    // What fails on the website's pages, for Site Health (services/page-errors.ts). error_days has each error's text and
+    // the page loads that had it, by day of the website, page and browser. Its row without an error has the day's sums:
+    // `loads` and `different` errors, for the limits, and what was `left_out`. `shared`: more than one visitor had it.
+    // error_visits says which visits had which error, for a week.
+    sql: `
+CREATE TABLE IF NOT EXISTS error_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  error TEXT NOT NULL,
+  page TEXT NOT NULL,
+  browser TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  file TEXT NOT NULL,
+  line INTEGER,
+  loads INTEGER NOT NULL,
+  left_out INTEGER NOT NULL,
+  different INTEGER NOT NULL,
+  shared INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day, error, page, browser)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS error_visits (
+  site_id TEXT NOT NULL,
+  error TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  page TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  PRIMARY KEY (site_id, error, session_id, page)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS error_visits_visitor ON error_visits (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
+`,
+  },
+  {
+    id: 43,
+    name: "failed payments",
+    // Payments that failed (services/failed-payments.ts), one row for each invoice or one-time payment, however often it
+    // was tried. Never in `payments`: they aren't revenue.
+    // payment_id: the provider's id, which a later payment is recognized by. kind: 'renewal' or 'first'. status: 'open',
+    // 'paid', 'voided' or 'given_up'. counts: 0 until it's known that the payment is this website's.
+    // customer_id and subscription_id: only of someone who has paid here before. For anyone else, forget_at is when
+    // payment_id, visitor_id and the visits go. channel, source and campaign stay, as the visit they come from can be
+    // deleted before the row. look_at: when to look whether it's still a problem. alerted_at: when an alert was sent.
+    // failed_payment_days: how many failed first purchases came in on a day (UTC), for the limit on their rows.
+    sql: `
+CREATE TABLE IF NOT EXISTS failed_payments (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  integration_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  payment_id TEXT,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  counts INTEGER NOT NULL,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  value BIGINT NOT NULL,
+  value_currency TEXT NOT NULL,
+  reason TEXT,
+  attempts INTEGER NOT NULL,
+  first_failed_at BIGINT NOT NULL,
+  last_failed_at BIGINT NOT NULL,
+  next_try_at BIGINT,
+  closed_at BIGINT,
+  customer_id TEXT,
+  subscription_id TEXT,
+  visitor_id TEXT,
+  first_session_id TEXT,
+  last_session_id TEXT,
+  touch_session_id TEXT,
+  channel TEXT,
+  source TEXT,
+  campaign TEXT,
+  look_at BIGINT,
+  looks INTEGER NOT NULL DEFAULT 0,
+  forget_at BIGINT,
+  alerted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS failed_payments_payment ON failed_payments (site_id, provider, payment_id);
+CREATE INDEX IF NOT EXISTS failed_payments_ts ON failed_payments (site_id, first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_visitor ON failed_payments (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS failed_payments_customer ON failed_payments (site_id, customer_id);
+CREATE INDEX IF NOT EXISTS failed_payments_old ON failed_payments (first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_look ON failed_payments (look_at) WHERE look_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS failed_payments_forget ON failed_payments (forget_at) WHERE forget_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS failed_payment_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
+  {
+    // 42 and 44 are taken by other work.
+    id: 45,
+    name: "the part of a payment that counts",
+    // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
+    sql: `
+ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
+  {
     id: 48,
     name: "assistants and names",
     // Names, emails and single visitors have a permission of their own (lib/assistants.ts). Assistants connected before

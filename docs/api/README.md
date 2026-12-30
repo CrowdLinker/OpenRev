@@ -67,7 +67,7 @@ gets the same answers as everyone else, without the revenue data:
   `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue`, `ai_revenue`, `cost`, `costs`, `profit`, `roas` and `cost_per_customer`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
-- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/profit`, `GET /analytics/traced` and
+- `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/retention`, `GET /analytics/profit`, `GET /analytics/failed-payments`, `GET /analytics/traced` and
   `GET /visitors?customers=1` answer `403`.
 - Nothing is sorted by revenue: `sort=revenue` sorts by visitors (by clicks for keywords), and breakdowns have no rows
   that only payments brought in, such as `__unattributed__`. With `period=all`, payments don't move the start.
@@ -76,7 +76,7 @@ gets the same answers as everyone else, without the revenue data:
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
 - `GET /forms` and `/forms/{formId}/results` have no customers and no `bought_after`. A form that only buyers see is `hidden`:
   its results are only shares, and its single answers answer `403`.
-- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced` and `list_visitors` with
+- Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
 Public share links with **Hide revenue on share links** get the same answers from `/api/share/<token>/stats/…`.
@@ -147,6 +147,45 @@ Each row: `value`, `meta` (favicon domain for sources, country code for regions/
 
 DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/analytics/countries`, `/analytics/regions`, `/analytics/cities`, `/analytics/devices`, `/analytics/browsers`, `/analytics/operating-systems`, `/analytics/campaigns`, `/analytics/hostnames`, `/analytics/exit-clicks`, `/analytics/channels`, `/analytics/goals`.
 
+### `GET /analytics/timing`
+
+[Who comes back, and when people come and buy](../features/dashboard.md#who-comes-back-and-when-people-buy).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "new": { "visitors": 1290, "revenue": 214000, "payments": 21, "customers": 21, "conversion_rate": 0.016, "revenue_per_visitor": 165.9 },
+    "returning": { "visitors": 242, "revenue": 84000, "payments": 9, "customers": 8, "conversion_rate": 0.033, "revenue_per_visitor": 347.1 },
+    "unknown": { "revenue": 0, "payments": 0, "customers": 0 },
+    "renewal_revenue": 119200, "refunds": 4900,
+    "hours": {
+      "visitors": {
+        "from": 1790395200000, "from_date": "2026-09-26", "enough": true, "missing": null, "total": 1904,
+        "times": { "monday": [4, 4, "..."], "...": "..." },
+        "visitors": { "monday": [11, 5, "..."], "...": "..." }
+      },
+      "payments": {
+        "from": 1790395200000, "from_date": "2026-09-26", "enough": false, "missing": "amount", "total": 30,
+        "times": { "...": "..." }, "payments": { "...": "..." }, "revenue": { "...": "..." }
+      }
+    }
+  },
+  "currency": "USD",
+  "range": { "...": "as in /analytics/overview" }
+}
+```
+
+- `new` and `returning`: a visitor is new when their first visit was in the range. With a filter that's still their first visit to the website, not the first one that matches, so `new.visitors` can differ a little from `new_visitors` in the overview. Both are `null` in [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode).
+- Their `revenue` is purchases only. `new` + `returning` + `unknown` (sales without a known visitor) + `renewal_revenue` − `refunds` is the revenue of the overview. In cookieless mode all purchases are in `unknown`.
+- Each grid has 24 numbers per weekday, from midnight to 11 pm on the clock of the website's timezone.
+- `times` says how often that hour was in the range. Divide by it before you compare hours. A day when the clocks change has one hour more or one less.
+- `total` is the sum of the grid. Someone who comes at two different hours counts in both, so it's more than the visitors. `hours.visitors.people` counts each visitor once, and is an estimate when old days are read from their totals.
+- `enough` is `false` while it's too early to read a pattern, and `missing` says why: `amount` (fewer than 500 visitors, each counted once, or 100 purchases) or `days` (less than 2 weeks).
+- `from` and `from_date` say where the counting starts: at the start of the range, or at the first visit or purchase that OpenRev has. They're `null` when there's none.
+- Imported history isn't included: it has no hours. If you changed the website's timezone to one that differs by half an hour, older days with only hourly totals can be off by that half hour.
+- Keys that can't see revenue get the visitors only.
+
 ### `GET /analytics/mrr`
 
 Monthly recurring revenue for the range, from subscription payments ([how it's computed](../features/mrr.md)). `data.summary` has:
@@ -163,6 +202,18 @@ Monthly recurring revenue for the range, from subscription payments ([how it's c
 ### `GET /analytics/mrr/breakdown`
 
 Current MRR, `subscribers`, `new_mrr`, `new_subscribers` and `churned_mrr` in the range, grouped by what brought each subscription in. `group` is `channel` (the default), `source`, `utm_campaign` or `country`.
+
+### `GET /analytics/retention`
+
+How many customers still pay 1, 2, 3, 6 and 12 months after their first subscription payment, by what brought them ([how it's decided](../features/mrr.md#do-customers-stay)). `group` is `channel` (the default), `source` or `utm_campaign`. The period, `all` by default, says when the customers first paid. They are followed up to today.
+
+Each row in `data` has:
+- `value`, and with `group=source` its `channel`: null when some of the source's costs name no channel, so that all of its channels are one row.
+- `customers`, one-time buyers included, and `subscribers`, who the months are about.
+- `months`: for each `month`, how many were `asked` and are `still_paying`, and their `share` (0 to 1, null with fewer than `min_asked` people). `not_asked_yet` are people whose first payment still covers that month, such as a yearly plan in month 3, and `too_early` those for whom it isn't over. Neither is in the share. `canceled` says how many of `not_asked_yet` have canceled already.
+- `cost`, `cost_per_customer`, `paid_back` (a share of the costs) and `payback_days`: null without costs.
+
+`total` has the same for everyone, and `count` the number of rows before `limit` (default 50, at most 1,000). With a filter that costs can't follow, `unmatched_filters` names it and the costs are left out. `first_answer_at` is when the first subscriber with a known source is asked, or was. Amounts are in minor units.
 
 ### `GET /analytics/profit`
 
@@ -185,6 +236,22 @@ Each row has a `value` (with `group=source` also its `channel`) and these number
 `attribution` is the model in use. `ad_platforms` lists the connected ad accounts. By ad group or ad, only their rows are listed (Google's costs come by ad group, so `ad` has one row for each of those), and `totals` still has everything. With filters other than `channel`, `source` and `utm_campaign`, costs are left out: `costs_included` is `false` and `unmatched_filters` names them. `costs_left_out` is the amount of all costs a filter leaves out because they don't name what it's about. `deleted_visits_revenue` is revenue whose visit was deleted since (`RETENTION_DAYS`): it's in `totals` and in the `__unattributed__` row.
 
 `unmatched_installs` lists the app installs a connected ad platform led to that are in no row, by `ad_platform` and `reason`: `meta_sealed` (Meta encrypts the name, and [no key](../tracking/app-installs.md#meta-ads-on-android) opened it), `no_campaign` (the platform doesn't say, as with Google's app campaigns), `unknown_campaign` (OpenRev has no costs for that campaign) or `iphone` (Apple [reported installs](../tracking/app-installs.md#totals-from-apple) from these ads, which never say the campaign; `installs` is `null`, as some may be counted elsewhere). It's `null` where installs aren't in the report: by channel or source, without a connected ad account, and with filters costs can't follow.
+
+### `GET /analytics/failed-payments`
+
+[Failed payments and refunds](../revenue/README.md#failed-payments-and-refunds). Params: date range, filters, `attribution`, `group` (`channel`, `source` or `utm_campaign`; default `channel`), `limit` (1–1000, default 50).
+
+Each row has a `value` and these numbers, amounts in minor units. `total` has the same for everyone.
+
+| Field | |
+|---|---|
+| `bill_people`, `bill_paid_later` | People with a subscription bill that failed and wasn't paid within an hour, and how many of them have paid since. |
+| `open_people`, `open_amount` | People with a bill that's still open, and how much that is. |
+| `first_people`, `first_paid_later` | People whose first purchase failed, and how many of them bought after all. They owe nothing, so don't add them to the bills. |
+| `sales`, `refunds`, `refunded_share` | Of the range, and `refunds` ÷ `sales`: above 1 when older sales were refunded, `null` without sales. |
+| `bill_reason`, `first_reason` | The most common reason, such as `insufficient_funds`. In plain words in `bill_reason_text` and `first_reason_text`. |
+
+`reasons` lists the reasons of everyone with how many people have each (`bill_people`, `first_people`), `null` when the provider didn't say. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters, as nobody knows where those came from. None of this is part of `revenue`.
 
 ### `GET /analytics/traced`
 
@@ -213,11 +280,11 @@ Google search keywords in the range, when [Search Console is connected](../featu
 
 ### `GET /analytics/crawlers`
 
-Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `pages` and `last_seen` per crawler, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
+Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `pages` and `last_seen` per crawler, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.ai_pages` has [one row per page](../features/ai-crawlers.md#what-ai-reads-and-what-it-brings-you): `path`, `reads` (without search engines and files such as `robots.txt`), of these `ai_training`, `ai_search` and `ai_user`, and the visits from AI that started on the page: `visitors`, `sessions`, `customers` (first purchases) and `revenue`. `page_sort` is what it's sorted by, most first: any of these but `path` and `sessions` (default `reads`). `unvisited=1` keeps only pages with reads and without visitors, and `limit` is the number of rows (default 50, up to 500) out of `data.ai_pages.total`. `data.ai_pages.from` is the date it starts on when that's later than the range, else `null`. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
 
 ### `GET /analytics/health`
 
-What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, or a reason, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. No date range or filters.
+What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, `script_error`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, a reason, an error's id, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. `data.page_errors` says whether [errors on pages](../features/site-health.md#errors-on-your-pages) are collected (`on`), whether any was `collected` in the last 7 days, and `left_out`: the days on which a limit left some out (`day`, `errors`). The `detail` of a `script_error` has `type` (`error`, `script` or `style`), `visitors`, `pages` and `browsers`; `message`, `file` and `line` only for keys of owners and admins; and `sales` only for keys that see revenue: a `verdict` (`costs`, `unclear`, `too_early`, or `too_many`: not among the 10 that are compared), and the `visitors` and how many `bought`, `with` the error and `without` it on `page`, compared `at`. No date range or filters.
 
 ### `GET /analytics/speed`
 
@@ -304,7 +371,7 @@ Payments in the range with the attributed session (`source`, `channel`, `country
 
 Payments here and in the reply to `POST /payments` have a `received_via` field that says how OpenRev got them, from the strongest evidence to the weakest: `import` (read from the provider's API), `webhook` (a signed webhook), `webhook_token` (a webhook with only a secret address, such as Gumroad's) or `api` (sent with this endpoint, or a [test payment](../revenue/README.md#test-payments) that you count as revenue). It is `null` for payments from before OpenRev kept this. When the same payment comes in again, by webhook, import or API, stronger evidence replaces weaker if its type, amount, currency, date and subscription agree. If you add a subscription to a payment with this endpoint, the payment counts as `api`. Share links leave the field empty.
 
-Each payment also says how it was traced (`match_method`) and, when it has no source, why (`match_reason`). The values are listed under [Why a payment has no source](../revenue/README.md#why-a-payment-has-no-source). `origin` is where the provider says it was sold, when it tells: `checkout`, `no_checkout`, `invoice`, `pos` or `admin`.
+Each payment also says how it was traced (`match_method`) and, when it has no source, why (`match_reason`). The values are listed under [Why a payment has no source](../revenue/README.md#why-a-payment-has-no-source). `origin` is where the provider says it was sold, when it tells: `checkout`, `no_checkout`, `invoice`, `pos` or `admin`. `counted_share` is the part of the price that `amount` holds, if you chose to leave out an app store's share ([RevenueCat](../revenue/revenuecat.md#what-counts-as-revenue)). It's empty when `amount` is the whole price.
 
 ### `DELETE /payments/{id}`
 
@@ -530,6 +597,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_profit`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

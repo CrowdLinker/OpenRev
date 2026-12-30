@@ -17,6 +17,28 @@ Below the chart, every panel shows visitors **and** revenue:
 
 Hover a row for bounce rate, session time, customers, conversion rate and revenue per visitor. Click a row to **filter the whole dashboard** (e.g. Country is France → see which sources make money in France). **Details** opens the full sortable table.
 
+## Who comes back, and when people buy
+
+Two reports at the bottom of the dashboard. They follow the date range and the filters like the rest.
+
+**New and returning visitors.** Someone is new when their first visit was in the period, and returning when they had been here before. For each group you see the visitors, what they paid, how many of them bought, and the revenue per visitor.
+
+- Only purchases count. Renewals aren't in it, because a subscription renews without anyone visiting. Refunds aren't taken off. The card says how much that is, and how much came from sales without a known visitor.
+- In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) everyone gets a new id each day, so OpenRev can't tell who came back and says so.
+
+**When people come and buy.** A grid of weekdays and hours. Switch between visitors and revenue, and point at an hour (or tap it, or use the arrow keys) for its numbers. It helps you decide when to post, send an email or run an ad.
+
+- Hours are on the clock of the website's timezone, also in weeks when the clocks change.
+- The color is the average for that hour. A period of 10 days has some weekdays twice and others once, and this keeps them comparable.
+- **Too early to read a pattern** means that the grid could still be chance. It takes 2 weeks, and 500 visitors or 100 sales. Someone who comes back often is one visitor here. With fewer, one sale can make an hour look like the best one.
+- Imported history isn't in either report. It has totals per day, so no hours, and it doesn't say who came back.
+- If OpenRev has nothing from the first days of the period, the card says from which date it counts. Nothing is filled in.
+- With [`RAW_MAX_GB`](../self-hosting/configuration.md), old days are read from hourly totals, which are kept for ever. With a filter the visits themselves are needed, so the report then starts at the first day that still has them, and says which day that is.
+
+People in other countries have other hours. Filter by country before you decide when to email them.
+
+The [API](../api/README.md#get-analyticstiming) and the MCP server have the same report. On a [share link](team-and-sharing.md) it comes with the Dashboard tab, and without money when the link hides revenue.
+
 ## Date ranges
 
 Presets from *Today* to *All time*, or a custom range. Hover a preset and click the 📌 pin to keep it as a quick button (stored per website in your browser). Change the chart granularity with Hourly / Daily / Weekly / Monthly. The date range and filters live in the URL, so any view can be bookmarked or shared with teammates.
@@ -43,11 +65,11 @@ Owners and admins can erase someone who asks for it: **Erase this person** on a 
 - **Kept without a name:** their payments. The amounts still count in your revenue, but no longer for a source, because the visit they came from is gone. The provider's ids of the payment and its subscription stay, since refunds and renewals need them.
 - **Changed reports:** visits and goals are counted from the visits themselves, so numbers for past days go down a little. With [`RAW_MAX_GB`](../self-hosting/configuration.md), days that still have all their visits are added up again without the person. Days whose visits were deleted keep their totals: those are counts and name nobody. The daily totals of [page speed](../tracking/page-speed.md) and heatmaps name nobody and keep their counts.
 - **They don't come back.** OpenRev keeps a list of scrambled values (not the email itself) that recognizes the person. A payment that arrives later from a webhook or an import counts, without a name, email or source, and `identify` calls for them are ignored. That also holds if they become a customer again. Deleting the website deletes the list. Resetting it keeps the list.
-- **Test payments** without a visitor may keep the buyer's customer id from the test account until they're deleted, after 30 days at the latest. They never hold a name or an email.
+- **Test payments** without a visitor may keep the buyer's customer id from the test account, and the visitor id the checkout sent, until they're deleted, after 30 days at the latest. They never hold a name or an email.
 - **Not covered:** your payment provider, alerts and emails already sent, your [notes](#notes), backups, and the archive of old visits, if you set one up (`ARCHIVE_DIR` or an R2 bucket). The archive has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came. [How to take someone out of it](../tracking/privacy-and-cookies.md#erasing-a-person-from-the-archive). If you restore a backup, erase the person again. In [cookieless mode](../tracking/privacy-and-cookies.md#cookieless-mode) someone gets a new id every day, so OpenRev can't find their other visits.
 - **Is this the same person?** People share browsers, and anyone can send a wrong email to `identify`. So when a visitor, email or user id turns up that names someone else, OpenRev lists it for you to tick, and leaves it alone if you don't. That includes the second visitor id an app install can have, from before a link from your website said who it was. A payment with another email keeps its name, but not the link to the erased visit.
 - Sharing an email or user id doesn't always mean one person either: an app may send the same one for everybody. With more than 20 visitors or customers, or more than 3 names, OpenRev asks you to confirm. Someone who can't see revenue always has to, since OpenRev can't tell them who paid.
-- The same browser can be used by someone else afterwards. Their own email or user id counts as usual.
+- The same browser can be used by someone else afterwards. Their own email or user id counts as usual. A new visit with that browser counts too, also one that begins while you erase them: as a visitor without a name, with the browser's old id.
 
 ## Revenue
 

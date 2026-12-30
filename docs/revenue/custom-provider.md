@@ -177,12 +177,16 @@ Rules (see `NormalizedPayment` in `src/server/services/payments.ts`):
 - `transactionId` must be unique per provider and identical for retries. If the provider sends two events for the same money (e.g. an order and a subscription payment for a subscription's first charge), map both to the same id or skip one of them.
 - `type`: `new` for first purchases, `renewal` for recurring charges, `refund` for refunds. Set `relatedTransactionId` on refunds and `cumulative: true` when the provider reports cumulative refunded totals.
 - Return `{ payments: [], ignored: "reason" }` for valid but irrelevant events — the reason goes into the answer to the webhook.
+- `beta: true` until the provider has been used with a real account. The dashboard says so.
+- `userIds`, `subscriptionFirst`, `latestWins` and `share` on payments, and `eventId` on goals, are for providers that only know the app's own user ids, or whose events can repeat and arrive in another order (RevenueCat is the example).
 - `signsWebhooks: () => false` if webhooks prove themselves with a secret address (`urlTokenMatches`) instead of a signature. OpenRev keeps this with each payment.
 - `ownerRun: true` if the website's owner runs the system behind the provider, like WooCommerce, or types in the address of its API. Its payments are then only what the owner says.
 - Optional `goals`: `free_trial`, `trial_started`, `subscription_cancel_scheduled`, `subscription_ended`, `trial_converted`.
 - Optional `importHistory(config, cursor)` to backfill payments from the provider's API (paginated; return `nextCursor: null` when done).
 - Optional `oneKey`: OpenRev makes the webhook itself, with a key (`OneKey` in `types.ts`, with Stripe as the example). It says which permissions the key needs, and how to list, create, change and delete webhooks. `services/one-key.ts` does the rest. The webhook must carry the `marker` it's given, so that OpenRev finds it again when an answer got lost. `parse` should then also return `sentAt`. Make requests with `call` from `one-key.ts`, which keeps the provider's own words, and with them the key, out of error messages. Tests use a made-up provider, never the real one.
-- Optional `normalize(value)` on a field cleans a setting before it is saved (Polar's **Products to count** trims, lowercases and de-duplicates product ids). Throw an `Error` to reject the value; the dashboard shows its message.
+- Optional `sold` in what `parse` returns, and by transaction id in a page of `importHistory`: what the sale is for. With the field from `productField` (`providers/products.ts`), that's all a provider needs for **Products to count**: `services/products.ts` decides what counts. If an event doesn't say what was sold, make `products` a function that asks the provider, and add `checkProducts` to refuse a list without a key. `listProducts` lets people pick products by name.
+- `countsHere(config, { what, products })` (`providers/products.ts`) is the rule for a list of products: it answers `counts: true`, `false` or `"unknown"`, with the reason.
+- Optional `normalize(value)` on a field cleans a setting before it is saved (**Products to count** removes duplicate ids). Throw an `Error` to reject the value; the dashboard shows its message.
 
 Helpers in `src/server/providers/util.ts`: `verifyHmacSignature`, `verifyStandardWebhook` (Standard Webhooks / Svix), `urlTokenMatches`, `pickVisitorId`, `pickSessionId`, `getPath`, `str`, `num`, `toMs`, `utcMs`, `parseJson`, `parseForm`, `pairsToObject`, `asObject`, `currencyCode`, `truthy`.
 

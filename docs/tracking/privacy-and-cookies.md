@@ -153,15 +153,48 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
 
+## Errors on pages
+
+Off unless you turn it on ([Site Health](../features/site-health.md#errors-on-your-pages)). OpenRev then keeps the message, file and
+line of what fails on your pages, with the page and browser, and which visits had it.
+
+- **What's taken out:** emails, long numbers, ids, quoted data and query strings, in the browser before anything is sent and
+  again on the server. Never the whole stack. Only owners and admins can read the texts.
+- **Do Not Track and Global Privacy Control:** nothing is collected from these visitors.
+- **Consent and cookieless mode:** it stores nothing in the browser. Without consent, an error belongs to the same daily
+  visitor as the visit; with consent it moves along with it. When consent is withdrawn, what wasn't sent yet isn't sent.
+- **How long:** which visits had an error for 7 days, the texts and daily counts for 30, or less with a shorter
+  `RETENTION_DAYS`. A text that only one visitor had goes with their visit.
+- **Deletion:** erasing a person deletes which errors they had, and the texts that only they had. Turning it off, or
+  resetting or deleting the website, deletes everything.
+
 ## GDPR notes
 
 - **Where data lives:** on your OpenRev server and database. For the tracking data OpenRev collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.
 - **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention OpenRev in your privacy policy and have a legal basis for it.
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
 - **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
-- **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
+- **Access and export:** **Settings → Data** exports raw data as CSV or JSON. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
 - **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
 - **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+
+### Failed payments
+
+When a payment fails, the person may never become a customer. OpenRev then stores no name, email or customer id. What it keeps:
+
+- the amount and currency, when it failed, how often it was tried and when the next try is
+- the reason, such as "The card has expired"
+- the payment provider, and the payment's id there
+- the visitor id, if the visitor is known, with the visits that led to the purchase
+- the channel, source and campaign they came from, as text
+
+30 days after the last try, the payment's id, the visitor id and the link to the visits are deleted. The rest stays for the reports and names nobody.
+
+For someone who has paid you before, that's different: OpenRev keeps those ids, and their customer and subscription id at the provider, as it does for their sales.
+
+When Paddle cancels a payment, OpenRev keeps its id for 30 days, with nothing about the person. Otherwise a late event could show it as still owed.
+
+Erasing a person deletes their failed payments, and so do resetting and deleting the website. With `RETENTION_DAYS`, all failed payments go after that many days.
 
 ### Erasing a person from the archive
 

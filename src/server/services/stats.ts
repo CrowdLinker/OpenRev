@@ -89,7 +89,7 @@ interface SqlPart {
   params: SqlValue[];
 }
 
-function valueCondition(column: string, f: Filter): SqlPart {
+export function valueCondition(column: string, f: Filter): SqlPart {
   const col = `COALESCE(${column}, '')`;
   if (f.op === "contains" || f.op === "not_contains") {
     // `%` and `_` in the text are matched as themselves, not as LIKE wildcards.

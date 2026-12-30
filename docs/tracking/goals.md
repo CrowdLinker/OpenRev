@@ -161,9 +161,9 @@ When a payment provider is connected, OpenRev records these goals automatically 
 | Goal | Meaning | Providers |
 | --- | --- | --- |
 | `free_trial` | A checkout started a subscription without charging (free trial) | Stripe, Polar |
-| `trial_started` | A subscription entered a trial | Stripe, Lemon Squeezy, Paddle, Polar, Creem |
+| `trial_started` | A subscription entered a trial | Stripe, Lemon Squeezy, Paddle, Polar, Creem, RevenueCat |
 | `trial_converted` | A trial became a paid subscription | Stripe |
-| `subscription_cancel_scheduled` | The customer canceled, effective at the end of the period | Stripe, Lemon Squeezy, Polar, Creem |
-| `subscription_ended` | The subscription ended | Stripe, Lemon Squeezy, Paddle, Polar, Creem |
+| `subscription_cancel_scheduled` | The customer canceled, effective at the end of the period | Stripe, Lemon Squeezy, Polar, Creem, RevenueCat |
+| `subscription_ended` | The subscription ended | Stripe, Lemon Squeezy, Paddle, Polar, Creem, RevenueCat |
 
 Don't use these names for your own goals. You can use them like any other goal: as funnel steps (`/pricing` → `trial_started` → Payment), as your #1 KPI, or in alerts. Setting up providers is covered in [Revenue](../revenue/README.md).

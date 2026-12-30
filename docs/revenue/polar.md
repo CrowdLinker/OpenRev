@@ -13,6 +13,7 @@ Paste one access token, and OpenRev makes the webhook in Polar itself, with the 
    | --- | --- |
    | `webhooks:write` | Making the webhook |
    | `orders:read` | Past payments (optional) |
+   | `products:read` | Picking the [products to count](#several-products-in-one-organization) by name (optional) |
 
 3. Paste the token (`polar_oat_…`). If your organization sells several products, open **Products to count** and [list this website's](#several-products-in-one-organization). Click **Connect**.
 4. Click **Import history** if you want your past payments too.
@@ -116,22 +117,17 @@ up on the other app's website. **Products to count** tells each website which pr
 3. Do the same on the other app's website. Each OpenRev integration has its own webhook URL, so each one gets its own
    endpoint in Polar (**Settings → Webhooks → Add Endpoint**) with its own secret.
 
-With a list set:
+With an access token that has the `products:read` scope, click **Pick from your products** instead and choose them by name.
 
-- Orders, renewals, refunds, `free_trial` goals and subscription goals of other products are ignored. OpenRev still
-  answers `200`, and its reply (shown in Polar's webhook delivery log) gives the reason, such as
-  `order for product 2c8d…, which isn't in Products to count`.
+[How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Polar:
+
 - A Polar order is for one product: a checkout that offers several lets the buyer pick one, and the order's line items
-  (base price, seats, metered usage, prorations) are prices of that product. An order whose product is listed counts
-  in full; OpenRev doesn't split an order's amount between products, since its tax, discount and refunds are
-  per order.
-- Each order is judged by its own product, and a refund by its order's product. A subscription that moves to a product
-  that isn't listed stops counting with its first order for that product.
-- **Import history** only reads the orders of the listed products.
-- An order without a product isn't counted.
+  (base price, seats, metered usage, prorations) are prices of that product.
+- A subscription that moves to a product of another website ends here with its first order for that product. If the
+  change costs nothing at once, that's the next renewal.
+- **Import history** only reads the orders of the listed products, so it leaves out orders without a product.
 
-Leave **Products to count** empty to count every product, which is how integrations created before this setting keep
-working. If you manage products with Polar's Pricing as Code, a product gets a new id when a new catalog version changes
+If you manage products with Polar's Pricing as Code, a product gets a new id when a new catalog version changes
 it: add the new id and keep the old one for older orders.
 
 ## How payments are counted

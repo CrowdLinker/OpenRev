@@ -1,4 +1,6 @@
 import { intervalFromPeriod, intervalMs, monthlyFactor, parseInterval, type BillingInterval } from "../lib/billing";
+import type { FailedReason } from "../../shared/failed-reasons";
+import type { FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
 import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
@@ -20,6 +22,8 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
  *   quantity. `proration` is set when they are billed for part of their period.
  * - Refunds/chargebacks are adjustments; Paddle must approve most refunds, so they are counted once `status` is
  *   `approved` (via `adjustment.created` or `adjustment.updated`).
+ * - Every try to pay a transaction keeps its id, and `payments` lists them all, the newest first. No event says that
+ *   Paddle has stopped trying.
  * - History import lists completed transactions (with their customer, for emails), then approved refund and
  *   chargeback adjustments, with an API key. Sandbox keys (`pdl_sdbx_…`) use the sandbox API.
  */
@@ -187,6 +191,62 @@ function transactionPayment(t: Obj, occurredAt?: unknown): NormalizedPayment | n
   };
 }
 
+// ---- payments that failed ---
+
+const FAILED_EVENTS = ["transaction.payment_failed", "transaction.canceled"];
+
+/** https://developer.paddle.com/webhooks/transactions/transaction-payment-failed. "unknown" says nothing. */
+const REASONS: Record<string, FailedReason> = {
+  not_enough_balance: "insufficient_funds",
+  expired_card: "expired",
+  declined: "declined",
+  declined_not_retryable: "declined",
+  blocked_by_policy: "declined",
+  authentication_failed: "authentication",
+  invalid_payment_details: "wrong_details",
+  blocked_card: "card_unusable",
+  fraud: "suspected_fraud",
+  preferred_network_not_supported: "not_supported",
+  prepaid_card_not_supported: "not_supported",
+  transaction_not_permitted: "not_supported",
+  canceled: "canceled",
+  payment_attempt_expired: "canceled",
+  redacted_payment_method: "no_method",
+  invalid_amount: "processing",
+  issuer_unavailable: "processing",
+  psp_error: "processing",
+  system_error: "processing",
+};
+
+function failedPayment(t: Obj, occurredAt: unknown): FailedPayment | null {
+  const totals: Obj = t.details?.totals ?? {};
+  const amount = num(totals.grand_total) ?? num(totals.total) ?? 0;
+  // Paid meanwhile: a try can fail next to the one that went through.
+  if (!t.id || amount <= 0 || ["paid", "completed", "canceled"].includes(String(t.status))) return null;
+  const tries = ((t.payments ?? []) as Obj[]).filter((p) => p?.error_code).sort((a, b) => (toMs(b.created_at) ?? 0) - (toMs(a.created_at) ?? 0));
+  const custom = t.custom_data && typeof t.custom_data === "object" ? t.custom_data : null;
+  return {
+    paymentId: String(t.id),
+    kind: RENEWAL_ORIGINS.has(String(t.origin || "")) ? "renewal" : "first",
+    amount,
+    currency: currencyCode(t.currency_code) ?? currencyCode(totals.currency_code) ?? "USD",
+    at: toMs(occurredAt) ?? Date.now(),
+    attempts: tries.length || null,
+    reason: REASONS[String(tries[0]?.error_code)] ?? null,
+    visitorId: pickVisitorId(custom),
+    sessionId: pickSessionId(custom),
+    customerId: str(t.customer_id),
+    subscriptionId: str(t.subscription_id),
+    ref: String(t.id),
+  };
+}
+
+/** What an event says about a transaction that may have failed before. */
+function settledIn(type: string, t: Obj, occurredAt: unknown): Settled | undefined {
+  const as = ({ "transaction.completed": "paid", "transaction.paid": "paid", "transaction.canceled": "voided" } as const)[type];
+  return as && t.id ? { paymentId: String(t.id), as, at: toMs(occurredAt) ?? Date.now() } : undefined;
+}
+
 function adjustmentRefund(adj: Obj, occurredAt?: unknown): NormalizedPayment | null {
   if (!REFUND_ACTIONS.has(String(adj.action || ""))) return null;
   if (adj.status !== "approved") return null;
@@ -225,6 +285,12 @@ export function parsePaddleEvent(event: Obj): ProviderResult {
       if (link) links.push(link);
       break;
     }
+    case "transaction.payment_failed": {
+      const failed = failedPayment(data, event.occurred_at);
+      return failed ? { payments, failed } : { payments, ignored: "failed payment of a transaction that is closed or has no amount" };
+    }
+    case "transaction.canceled":
+      return { payments };
     case "adjustment.created":
     case "adjustment.updated": {
       const r = adjustmentRefund(data, event.occurred_at);
@@ -377,7 +443,8 @@ export const paddle: PaymentProvider = {
       help: "Paddle → Developer tools → Authentication → API keys, with read access to transactions, adjustments and customers.",
     },
   ],
-  events: ["transaction.completed", "adjustment.created", "adjustment.updated", "subscription.created", "subscription.canceled"],
+  events: ["transaction.completed", "adjustment.created", "adjustment.updated", "subscription.created", "subscription.canceled", ...FAILED_EVENTS],
+  failedEvents: FAILED_EVENTS,
   metadataHint: "customData: { openrev_visitor_id, openrev_session_id }",
   oneKey,
 
@@ -388,7 +455,7 @@ export const paddle: PaymentProvider = {
   async parse(req: WebhookRequest) {
     const event = parseJson<Obj>(req.rawBody);
     if (!event) return { payments: [], ignored: "invalid JSON" };
-    return { ...parsePaddleEvent(event), sentAt: toMs(event.occurred_at) };
+    return { ...parsePaddleEvent(event), settled: settledIn(String(event.event_type || ""), event.data ?? {}, event.occurred_at), sentAt: toMs(event.occurred_at) };
   },
 
   async importHistory(config, cursor): Promise<ImportPage> {

@@ -1,4 +1,5 @@
 import { VERSION } from "../context";
+import { AI_PAGE_SORTS } from "../services/ai-pages";
 import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
 import { costPaths } from "./costs";
 
@@ -159,6 +160,19 @@ export function openApiSpec(base: string) {
           responses: ok("MRR by acquisition source"),
         },
       },
+      "/analytics/retention": {
+        get: {
+          summary:
+            "How many customers of each channel, source or campaign still pay 1, 2, 3, 6 and 12 months after their first subscription payment, and whether they paid back what they cost. `share` is `still_paying` ÷ `asked`, and null with fewer than `min_asked` people. `not_asked_yet` (such as a yearly plan in month 3) and `too_early` are in neither, and `canceled` says how many of `not_asked_yet` have canceled already. The period, all time by default, says when the customers first paid.",
+          parameters: [
+            { ...rangeParams[0], description: "When the customers first paid (default all). They are followed up to today." },
+            ...rangeParams.slice(1),
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
+          ],
+          responses: ok("Rows, with everyone in `total`"),
+        },
+      },
       "/analytics/profit": {
         get: {
           summary:
@@ -169,6 +183,28 @@ export function openApiSpec(base: string) {
             { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
           ],
           responses: ok("Rows, with their totals in `totals`"),
+        },
+      },
+      "/analytics/failed-payments": {
+        get: {
+          summary: "Failed payments and refunds, by channel, source or campaign",
+          description:
+            "People with a bill that failed and wasn't paid within an hour (`bill_people`), how many paid since (`bill_paid_later`), who still owes one (`open_people`, `open_amount`), and apart from those, people whose first purchase failed (`first_people`, `first_paid_later`). The most common reason of each (`bill_reason`, `first_reason`), and `refunds` as a share of `sales` (`refunded_share`, which is above 1 when older sales were refunded, and null without sales). `total` has everyone, and `reasons` why. Amounts are in minor units and no part of revenue. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters.",
+          parameters: [
+            ...rangeParams,
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
+          ],
+          responses: ok("Rows, with their totals in `total`"),
+        },
+      },
+      "/analytics/timing": {
+        get: {
+          summary: "Visitors and purchases by weekday and hour, and new against returning visitors",
+          description:
+            "Hours are in the website's timezone. Each grid has 24 numbers per weekday, `times` says how often each hour was in the range, and `enough` is false while it's too early to read a pattern.",
+          parameters: rangeParams,
+          responses: ok("New and returning visitors, and the grids"),
         },
       },
       "/analytics/traced": {
@@ -202,8 +238,14 @@ export function openApiSpec(base: string) {
       },
       "/analytics/crawlers": {
         get: {
-          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads)",
-          parameters: [...rangeParams, { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } }],
+          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads), and all of it per page",
+          parameters: [
+            ...rangeParams,
+            { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } },
+            { name: "page_sort", in: "query", description: "What `ai_pages` is sorted by, most first", schema: { type: "string", enum: [...AI_PAGE_SORTS], default: "reads" } },
+            { name: "unvisited", in: "query", description: "1: only pages that AI read and that no visitor from AI started on", schema: { type: "string", enum: ["1"] } },
+            { name: "limit", in: "query", description: "Rows of `ai_pages`", schema: { type: "integer", default: 50, maximum: 500 } },
+          ],
           responses: ok("Crawler report"),
         },
       },

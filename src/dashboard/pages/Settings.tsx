@@ -3,11 +3,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
 import { AnswerAlert } from "../components/AnswerAlert";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
+import { checkoutFor } from "../../shared/checkout";
 import { LastTest, TestAccount } from "../components/TestPayments";
 import {
   ConnectedView,
@@ -25,6 +27,7 @@ import {
   type ProviderInfo,
   type WebhookLeft,
 } from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -541,6 +544,11 @@ openrev("consent", false);`}
 
 // ---------------------------------------------------------------------------
 
+/** RevenueCat also sends web sales, which another connection may count already. The names of those connections. */
+function countedElsewhere(provider: string, connected: Integration[]): string[] {
+  return provider === "revenuecat" ? [...new Set(connected.filter((c) => c.provider !== provider && c.enabled).map((c) => c.name))] : [];
+}
+
 function RevenueSettings({ site }: { site: Site }) {
   const { data, reload, loading } = useApi<{ integrations: Integration[]; providers: ProviderInfo[]; address: Address }>(`/api/sites/${site.id}/integrations`);
   const [adding, setAdding] = useState(false);
@@ -579,11 +587,11 @@ function RevenueSettings({ site }: { site: Site }) {
         {loading && !data ? (
           <Loading />
         ) : !data?.integrations.length ? (
-          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce or any custom webhook.</Empty>
+          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce, RevenueCat or any custom webhook.</Empty>
         ) : (
           <div className="space-y-3">
             {data.integrations.map((i) => (
-              <IntegrationRow key={i.id} site={site} integration={i} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
+              <IntegrationRow key={i.id} site={site} integration={i} twice={i.config.stores === "apps" ? [] : countedElsewhere(i.provider, data.integrations)} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
             ))}
           </div>
         )}
@@ -613,6 +621,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           onClose={() => setAdding(false)}
           onKeyTried={reload}
@@ -627,6 +636,7 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
           address={address}
           integration={editing}
           onClose={() => setEditing(null)}
@@ -646,6 +656,7 @@ function RevenueSettings({ site }: { site: Site }) {
 function IntegrationRow({
   site,
   integration: i,
+  twice,
   provider,
   address,
   onChange,
@@ -654,6 +665,8 @@ function IntegrationRow({
 }: {
   site: Site;
   integration: Integration;
+  /** Connections that may count the same sales. */
+  twice: string[];
   provider?: ProviderInfo;
   address: Address;
   onChange: () => void;
@@ -742,6 +755,31 @@ function IntegrationRow({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {twice.length > 0 && (
+        <div className="mt-2 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            This counts sales from all stores, and {twice.join(" and ")} is connected too. If web sales reach both, they count twice.{" "}
+            <button onClick={onEdit} className="font-medium underline">
+              Choose “Only app stores”
+            </button>
+          </span>
+        </div>
+      )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
+      {i.add_events && i.enabled && (
+        <details className="mt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer">OpenRev can also show failed payments. For that, add {i.add_events.length} events to your webhook in {provider?.name ?? i.provider}.</summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {i.add_events.map((e) => (
+              <code key={e} className="code">
+                {e}
+              </code>
+            ))}
+          </div>
+          <p className="mt-1.5">Sales come in with or without them. Added them already? This note goes away with the first payment that fails.</p>
+        </details>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -753,6 +791,7 @@ function IntegrationRow({
 function ConnectModal({
   site,
   providers,
+  connected: others,
   address,
   integration,
   onClose,
@@ -761,6 +800,8 @@ function ConnectModal({
 }: {
   site: Site;
   providers: ProviderInfo[];
+  /** The website's connections. */
+  connected: Integration[];
   address: Address;
   integration?: Integration;
   onClose: () => void;
@@ -803,10 +844,16 @@ function ConnectModal({
       ) : !provider ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => (
-            <button key={p.id} onClick={() => setProviderId(p.id)} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
+            <button
+              key={p.id}
+              onClick={() => {
+                setProviderId(p.id);
+                setConfig(countedElsewhere(p.id, others).length ? { stores: "apps" } : {});
+              }} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
               <div className="flex items-center gap-2 font-medium">
                 <img src={url(`/api/favicon/${new URL(p.website).hostname}`)} alt="" className="h-4 w-4 rounded-sm" />
                 {p.name}
+                {p.beta && <Badge>Beta</Badge>}
               </div>
               <p className="mt-1 line-clamp-3 text-xs text-zinc-500">{p.description}</p>
               {p.oneKey && <p className="mt-1.5 text-xs font-medium text-money-700 dark:text-money-500">Connects with one key</p>}
@@ -816,6 +863,20 @@ function ConnectModal({
       ) : (
         <div className="space-y-4">
           {way === "hand" && !managed && <p className="text-sm text-zinc-600 dark:text-zinc-400">{provider.description}</p>}
+          {provider.beta && !integration && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              <Badge>Beta</Badge> Built from {provider.name}'s documentation, and not yet used with a real account. Compare the first sales with {provider.name}, and{" "}
+              <a className="text-brand-600 hover:underline" href="https://github.com/CrowdLinker/OpenRev/issues" target="_blank" rel="noreferrer">
+                tell us
+              </a>{" "}
+              if something is off.
+            </p>
+          )}
+          {!integration && config.stores === "apps" && countedElsewhere(provider.id, others).length > 0 && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              “Only app stores” is selected below because {countedElsewhere(provider.id, others).join(" and ")} is connected too, and web sales could count twice.
+            </p>
+          )}
           {withKey && !managed && <WayToConnect value={way} onChange={setWay} />}
           {withKey && managed && <KeySettings siteId={site.id} integration={integration} provider={withKey} address={address} onDone={() => onCreated(integration)} />}
           {withKey && way === "key" && !managed && (
@@ -846,7 +907,20 @@ function ConnectModal({
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
@@ -899,9 +973,10 @@ function ConnectModal({
 }
 
 function CheckoutStep({ provider, id }: { provider?: ProviderInfo; id: string }) {
+  const { app, plain } = checkoutFor(id);
   return (
     <div className="text-sm">
-      <p className="mb-2 text-zinc-600 dark:text-zinc-400">
+      {app ? <p className="mb-2 text-zinc-600 dark:text-zinc-400">{plain}</p> : <p className="mb-2 text-zinc-600 dark:text-zinc-400">
         Read the <code className="code">openrev_visitor_id</code> cookie on your server (or <code className="code">window.openrev.visitorId()</code> in the browser) and attach it to the checkout
         {provider?.metadataHint ? (
           <>
@@ -910,7 +985,7 @@ function CheckoutStep({ provider, id }: { provider?: ProviderInfo; id: string })
           </>
         ) : null}
         . Payment links and checkout success pages are detected automatically by the tracker for Stripe, Lemon Squeezy, Polar, Dodo, Creem and Gumroad.
-      </p>
+      </p>}
       <a className="text-brand-600 hover:underline" href={`https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/${id}.md`} target="_blank" rel="noreferrer">
         Read the {provider?.name ?? id} guide →
       </a>
@@ -953,7 +1028,7 @@ function SetupInstructions({ integration, provider, onClose }: { integration: In
           </li>
         )}
         <li>
-          <div className="mb-1.5 font-medium">3. Pass the visitor id at checkout</div>
+          <div className="mb-1.5 font-medium">3. Pass the visitor id {checkoutFor(integration.provider).app ? "in your app" : "at checkout"}</div>
           <CheckoutStep provider={provider} id={integration.provider} />
         </li>
       </ol>
@@ -1364,6 +1439,7 @@ function ApiSettings({ site }: { site: Site }) {
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
   payment: "New sale / refund",
+  failed_payment: "Payment failed for good",
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
@@ -1372,7 +1448,7 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
-const REVENUE_ALERT_TYPES = ["payment", "digest"];
+const REVENUE_ALERT_TYPES = ["payment", "failed_payment", "digest"];
 /** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
 const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
@@ -1390,7 +1466,7 @@ function AlertSettings({ site }: { site: Site }) {
       </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, answers to forms, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), bills that stay unpaid, goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1583,6 +1659,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </div>
           </div>
         )}
+        {type === "failed_payment" && (
+          <p className="text-sm text-zinc-500">Once for each bill of a subscription that failed, when your payment provider has stopped trying. Works with Stripe so far. Your customers get nothing from OpenRev.</p>
+        )}
         {type === "goal" && (
           <Field label="Goal">
             <input className="input" list="alert-goals" value={String(config.goal ?? "")} onChange={(e) => set("goal", e.target.value)} placeholder="signup" />
@@ -1667,19 +1746,7 @@ function DataSettings({ site }: { site: Site }) {
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>
