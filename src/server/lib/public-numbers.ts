@@ -1,4 +1,4 @@
-import { currencyDigits, FALLBACK_RATES, fromMinor, type Rates } from "./currency";
+import { convertMinor, currencyDigits, FALLBACK_RATES, fromMinor, toMinor, type Rates } from "./currency";
 
 /** Public numbers: what's shown of them, and how. Also used by the dashboard, so nothing here needs the server. */
 
@@ -92,6 +92,13 @@ export function publicNumbers(website: string, settings: NumberSettings, look: L
     growth: growth === null ? null : Math.round(growth) || 0,
     channel: settings.channel ? look.channel : null,
   };
+}
+
+/** What is shown, in US dollars: the amount, or where the range starts. Never the amount behind a range. */
+export function inDollars(n: PublicNumbers, rates: Rates): number | null {
+  if (!n.revenue || !n.currency) return null;
+  const shown = "about" in n.revenue ? n.revenue.about : n.revenue.from;
+  return twoDigits(fromMinor(convertMinor(toMinor(shown, n.currency), n.currency, "USD", rates), "USD"));
 }
 
 const short = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency, notation: "compact", minimumFractionDigits: 0, maximumSignificantDigits: 3 }).format(n);

@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
 import { publicUrl, type AppEnv } from "../context";
 import type { Database } from "../db/types";
+import { getRates } from "../lib/currency";
 import { randomId } from "../lib/ids";
-import { growthText, publicNumbers, revenueText, type PublicNumbers } from "../lib/public-numbers";
+import { growthText, inDollars, publicNumbers, revenueText, type PublicNumbers } from "../lib/public-numbers";
 import { labelSvg } from "../services/badge";
 import { look, lookOf, mayLook, problemOf, settingsOf, type NumbersRow } from "../services/public-numbers";
 import type { Site } from "../services/sites";
@@ -76,6 +77,20 @@ export function publicNumberRoutes() {
   });
 
   return app;
+}
+
+/** Only what the websites' own links show already. `usd` puts different currencies in order. */
+export async function allNumbers(c: Context<AppEnv>) {
+  const { db } = c.get("rt");
+  const now = Date.now();
+  const rates = await getRates(db);
+  const rows = await db.all<NumbersRow & { domain: string }>(
+    "SELECT n.*, s.domain FROM public_numbers n JOIN sites s ON s.id = n.site_id WHERE n.enabled = 1 AND n.shared = 1 ORDER BY s.domain, s.id",
+  );
+  return rows.map((row) => {
+    const n = shown(row, row.domain, now);
+    return { id: row.site_id, url: `${publicUrl(c)}/api/numbers/${row.token}`, ...n, usd: inDollars(n, rates) };
+  });
 }
 
 const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };

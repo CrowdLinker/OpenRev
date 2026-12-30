@@ -80,6 +80,15 @@ today. After you change the connection, you can try again at once.
 
 `/api/numbers/<token>/badge.svg` is the image. Add `?theme=dark` for the dark version.
 
+### Several websites
+
+`GET /api/numbers` lists every website whose public numbers are public, for a page of your own about all of them. It
+answers the same callers as [instance usage](../api/README.md#instance-usage): an instance admin, or
+`Authorization: Bearer <PROVISIONING_SECRET>`.
+
+Each entry of `websites` has the data above, the website's `id`, its public link as `url`, and `usd`: the amount, or
+where the range starts, in US dollars. Use it to put websites with different currencies in order.
+
 No names, emails, customers or single payments leave OpenRev.
 
 ## What it doesn't prove

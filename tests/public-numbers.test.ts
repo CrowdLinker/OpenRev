@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Database } from "../src/server/db/types";
-import { publicNumbers, rangeOf, revenueText, scaleOf, type Look } from "../src/server/lib/public-numbers";
+import { inDollars, publicNumbers, rangeOf, revenueText, scaleOf, type Look } from "../src/server/lib/public-numbers";
 import { getProvider } from "../src/server/providers";
 import { encryptConfig } from "../src/server/services/integrations";
 import { readDueNumbers } from "../src/server/services/public-numbers";
@@ -31,6 +31,8 @@ describe("what is shown", () => {
     expect(revenueText(exact)).toBe("about $12K");
     expect([0, 999, 1000, 2_000_000].map((n) => rangeOf(n, 1))).toEqual([{ from: 0, to: 1000 }, { from: 0, to: 1000 }, { from: 1000, to: 5000 }, { from: 1_000_000, to: null }]);
     expect([500, 3000, 2_000_000].map((n) => revenueText(publicNumbers("a", settings, found({ revenue: n * 100 }), false, 0)))).toEqual(["under $1K", "$1K to $5K", "over $1M"]);
+    const yen = publicNumbers("a", settings, found({ currency: "JPY", scale: 100, revenue: 1_500_000 }), false, 0);
+    expect([yen.revenue, inDollars(yen, { USD: 1, JPY: 150 }), inDollars(exact, {})]).toEqual([{ from: 1_000_000, to: 2_500_000 }, 6_700, 12_000]);
     expect([scaleOf("JPY", { JPY: 150 }), scaleOf("EUR", { EUR: 0.9 }), scaleOf("KWD", { KWD: 0.3 })]).toEqual([100, 1, 1]);
   });
 
@@ -129,6 +131,16 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     expect(seen.json).toEqual((await s.owner(s.path)).json.public);
     expect(seen.text).not.toMatch(/cus_|in_\d|@|1250000|12500/);
     expect((await visitor(`${link}/badge.svg`)).text).toContain("About $13K in 30 days · +25% · read from Stripe");
+
+    // All public ones in one list, for an admin or the instance's own secret.
+    s.rt.config.provisioningSecret = "p".repeat(40);
+    expect((await visitor("/api/numbers")).status).toBe(401);
+    expect((await s.owner("/api/numbers")).json).toEqual({ websites: [{ id: s.site, url: read.url, ...seen.json, usd: 13_000 }] });
+    const list = await createApp(() => s.rt).request("http://openrev.test/api/numbers", { headers: { Authorization: `Bearer ${"p".repeat(40)}` } });
+    expect(((await list.json()) as Json).websites).toHaveLength(1);
+    await s.owner(s.path, { shared: false }, "PATCH");
+    expect((await s.owner("/api/numbers")).json).toEqual({ websites: [] });
+    await s.owner(s.path, { shared: true }, "PATCH");
 
     // One look a day.
     await s.owner(`${s.path}/read`, {});
