@@ -291,6 +291,35 @@ describe.each([
     expect((await errors())[0].detail).not.toHaveProperty("recording");
   });
 
+  it("tell of every day of the week, also after the clocks changed", async () => {
+    await db.run("UPDATE sites SET timezone = 'America/New_York' WHERE id = 'site'");
+    await settings({});
+    // Half past midnight in New York, on the day after one of 23 hours, and after one of 25.
+    for (const [now, day] of [["2027-03-15T04:30:00Z", "2027-03-14"], ["2027-11-08T05:30:00Z", "2027-11-07"]]) {
+      const last = Array.from({ length: 8 }, (_, i) => new Date(Date.parse(day) + (1 - i) * DAY).toISOString().slice(0, 10));
+      await write(last.map((d) => ({ sql: "INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, loads, left_out, different, shared) VALUES ('site', ?, '', '', '', '', '', '', 5, 1, 1, 1)", params: [d] })));
+      const told = (await report(Date.parse(now))).page_errors!.left_out.map((l) => l.day);
+      expect(told.sort()).toEqual(last.slice(0, 7).sort());
+    }
+  });
+
+  it("search the pageviews only when visitors are compared", async () => {
+    const asked: string[] = [];
+    const first = db.first;
+    db.first = ((sql: string, params?: never) => (asked.push(sql), first.call(db, sql, params))) as Database["first"];
+    const searched = async (now = NOW) => {
+      asked.length = 0;
+      await check(now);
+      return asked.filter((sql) => sql.includes("OFFSET 100000")).length;
+    };
+    rt = { ...rt, db };
+    await write([...visits(5, { error: "e" }), text("e"), ...visits(1, { paid: HOUR })]);
+    expect(await searched()).toBe(0);
+    await write(visits(40, { error: "e" }));
+    expect(await searched(NOW + HOUR)).toBe(1);
+    expect(await searched(NOW + 2 * HOUR)).toBe(0);
+  });
+
   it("leave out excluded pages, say how many were left out, and are gone once turned off", async () => {
     await write([...visits(3, { error: "e" }), ...visits(4, { error: "e", page: "/admin/x" }), ...visits(3, { error: "admin", page: "/admin/y" }), text("e"), text("admin")]);
     await db.run("INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, loads, left_out, different, shared) VALUES ('site', ?, '', '', '', '', '', '', 5, 12, 1, 1)", [new Date(NOW - DAY).toISOString().slice(0, 10)]);

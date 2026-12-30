@@ -123,8 +123,8 @@ If [recordings](session-replay.md) are on and one was running when the error hap
 - Ad blockers stop many ad and analytics scripts on purpose. OpenRev leaves out the best known ones; **Ignore** any other.
 - Screens of [mobile apps](../tracking/mobile-apps.md).
 
-**Limits:** 10 errors per page load, and 50 different errors and 2,000 page loads with one per website and day. What's
-beyond that is left out. The page then says how many and on which days, since problems from those days can be missing.
+**Limits:** 10 errors per page load. Per website and day, 50 different errors, and 2,000 errors in all. An error counts
+once per page load, so a page with 10 different ones uses 10 of the 2,000. What's beyond that is left out. The page then says how many and on which days, since problems from those days can be missing.
 
 Turning it off deletes what was collected. If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also
 has to forward `/js/script.errors.js`.
