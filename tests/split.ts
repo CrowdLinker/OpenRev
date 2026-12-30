@@ -1,6 +1,5 @@
-import { it } from "vitest";
 import type { Database } from "../src/server/db/types";
-import { realPostgresDb, TEST_DATABASE_URL } from "./helpers";
+import { realPostgresDb } from "./helpers";
 
 type Databases = [string, () => Promise<Database>][];
 
@@ -12,8 +11,6 @@ let server = false;
  */
 export function onlyPostgres() {
   server = true;
-  // A file without a single test is an error.
-  if (!TEST_DATABASE_URL) it.skip("needs a PostgreSQL server in TEST_DATABASE_URL", () => {});
 }
 
 /** The databases whose turn it is in this file. */
