@@ -169,6 +169,7 @@ with payments, and not whether an error costs sales.
 Only owners and admins see the message, file and line of an [error on your pages](#errors-on-your-pages), because there can be
 personal data in it that OpenRev doesn't recognize. Viewers see the rest: that a script fails, on which pages, in which
 browsers and for how many visitors. API keys and assistants see what the person who made them sees. The link to a
-recording is there for those who may [watch recordings](session-replay.md). Share links show nothing of errors, also on a demo instance.
+recording is there for those who may [watch recordings](session-replay.md). Share links show nothing of errors. On a demo instance they do, with the texts, and
+browsers can't send any in there.
 
 The API has it as `GET /api/v1/analytics/health`, and the MCP server as `get_site_health`.

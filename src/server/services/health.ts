@@ -682,7 +682,7 @@ function checkSummary(on: boolean, r: CheckState) {
 
 /**
  * What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments.
- * Without `errors`, nothing tells of errors on the pages: that's for share links.
+ * Without `errors`, nothing tells of errors on the pages: that's for share links, but not a demo instance's.
  */
 export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean }) {
   const now = opts.now ?? Date.now();

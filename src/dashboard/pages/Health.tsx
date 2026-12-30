@@ -264,7 +264,7 @@ export function HealthPage() {
       {/* A share link has nothing to turn on. */}
       {(!isPublic || d.site_check.on) && <SiteCheck check={d.site_check} onChange={reload} />}
 
-      {d.page_errors && <PageErrors errors={d.page_errors} onChange={reload} />}
+      {d.page_errors && (!isPublic || d.page_errors.on) && <PageErrors errors={d.page_errors} onChange={reload} />}
 
       {!!d.ignored.length && (
         <details>

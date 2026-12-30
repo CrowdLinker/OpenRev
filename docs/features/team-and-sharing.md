@@ -114,7 +114,7 @@ on where real people are tracked: its share links have five more tabs.
 | Recordings | The list of [recorded visits](session-replay.md), and each one played |
 | Heatmaps | Clicks and scrolling, on a picture of each page ([heatmaps](heatmaps.md)) |
 | Speed | How fast each page loads |
-| Health | What's wrong with the website now and in the last 30 days ([Site Health](site-health.md)) |
+| Health | What's wrong with the website now and in the last 30 days, also [errors on your pages](site-health.md#errors-on-your-pages) ([Site Health](site-health.md)) |
 
 - **Without `DEMO_MODE` these tabs don't exist on a share link.** The server decides: no setting of a website, saved choice of
   tabs or address opens them.
@@ -122,7 +122,7 @@ on where real people are tracked: its share links have five more tabs.
   them (**Settings**). Without the Visitors tab, recordings have no names or emails.
 - The link only reads. It can't delete, export, change a setting or start a check, and one address can fetch 1,200 files of
   recordings and pictures in 10 minutes.
-- Browsers can't send in recordings or page pictures while `DEMO_MODE` is on. Otherwise anyone could put a page of their
+- Browsers can't send in recordings, page pictures or errors on pages while `DEMO_MODE` is on. Otherwise anyone could put a page of their
   own on your demo. So record your made-up visits with `DEMO_MODE` off, on an address only you know, then turn it on.
 - Recorded pages are drawn without styles and fonts from other servers, because a share page may be shown in a frame on any
   website. Pages with their own styles look right: a recording includes the ones your site serves itself.

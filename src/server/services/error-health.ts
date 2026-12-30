@@ -231,7 +231,8 @@ export async function recordingsLeft(db: Database, siteId: string, ids: string[]
 /**
  * What a member may see of errors. Their texts can hold what a visitor typed or who they are, where cleaning doesn't
  * recognize it: like recordings, they're for owners and admins. Everyone else hears that a script fails, where, in which
- * browsers and for how many. Share links show nothing of errors.
+ * browsers and for how many. Share links show nothing of errors, except on a demo instance: there they're made up, and
+ * no browser can send any (recordErrors).
  */
 export interface ErrorAccess {
   texts: boolean;
@@ -242,6 +243,9 @@ export interface ErrorAccess {
 /** What someone with this role sees. Without a role, on a share link, nothing. No API key can watch recordings. */
 export const errorAccess = (role: Role | undefined, site: Site, withKey: boolean): ErrorAccess | undefined =>
   role && { texts: roleAtLeast(role, "admin"), watch: !withKey && (roleAtLeast(role, "admin") || replaySettings(site.settings).viewers) };
+
+/** On a share link: nothing, or on a demo instance all but the link to a recording. */
+export const sharedErrorAccess = (demoMode: boolean): ErrorAccess | undefined => (demoMode ? { texts: true, watch: false } : undefined);
 
 /** An error without what this reader may not see. Before describe(), which says all it's given. */
 export function errorFor<T extends Found>(f: T, may: ErrorAccess & { revenue: boolean }, recordings?: Set<string>): T {

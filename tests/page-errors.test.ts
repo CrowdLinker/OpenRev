@@ -231,6 +231,10 @@ describe.each([
     expect(await reason("ann", [ERROR], { href: "app://com.example/home" })).toMatch(/app_not_allowed|invalid_url/);
     expect(await reason("ann", [ERROR], {}, { userAgent: "Googlebot/2.1" })).toBe("bot");
     expect(await reason("ann", [ERROR], {}, { optedOut: true })).toBe("opted_out");
+    // A demo's share links show the texts to anyone.
+    rt.config.demoMode = true;
+    expect(await reason("ann")).toBe("demo");
+    rt.config.demoMode = false;
     await settings({ excludedPaths: ["/checkout"] });
     expect(await reason("ann")).toBe("excluded");
     await settings({ errors: false });
