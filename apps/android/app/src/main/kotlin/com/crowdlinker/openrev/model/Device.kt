@@ -8,6 +8,7 @@ import android.icu.util.TimeZone
 import android.icu.util.ULocale
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.format.DateFormat
@@ -52,11 +53,27 @@ class DeviceWriting(private val locale: Locale, private val is24Hour: Boolean) :
         return format.format(DateInterval(time(from), time(to)), StringBuffer(), java.text.FieldPosition(0)).toString()
     }
 
-    override fun compact(value: Double): String = CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT).apply {
-        setSignificantDigitsUsed(false)
-        minimumFractionDigits = 0
-        maximumFractionDigits = 1
-    }.format(value)
+    override fun compact(value: Double): String {
+        val format = CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            format.setSignificantDigitsUsed(false)
+            format.minimumFractionDigits = 0
+            format.maximumFractionDigits = 1
+            return format.format(value)
+        }
+        // Android 8 can't be told how many decimals: it makes 20K of 24,500. It does know significant digits, so this takes as many
+        // of them as leave one decimal.
+        format.setSignificantDigitsUsed(true)
+        format.minimumSignificantDigits = 1
+        val point = format.decimalFormatSymbols.decimalSeparator
+        fun write(digits: Int) = format.apply { maximumSignificantDigits = digits }.format(value)
+        return (MOST_DIGITS downTo 2).asSequence().map(::write).firstOrNull { text -> text.substringAfter(point, "").takeWhile(Char::isDigit).length <= 1 } ?: write(1)
+    }
+
+    private companion object {
+        /** Four before the point, as in 9876.5万, and one after it. */
+        const val MOST_DIGITS = 5
+    }
 }
 
 fun Context.formats(): Formats {

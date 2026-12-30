@@ -138,7 +138,7 @@ abstract class DeviceTest {
     /** Scrolls until this is where nothing covers it. */
     protected fun scrollTo(selector: BySelector): UiObject2 {
         repeat(25) {
-            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * 0.76f).toInt())
+            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * 0.72f).toInt())
             lookAnew()
             device.findObjects(selector).firstOrNull { it.visibleCenter.let { spot -> room.contains(spot.x, spot.y) } }?.let { return it }
             swipeUp(0.3f)
