@@ -246,7 +246,8 @@ export function rulesToKeep(robots: Robots, agent: string, path: string): string
   const lines = rulesFor(robots, agent.toLowerCase()).map((r) => `${r.allow ? "Allow" : "Disallow"}: ${r.path}`);
   const text = ["User-agent: *", ...lines].join("\n");
   if (text.length <= 4000) return text;
-  const open = [path, `${path}/`].filter((p) => robotsAllow(robots, agent, p));
+  // A `*` in a rule would open other pages too.
+  const open = path.includes("*") ? [] : [path, `${path}/`].filter((p) => robotsAllow(robots, agent, p));
   return ["User-agent: *", "Disallow: /", ...open.map((p) => `Allow: ${p}$`)].join("\n");
 }
 

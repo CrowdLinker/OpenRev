@@ -120,6 +120,9 @@ describe("the robots.txt that's kept", () => {
     expect(open.length).toBeLessThan(4000);
     expect(["/pricing", "/pricing/", "/pricing/x", "/other"].map((p) => says(open, p))).toEqual([true, true, false, false]);
     expect(says(kept(long("Disallow: /pricing"), "/pricing"), "/pricing")).toBe(false);
+    // Never more than that, also when the page has a wildcard or an end sign in its name.
+    expect(says(kept(long("Disallow: /foo-secret"), "/foo*"), "/foo-secret")).toBe(false);
+    expect(["/a$", "/a$b", "/a"].map((p) => says(kept(long(""), "/a$"), p))).toEqual([true, false, false]);
     expect(says(kept(long("").repeat(3), "/pricing"), "/pricing")).toBe(false);
   });
 });
