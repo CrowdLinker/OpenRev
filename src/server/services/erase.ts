@@ -357,13 +357,17 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `DELETE FROM customers WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [site.id, ...part, ...ownEmails] },
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       own("test_payments"),
-      own("failed_payments"),
+      // First the visits and the visitor, then what's stored for them. On PostgreSQL something can be saved at this very
+      // moment: it holds its visit, or the visitor when the visit is new, so this waits for it. What follows then finds
+      // it, a new visit too.
+      own("sessions"),
+      { sql: `DELETE FROM visitors WHERE site_id = ? AND ${inList("id", part)}`, params: [site.id, ...part] },
+      own("sessions"),
       own("checkout_refs"),
+      own("failed_payments"),
       own("events"),
       { sql: `DELETE FROM installs WHERE site_id = ? AND (${theirs} OR ${inList("app_visitor_id", part)})`, params: [site.id, ...part, ...part] },
-      own("sessions"),
       ...eraseAnswers(site.id, part),
-      { sql: `DELETE FROM visitors WHERE site_id = ? AND ${inList("id", part)}`, params: [site.id, ...part] },
     ]);
     // One that started in between. Without the visit no other can start.
     await deleteVisitorRecordings(rt, site.id, part);
