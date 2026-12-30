@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
  * Beware of comparing buyers with all visitors over old days: the buyers' visits are there, and the others' aren't.
  */
 const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job")[], what: string]> = {
-  "routes/sites.ts": [["recent", "totals"], "visitors online, the install check (also takes a day with totals), and the CSV export: what is left"],
+  "routes/sites.ts": [["recent", "totals"], "visitors online, and the install check (also takes a day with totals)"],
   "routes/stats.ts": [["recent"], "visitors online"],
   "services/ads.ts": [["recent", "totals"], "campaigns without visits in the last 30 days; what a campaign's visits were tagged with is stored apart"],
   "services/ai-pages.ts": [["from", "paid"], "visits and revenue from AI per landing page, with the reads of the same days"],
@@ -28,6 +28,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
   "services/erase.ts": [["job"], "deletes a person's rows, after marking their days to be added up again"],
+  "services/export.ts": [["from"], "downloads of visits and events: what is left, and from which day that is"],
   "services/form-answers.ts": [["recent"], "the visit that an answer comes from. The answer copies its source, so it stays whole when the visit goes"],
   "services/form-results.ts": [["paid"], "which source the sales of people who answered are credited to"],
   "services/health-check.ts": [["recent"], "the daily look: which pages had visits in the last 7 days, and whether the website had any in 30"],
@@ -57,6 +58,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/suggest.ts": [["paid", "recent"], "visits around a payment without a source: what is left"],
   "services/test-checkout.ts": [["recent"], "the visit of a test payment"],
   "services/test-payments.ts": [["recent"], "the visit of a test payment"],
+  "services/timing.ts": [["totals", "from", "paid"], "visitors by weekday and hour, from the hourly totals; from a date with filters"],
   "services/traced.ts": [["paid"], "how much revenue has a source"],
   "services/usage.ts": [["totals"], "pageviews per month"],
   "services/weekly.ts": [["totals", "paid"], "since when there are visits (a day with totals counts too), and the visits of the sales of two weeks and of one source's 12 weeks before; visitors come from the reports in stats.ts"],

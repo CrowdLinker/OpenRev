@@ -2,6 +2,8 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLi
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
+import { AnswerAlert } from "../components/AnswerAlert";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
@@ -24,6 +26,7 @@ import {
   type ProviderInfo,
   type WebhookLeft,
 } from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
@@ -741,6 +744,7 @@ function IntegrationRow({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
       {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
       <ErrorBox error={history.error ?? error} />
@@ -845,7 +849,20 @@ function ConnectModal({
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
@@ -1367,10 +1384,13 @@ const ALERT_TYPE_LABELS: Record<string, string> = {
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
   health: "New problem (Site Health)",
+  answer: "New answer to a form",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
 const REVENUE_ALERT_TYPES = ["payment", "digest"];
+/** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
+const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
 function AlertSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -1386,7 +1406,7 @@ function AlertSettings({ site }: { site: Site }) {
       </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1408,7 +1428,7 @@ function AlertSettings({ site }: { site: Site }) {
                   <div className="text-xs text-zinc-500">
                     {a.enabled ? "Active" : "Paused"} · {a.last_triggered_at ? `last sent ${timeAgo(Number(a.last_triggered_at))}` : "never sent"}
                   </div>
-                  {!canSeeRevenue && REVENUE_ALERT_TYPES.includes(String(a.type)) && (
+                  {!canSeeRevenue && needsRevenue(a) && (
                     <div className="mt-0.5 text-xs text-zinc-500">Only members who can see revenue can change this alert.</div>
                   )}
                   {testResult && testResult.id === a.id && (
@@ -1417,7 +1437,7 @@ function AlertSettings({ site }: { site: Site }) {
                     </div>
                   )}
                 </div>
-                {(canSeeRevenue || !REVENUE_ALERT_TYPES.includes(String(a.type))) && (
+                {(canSeeRevenue || !needsRevenue(a)) && (
                   <>
                     <Button
                       size="sm"
@@ -1530,7 +1550,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         label="Recipients"
         help={
           emailEnabled
-            ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
+            ? type === "answer"
+              ? "Comma-separated. Viewers only get what was answered if the settings of forms let them read single answers."
+              : "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
             : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
@@ -1616,6 +1638,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </Field>
           </div>
         )}
+        {type === "answer" && <AnswerAlert site={site} config={config} onChange={setConfig} />}
         {channelFields[channel]}
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">
@@ -1660,19 +1683,7 @@ function DataSettings({ site }: { site: Site }) {
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>

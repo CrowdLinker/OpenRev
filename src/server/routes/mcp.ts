@@ -15,6 +15,7 @@ import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { getMembership, getSite, proxySiteAccess, proxySitesFor, roleAtLeast, type Access, type Role, type Site } from "../services/sites";
@@ -68,6 +69,12 @@ const TOOLS = [
       required: ["dimension"],
       properties: { ...websiteProp, ...rangeProps, dimension: { type: "string" }, limit: { type: "number" }, sort: { type: "string", enum: ["visitors", "revenue", "conversion_rate"] } },
     },
+  },
+  {
+    name: "get_timing",
+    description:
+      "When people come and buy, and who comes back: visitors and purchases (without renewals) by weekday and hour in the website's timezone, 24 numbers per weekday from midnight on, and new against returning visitors with what they bought. Use it to say when to post, send an email or run an ad. Weekdays aren't in a range equally often: divide by `times` before you compare hours. When `enough` is false, say that it's too early to read a pattern, and don't name a best time.",
+    inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps } },
   },
   { name: "get_realtime", description: "Visitors online right now with their current page, location, source and buyer-intent score.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   {
@@ -173,6 +180,7 @@ const READ_ONLY = new Set([
   ...["list_websites", "get_overview", "get_timeseries", "get_breakdown", "get_realtime", "list_visitors", "get_visitor", "list_payments", "get_ltv"],
   ...["get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
+  "get_timing",
   "get_site_health",
 ]);
 
@@ -242,7 +250,7 @@ async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args):
   if (canSeeRevenue) return result;
   // Without revenue the reports skip payments, and what's left of the revenue fields is removed here (lib/revenue.ts).
   const dimension = name === "get_breakdown" ? String(args.dimension ?? "") : "";
-  return withoutRevenue(result, { purchaseConversion: name === "get_overview" || (name === "get_breakdown" && resolveDimension(dimension) !== "goal") });
+  return withoutRevenue(result, { purchaseConversion: name === "get_overview" || name === "get_timing" || (name === "get_breakdown" && resolveDimension(dimension) !== "goal") });
 }
 
 async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, site: Site, role: Role, canSeeRevenue: boolean): Promise<unknown> {
@@ -260,6 +268,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       if (!dim) throw new Error(`Unknown dimension ${args.dimension}`);
       return { range: rangeInfo(q), ...money, rows: await stats.breakdown(rt.db, q, dim, { limit: Number(args.limit ?? 20), sort: args.sort as never }) };
     }
+    case "get_timing":
+      return { range: rangeInfo(q), ...money, ...(await timingReport(rt.db, q)) };
     case "get_realtime": {
       const r = await stats.realtime(rt.db, site, Date.now(), { revenue: canSeeRevenue });
       return { visitors_online: r.visitors, sessions: r.sessions.slice(0, 50), recent_payments: r.payments, ...money };
