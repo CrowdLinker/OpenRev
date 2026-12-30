@@ -102,7 +102,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       const hours = websites === 1 ? 2 : 5;
       for (let i = 0; i < hours * 6; i++) await start(T + i * 10 * MIN);
       expect([...ran].sort()).toEqual(
-        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
+        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
       );
       for (let i = hours * 6; i < 144; i++) await start(T + i * 10 * MIN);
       expect(Math.max(...counts)).toBeLessThanOrEqual(50);

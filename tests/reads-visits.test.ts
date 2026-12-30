@@ -38,6 +38,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/installs.ts": [["recent"], "which visit led to an install, once, when the app is first opened: what is left; the report reads installs and payments only"],
   "services/match.ts": [["totals", "paid"], "why a payment has no source: the first day comes from the totals too"],
   "services/mrr.ts": [["paid"], "the visits of subscribers"],
+  "services/page-errors.ts": [["recent"], "the visit that an error comes from"],
   "services/payments.ts": [["paid"], "which visit a payment is credited to: the first and last ones of identified people stay"],
   "services/profit.ts": [["totals", "from"], "visitors per channel, source and campaign; from a date per ad group and ad"],
   "services/raw-rows.ts": [["job"], "deletes a day's rows"],

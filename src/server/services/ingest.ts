@@ -12,6 +12,7 @@ import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeP
 import { unnameErased, wasErased } from "./erase";
 import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
+import { adoptErrors, recordErrors } from "./page-errors";
 import { attachVisitorToPayments } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
@@ -51,6 +52,9 @@ export interface IncomingEvent {
   url?: string;
   /** What each page measured (type=speed): services/speed.ts */
   pages?: unknown;
+  /** What failed on the page, and how many more there were (type=errors): services/page-errors.ts */
+  errors?: unknown;
+  left?: unknown;
   // identify
   userId?: string;
   email?: string;
@@ -76,11 +80,13 @@ export interface RequestMeta {
   geo: GeoInfo | null;
   /** True for server-side API calls (skip bot and hostname checks). */
   trusted?: boolean;
+  /** Do Not Track or Global Privacy Control. Only errors ask for it here: the other optional parts have their own requests. */
+  optedOut?: boolean;
 }
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed", "errors"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -192,6 +198,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
     { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_views SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_pictures SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    adoptErrors(site.id, sessionId, owner, visitorId),
     { sql: "UPDATE form_responses SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
@@ -259,6 +266,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
 
   if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
   if (type === "speed") return recordSpeed(rt, site, body, now);
+  if (type === "errors") {
+    if (isApp || !url) return { ok: false, reason: "invalid_url" };
+    return recordErrors(rt, site, body, { url, page: hostname === site.domain ? path : hostname + path, optedOut: meta.optedOut }, now);
+  }
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
   // ---- identity ----------------------------------------------------------
