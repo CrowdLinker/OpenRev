@@ -27,7 +27,7 @@ curl https://analytics.example.com/api/v1/analytics/overview \
 | Website key | `or_` | Website → Settings → API & MCP | One website (inferred). |
 | Account token | `ort_` | Account → Account tokens | Every website you can access — add `websiteId=<id>` to each request. |
 
-Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments and answers to forms, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`, `/tests/{key}/seen`), deleting payments and answers to forms, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
 
 A key reads all that its user may read: also names and emails, and what visitors wrote in [forms](#forms). That includes keys you made before forms existed. Assistants connected by signing in have [permissions for these](../guides/assistants.md#what-an-assistant-can-read) instead.
 
@@ -529,6 +529,21 @@ Goals with visitors, completions, conversion rate and revenue from visitors who 
 The properties sent with a goal, such as the plan of each `trial_started`. `data` lists each property as `key` with its
 `values`: `value`, `completions` and `visitors`, up to 100 values with the most visitors first. It reads the latest
 20,000 completions in the range. A goal without properties, or without completions, gives an empty list.
+
+## Who saw a test
+
+`POST /tests/{key}/seen`: your server tells that a visitor saw a running A/B test. They count once, from the first time.
+
+```json
+{ "openrev_visitor_id": "3cff4252-…", "version": "new" }
+```
+
+`version` is what you showed. It's optional, and compared with the version the visitor should have. On a website without
+cookies, send `openrev_session_id` instead of the visitor. The visitor must have a recorded visit, otherwise `422`. `404`
+means that no test with this key is running.
+
+If the page can say it, that's easier: put `data-openrev-test="pricing-headline:new"` on the part that differs, and leave
+it out for visitors who don't count. The script then tells OpenRev.
 
 ## Notes
 
