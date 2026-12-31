@@ -2,10 +2,11 @@ import { Hono, type Context } from "hono";
 import { VERSION, type AppEnv } from "../context";
 import { TEST_LIMITS, TEST_WEEKS, TestError } from "../../shared/test-rules";
 import type { LiveTests } from "../../shared/tests";
-import { getSite, getSiteCached } from "../services/sites";
-import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
+import { revokeTests, testingAssistants } from "../services/assistants";
+import { changeSettings, getSite, getSiteCached } from "../services/sites";
+import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopProgramTests, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
 import { editKey, editOnPage, linePages, mayEdit } from "../services/test-edit";
-import { tellOwners } from "../services/test-emails";
+import { tellStarted } from "../services/test-emails";
 import { lookBefore } from "../services/test-page";
 import { outcomeOf, testReport } from "../services/test-results";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
@@ -14,7 +15,8 @@ const NOT_FOUND = "Test not found";
 const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
 
 /** Without the stored result: it can tell of sales, and the report says who may see what. */
-const shown = ({ result: _result, ...test }: Test) => test;
+/** Not why it ended: that a test on purchases did harm is about sales. The report says it to whoever may see it. */
+const shown = ({ result: _result, end_reason: _reason, app, ...test }: Test) => ({ ...test, app: app && { name: app.name, looked: !!app.looked } });
 
 /** Says why something isn't possible. */
 async function checked<T>(work: Promise<T>): Promise<NonNullable<T>> {
@@ -99,8 +101,10 @@ export function testRoutes() {
 
   app.get("/", async (c) => {
     const { site, role, canSeeRevenue } = await siteForUser(c, siteId(c));
-    const tests = await listTests(c.get("rt").db, site.id);
-    return c.json({ tests: tests.map((test) => ({ ...shown(test), outcome: outcomeOf(test, canSeeRevenue) })), canEdit: role !== "viewer", limits: { ...TEST_LIMITS, weeks: TEST_WEEKS } });
+    const { db } = c.get("rt");
+    const tests = await listTests(db, site.id);
+    const allowed = role === "viewer" ? 0 : await testingAssistants(db, site.id);
+    return c.json({ assistants: { allowed, personLooks: !!site.settings.personLooks }, tests: tests.map((test) => ({ ...shown(test), outcome: outcomeOf(test, canSeeRevenue) })), canEdit: role !== "viewer", limits: { ...TEST_LIMITS, weeks: TEST_WEEKS } });
   });
 
   app.get("/:testId", async (c) => {
@@ -126,6 +130,21 @@ export function testRoutes() {
     return c.json({ test: shown(await checked(createTest(db, id, await readJson(c), access))) }, 201);
   });
 
+  app.patch("/assistants", async (c) => {
+    const { db, id } = await editor(c);
+    const { personLooks } = await readJson<{ personLooks?: unknown }>(c);
+    if (typeof personLooks !== "boolean") fail(400, "personLooks must be true or false");
+    if ((await changeSettings(db, id, ({ personLooks: _before, ...rest }) => (personLooks ? { ...rest, personLooks } : rest))) === false) fail(409, "The settings changed while saving. Try again");
+    return c.json({ ok: true });
+  });
+
+  // Every test that an assistant started, at once. First none may start another one, or this wouldn't end it.
+  app.post("/stop-assistants", async (c) => {
+    const { db, id } = await editor(c);
+    await revokeTests(db, id);
+    return c.json(await checked(stopProgramTests(db, id).then((stopped) => ({ stopped }))));
+  });
+
   app.patch("/:testId", async (c) => {
     const { db, id, test, access } = await editor(c);
     return c.json({ test: shown(await checked(updateTest(db, id, test, await readJson(c), access))) });
@@ -147,11 +166,7 @@ export function testRoutes() {
     // Also without changes: some could be saved right after this.
     const updatedAt = typeof said === "number" ? said : now.updated_at;
     const started = await checked(startTest(db, id, test, { ...access, lookAt, updatedAt }));
-    if (started.kind === "test") {
-      const { rt, site, name } = mail;
-      const until = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: site.timezone }).format(started.ends_at!);
-      rt.waitUntil(tellOwners(rt, site, { title: `The test “${started.name}” has started`, lines: [`${name} started it. Until ${until}, half of the visitors see the new version. You can stop it at any time.`], path: `/tests/${started.id}` }).catch((err) => console.error("[openrev] telling the owners about a test failed:", err)));
-    }
+    if (started.kind === "test") tellStarted(mail.rt, mail.site, started, mail.name);
     return c.json({ test: shown(started) });
   });
 

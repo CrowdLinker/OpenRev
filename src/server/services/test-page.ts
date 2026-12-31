@@ -1,9 +1,9 @@
 import type { Runtime } from "../context";
-import { onPage } from "../../shared/forms";
 import { samePath, secondPageOf, type FirstPage } from "../../shared/test-rules";
+import { isOnPage } from "../../shared/tests";
 import { checker, isChallenge, isOwnHost } from "./health-check";
 import { oneLine, unlinked } from "../lib/plain";
-import { siteHosts, type Site } from "./sites";
+import { normalizeDomain, siteHosts, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
 import { changeTest, getTest, stopTest, TestChanged, type Test } from "./tests";
 
@@ -96,7 +96,7 @@ async function firstPage(rt: Runtime, site: Site, test: Test, now: number): Prom
      v GROUP BY path, hostname ORDER BY visitors DESC, path, hostname LIMIT 1000`,
     [site.id, now - 7 * 24 * HOUR, now],
   );
-  const found = seen.find((v) => v.hostname && named(site, v.hostname) && onPage({ include: pages, exclude: not }, v.path));
+  const found = seen.find((v) => v.hostname && named(site, v.hostname) && isOnPage({ pages, not }, v.path));
   if (!found) return first ?? { path: ownPage(test) };
   return { path: found.path, ...(isOwnHost(site, found.hostname!) ? {} : { host: found.hostname!.toLowerCase() }) };
 }
@@ -187,15 +187,17 @@ export async function errorOnPage(rt: Runtime, site: Site, path: string, now = D
     if (!test || (test.status !== "live" && test.status !== "kept") || now - (stateOf(test).page_at ?? 0) < LOOK_APART) continue;
     const { page_errors, page_unseen } = stateOf(test);
     const before = page_errors && now - page_errors < 24 * HOUR ? page_errors : null;
-    const ON = "site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND path = ?";
-    const worked = Number((await rt.db.first<{ ts: number | null }>(`SELECT MAX(ts) AS ts FROM events WHERE ${ON} AND status < 400`, [site.id, Math.min(now - HOUR, before ?? now), now, path]))?.ts ?? 0);
+    // Only at the host where the test sends visitors, as when OpenRev looks: another one can have a page with the same path.
+    const host = (test.config.first?.host ?? normalizeDomain(site.domain)).replace(/^www\./, "");
+    const ON = "site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND path = ? AND hostname = ?";
+    const worked = Number((await rt.db.first<{ ts: number | null }>(`SELECT MAX(ts) AS ts FROM events WHERE ${ON} AND status < 400`, [site.id, Math.min(now - HOUR, before ?? now), now, path, host]))?.ts ?? 0);
     const since = before && worked < before ? before : null;
     // Only the errors since it last worked for someone, and only those that weren't told yet.
-    const failed = await rt.db.first<{ n: number; first: number }>(`SELECT COUNT(DISTINCT visitor_id) AS n, MIN(ts) AS first FROM events WHERE ${ON} AND status >= 400`, [site.id, Math.max(worked, now - HOUR, since ?? 0), now, path]);
+    const failed = await rt.db.first<{ n: number; first: number }>(`SELECT COUNT(DISTINCT visitor_id) AS n, MIN(ts) AS first FROM events WHERE ${ON} AND status >= 400`, [site.id, Math.max(worked, now - HOUR, since ?? 0), now, path, host]);
     if (Number(failed?.n ?? 0) < VISITORS) continue;
     // Too early to say it's still so.
     if (since && now - since < TWICE_APART && page_unseen) continue;
-    const elsewhere = !!(await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? AND ts <= ? AND path <> ? AND status < 400 LIMIT 1", [site.id, Number(failed!.first), now, path]));
+    const elsewhere = !!(await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? AND ts <= ? AND path <> ? AND hostname = ? AND status < 400 LIMIT 1", [site.id, Number(failed!.first), now, path, host]));
     try {
       await lookAtSecondPage(rt, site, test, { again: !!since && now - since >= TWICE_APART, elsewhere }, now, opts);
     } catch (err) {

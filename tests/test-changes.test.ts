@@ -58,6 +58,11 @@ it("writes a line that nothing can break out of", () => {
 describe("the link to the editor", () => {
   const go = (address: string, pages: string[] = [], not: string[] = []) => whyNotHere(address, "www.example.com", { pages, not });
 
+  it("leaves a page out in every spelling, like the test itself", () => {
+    for (const path of ["/checkout", "/Checkout", "/checkout/", "/CHECKOUT/pay"]) expect(go(`https://example.com${path}`, [], ["/checkout*"]), path).toContain("isn't one of the test's pages");
+    expect(go("https://example.com/cart", [], ["/checkout*"])).toBeNull();
+  });
+
   it("only opens the website's own pages: it has a key in it", () => {
     for (const address of ["https://example.com/", "https://www.example.com/a?b=c", "https://shop.example.com/a#b"]) expect(go(address), address).toBeNull();
     for (const address of ["https://example.com.evil.test/", "https://evil-example.com/", "https://example.com@evil.test/", "https://a:b@example.com/", "https://evil.test/#example.com"]) expect(go(address), address).toBe("The page must be on example.com");

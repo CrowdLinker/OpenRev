@@ -53,7 +53,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
   <tr>
     <td valign="top">
       <h4>🤖 Ask ChatGPT or Claude</h4>
-      Sign in from your assistant and ask about your numbers. It can only read. AI traffic has its own channel in your reports.
+      Sign in from your assistant and ask about your numbers. It only reads, unless you allow more. AI traffic has its own channel in your reports.
     </td>
     <td valign="top">
       <h4>🩺 What to fix next</h4>
@@ -277,7 +277,7 @@ No access to your checkout code? The tracker can tag Stripe Payment Links, Lemon
 
 ## 🤖 For developers and AI agents
 
-**ChatGPT, Claude and other assistants.** [Paste your instance's `/mcp` address and sign in](docs/guides/assistants.md), then ask *"Which channels brought the most revenue last month?"* or *"Show me the journey of my last 5 customers"*. You choose the websites it can read, and it can't change anything. Other MCP clients use an API key:
+**ChatGPT, Claude and other assistants.** [Paste your instance's `/mcp` address and sign in](docs/guides/assistants.md), then ask *"Which channels brought the most revenue last month?"* or *"Show me the journey of my last 5 customers"*. You choose the websites it can read. It can't change anything unless you allow it. Other MCP clients use an API key:
 
 ```bash
 claude mcp add --transport http openrev https://analytics.example.com/mcp \

@@ -1584,6 +1584,16 @@ CREATE TABLE IF NOT EXISTS test_visitors (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    id: 50,
+    name: "assistants and tests",
+    // assistant_sites.tests: what the assistant may do with A/B tests on the website (lib/test-limits.ts). NULL: nothing.
+    // tests.app: the assistant that made or started it, as JSON. NULL: a person did.
+    sql: `
+ALTER TABLE assistant_sites ADD COLUMN tests TEXT;
+ALTER TABLE tests ADD COLUMN app TEXT;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

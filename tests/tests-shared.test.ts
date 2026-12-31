@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTestKey, isUnit, type LiveTest, murmur3, pickVersion, placeOf, type Version, versionAt, WHOLE } from "../src/shared/tests";
+import { isTestKey, isUnit, isOnPage, type LiveTest, murmur3, pickVersion, placeOf, type Version, versionAt, WHOLE } from "../src/shared/tests";
 
 const HALF: Version[] = [["original", 5000], ["new", 5000]];
 const test: LiveTest = { key: "pricing-headline", kind: "test", versions: HALF, otherwise: "original" };
@@ -9,6 +9,18 @@ const ids = (count: number, from = 1) => Array.from({ length: count }, (_, i) =>
   const next = () => ((x = (Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0), x.toString(16).padStart(8, "0"));
   const hex = next() + next() + next() + next();
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+});
+
+describe("the pages of a test", () => {
+  it("are the ones it names, except those that are left out in any spelling", () => {
+    const shop = { pages: ["/shop*", "/Sale"], not: ["/shop/checkout*", "/shop/caf\u00e9/"] };
+    for (const [path, on] of [["/shop", true], ["/shop/a", true], ["/Sale", true], ["/sale", false], ["/", false], ["/shop/checkout", false], ["/shop/Checkout/pay", false], ["/shop/CAF\u00c9", false], ["/shop/check", true]] as const) expect(isOnPage(shop, path), path).toBe(on);
+    expect(isOnPage({}, "/anything")).toBe(true);
+    expect(isOnPage({ not: ["/checkout"] }, "/Checkout/")).toBe(false);
+    // An address after a # is a second path of the same page.
+    expect(isOnPage({ pages: ["/#/plans"] }, "/", "/#/plans")).toBe(true);
+    expect(isOnPage({ not: ["/#/Plans"] }, "/", "/#/plans")).toBe(false);
+  });
 });
 
 describe("the calculation of a version", () => {

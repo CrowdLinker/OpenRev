@@ -14,7 +14,7 @@ An A/B test shows half of your visitors a new version of a page. After a few wee
 
 ![The form for a new test](../assets/screenshots/test-new.png)
 
-A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other.
+A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other. Pages that you leave out are left out in every spelling, so `/checkout` leaves out `/Checkout/` too.
 
 ### Pick something that people do within a week
 
@@ -45,7 +45,7 @@ When you have no more tests like this, take the line out.
 
 - **Parts in a frame,** such as an embedded video or a booking form, and parts made with web components (shadow DOM).
 - **A text that the page keeps changing itself,** such as a countdown. The check says that the change didn't stay.
-- **A text that a script takes apart later,** such as a headline that a React component animates on scroll. In the first seconds, the old text can come back, and the check may not see it. So scroll and click once in the preview.
+- **Headlines that a script animates,** for example letter by letter. On websites made with React or Vue, the old text can come back, and the check doesn't always see it. Use a second page for these, or change another part.
 - **Pages with a strict content policy** need the line's address in it, and its nonce if the policy asks for one. Ask your developer.
 - **It hasn't been tried on a real iPhone yet.** It's tested with the engines of Chrome, Safari and Firefox.
 
@@ -74,6 +74,10 @@ OpenRev looks at the address where most visitors saw the first page. It opens th
 **When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then only the errors of visitors count. When three of them get one within an hour while other pages work, the owners get an email. If the page still works for nobody 20 minutes later, and three more visitors get an error, the test stops.
 
 The same look comes before the new version is shown to everyone, and goes on for as long as it is. Until you've built the new page in and stopped that, no new test can run on either of the two pages.
+
+### Tests by an assistant
+
+An [assistant](../guides/assistants.md#let-an-assistant-run-ab-tests) can make and start tests too, if you allow it when you connect it. You choose the pages, how many at a time, and for how long. The list says which tests an assistant started, and one button stops them all.
 
 ## The result
 

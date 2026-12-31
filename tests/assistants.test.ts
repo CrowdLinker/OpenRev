@@ -13,6 +13,7 @@ import { identifyVisitor, ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { startOfLocalDay } from "../src/server/lib/time";
 import { getSite, invalidateSite } from "../src/server/services/sites";
+import { createTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -173,7 +174,7 @@ describe("how apps find out where to sign in", () => {
     expect(bad.res.headers.get("www-authenticate")).toMatch(/^Bearer error="invalid_token", resource_metadata=/);
 
     for (const path of ["oauth-protected-resource/mcp", "oauth-protected-resource"]) {
-      expect((await read(path)).json).toMatchObject({ resource: MCP, authorization_servers: [BASE], scopes_supported: ["analytics:read", "people:read", "answers:read"] });
+      expect((await read(path)).json).toMatchObject({ resource: MCP, authorization_servers: [BASE], scopes_supported: ["analytics:read", "people:read", "answers:read", "tests:write"] });
     }
     const server = await read("oauth-authorization-server");
     expect(server.res.headers.get("cache-control")).toBe("no-store");
@@ -308,7 +309,8 @@ describe("attacks on connecting an assistant", () => {
     const form = await withJane();
     const { access } = await connectWith({});
     const tools = (await rpc(access, "tools/list")).json.result.tools as Json[];
-    const args: Record<string, Record<string, unknown>> = { get_breakdown: { dimension: "page" }, get_visitor: { visitor_id: "visitor-jane" }, get_funnel: { funnel_id: "f" }, get_note_effect: { note_id: "n" }, get_form_results: { form_id: form }, get_form_answers: { form_id: form }, get_retention: { group_by: "utm_campaign" }, get_failed_payments: { group_by: "utm_campaign" } };
+    const args: Record<string, Record<string, unknown>> = { get_breakdown: { dimension: "page" }, get_visitor: { visitor_id: "visitor-jane" }, get_funnel: { funnel_id: "f" }, get_note_effect: { note_id: "n" }, get_form_results: { form_id: form }, get_form_answers: { form_id: form }, get_retention: { group_by: "utm_campaign" }, get_failed_payments: { group_by: "utm_campaign" }, get_test: { test: "landing" } };
+    await createTest(rt.db, "shop", { name: "Landing", pages: ["/landing"] }, { revenue: true });
     await rt.db.run("INSERT INTO funnels (id, site_id, name, steps, created_at) VALUES ('f', 'shop', 'F', '[{\"type\":\"page\",\"value\":\"/pricing\"},{\"type\":\"page\",\"value\":\"/\"}]', 0)");
     await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('n', 'shop', ?, 'Launch', 0)", [Date.now()]);
     const refused: string[] = [];

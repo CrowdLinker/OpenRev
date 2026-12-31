@@ -6,10 +6,9 @@
  * Both versions count at the same moment and under the same condition: every part of the test was found, and was what the
  * owner had seen. Otherwise one side would miss visitors that the other has.
  */
-import { onPage } from "../shared/forms";
 import { isOwnPath, type Changes, type PartChange } from "../shared/test-changes";
 import type { TestsHead } from "../shared/tests-line";
-import { isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
+import { isOnPage, isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
 import { change, lookFor, changing, find, isReact, takeBack, watch, type Changing } from "./changes";
 import { pathOf } from "./page";
 
@@ -169,7 +168,7 @@ interface Running extends Changing {
     const path = pathOf(location.pathname);
     return location.hash ? [path, path + location.hash.split("?")[0]] : [path];
   };
-  const isHere = (test: LiveTest) => onPage({ include: test.pages || [], exclude: test.not || [] }, ...paths());
+  const isHere = (test: LiveTest) => isOnPage(test, ...paths());
 
   /** Tests of the page before, whose changes are still there. */
   let left: Running[] = [];

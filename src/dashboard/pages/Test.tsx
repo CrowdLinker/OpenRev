@@ -329,7 +329,8 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
           ["Pages", pagesText(config)],
           ["What decides", config.goal ? `Goal: ${config.goal}` : "Purchases"],
           ["Length", `${config.weeks} weeks`],
-          ...(test.started_at ? [["Started", day(test.started_at, tz)]] : []),
+          ...(test.config.checked ? [["Changes checked", `${day(test.config.checked, tz)}${test.app?.looked ? `, by ${test.app.name}` : ""}`]] : []),
+          ...(test.started_at ? [["Started", `${day(test.started_at, tz)}${test.app ? `, by ${test.app.name}` : ""}`]] : test.app ? [["Made by", test.app.name]] : []),
           ...(test.ended_at ? [["Ended", day(test.ended_at, tz)]] : []),
         ] as [string, ReactNode][])),
   ];

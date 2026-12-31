@@ -53,10 +53,10 @@ describe.each([
     await draft({}, now);
     await startTest(db, "one", id, { revenue: true, lookAt: async () => ({}) }, now);
   };
-  const visit = async (who: string, status: number | undefined, at: number, path = "/pricing-b") => {
+  const visit = async (who: string, status: number | undefined, at: number, path = "/pricing-b", host = "one.com") => {
     vi.setSystemTime(at);
     invalidateSite("one");
-    const result = await ingestEvent(rt, { websiteId: "one", type: "pageview", href: `https://one.com${path}`, visitorId: `visitor-${who}`, sessionId: `session-${who}`, status } as never, { ip: "203.0.113.7", userAgent: UA, geo: null });
+    const result = await ingestEvent(rt, { websiteId: "one", type: "pageview", href: `https://${host}${path}`, visitorId: `visitor-${who}`, sessionId: `session-${who}`, status } as never, { ip: "203.0.113.7", userAgent: UA, geo: null });
     expect(result.ok).toBe(true);
     await Promise.all(waiting.splice(0));
   };
@@ -322,8 +322,33 @@ describe.each([
     await db.run("UPDATE events SET hostname = 'elsewhere.test'");
     opened = [];
     await draft({ name: "Next", pages: ["/next"], changes: { page: "/next-b" } });
-    await call(`/${id}/start`);
-    expect(opened.every((url) => url.startsWith("https://one.com/"))).toBe(true);
+    hosts["one.com"] = { "/next": 200, "/next-b": 200 };
+    expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    expect(opened).toEqual(["https://one.com/next-b"]);
+  });
+
+  it("only listens to visitors at the host where they're sent", async () => {
+    await begin();
+    // OpenRev can't open it, so visitors tell. Another host of the website has a page with the same path, and it's broken.
+    website = { "/pricing": 403, "/pricing-b": 403 };
+    await db.run("UPDATE sites SET settings = REPLACE(settings, '\"tests\":', '\"allowedHostnames\":[\"other.com\"],\"tests\":') WHERE id = 'one'");
+    const round = async (host: string, status: number, at: number) => {
+      for (const who of ["a", "b", "c"]) await visit(`${host.replace(".", "-")}-${who}-${at}`, status, at + who.charCodeAt(0), "/pricing-b", host);
+    };
+    const errors = async () => JSON.parse((await db.first<{ result: string | null }>("SELECT result FROM tests WHERE id = ?", [id]))!.result ?? "{}").page_errors;
+    await visit("fine", 200, START + HOUR, "/");
+    await round("other.com", 404, START + HOUR + 1000);
+    await visit("fine", 200, START + HOUR + 2000, "/");
+    await visit("last", 404, START + HOUR + 3000, "/pricing-b", "other.com");
+    // Not even a look.
+    expect([opened, await errors(), sent]).toEqual([[], undefined, []]);
+    // Here it is broken, and that it works over there changes nothing.
+    await round("one.com", 404, START + 2 * HOUR);
+    await round("other.com", 200, START + 2 * HOUR + 1000);
+    await visit("fine", 200, START + 2 * HOUR + 2000, "/");
+    await visit("last", 404, START + 2 * HOUR + 6 * MIN, "/pricing-b");
+    expect(await errors()).toBeTypeOf("number");
+    expect(sent).toHaveLength(1);
   });
 
   it("starts without being watched when the first page can't be opened either", async () => {

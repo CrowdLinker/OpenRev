@@ -150,6 +150,8 @@ async function newPage(name: Name) {
       };
       look();
     }, { at: 600, ...to });
+    // Always the same visitor, who gets the new version. One in 10,000 would get the original.
+    await context.addCookies([{ name: "openrev_visitor_id", value: "somebody-1", domain: "127.0.0.1", path: "/" }]);
     o.page = await context.newPage();
     await o.page.goto(`http://127.0.0.1:${(http.address() as AddressInfo).port}/#${to.link ?? ""}`);
   };

@@ -13,6 +13,7 @@ import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { ALL_DIMENSIONS } from "../src/server/services/stats";
+import { createTest, startTest, stopTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -315,9 +316,13 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     const tools = (await call("/mcp", { headers: auth, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).json.result.tools as { name: string }[];
     const form = await createForm(rt.db, siteId, { name: "Form", config: { questions: [{ id: "q", type: "short", title: "Why?" }] } });
     await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-rev', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
+    // A test on purchases that stopped itself: why would say how sales went.
+    const test = await createTest(rt.db, siteId, { name: "Prices", pages: ["/pricing"] }, { revenue: true });
+    await startTest(rt.db, siteId, test.id, { revenue: true });
+    await stopTest(rt.db, siteId, test.id, Date.now(), "harm");
     for (const { name } of tools) {
       if (name === "add_note") continue;
-      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name === "get_test_size" ? { goal: "signup" } : name === "get_note_effect" ? { note_id: "note-rev" } : name.startsWith("get_form") ? { form_id: form.id } : {};
+      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name === "get_test_size" ? { goal: "signup" } : name === "get_note_effect" ? { note_id: "note-rev" } : name === "get_test" ? { test: "prices" } : name.startsWith("get_form") ? { form_id: form.id } : {};
       const result = await rpc(name, args);
       if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
@@ -325,6 +330,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       } else {
         expect(result.isError, `${name}: ${result.content[0].text}`).toBeFalsy();
         expectNoRevenue(name, JSON.parse(result.content[0].text));
+        if (name === "get_test" || name === "list_tests") expect(result.content[0].text).not.toMatch(/harm|precaution|much worse/i);
       }
     }
     expect((await rpc("list_visitors", { customers_only: true })).isError).toBe(true);

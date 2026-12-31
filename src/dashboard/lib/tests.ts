@@ -1,4 +1,4 @@
-import { onPage } from "../../shared/forms";
+import { isOnPage } from "../../shared/tests";
 import { plainPath, type TestConfig, type TestKind, type TestStatus } from "../../shared/test-rules";
 
 /** A test or flag, as the server gives it (services/tests.ts). */
@@ -13,9 +13,10 @@ export interface TestItem {
   started_at: number | null;
   ends_at: number | null;
   ended_at: number | null;
-  end_reason: string | null;
   kept_at: number | null;
   updated_at: number;
+  /** The assistant that made or started it. `looked`: it checked the changes itself. Null: a person did. */
+  app: { name: string; looked: boolean } | null;
 }
 
 export interface Difference {
@@ -79,5 +80,5 @@ export function whyNotHere(address: string, domain: string, { pages, not }: Pick
   if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) return "The address must start with https://";
   if (url.username || url.password || (url.hostname !== own && !url.hostname.endsWith(`.${own}`))) return `The page must be on ${own}`;
   const path = plainPath(url.pathname);
-  return onPage({ include: pages, exclude: not }, path, ...(url.hash ? [path + url.hash.split("?")[0]] : [])) ? null : `${path} isn't one of the test's pages. Pick one that is, or change the test's pages first`;
+  return isOnPage({ pages, not }, path, ...(url.hash ? [path + url.hash.split("?")[0]] : [])) ? null : `${path} isn't one of the test's pages. Pick one that is, or change the test's pages first`;
 }
