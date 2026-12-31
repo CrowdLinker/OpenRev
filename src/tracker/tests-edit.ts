@@ -8,7 +8,7 @@
 import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
 import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
-import { change, changing, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
+import { change, changing, dataOf, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
 
 const STYLE = `
 :host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;font:14px/1.45 system-ui,sans-serif;color:#18181b}
@@ -317,7 +317,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       // As it was: that's what visitors will be compared with.
       takeBack(run);
       const place = placeOf(el);
-      const texts = place ? textsOf(el).map((node) => squash(node.data)) : [];
+      const texts = place ? textsOf(el).map((node) => squash(dataOf(node))) : [];
       const start = place ? startOf(el) : "";
       const src = el.localName === "img" ? el.getAttribute("src") : null;
       show();
@@ -329,7 +329,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       const fields = texts.map((was, n) => {
         const now = parts.find((part) => part.is === "text" && part.at.includes(place) && (part.n ?? 0) === n);
         const others = Array.from(d.querySelectorAll(el.localName))
-          .filter((other) => other !== el && textsOf(other)[n] && squash(textsOf(other)[n].data) === was)
+          .filter((other) => other !== el && textsOf(other)[n] && squash(dataOf(textsOf(other)[n])) === was)
           .map(placeOf)
           .filter((other): other is string => !!other);
         const input = h("textarea", { value: now?.to ?? was, maxLength: 1000, "aria-label": "The new text" });

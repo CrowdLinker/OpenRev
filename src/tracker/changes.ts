@@ -38,17 +38,50 @@ export function find(place: string): Element | null {
   return el && mayChange(el.localName) ? el : null;
 }
 
+const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, "data")!;
+/** What a text really says: see `cover`. */
+export const dataOf = (node: Node): string => data.get!.call(node);
+
+/**
+ * React and Vue take over pages that a server has drawn. They then read each text once, and when it isn't what they expect,
+ * they report an error and React draws the page again. So texts that a test changed say what they said before, but only to
+ * scripts that ask for exactly this text or its element. People see the new text, and so do search engines, screen readers
+ * and recordings. It's over when someone sets the text, and for all of them 5 seconds after the page has loaded.
+ */
+let covers: (() => void)[] | null = d.readyState === "complete" ? null : [];
+addEventListener("load", () =>
+  setTimeout(() => {
+    (covers || []).forEach((uncover) => uncover());
+    covers = null;
+  }, 5000),
+);
+function cover(node: Node, names: ("data" | "nodeValue" | "textContent")[], get: () => string) {
+  if (!covers) return;
+  const own = node as Text;
+  const uncover = () => names.forEach((name) => delete (own as Partial<Text>)[name]);
+  for (const name of names)
+    Object.defineProperty(own, name, {
+      configurable: true,
+      get,
+      set(value) {
+        uncover();
+        own[name] = value;
+      },
+    });
+  covers.push(uncover);
+}
+
 /** The pieces of text right in an element. */
-export const textsOf = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data)) as Text[];
+export const textsOf = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash(dataOf(n))) as Text[];
 
 /** How the text of a part begins, without what a test changed in it. */
 export function startOf(el: Element, known?: Changing["known"]): string {
   const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let text = "";
   while (squash(text).length < START && walker.nextNode()) {
-    const { data } = walker.currentNode as Text;
+    const now = dataOf(walker.currentNode);
     const mine = known && known.get(walker.currentNode);
-    text += " " + (mine && mine[0] === data ? mine[1] : data);
+    text += " " + (mine && mine[0] === now ? mine[1] : now);
   }
   return squash(text).slice(0, START).trim();
 }
@@ -72,7 +105,7 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   if (part.is === "text") {
     const node = textsOf(el)[part.n || 0];
     if (!node) return null;
-    const old = node.data;
+    const old = dataOf(node);
     if (isMine(node, old)) return () => {};
     if (!isWas(run, squash(old), part)) return null;
     // Only the characters: the text itself stays, because the page may still hold on to it.
@@ -80,7 +113,9 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
     return () => {
       known.set(node, [next, old, part]);
       node.data = next;
-      undo.push(() => node.data === next && (node.data = old));
+      cover(node, ["data", "nodeValue", "textContent"], () => (dataOf(node) === next ? old : dataOf(node)));
+      cover(el, ["textContent"], () => Array.from(el.childNodes, (child) => (child.nodeType === 8 ? "" : child.textContent)).join(""));
+      undo.push(() => dataOf(node) === next && (node.data = old));
     };
   }
   if (part.is === "picture") {
