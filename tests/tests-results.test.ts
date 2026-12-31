@@ -130,6 +130,18 @@ describe.each([
     expect(await report(END + 31 * DAY)).toMatchObject({ verdict: "none", early: false });
   });
 
+  it("has no winner when refunds turn it around", async () => {
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 60);
+    await buy(1, 100);
+    await settleTests(rt, END + DAY);
+    expect((await report(END + DAY)).verdict).toBe("new");
+    await db.run("DELETE FROM payments WHERE id LIKE '1-%' AND id NOT IN ('1-1', '1-2', '1-3', '1-4', '1-5', '1-6', '1-7', '1-8', '1-9', '1-10', '1-11', '1-12', '1-13', '1-14', '1-15', '1-16', '1-17', '1-18', '1-19', '1-20')");
+    await settleTests(rt, END + 30 * DAY);
+    expect(await report(END + 31 * DAY)).toMatchObject({ verdict: "none", early: false });
+  });
+
   it("doesn't get a winner from refunds", async () => {
     await crowd(0, 3000);
     await crowd(1, 3000);

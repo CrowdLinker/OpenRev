@@ -124,6 +124,6 @@ export function verdictText(verdict: Verdict, n: Numbers, goal: string | null): 
     case "untrusted":
       return problemOf(n) === "wrong"
         ? { answer: "Don't trust this result", advice: "Your pages often showed another version than the visitor should have had. Check how your website picks the version, then make a new test." }
-        : { answer: "Don't trust this result", advice: "One version was counted for far more visitors than the other, and chance doesn't explain that. Often one of them is slower, fails for some visitors or isn't reported everywhere. Fix that, then make a new test." };
+        : { answer: "Don't trust this result", advice: "One version was counted for far more visitors than the other, and chance doesn't explain that. Often one of them is slower, fails for some visitors, sends them back or isn't reported everywhere. Fix that, then make a new test." };
   }
 }
