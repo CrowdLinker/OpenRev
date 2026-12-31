@@ -1,4 +1,5 @@
 import type { FormSettings } from "../../shared/forms";
+import type { LiveTest } from "../../shared/tests";
 import type { Database } from "../db/types";
 import type { ReplaySettings } from "./replay";
 
@@ -23,6 +24,9 @@ export function sharedSections(settings: SiteSettings, demoMode: boolean): Share
     (s) => picked.includes(s) && (demoMode || !DEMO_ONLY.includes(s)) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
   );
 }
+
+/** A test or flag that's on, with what only the server needs. `goal`: null for a purchase. */
+export type StoredTest = LiveTest & { id: string; goal?: string | null };
 
 export interface SiteSettings {
   /** Extra root domains tracked as part of this website (cross-domain tracking). */
@@ -65,6 +69,8 @@ export interface SiteSettings {
   replay?: Partial<ReplaySettings>;
   /** Forms (services/forms.ts): which are live on which pages, and what holds for all of them. */
   forms?: FormSettings;
+  /** The tests and flags that are on (services/tests.ts). */
+  tests?: { live: StoredTest[] };
 }
 
 export interface Site {
@@ -133,6 +139,21 @@ export async function getSiteCached(db: Database, id: string): Promise<Site | nu
 
 export function invalidateSite(id: string) {
   cache.delete(id);
+}
+
+/** Changes a website's settings, over what's stored at that moment. Null when there's no such website; `false` when others kept changing them. */
+export async function changeSettings(db: Database, siteId: string, change: (settings: SiteSettings) => SiteSettings | Promise<SiteSettings>): Promise<SiteSettings | null | false> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [siteId]);
+    if (!stored) return null;
+    const next = await change(parseSettings(stored.settings));
+    const settings = JSON.stringify(next);
+    if (settings === stored.settings || (await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [settings, siteId, stored.settings])).changes) {
+      invalidateSite(siteId);
+      return next;
+    }
+  }
+  return false;
 }
 
 export function normalizeDomain(input: string): string {

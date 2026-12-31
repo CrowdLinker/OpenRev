@@ -24,6 +24,7 @@ import { googleRoutes } from "./routes/google";
 import { isReportPath, REPORT_HEADERS } from "./lib/seller-report";
 import { mcpRoutes } from "./routes/mcp";
 import { formAnswerRoutes } from "./routes/forms";
+import { liveTestRoutes } from "./routes/tests";
 import { publicRoutes } from "./routes/public";
 import { heatmapUploadRoutes } from "./routes/heatmaps";
 import { replayUploadRoutes } from "./routes/replay";
@@ -142,6 +143,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/", publicRoutes());
   app.route("/", replayUploadRoutes());
   app.route("/", formAnswerRoutes());
+  app.route("/", liveTestRoutes());
   app.route("/", heatmapUploadRoutes());
   app.route("/api/v1", v1Routes());
   app.route("/mcp", mcpRoutes());

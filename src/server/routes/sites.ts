@@ -76,6 +76,7 @@ import { deleteSiteRecordings } from "../services/replay";
 import { heatmapRoutes } from "./heatmaps";
 import { eraseRoute } from "./erase";
 import { formRoutes } from "./forms";
+import { testRoutes } from "./tests";
 import { replayRoutes } from "./replay";
 import { publicNumberRoutes } from "./public-numbers";
 import { otherProducts, saveConnection } from "../services/public-numbers";
@@ -442,6 +443,7 @@ export function siteRoutes() {
   app.route("/sites/:siteId/replay", replayRoutes());
   app.route("/sites/:siteId/heatmaps", heatmapRoutes());
   app.route("/sites/:siteId/forms", formRoutes());
+  app.route("/sites/:siteId/tests", testRoutes());
   app.post("/sites/:siteId/erase", async (c) => c.json(await eraseRoute(c, await siteForUser(c, c.req.param("siteId"), "admin"))));
   app.route("/sites/:siteId/costs", costRoutes());
   app.route("/sites/:siteId/installs", installRoutes());
