@@ -154,6 +154,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
   const ready = async () => {
     // Not with waitForFunction: a page's strict policy forbids that.
     await until(() => v.page.evaluate("!!window.openrevTests && !!openrevTests.seen && document.readyState === 'complete' && !document.documentElement.style.opacity").catch(() => false), (got) => expect(got).toBe(true));
+    // A busy browser can take longer than that moment to draw the page for the first time.
+    await v.page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))").catch(() => {});
     await wait(200);
   };
   const event = () => until(() => v.events.filter((e) => e.type === "pageview").length, (got) => expect(got).toBeGreaterThan(0));

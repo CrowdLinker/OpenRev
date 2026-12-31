@@ -151,6 +151,7 @@ A website that tests changes in the browser has one more line in its head. It lo
 - **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. Otherwise the visitor sees the original and isn't counted.
 - **It holds a page back** until the answer is there, for half a second at most, on a visitor's first page with a test. That makes the page slower for both versions, and [page speed](page-speed.md) shows it. On the other pages the file loads once they're done.
 - **Looking at a test isn't a visit.** Whoever opens a preview link, or the link to change a test on the page, isn't tracked and gets no id. A preview lasts until "Close" or until the tab is closed.
+- **A test can send half of the visitors to a second page.** While it runs, keep both pages. If you want to delete or redirect the second one, stop the test first.
 - What it keeps in the tab is in the table below. None of it says who the visitor is.
 
 ## Other browser storage
