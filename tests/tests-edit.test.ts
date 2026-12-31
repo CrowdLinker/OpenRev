@@ -50,7 +50,7 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
         o.said.push(said);
         if (said.key !== KEY) return json({ error: "This link is over. Open the page again from the test in OpenRev" }, 403);
         if (said.changes !== undefined) [o.saved, o.checked] = [said.changes && cleanChanges(said.changes), false];
-        if (said.checked) o.checked = true;
+        if (said.checked) o.checked = JSON.stringify(said.checked) === JSON.stringify(o.saved);
         return json({ name: "Bigger <b>promise</b>", preview: `promise:new:${SECRET}`, changes: o.saved, checked: o.checked } satisfies EditAnswer);
       }
       if (url.pathname === "/api/tests/site") {

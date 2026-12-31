@@ -233,7 +233,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       checks[e.data.size] = e.data;
       [message, bad] = [e.data.problem ?? e.data.note ?? "", !!e.data.problem];
       if (!checks.phone || !checks.laptop || checks.phone.problem || checks.laptop.problem) return draw();
-      call({ checked: true })
+      call({ checked: saved.changes! })
         .then((answer) => {
           saved = answer;
           message = `It works in both sizes. Go back to OpenRev to start the test. ${e.data.note ?? ""}`.trim();
