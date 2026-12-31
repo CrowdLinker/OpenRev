@@ -16,6 +16,10 @@ An A/B test shows half of your visitors a new version of a page. After a few wee
 
 A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other.
 
+### Show the versions in your code
+
+OpenRev can change texts and pictures on your page by itself. For anything else, your own code asks which version a visitor gets: [on a server, in Next.js, at the edge or in the browser](../tracking/tests-in-code.md).
+
 ### Pick something that people do within a week
 
 Safari often forgets a website's visitors after 7 days, and after one day when they come from some ads. Someone who comes back later counts as a new visitor and may see the other version. A real difference then looks smaller than it is, never larger. So a signup is a safer choice than a purchase that people think about for weeks.
@@ -85,7 +89,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 
 A change reaches your website within about 90 seconds. With a larger share, everyone who has it keeps it. Turned off, nobody has it. At most 20 tests and flags can be on at the same time.
 
-A flag has no result. To know what a change brings, make a test.
+Your code asks [whether a visitor has the flag](../tracking/tests-in-code.md). A flag has no result. To know what a change brings, make a test.
 
 ## What visitors and others can see
 

@@ -544,7 +544,8 @@ send it again later with the `timestamp` of when you showed it, up to 30 minutes
 means that no test with this key is running.
 
 If the page can say it, that's easier: put `data-openrev-test="pricing-headline:new"` on the part that differs, and leave
-it out for visitors who don't count. The script then tells OpenRev.
+it out for visitors who don't count. The script then tells OpenRev. [A small file](../tracking/tests-in-code.md) picks the
+version and writes that mark for you.
 
 ## Notes
 

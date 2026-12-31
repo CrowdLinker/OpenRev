@@ -304,7 +304,9 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
   const page = config.pages[0]?.replace(/\*.*/, "") || "/";
   // A draft isn't public, so its link has a secret. A test that's over can't be shown any more.
   const secret = status === "draft" && test.preview ? `:${test.preview}` : "";
-  const link = (version: string) => `https://${domain}${page.startsWith("/") ? page : "/"}#openrev_test=${test.key}:${version}${secret}`;
+  // What the website's own code shows, its server has to know: that part after a # never reaches it.
+  const inCode = !config.changes;
+  const link = (version: string) => `https://${domain}${page.startsWith("/") ? page : "/"}${inCode ? "?" : "#"}openrev_test=${test.key}:${version}${secret}`;
   const rows: [string, ReactNode][] = [
     ["Key in your code", <code key="key" className="code [overflow-wrap:anywhere]">{test.key}</code>],
     ...(flag
@@ -331,7 +333,7 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
       {status !== "ended" && (
         <div>
           <h2 className="text-sm font-medium">See a version yourself</h2>
-          <p className="mb-2 text-xs text-zinc-500">These links show it for one visit, without counting you.{secret && " Only people with the link see a draft."}</p>
+          <p className="mb-2 text-xs text-zinc-500">These links show it {inCode ? "on this page" : "for one visit"}, without counting you.{secret && " Only people with the link see a draft."}</p>
           <div className="flex flex-wrap gap-2">
             {(flag ? [["on", "Turned on"], ["off", "Turned off"]] : [["new", "New version"], ["original", "Original"]]).map(([version, label]) => (
               <CopyButton key={version} text={link(version)} label={`Copy link: ${label}`} />
