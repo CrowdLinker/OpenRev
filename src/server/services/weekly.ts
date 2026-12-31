@@ -1,3 +1,4 @@
+import { AD_CHANNELS } from "../../shared/ads";
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { currencyDigits, fromMinor } from "../lib/currency";
@@ -63,8 +64,8 @@ export function weekLabel(range: ResolvedRange): string {
   return month(from) === month(to) ? `${month(from)} ${from.getUTCDate()}–${to.getUTCDate()}` : `${month(from)} ${from.getUTCDate()} – ${month(to)} ${to.getUTCDate()}`;
 }
 
-/** Channels of ads. A source can have both: "ChatGPT" is the name of its ads (Paid Other) and of its free visits (AI). */
-const PAID = "(s.channel LIKE 'Paid%' OR s.channel = 'Display')";
+/** Visits from ads (shared/ads.ts). A source can have both: "ChatGPT" is the name of its ads (Paid Other) and of its free visits (AI). */
+const PAID = `s.channel IN (${AD_CHANNELS.map((c) => `'${c}'`).join(", ")})`;
 
 /** Both weeks' payments by kind, source, country and landing page, in one read. The same numbers as the dashboard's tables. */
 async function moneyWeeks(db: Database, q: StatsQuery): Promise<Omit<MoneyWeeks, "firstSale">> {

@@ -1,6 +1,7 @@
 import { ArrowLeft, Info, MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
+import { AdMark } from "../components/AdMark";
 import { Badge, Button, Card, cx, Empty, ErrorBox, Loading, Modal, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { ExportAnswers } from "../components/ExportData";
@@ -49,6 +50,7 @@ interface Given {
   completed: boolean;
   path: string | null;
   source: string | null;
+  channel: string | null;
   visitor_id: string;
   answers: { question: string; picked: string[]; score: number | null; text: string | null }[];
 }
@@ -381,7 +383,12 @@ function Answers({ base, canEdit, onDeleted }: { base: string; canEdit: boolean;
                 <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
                   <time dateTime={new Date(r.ts).toISOString()}>{new Date(r.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time>
                   {r.path && <span className="[overflow-wrap:anywhere]">{r.path}</span>}
-                  {r.source && <span>from {r.source}</span>}
+                  {r.source && (
+                    <span>
+                      from {r.source}
+                      <AdMark channel={r.channel} />
+                    </span>
+                  )}
                   {!r.completed && <span>not finished</span>}
                   <Link href={`/visitors/${encodeURIComponent(r.visitor_id)}`} className="text-brand-600 hover:underline dark:text-brand-400">
                     See the visitor

@@ -1,5 +1,10 @@
 # Changelog of openrev-cli
 
+## Not released yet
+
+- `openrev live` and `openrev payments` tell ads from free visits of the same source: "Google · ad". For the payments in
+  `openrev live` it needs an OpenRev newer than 0.5.0.
+
 ## 0.4.0
 
 - `openrev crawls send --ip` also sends the addresses in your access log, so that OpenRev can tell real crawlers from

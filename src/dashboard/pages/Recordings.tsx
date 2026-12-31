@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, CreditCard, DollarSign, MousePointerClick, Play, Target, Trash2, Video, X } from "lucide-react";
 import { lazy, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearch } from "wouter";
+import { AdMark } from "../components/AdMark";
 import { Later } from "../components/Boundary";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
@@ -161,7 +162,11 @@ export function RecordingsPage() {
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-zinc-500">
                     <span>{dateTime(Number(r.started_at), meta.site.timezone)}</span>
                     <span className="flex items-center gap-1">
-                      <Favicon domain={r.referrer_domain as string | null} size={12} /> {String(r.source || "Direct")}
+                      <Favicon domain={r.referrer_domain as string | null} size={12} />
+                      <span>
+                        {String(r.source || "Direct")}
+                        <AdMark channel={r.channel} />
+                      </span>
                     </span>
                     <span className="flex items-center gap-1">
                       <Flag country={r.country as string | null} /> {String(r.city || countryName(r.country as string | null))}
@@ -237,7 +242,10 @@ export function RecordingPage({ id }: { id: string }) {
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-zinc-500">
               <span>{dateTime(Number(r.started_at), meta?.site.timezone)}</span>
-              <span>{String(r.source || "Direct")}</span>
+              <span>
+                {String(r.source || "Direct")}
+                <AdMark channel={r.channel} />
+              </span>
               <span className="flex items-center gap-1">
                 <DeviceIcon device={r.device as string | null} className="h-3.5 w-3.5" /> {[r.browser, r.os].filter(Boolean).join(" · ")}
               </span>

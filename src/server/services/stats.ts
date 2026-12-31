@@ -899,7 +899,7 @@ export async function realtime(db: Database, site: Site, now = Date.now(), opts:
       [site.id, since],
     ),
     db.all<Record<string, unknown>>(
-      `SELECT e.id, e.ts, e.type, e.name, e.path, e.visitor_id, e.session_id, s.country, s.city, s.source, s.referrer_domain, s.device, s.browser
+      `SELECT e.id, e.ts, e.type, e.name, e.path, e.visitor_id, e.session_id, s.country, s.city, s.source, s.channel, s.referrer_domain, s.device, s.browser
        FROM events e JOIN sessions s ON s.id = e.session_id
        WHERE e.site_id = ? AND e.ts > ? ORDER BY e.ts DESC LIMIT 50`,
       [site.id, now - 30 * 60 * 1000],
@@ -907,7 +907,7 @@ export async function realtime(db: Database, site: Site, now = Date.now(), opts:
     withRevenue
       ? db.all<Record<string, unknown>>(
           `SELECT p.id, p.ts, p.type, p.revenue, p.revenue_currency, p.amount, p.currency, p.visitor_id, p.email, p.name, p.provider,
-                  s.country, s.city, s.source, s.referrer_domain
+                  s.country, s.city, s.source, s.channel, s.referrer_domain
            FROM payments p LEFT JOIN sessions s ON s.id = p.touch_session_id
            WHERE p.site_id = ? AND p.ts > ? ORDER BY p.ts DESC LIMIT 20`,
           [site.id, now - 24 * 60 * 60 * 1000],

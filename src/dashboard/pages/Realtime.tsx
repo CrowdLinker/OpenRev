@@ -1,6 +1,7 @@
 import { DollarSign, Download, ExternalLink, Flame, MousePointerClick, Target } from "lucide-react";
 import { lazy, useMemo, useState } from "react";
 import { Link } from "wouter";
+import { AdMark } from "../components/AdMark";
 import { Later } from "../components/Boundary";
 import { MiniBars } from "../components/Chart";
 import { Avatar, Badge, Card, DeviceIcon, Empty, Favicon, Flag, Spinner } from "../components/ui";
@@ -109,7 +110,11 @@ export function RealtimePage() {
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-zinc-500">
                       <span className="flex items-center gap-1">
-                        <Favicon domain={s.referrer_domain} size={12} /> {s.source || "Direct"}
+                        <Favicon domain={s.referrer_domain} size={12} />
+                        <span>
+                          {s.source || "Direct"}
+                          {!isPublic && <AdMark channel={s.channel} />}
+                        </span>
                       </span>
                       <span className="flex items-center gap-1">
                         <Flag country={s.country} /> {s.city || countryName(s.country)} <DeviceIcon device={s.device} className="h-3 w-3" />
@@ -131,7 +136,8 @@ export function RealtimePage() {
                 <DollarSign className="h-4 w-4 shrink-0 text-money-600" />
                 <span className="flex-1 truncate">
                   <b className="text-money-700 dark:text-money-400">{money(Math.abs(Number(p.revenue)), currency)}</b> {p.type === "refund" ? "refund" : "payment"}
-                  {p.source ? ` from ${p.source}` : ""} {p.country ? <Flag country={p.country} /> : null}
+                  {p.source ? ` from ${p.source}` : ""}
+                  {p.source && <AdMark channel={p.channel} />} {p.country ? <Flag country={p.country} /> : null}
                 </span>
                 <span className="shrink-0 text-xs text-zinc-500">{timeAgo(Number(p.ts))}</span>
               </div>

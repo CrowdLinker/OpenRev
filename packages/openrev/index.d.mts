@@ -14,3 +14,4 @@ export function configPath(env: Record<string, string | undefined>, home?: strin
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export function cleanStrings(value: Json): Json;
 export const TRACE_REASONS: Record<string, string>;
+export const AD_CHANNELS: string[];
