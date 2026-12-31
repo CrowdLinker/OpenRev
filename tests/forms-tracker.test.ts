@@ -39,8 +39,9 @@ describe("the files on a visitor's page", () => {
     const size = (file: string, consent = false) => gzipSync(build(file, consent), { level: 9 }).length;
     expect(size("forms")).toBeLessThanOrEqual(6000);
     // Forms added 39 and 66 bytes to 4507 and 5244, and the visit that begins when someone comes back to a tab 169 and 159.
-    expect(size("script")).toBeLessThan(4720);
-    expect(size("script", true)).toBeLessThan(5480);
+    // Where a visitor of a test's second page really came from added 43 and 39.
+    expect(size("script")).toBeLessThan(4763);
+    expect(size("script", true)).toBeLessThan(5519);
   });
 });
 

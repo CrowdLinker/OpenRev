@@ -187,7 +187,7 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 | `type` | all | `pageview`, `goal`, `engagement`, `outbound`, `identify`, `payment`, `speed` or `consent` (the consent build, when the visitor accepts: it carries the new cookie `visitorId` and the current `sessionId`) |
 | `websiteId` | all | `data-website-id` |
 | `href` | all | Full page URL |
-| `referrer` | all | `document.referrer` |
+| `referrer` | all | `document.referrer`. On the second page of a [test in the browser](privacy-and-cookies.md#tests-in-the-browser), the one from before the redirect |
 | `visitorId`, `sessionId` | all | Ids from the cookies. In cookieless mode `visitorId` is `null` and `sessionId` comes from `sessionStorage` |
 | `status` | `pageview` | The HTTP status of the page that was loaded, when the browser tells it. For [Site Health](../features/site-health.md) |
 | `screenWidth`, `language` | all | Used for device type and language |

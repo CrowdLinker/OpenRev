@@ -144,6 +144,14 @@ OpenRev then follows `analytics_storage`. `granted` switches it to cookies, and 
 
 Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A visitor who never accepts counts as new each day, and their later payments can only be linked through the checkout success page, `identify` or their email. Visitors who accept get cookie-mode attribution from the visit where they accepted.
 
+## Tests in the browser
+
+A website that tests changes in the browser has one more line in its head. It loads `/js/script.tests-head.js` and the live tests, and shows each visitor one of the two versions.
+
+- **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. Otherwise the visitor sees the original and isn't counted.
+- **It holds a page back** until the answer is there, for half a second at most, on a visitor's first page with a test. That makes the page slower for both versions, and [page speed](page-speed.md) shows it. On the other pages the file loads once they're done.
+- What it keeps in the tab is in the table below. None of it says who the visitor is.
+
 ## Other browser storage
 
 | Key | Storage | When |
@@ -151,6 +159,8 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 | `openrev_session_id`, `openrev_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
 | `openrev_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
 | `openrev_forms` | `localStorage`, or `sessionStorage` without cookies | Only on websites that show forms: which ones this browser has seen, so that nobody is asked twice, and when it last asked whether there was a sale. Withdrawing consent deletes it |
+| `openrev_late` | `sessionStorage`, also without cookies | Only on websites with [tests in the browser](#tests-in-the-browser): `1` when the test came too late in this tab, so that the rest of the visit shows the original |
+| `openrev_from`, `openrev_arrived` | `sessionStorage`, also without cookies | Only while a test sends a visitor to a second page: the page they came from, and which test and version it is. Both are deleted when the second page has loaded |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
