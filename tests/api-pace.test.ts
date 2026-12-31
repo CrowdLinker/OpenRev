@@ -242,11 +242,26 @@ describe("A pace that requests share", () => {
     vi.setSystemTime(START + 60_000);
     expect(pace.rest()).toBe(0);
 
-    // Never done: it passes like any other work.
+    // Never done: it passes.
     pace.starts();
     pace.starts();
     expect(pace.rest()).toBeGreaterThan(0);
     vi.setSystemTime(START + 120_000);
     expect(pace.rest()).toBe(0);
+  });
+
+  it("keeps what's counted for a query when an earlier one is done late", () => {
+    vi.useFakeTimers({ now: START, toFake: ["Date"] });
+    const pace = createPace(1500);
+    const first = pace.starts();
+    vi.setSystemTime(START + 2000);
+    const second = pace.starts();
+    vi.setSystemTime(START + 2100);
+    const before = pace.rest(0.5);
+    expect(before).toBeGreaterThan(0);
+    pace.worked(20, first);
+    expect(pace.rest(0.5)).toBeGreaterThanOrEqual(before);
+    pace.worked(20, second);
+    expect(pace.rest(0.5)).toBe(0);
   });
 });

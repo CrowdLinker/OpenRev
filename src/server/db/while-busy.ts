@@ -64,13 +64,13 @@ export function paced(db: Database, { pace, again, inTime }: { pace: Pace; again
       const mine = last.then(async () => {
         await rest();
         const before = busyMs();
-        const counted = pace.starts();
+        const started = pace.starts();
         try {
           return await (again ? whileBusy(() => query.apply(db, args)) : query.apply(db, args));
         } finally {
           const ms = busyMs() - before;
           worked += ms;
-          pace.worked(ms, counted);
+          pace.worked(ms, started);
         }
       });
       last = mine.catch(() => {});

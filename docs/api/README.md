@@ -116,8 +116,10 @@ it again.
 
 On Cloudflare D1, a database can only work about half of the time, and refuses everything after that. So on a website with
 [a lot of visits](../self-hosting/cloudflare.md#busy-database), the reports of this API and of the [MCP
-server](#mcp-server) take turns. A long range can take up to a minute, and a report that can't begin within 20 seconds gets
-the `503`. Sending payments, goals and other data doesn't wait for them.
+server](#mcp-server) take turns. A long range can take up to a minute. A request whose reports can't begin within 20 seconds
+is refused: this API answers with the `503`, and the MCP server with a `200` whose result has `isError: true` and says in
+its text how many seconds to wait. The reports of one JSON-RPC batch count as one request. Sending payments, goals and
+other data doesn't wait for reports.
 
 These reports have a header like `Server-Timing: db;dur=1840`: the milliseconds that the database worked for this answer.
 If you ask for several reports, this gets you all of them soonest:
