@@ -18,6 +18,7 @@ import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
 import { goalReached, joinSeen, recordSeen } from "./test-recording";
+import { errorOnPage, mayBeGone } from "./test-page";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
 function imageUrl(value: unknown): string | null {
@@ -443,7 +444,9 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, isApp ? null : pageStatus(body.status)));
+      const status = isApp ? null : pageStatus(body.status);
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, status));
+      if (mayBeGone(site, path, status)) afterCommit = async () => rt.waitUntil(errorOnPage(rt, site, path, now).catch((err) => console.error("[openrev] looking at a test's second page failed:", err)));
       break;
     }
     case "goal": {

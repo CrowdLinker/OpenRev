@@ -206,7 +206,7 @@ export function isOwnHost(site: Site, host: string): boolean {
 }
 
 /** `spent`: the requests of the last 24 hours, which go up. */
-type LookOptions = { deadline: number; pauseMs?: number; spent?: { n: number }; maxBytes?: number };
+type LookOptions = { deadline: number; pauseMs?: number; spent?: { n: number }; maxBytes?: number; /** One more host that counts as the website's own. The caller makes sure that it is. */ host?: string };
 
 /** A client for one look at one website, which holds its limits. */
 export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, opts: LookOptions) {
@@ -223,7 +223,7 @@ export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, 
   };
   const get = async (url: URL): Promise<Outcome> => {
     const safe = publicUrl(url.href);
-    if (!safe || safe.port || !isOwnHost(site, safe.hostname)) return { failed: "elsewhere", url };
+    if (!safe || safe.port || !(isOwnHost(site, safe.hostname) || (opts.host && [opts.host, `www.${opts.host}`].includes(safe.hostname.toLowerCase())))) return { failed: "elsewhere", url };
     const send = rt.openPage ?? (rt.platform === "cloudflare" ? fetchPublic : null);
     if (!send || !allowed(safe)) return { failed: "unsure", url };
     const left = opts.deadline - Date.now();

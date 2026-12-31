@@ -30,6 +30,20 @@ That's also why "it looks like it's winning" is no reason to stop. A test that s
 
 **If the new version does much worse,** the test stops by itself. OpenRev looks once a day, from day 7. Everyone gets the original again, and the owners get an email. That's a precaution, not a result. To go on, make a new test.
 
+### When the new version is a page of its own
+
+A test can send the visitors of the new version to a second page, such as from `/pricing` to `/pricing-b`. OpenRev makes sure that nobody ends up at an error:
+
+- **Before it starts,** OpenRev opens the second page once. If the page doesn't exist, shows an error or leads somewhere else, the test doesn't start.
+- **While it runs,** OpenRev opens it once an hour, and right away when three visitors get an error there within an hour. If the page is gone twice, at least 5 minutes apart, the test stops. So a short outage, such as during an update of your website, doesn't end it. Everyone gets the original again, and the owners get an email. That test has no result.
+- **No other test can use that page,** neither as its own nor as its second page.
+
+OpenRev looks at the address where most visitors saw the first page. It opens the second page also when your robots.txt keeps search engines away from it, because you named that page yourself. When your whole website is down, the test goes on.
+
+**When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then only the errors of visitors count. When three of them get one within an hour while other pages work, the owners get an email. If the page still works for nobody 20 minutes later, and three more visitors get an error, the test stops.
+
+The same look comes before the new version is shown to everyone, and goes on for as long as it is. Until you've built the new page in and stopped that, no new test can run on either of the two pages.
+
 ## The result
 
 A day after the end, OpenRev decides once:
@@ -75,6 +89,6 @@ A flag has no result. To know what a change brings, make a test.
 
 ## What visitors and others can see
 
-While a test or flag is on, its key, its pages and its shares are public, because your website needs them. The key is a short form of the name, so don't put a secret in a name. What you wrote about it, the goal and the numbers aren't public. A draft can only be seen with its link.
+While a test or flag is on, its key, its pages, its shares and what it changes on the page are public, because your website needs them. The key is a short form of the name, so don't put a secret in a name. What you wrote about it, the goal and the numbers aren't public. A draft can only be seen with its link.
 
 Whoever [asks you to delete their data](../tracking/privacy-and-cookies.md) is also deleted from your tests. 30 days after its end, a test keeps only totals.
