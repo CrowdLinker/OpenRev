@@ -174,6 +174,19 @@ describe("Reports of a busy website through the API", () => {
     }
   });
 
+  it("has reports with routes of their own take turns too", async () => {
+    const { get, mcp } = await slowApp({ ms: 10 });
+    for (const path of ["/heatmaps", "/forms", "/analytics/retention"]) {
+      const { res } = await finish(get(path));
+      expect([path, res.status, res.headers.get("Server-Timing")]).toEqual([path, 200, expect.stringMatching(/^db;dur=\d+$/)]);
+    }
+    for (const name of ["get_heatmap", "list_forms", "get_retention"]) {
+      const { res } = await finish(mcp(tool(name)));
+      expect([name, res.headers.get("Server-Timing")]).toEqual([name, expect.stringMatching(/^db;dur=\d+$/)]);
+      expect(((await res.json()) as { result: { isError?: boolean } }).result.isError).toBeUndefined();
+    }
+  });
+
   it("doesn't let writes wait", async () => {
     const { get, post, mcp } = await slowApp({ ms: 1000 });
     const reports = Promise.all(REPORTS.map((path) => get(`${path}?period=30d`)));

@@ -34,6 +34,7 @@ import { proxySitesFor, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { addV1FormRoutes } from "./forms";
+import { addV1HeatRoutes } from "./heatmaps";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
@@ -437,6 +438,7 @@ export function v1Routes() {
 
   addV1CostRoutes(app, { site, query, ok });
   addV1FormRoutes(app, { member, ok });
+  addV1HeatRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

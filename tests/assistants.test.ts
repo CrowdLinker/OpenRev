@@ -11,7 +11,8 @@ import { recordAnswer } from "../src/server/services/form-answers";
 import { createForm, updateForm } from "../src/server/services/forms";
 import { identifyVisitor, ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
-import { getSite } from "../src/server/services/sites";
+import { startOfLocalDay } from "../src/server/lib/time";
+import { getSite, invalidateSite } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -275,6 +276,13 @@ describe("attacks on connecting an assistant", () => {
     await identifyVisitor(rt, site, { visitorId: "visitor-jane", userId: "user-4711", name: "Jane Doe", email: "jane@buyer.example", image: null, props: {} });
     await recordPayment(rt, site, { provider: "stripe", transactionId: "tx_secret", type: "new", amount: 5000, currency: "USD", visitorId: "visitor-jane", customerId: "cus_secret", subscriptionId: "sub_secret", interval: { interval: "month", count: 1 }, email: "jane@buyer.example", name: "Jane Doe", description: "Invoice for Jane" } as unknown as Parameters<typeof recordPayment>[2]);
     await recordCrawls(rt.db, site, [{ path: "/invite/jane@buyer.example", userAgent: "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", timestamp: Date.now() - 3_600_000 }]);
+    // A heatmap of the page with her address.
+    await rt.db.run("UPDATE sites SET settings = '{\"replay\":{\"heatmaps\":true}}' WHERE id = 'shop'");
+    invalidateSite("shop");
+    const today = startOfLocalDay(site.timezone, Date.now());
+    for (const [kind, target, n] of [["view", "", 1], ["depth", "10", 1], ["click", "#buy@0.0/1.1", 3]]) {
+      await rt.db.run("INSERT INTO heat_totals (site_id, day, path, device, kind, target, buyers, others) VALUES ('shop', ?, '/invite/jane@buyer.example', 'desktop', ?, ?, ?, 0)", [today, kind, target, n]);
+    }
     // Jane's next bill failed, in the campaign with her address.
     await rt.db.run(
       `INSERT INTO failed_payments (id, site_id, integration_id, provider, payment_id, kind, status, counts, amount, currency, value, value_currency, reason, attempts,
@@ -322,6 +330,10 @@ describe("attacks on connecting an assistant", () => {
     expect(stay.rows).toEqual(expect.arrayContaining([expect.objectContaining({ value: "[email]", customers: 1 })]));
     // The page that an AI read has her address in it.
     expect((await tool(access, "get_crawlers", { period: "30d" })).ai_pages.rows.map((p: Json) => p.path)).toEqual(["/invite/[email]"]);
+
+    // So does the page with a heatmap. Its numbers need no box.
+    expect((await tool(access, "get_heatmap")).pages).toEqual([{ path: "/invite/[email]", page_views: 1, few: true }]);
+    expect(await tool(access, "get_heatmap", { path: "/invite/jane@buyer.example" })).toMatchObject({ path: "/invite/[email]", page_views: { all: 1, buyers: 1 }, clicks: { all: 3, places: [{ place: "#buy@0.0/1.1", all: 3, buyers: 3 }] } });
 
     // What's missing is said, not shown as empty.
     const payments = await tool(access, "list_payments", { period: "30d" });

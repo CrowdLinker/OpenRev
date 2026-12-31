@@ -55,6 +55,8 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
   isn't included.
 - The numbers you can see there: visitors, revenue, and how many people picked each answer in your forms. If you can't
   see revenue on a website, the assistant can't either.
+- The [numbers behind your heatmaps](../features/heatmaps.md#in-the-api-and-for-assistants), if you can see heatmaps
+  there: how far people scroll, and where they click. It gets no pictures of your pages and no recordings.
 - **Names, emails and single visitors**, only if you tick that box: who visited, who paid, and what each of them did.
   Without it, the assistant gets payments without the buyer, and `[email]` in place of any email address.
 - **Written answers**, only if you tick that box: what people wrote in your [forms](../features/forms.md), word for word.

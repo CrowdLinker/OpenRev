@@ -378,6 +378,20 @@ export function openApiSpec(base: string) {
           responses: ok("Deleted"),
         },
       },
+      "/heatmaps": {
+        get: {
+          summary: "Heatmap totals: the pages that were measured, or one page's clicks and scrolling",
+          description:
+            "Without `path`, `pages` lists up to 100 pages with their page views. With it, the totals of that page on one device, up to 20 places of each kind. `few` is true under 50 page views. On busy websites only a share of the visits is measured. `buyers` is left out for keys that can't see revenue. Viewers get a 403 unless the website's settings let them see heatmaps. While heatmaps are off, `on` is false and `message` says so.",
+          parameters: [
+            { name: "path", in: "query", schema: { type: "string" }, description: "The page, such as /pricing." },
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"], default: "desktop" }, description: "With `path`: which device." },
+            ...rangeParams.slice(0, 3),
+            websiteId,
+          ],
+          responses: ok("Pages, or one page's totals"),
+        },
+      },
       "/goals": {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
