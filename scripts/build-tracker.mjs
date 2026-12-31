@@ -31,7 +31,7 @@ for (const v of variants) {
 }
 
 // Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
-for (const name of ["speed", "replay", "heatmap", "forms", "errors"]) {
+for (const name of ["speed", "replay", "heatmap", "forms", "errors", "tests"]) {
   // The forms' styles need Chrome 87 or Safari 14.1 anyway (`inset`), so newer code shuts nobody out and is smaller.
   const target = [name === "forms" ? "es2020" : "es2017"];
   const file = `script.${name}.js`;

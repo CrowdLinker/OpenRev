@@ -13,6 +13,7 @@ import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
+import { recordServerSeen } from "../services/test-recording";
 import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
@@ -490,6 +491,19 @@ export function v1Routes() {
       fail(422, result.reason === "unknown_visitor" ? "No visit recorded for this visitor yet — make sure the tracking script runs before sending server-side goals." : result.reason);
     }
     return c.json({ status: "success", data: { name, visitor_id: visitorId } }, 201);
+  });
+
+  // A server that shows a test's versions itself, where the page can't say so (data-openrev-test).
+  app.post("/tests/:key/seen", async (c) => {
+    const s = await site(c, "admin");
+    const body = await readJson(c);
+    const visitorId = visitorFrom(body);
+    const sessionId = isValidClientId(body.openrev_session_id) ? body.openrev_session_id : null;
+    if (!visitorId && !sessionId) fail(422, "`openrev_visitor_id` (or `visitor_id`) is required, or `openrev_session_id` on a website without cookies");
+    const result = await recordServerSeen(c.get("rt"), s, { key: c.req.param("key"), version: typeof body.version === "string" ? body.version : null, visitorId, sessionId });
+    if (result.ok) return c.json({ status: "success" }, 201);
+    if (result.reason === "no_test") fail(404, "No test with this key is running");
+    fail(422, "No visit recorded for this visitor yet. Send it again after their first pageview, or let the page say it with data-openrev-test");
   });
 
   app.get("/goals", async (c) => {

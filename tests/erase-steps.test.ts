@@ -1,3 +1,4 @@
+import { createTest, startTest } from "../src/server/services/tests";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -23,8 +24,10 @@ const STRIPE = { apiKey: "rk_live_x", webhookSecret: "whsec_x" };
 /** Everything a visitor id or something the person wrote is stored in, but test payments: those may keep the ids of the test for 30 days. */
 const TABLES = [
   "visitors", "sessions", "events", "payments", "customers", "checkout_refs", "payment_links", "installs",
-  "failed_payments", "replay_recordings", "heat_views", "heat_pictures", "form_responses", "form_answers", "error_visits", "error_days",
+  "failed_payments", "replay_recordings", "heat_views", "heat_pictures", "form_responses", "form_answers", "error_visits", "error_days", "test_visitors",
 ];
+/** A test's visitors have no website of their own. */
+const ROWS: Record<string, string> = { test_visitors: "SELECT v.unit AS visitor_id, v.goal_at FROM test_visitors v JOIN tests t ON t.id = v.test_id WHERE t.site_id = ?" };
 
 /**
  * Someone is erased while something of theirs is being stored: at every step of storing it, the whole erase runs. And
@@ -59,7 +62,12 @@ describe.each(split([
     site = (await getSite(db, id))!;
     formId = (await createForm(db, id, { name: "Heard", config: { questions: [{ id: "more", type: "long", title: "Anything else?" }] } })).id;
     await updateForm(db, id, formId, { status: "live" });
+    const startNew = async (name: string, pages: string[]) => startTest(db, id, (await createTest(db, id, { name, goal: "signup", pages }, { revenue: true })).id, { revenue: true });
+    await startNew("Seen", ["/seen"]);
+    await startNew("New", ["/new"]);
+    site = (await getSite(db, id))!;
     await send();
+    await send({ type: "tests", tests: { seen: null } });
     await send({ type: "identify", userId: "usr-jane", email: JANE, props: { name: "Jane Doe" } });
     await pay("tx-1");
     await db.run("DELETE FROM failed_payments");
@@ -99,6 +107,7 @@ describe.each(split([
     "a goal": () => send({ type: "goal", name: "signup" }),
     "a click on a link": () => send({ type: "outbound", url: "https://other.example/" }),
     "an error on a page": () => send({ type: "errors", errors: [{ kind: "error", message: "No cart for Jane", file: "https://example.com/shop.js", line: 7 }] }),
+    "a test that they saw": () => send({ type: "tests", tests: { new: null } }),
     "a success page": () => send({ type: "payment", ref: "cs_jane" }),
     "a success page with an email": () => send({ type: "payment", email: JANE }),
     "identify in the browser": () => send({ type: "identify", userId: "usr-jane", email: JANE, props: { name: "Jane Doe" } }),
@@ -125,6 +134,9 @@ describe.each(split([
   /** What changes nothing in those tables when Jane is known already. */
   const SAME = ["a form that's shown", "identify on a server*"];
 
+  /** What one call stores. */
+  const ONE = ["a test that they saw"];
+
   /** Runs `first`, and at its database call number `step` all of `second`. False when it has fewer calls. */
   const during = async (first: () => Promise<unknown>, second: () => Promise<unknown>, step: number) => {
     let calls = 0;
@@ -147,7 +159,7 @@ describe.each(split([
     return ran;
   };
 
-  const rows = async () => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, await db.all<Record<string, unknown>>(`SELECT * FROM ${t} WHERE site_id = ?`, [site.id])]))) as Record<string, Record<string, unknown>[]>;
+  const rows = async () => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, await db.all<Record<string, unknown>>(ROWS[t] ?? `SELECT * FROM ${t} WHERE site_id = ?`, [site.id])]))) as Record<string, Record<string, unknown>[]>;
 
   /**
    * What's left of someone who was erased, as table.column. A visit that goes on, or a new one, is a new visitor's.
@@ -194,7 +206,7 @@ describe.each(split([
         expect(found, `${when}, at step ${step}`).toEqual([]);
         if (!name.endsWith("*")) expect(alone, `a visitor without a visit: ${when}, at step ${step}`).toBe(false);
       }
-      expect(step, when).toBeGreaterThan(1);
+      expect(step, when).toBeGreaterThan(ONE.includes(name) ? 0 : 1);
       expect(step, when).toBeLessThan(100);
     }
   });

@@ -18,6 +18,7 @@ For each visit, OpenRev records:
 | Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
 | Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
 | Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week (two at most, if the server falls behind; less with a shorter `RETENTION_DAYS`), then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
+| A/B tests (only while one runs) | Which version of a page a visitor saw, when they saw it first and when they reached the test's goal. One line per visitor and test, or per visit where there are no cookies. |
 | Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
 | Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
 
@@ -151,6 +152,7 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 | `openrev_session_id`, `openrev_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
 | `openrev_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
 | `openrev_forms` | `localStorage`, or `sessionStorage` without cookies | Only on websites that show forms: which ones this browser has seen, so that nobody is asked twice, and when it last asked whether there was a sale. Withdrawing consent deletes it |
+| `openrev_tests` | `sessionStorage` | Only on pages with an A/B test: which tests were already counted in this tab, each with a number from 0 to 9,999 that decides the visitor's version. Their id can't be calculated from it |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
