@@ -3,11 +3,11 @@ import { TEST_WEEKS } from "../../shared/test-rules";
 import type { TestLimits } from "../lib/test-limits";
 import { PageList } from "./PageList";
 
-/** One box to tick, with a sentence about it. */
-export function Tick({ checked, onChange, label, children }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; children?: ReactNode }) {
+/** One box to tick, or one of several to choose from, with a sentence about it. */
+export function Tick({ radio, checked, onChange, label, children }: { radio?: boolean; checked: boolean; onChange: (v: boolean) => void; label: ReactNode; children?: ReactNode }) {
   return (
     <label className="flex cursor-pointer items-start gap-3 text-sm">
-      <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type={radio ? "radio" : "checkbox"} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span className="min-w-0 flex-1">
         <span className="block font-medium break-words">{label}</span>
         {children && <span className="block text-xs text-zinc-500">{children}</span>}
@@ -29,12 +29,14 @@ export function TestPermission({ sites, picked, onPick, limits, onChange }: { si
           ))}
         </div>
       )}
-      <Tick checked={limits.create} onChange={(create) => set({ create })} label="Make drafts of tests">
-        Visitors don't see a draft.
-      </Tick>
-      <Tick checked={limits.start} onChange={(start) => set({ start })} label="Start tests that it checked itself, and stop them">
-        Half of the visitors then see its new version, without anyone else looking first. The owners get an email. It can't pick a winner: OpenRev decides, at the planned end.
-      </Tick>
+      <div className="space-y-3" role="radiogroup" aria-label="What it may do">
+        <Tick radio checked={!limits.start} onChange={() => set({ start: false })} label="Drafts only">
+          Visitors don't see a draft. You look at it, and start it yourself.
+        </Tick>
+        <Tick radio checked={limits.start} onChange={() => set({ start: true })} label="Drafts, and start and stop those it checked itself">
+          Half of the visitors then see its new version, without anyone else looking first. The owners get an email. It can't pick a winner: OpenRev decides, at the planned end.
+        </Tick>
+      </div>
       <PageList label="Only on these pages" help="One per line, such as /landing or /blog/*. A * alone is every page." example={"/landing\n/blog/*"} value={limits.pages} onChange={(pages) => set({ pages })} />
       <PageList label="Never on these pages" help="A suggestion: where a mistake would cost the most. Change it as you like." value={limits.not} onChange={(not) => set({ not })} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

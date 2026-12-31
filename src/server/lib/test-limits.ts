@@ -10,8 +10,9 @@ export interface TestLimits {
   pages: string[];
   /** Never on these pages. */
   not: string[];
-  /** Whether it may make drafts, and whether it may start and stop tests. At least one of them. */
+  /** It may make drafts. Always: without it, there's no permission. */
   create: boolean;
+  /** It may also start and stop the tests it made. */
   start: boolean;
   /** How many of its tests may run at the same time. */
   live: number;
@@ -31,11 +32,14 @@ export const isStopReason = (v: unknown): v is StopReason => typeof v === "strin
 
 /** Drafts one program can leave behind on a website: there's room for 200 tests, and people need some too. */
 export const MAX_PROGRAM_DRAFTS = 20;
+/** Tests one program can start on a website within so many days, also when it stops them again. */
+export const MAX_STARTS = 10;
+export const STARTS_DAYS = 7;
 
 export function cleanLimits(input: unknown): TestLimits {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new TestError("Say what it may do with tests");
   const { pages, not, create, start, live, weeks } = input as Record<string, unknown>;
-  if (typeof create !== "boolean" || typeof start !== "boolean" || !(create || start)) throw new TestError("Choose whether it may make tests, start them, or both");
+  if (create !== true || typeof start !== "boolean") throw new TestError("Choose whether it may only make drafts, or also start and stop its tests");
   const whole = (v: unknown, min: number, max: number, what: string) => {
     if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new TestError(`${what} must be a whole number from ${min} to ${max}`);
     return v;

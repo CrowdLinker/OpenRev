@@ -260,18 +260,22 @@ const QUERIES = 20;
 export async function settleTests(rt: Runtime, now = Date.now()): Promise<typeof UNFINISHED | void> {
   const began = Date.now();
   let failed: unknown;
-  for (const { site_id, test } of await testsToSettle(rt.db, now)) {
-    const what = dueFor(test, now);
-    const page = pageDue(test, now);
-    if (!what && !page) continue;
+  const all = await testsToSettle(rt.db, now);
+  // Second pages first: visitors are being sent there, and a large test can take several rounds.
+  const work = [...all.filter(({ test }) => pageDue(test, now)).map((t) => ({ ...t, page: true })), ...all.map((t) => ({ ...t, page: false }))];
+  for (const { site_id, test: listed, page } of work) {
+    if (!page && !dueFor(listed, now)) continue;
     if (queriesLeft(rt) < QUERIES || Date.now() - began > 20_000) return UNFINISHED;
     try {
       const site = await getSite(rt.db, site_id);
-      if (site && what && !(await settle(rt, site, test, what, now))) return UNFINISHED;
-      if (site && page) {
-        const after = what ? await getTest(rt.db, site_id, test.id, now) : test;
-        if (after && pageDue(after, now)) await lookAtSecondPage(rt, site, after, null, now);
+      if (page) {
+        if (site) await lookAtSecondPage(rt, site, listed, null, now);
+        continue;
       }
+      // The look may have changed it.
+      const test = pageDue(listed, now) ? await getTest(rt.db, site_id, listed.id, now) : listed;
+      const what = test && dueFor(test, now);
+      if (site && what && !(await settle(rt, site, test, what, now))) return UNFINISHED;
     } catch (err) {
       // One that fails doesn't hold up the others.
       if (!(err instanceof TestChanged)) failed ??= err;

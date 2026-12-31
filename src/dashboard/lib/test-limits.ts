@@ -14,7 +14,6 @@ export interface TestLimits {
 export const SUGGESTED: TestLimits = { pages: [], not: ["/checkout*", "/cart*", "/login*", "/signin*", "/pricing*"], create: true, start: false, live: 1, weeks: TEST_WEEKS.max };
 
 /** The limits in one line, such as for the list of assistants. */
-export function limitsText({ pages, not, create, start, live, weeks }: TestLimits): string {
-  const may = create && start ? "Makes and starts tests" : create ? "Makes drafts of tests" : "Starts tests";
-  return `${may} on ${pages.includes("*") ? "every page" : pages.join(", ")}${not.length ? `, never on ${not.join(", ")}` : ""}${start ? `. At most ${live} at a time, for up to ${weeks} weeks each` : ""}.`;
+export function limitsText({ pages, not, start, live, weeks }: TestLimits): string {
+  return `${start ? "Makes and starts tests" : "Makes drafts of tests"} on ${pages.includes("*") ? "every page" : pages.join(", ")}${not.length ? `, never on ${not.join(", ")}` : ""}${start ? `. At most ${live} at a time, for up to ${weeks} weeks each` : ""}.`;
 }

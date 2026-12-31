@@ -85,8 +85,8 @@ What the assistant reads goes to the company that runs it. Their terms say what 
 An assistant can have an idea for a page, make an [A/B test](../features/tests.md) of it, and start it. That's off until you
 tick **Make and run A/B tests**. You need to be an owner or admin of the website. You set:
 
-- **Drafts, or also starting them.** With drafts only, you look at each one and start it yourself. If it may start tests, it
-  also checks its changes itself, on a phone and on a computer. Half of your visitors then see something that no person has
+- **Drafts only, or also starting them.** With drafts only, you look at each one and start it yourself. If it may start its
+  tests, it also checks its changes itself, on a phone and on a computer. Half of your visitors then see something that no person has
   looked at.
 - **Only on these pages.** At least one, such as `/landing` or `/blog/*`.
 - **Never on these pages.** OpenRev suggests checkout, cart, sign-in and prices, where a mistake costs the most.
@@ -95,7 +95,8 @@ tick **Make and run A/B tests**. You need to be an owner or admin of the website
 ![What an assistant may do with tests](../assets/screenshots/assistant-tests.png)
 
 OpenRev checks this on every call. The assistant can't change its limits, can't send visitors to a second page, can't turn
-on [flags](../features/tests.md#feature-flags), and can't touch tests of other people or assistants.
+on [flags](../features/tests.md#feature-flags), and can't start or stop tests of people or other assistants. It can start at most 10 tests
+on a website within 7 days, so that a page doesn't change all the time.
 
 **It can't pick a winner.** Every test runs until its planned end, and then OpenRev decides. An assistant can stop its own
 test early for four reasons: the new version is broken, the page has changed, someone asked for it, or a limit was reached

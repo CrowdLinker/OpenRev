@@ -36,6 +36,7 @@ describe("the limits of a permission", () => {
       [{ ...LIMITS, pages: [] }, "Name at least one page"],
       [{ ...LIMITS, pages: ["landing"] }, "start"],
       [{ ...LIMITS, pages: undefined }, "page"],
+      [{ ...LIMITS, create: false }, "Choose whether"],
       [{ ...LIMITS, create: false, start: false }, "Choose whether"],
       [{ ...LIMITS, start: "yes" }, "Choose whether"],
       [{ ...LIMITS, live: 0 }, "at the same time"],
@@ -195,7 +196,7 @@ describe.each([
     expect(await wrong({}, "bob", ["blog"])).toContain("picked");
     expect(await wrong({ sites: [] })).toContain("Choose a website");
     expect(await wrong({ pages: [] })).toContain("Name at least one page");
-    expect(await wrong({ create: false, start: false })).toContain("Choose whether");
+    expect(await wrong({ create: false })).toContain("Choose whether");
     expect(await db.all("SELECT id FROM assistants")).toEqual([]);
     const token = await connect({ sites: ["shop"] });
     expect(await tool(token, "create_test", { websiteId: "blog", name: "Landing", pages: ["/landing"], weeks: 2 })).toBe("not_allowed");
@@ -257,14 +258,40 @@ describe.each([
     expect(await status(id)).toBe("live");
   });
 
-  it("can be allowed to make drafts only, or to start only", async () => {
-    const drafts = await connect({ start: false });
-    const made = await make(drafts);
-    expect(await start(drafts, made)).toBe("not_allowed");
-    expect(await tool(drafts, "stop_test", { test: made.test.id, why: "asked" })).toBe("not_allowed");
-    const starts = await connect({ create: false });
-    expect(await make(starts, { name: "Other" })).toBe("not_allowed");
-    expect((await start(starts, made)).test.status).toBe("live");
+  it("can be allowed to make drafts only", async () => {
+    const token = await connect({ start: false });
+    const made = await make(token);
+    expect(await start(token, made)).toBe("not_allowed");
+    expect(await tool(token, "stop_test", { test: made.test.id, why: "asked" })).toBe("not_allowed");
+    // A person starts it. Then it's theirs: the assistant's name goes, and it can't stop it.
+    expect((await tests(`/${made.test.id}/start`, { method: "POST" })).json.test).toMatchObject({ status: "live", app: null });
+    expect(await tool(token, "stop_test", { test: made.test.id, why: "asked" })).toBe("not_yours");
+  });
+
+  it("starts only what it made itself", async () => {
+    const [ann, bob] = [await connect(), await connect({}, "bob")];
+    // Someone still writes this one.
+    const draft = await createTest(db, "shop", { name: "By a person", pages: ["/landing"], changes: PARTS }, { revenue: true });
+    expect(await start(ann, { test: draft }, { looked_at: BOTH })).toBe("not_yours");
+    expect((await getTest(db, "shop", draft.id))).toMatchObject({ status: "draft", config: { checked: null } });
+    // The same app, connected by someone else.
+    expect(await start(bob, await make(ann))).toBe("not_yours");
+  });
+
+  it("can't start and stop all day", async () => {
+    const token = await connect();
+    const round = async (n: number) => {
+      const answer = await begin(token, { name: `Round ${n}` });
+      if (typeof answer !== "string") await tool(token, "stop_test", { test: answer.test.id, why: "broken" });
+      return answer;
+    };
+    for (let n = 0; n < 10; n++) expect((await round(n)).test?.status, String(n)).toBe("live");
+    expect(await round(10)).toBe("too_many_live");
+    // A person still can, and a week later so can it.
+    const mine = await createTest(db, "shop", { name: "By a person", pages: ["/a"] }, { revenue: true });
+    expect((await startTest(db, "shop", mine.id, { revenue: true }))!.status).toBe("live");
+    await db.run("UPDATE tests SET started_at = started_at - ? WHERE started_at IS NOT NULL", [7 * DAY]);
+    expect((await round(11)).test?.status).toBe("live");
   });
 
   it("starts changes that it checked itself on a phone and a computer, unless a person has to", async () => {
@@ -319,6 +346,19 @@ describe.each([
     expect(db.batch).toBe(batch);
     expect(await status(made.test.id)).toBe("draft");
     expect(sent).toEqual([]);
+  });
+
+  it("nor does one whose connection just ended", async () => {
+    const token = await connect();
+    const made = await make(token);
+    const batch = db.batch.bind(db);
+    db.batch = async (...args: Parameters<Database["batch"]>) => {
+      db.batch = batch;
+      await db.run("UPDATE assistants SET ended_at = ?, ended_by = 'openrev'", [START]);
+      return batch(...args);
+    };
+    expect(await start(token, made)).toBe("changed");
+    expect(await status(made.test.id)).toBe("draft");
   });
 
   it("an owner stops all of them and takes the permission away, and people's tests go on", async () => {

@@ -64,7 +64,7 @@ export const TEST_TOOLS = (websiteProp: object) => [
   {
     name: "start_test",
     description:
-      "Starts a draft. From then on real visitors see the new version, and the website's owners get an email. It can't change any more, and runs until its planned end. Then OpenRev decides. Only start it when the new version is right on a phone and on a computer.",
+      "Starts a draft that you made. From then on real visitors see the new version, and the website's owners get an email. It can't change any more, and runs until its planned end. Then OpenRev decides. You can start at most 10 tests on a website within 7 days. Only start it when the new version is right on a phone and on a computer.",
     inputSchema: {
       type: "object",
       required: ["test", "updated_at"],

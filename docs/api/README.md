@@ -714,9 +714,9 @@ An error about a test also has a code, in `structuredContent.error.code`:
 | `not_allowed` | The assistant doesn't have this permission here, or not any more |
 | `page_not_allowed` | The test would reach a page outside the limits |
 | `page_taken` | Another test runs on this page |
-| `too_many_live` | As many tests run as may at the same time |
+| `too_many_live` | As many tests run as may at the same time, or it started 10 within 7 days |
 | `not_checked` | Someone has to look at the changes first |
-| `not_yours` | It didn't start this test |
+| `not_yours` | It didn't make this test |
 | `changed` | The test changed since it was read. Read it again |
 | `over` | The test can't start again, or isn't running |
 | `invalid` | Something in the call is wrong. The text says what |

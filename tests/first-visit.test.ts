@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { staticFiles } from "../src/runtime/node-static";
@@ -17,6 +17,8 @@ import { testRuntime } from "./helpers";
 
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => path && existsSync(path));
 const TOP = ["overview", "timeseries", "notes", "live"];
+/** The main number of visitors. The lists show a 37 too, and can be there before it. */
+const visitors = (page: Page) => page.locator("button", { hasText: /^Visitors\s*37/ });
 
 // On GitHub a missing browser is a failure, not a reason to skip.
 describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { timeout: 60_000 }, () => {
@@ -34,8 +36,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { 
     rmSync(built, { recursive: true, force: true });
   });
 
-  /** `refusals`: how many requests for the main numbers the database refuses. */
-  async function setup(refusals = 0) {
+  /**
+   * `refusals`: how many requests for the main numbers the database refuses. The first refusal reaches the page before
+   * the answers to the rest of the top, or only once a list was asked for (`late`): on its own, that's up to the computer.
+   */
+  async function setup(refusals = 0, late = false) {
     const rt = await testRuntime();
     const { db } = rt;
     await db.run("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u1', 'a@example.com', 'A', 'x', 0)");
@@ -52,12 +57,17 @@ describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { 
     rt.db = { ...db, limitedQueries: true, busyMs: () => 1, first: first as Database["first"] };
     const app = createApp(() => rt, { staticHandler: staticFiles(built) });
     const asked: string[] = [];
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
     const server = serve({
       port: 0,
       hostname: "127.0.0.1",
       fetch: async (req: Request) => {
         if (req.url.includes("/stats/overview")) asks++;
+        const main = req.url.includes("/stats/overview");
         const res = await app.fetch(req);
+        const waits = late ? main : !main && TOP.some((report) => req.url.includes(`/stats/${report}`));
+        if (refusals && waits) await released;
         if (res.status === 503) {
           const sooner = new Response(res.body, res);
           sooner.headers.set("Retry-After", "1");
@@ -76,6 +86,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { 
     page.on("request", (r) => {
       const report = /\/stats\/([^?]+)/.exec(r.url())?.[1];
       if (report) asked.push(report);
+      if (late && report === "breakdown/channel") release();
+    });
+    // Once the page itself has read the refusal.
+    page.on("requestfinished", async (r) => {
+      if (!late && r.url().includes("/stats/overview")) await page.evaluate(() => new Promise((done) => setTimeout(done))).then(release, release);
     });
     return { page, origin, asked };
   }
@@ -83,7 +98,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { 
   it.each(["/share/sharetoken1", "/sites/s1"])("asks for what's at the top first (%s)", async (path) => {
     const { page, origin, asked } = await setup();
     await page.goto(origin + path);
-    await page.getByText("37", { exact: true }).first().waitFor();
+    await visitors(page).waitFor();
     await expect.poll(() => asked.includes("breakdown/goal")).toBe(true);
     expect(asked[0]).toBe("meta");
     expect(asked.slice(1, 5)).toEqual(TOP);
@@ -94,10 +109,22 @@ describe.skipIf(!CHROME && !process.env.CI)("the first visit to a dashboard", { 
   it("asks again for numbers that were refused, before anything else that waits, and shows them", async () => {
     const { page, origin, asked } = await setup(2);
     await page.goto(`${origin}/share/sharetoken1`);
-    await page.getByText("37", { exact: true }).first().waitFor();
+    await visitors(page).waitFor();
     expect(asked.filter((name) => name === "overview")).toHaveLength(3);
     // The lists waited with it.
     expect(asked.lastIndexOf("overview")).toBeLessThan(asked.indexOf("breakdown/channel"));
+    await expect.poll(() => asked.includes("breakdown/goal")).toBe(true);
+    expect(await page.getByText("The database is busy").count()).toBe(0);
+  });
+
+  it("asks again too when a list was asked for before the refusal came", async () => {
+    const { page, origin, asked } = await setup(2, true);
+    await page.goto(`${origin}/share/sharetoken1`);
+    await visitors(page).waitFor();
+    expect(asked.filter((name) => name === "overview")).toHaveLength(3);
+    expect(asked.indexOf("breakdown/channel")).toBeLessThan(asked.indexOf("overview", asked.indexOf("overview") + 1));
+    // From the refusal on, nothing goes before it.
+    expect(asked.slice(asked.lastIndexOf("overview") - 1, asked.lastIndexOf("overview") + 1)).toEqual(["overview", "overview"]);
     await expect.poll(() => asked.includes("breakdown/goal")).toBe(true);
     expect(await page.getByText("The database is busy").count()).toBe(0);
   });

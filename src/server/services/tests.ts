@@ -18,10 +18,10 @@ import {
   type TestConfig,
   type TestKind,
   type TestStatus,
-} from "../../shared/test-rules";
+ type FirstPage } from "../../shared/test-rules";
 import type { Database, Statement } from "../db/types";
 import { randomId, randomToken } from "../lib/ids";
-import { MAX_PROGRAM_DRAFTS, outsideLimits, type StopReason, type TestLimits } from "../lib/test-limits";
+import { MAX_PROGRAM_DRAFTS, MAX_STARTS, outsideLimits, STARTS_DAYS, type StopReason, type TestLimits } from "../lib/test-limits";
 import { sanitizeGoalName } from "../lib/validate";
 import { changeSettings, type Site, type StoredTest } from "./sites";
 import { TEST_GRACE } from "./test-recording";
@@ -34,7 +34,8 @@ import { TEST_GRACE } from "./test-recording";
  * that asks for them nor an event costs a query.
  */
 
-const WEEK = 7 * 86_400_000;
+const DAY = 86_400_000;
+const WEEK = 7 * DAY;
 
 export interface Test {
   id: string;
@@ -114,8 +115,8 @@ export async function listTests(db: Database, siteId: string, now = Date.now()):
   return (await db.all<Row>("SELECT * FROM tests WHERE site_id = ? ORDER BY created_at DESC, id", [siteId])).map((row) => parseTest(row, now));
 }
 
-/** The ones that ran, or run, until nothing is left to do about them. */
-const UNSETTLED = `FROM tests WHERE kind = 'test' AND status IN ('live', 'ended', 'kept') AND (result IS NULL OR result NOT LIKE '%"cleared":true%')`;
+/** The ones that ran, or run, until nothing is left to do about them. While everyone is sent to a second page, that's never. */
+const UNSETTLED = `FROM tests WHERE kind = 'test' AND status IN ('live', 'ended', 'kept') AND (result IS NULL OR result NOT LIKE '%"cleared":true%' OR (status = 'kept' AND config LIKE '%"changes":{"page":%'))`;
 export const testsUnsettled: Statement = { sql: `SELECT 1 ${UNSETTLED}` };
 export async function testsToSettle(db: Database, now: number): Promise<{ site_id: string; test: Test }[]> {
   return (await db.all<Row & { site_id: string }>(`SELECT * ${UNSETTLED} ORDER BY updated_at, id`)).map((row) => ({ site_id: row.site_id, test: parseTest(row, now) }));
@@ -180,8 +181,8 @@ export async function createTest(db: Database, siteId: string, input: Record<str
 export async function changeTest(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number, by?: Program): Promise<Test> {
   // Two changes in the same millisecond still differ.
   const columns = Object.entries({ ...set, updated_at: Math.max(now, before.updated_at + 1) });
-  const permission = "assistant_id = ? AND site_id = ? AND tests IS NOT NULL";
-  const allowed = by ? [by.connection, siteId] : [];
+  const permission = "assistant_id = ? AND site_id = ? AND tests IS NOT NULL AND EXISTS (SELECT 1 FROM assistants WHERE id = ? AND ended_at IS NULL)";
+  const allowed = by ? [by.connection, siteId, by.connection] : [];
   const update: Statement = {
     sql: `UPDATE tests SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND site_id = ? AND updated_at = ?${by ? ` AND EXISTS (SELECT 1 FROM assistant_sites WHERE ${permission})` : ""}`,
     params: [...columns.map(([, value]) => value), before.id, siteId, before.updated_at, ...allowed],
@@ -233,16 +234,35 @@ export async function markChecked(db: Database, siteId: string, id: string, chan
 
 const isOn = (test: Test) => test.status === "live" || test.status === "kept";
 
+const pagesOf = (test: Test) => test.config.pages.join(" and ") || "every page";
+const stillSends = (kept: Test, to: string) => `"${kept.name}" still sends everyone from ${pagesOf(kept)} to ${to}. Build the new page in, then stop it`;
+
+/** Why the new version can't be shown to everyone, or null. One that changes the page itself is in nobody's way: the next test can run on it. */
+function notKept(test: Test, others: Test[]): string | null {
+  if (others.filter(isOn).length >= TEST_LIMITS.live) return `At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`;
+  const second = secondPageOf(test.config);
+  for (const other of others) {
+    if (other.kind !== "test" || !isOn(other) || !sharedPage(test.config, other.config)) continue;
+    const moved = other.status === "kept" ? secondPageOf(other.config) : null;
+    if (moved) return stillSends(other, moved);
+    if (second) return other.status === "live" ? `"${other.name}" runs on ${pagesOf(other)}, and this one would send everyone to ${second}. Wait for it to end` : `"${other.name}" is shown to everyone on ${pagesOf(other)}, and this one would send them to ${second}. Build the other one in, then stop it`;
+  }
+  return null;
+}
+
 /** Why a test can't start, or null. */
-function notReady(test: Test, others: Test[], retentionDays: number | undefined, by?: Program): TestError | null {
+function notReady(test: Test, others: Test[], retentionDays: number | undefined, now: number, by?: Program): TestError | null {
   const no = (why: string, code?: TestProblem) => new TestError(why, code);
   if (by) {
     if (test.kind !== "test") return no("An assistant can't turn on flags", "not_allowed");
+    if (!isOf(test, by)) return no("It may only start tests it made itself. Someone has to start this one in OpenRev", "not_yours");
     if (!by.limits.start) return no("It may make tests, but not start them. Someone has to start this one in OpenRev", "not_allowed");
     const outside = outsideLimits(test.config, by.limits);
     if (outside) return outside;
     const running = others.filter((t) => t.kind === "test" && t.status === "live" && isOf(t, by)).length;
     if (running >= by.limits.live) return no(`It may run at most ${by.limits.live} ${by.limits.live === 1 ? "test" : "tests"} at the same time. Wait for one to end`, "too_many_live");
+    // One that starts, stops and starts again would change the page all day.
+    if (others.filter((t) => isOf(t, by) && t.started_at !== null && t.started_at > now - STARTS_DAYS * DAY).length >= MAX_STARTS) return no(`It started ${MAX_STARTS} tests here within ${STARTS_DAYS} days. That's the most it may, so that the page doesn't change all the time`, "too_many_live");
   }
   if (others.filter(isOn).length >= TEST_LIMITS.live) return no(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`, "too_many_live");
   if (test.kind === "flag") return null;
@@ -253,6 +273,8 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined,
     return no(longest < TEST_WEEKS.min ? `${why}, and a test needs at least ${TEST_WEEKS.min} weeks` : `${why}, so a test can run for at most ${longest} weeks`);
   }
   for (const other of others) {
+    const moved = other.status === "kept" ? secondPageOf(other.config) : null;
+    if (moved && sharedPage(test.config, other.config)) return no(stillSends(other, moved), "page_taken");
     if (other.kind !== "test" || other.status !== "live") continue;
     const page = sharedPage(test.config, other.config);
     if (page) return no(`"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`, "page_taken");
@@ -262,15 +284,15 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined,
 
 interface LookAt {
   /** Opens the test's second page: why nobody should be sent there, and what to write down (services/test-page.ts). */
-  lookAt?: (test: Test) => Promise<{ problem?: string; state?: object }>;
+  lookAt?: (test: Test) => Promise<{ problem?: string; state?: object; first?: FirstPage }>;
 }
 /** What to write down about it. */
-async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: string }> {
+async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: string; config?: string }> {
   if (!secondPageOf(test.config)) return {};
   if (!lookAt) throw new Error("Nobody can be sent to a second page without a look at it");
-  const { problem, state } = await lookAt(test);
+  const { problem, state, first } = await lookAt(test);
   if (problem) throw new TestError(problem);
-  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), ...state }) };
+  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), ...state }), ...(first ? { config: JSON.stringify({ ...test.config, first }) } : {}) };
 }
 
 /** Starts a draft, or turns a flag on. */
@@ -285,12 +307,12 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const test = before;
   if (before.kind === "test" && before.config.goal === null && !opts.revenue) throw new TestError(BUYERS_ONLY);
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== test.id);
-  const problem = notReady(before, await others(), opts.retentionDays, opts.by);
+  const problem = notReady(before, await others(), opts.retentionDays, now, opts.by);
   if (problem) throw problem;
   const seen = await lookFirst(before, opts);
-  const started = await changeTest(db, siteId, before, { ...seen, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null, app: opts.by ? appOf(opts.by, looked) : null, ...(looked ? { config: JSON.stringify(before.config) } : {}) }, now, opts.by);
+  const started = await changeTest(db, siteId, before, { ...(looked ? { config: JSON.stringify(before.config) } : {}), ...seen, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null, app: opts.by ? appOf(opts.by, looked) : null }, now, opts.by);
   // Another one may have started at this very moment. No visitor has seen this one yet.
-  const late = notReady(before, await others(), opts.retentionDays, opts.by);
+  const late = notReady(before, await others(), opts.retentionDays, now, opts.by);
   if (late) {
     await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null, app: before.app ? JSON.stringify(before.app) : null, config: JSON.stringify(config) }, now);
     throw late;
@@ -349,10 +371,18 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   if (before.end_reason === "harm") throw new TestError("This test stopped because the new version did much worse. To go on, make a new test");
   if (before.end_reason !== "time") throw new TestError("This test was stopped before its end, so nobody knows which version is better. To find out, make a new test");
   if (leaves(before, now)) throw new TestError("It's decided a day after its end. Until then, what visitors do still counts");
-  if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
+  const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
+  const problem = notKept(before, await others());
+  if (problem) throw new TestError(problem);
   const looked = await lookFirst(before, opts);
   // It may be over only by the clock so far.
   const after = await changeTest(db, siteId, before, { ...looked, status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  // Another one may have started at this very moment.
+  const late = notKept(before, await others());
+  if (late) {
+    await changeTest(db, siteId, after, { status: "ended", kept_at: before.kept_at }, now);
+    throw new TestError(late);
+  }
   await publishTests(db, siteId, now);
   return after;
 }

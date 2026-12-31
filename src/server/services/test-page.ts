@@ -1,7 +1,7 @@
 import type { Runtime } from "../context";
 import { onPage } from "../../shared/forms";
-import { samePath, secondPageOf } from "../../shared/test-rules";
-import { checker, isChallenge, isOwnHost, TURNED_AWAY } from "./health-check";
+import { samePath, secondPageOf, type FirstPage } from "../../shared/test-rules";
+import { checker, isChallenge, isOwnHost } from "./health-check";
 import { oneLine, unlinked } from "../lib/plain";
 import { siteHosts, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
@@ -21,7 +21,7 @@ const HOUR = 60 * MINUTE;
 const VISITORS = 3;
 /** Anyone can send pageviews, so they don't make OpenRev open a page more often than this. */
 const LOOK_APART = 5 * MINUTE;
-/** Without visitors who say so, it has to be gone twice, this far apart: a deploy is over by then. */
+/** It has to be gone twice: a deploy is over by then. With visitors who get errors, LOOK_APART is enough between the two. */
 const TWICE_APART = 20 * MINUTE;
 const RUN_MS = 15_000;
 const MAX_BYTES = 32 * 1024;
@@ -29,24 +29,34 @@ const MAX_BYTES = 32 * 1024;
 const RECENT = 5000;
 
 /** `unsure`: OpenRev gets no answer that says something, such as from behind a firewall. Visitors may well get one. */
-export type PageLook = "there" | "unsure" | { gone: string };
+export type PageLook = "there" | "unsure" | Gone;
+/**
+ * `alone`: it says something about this page, whatever the first one does. An error of the server doesn't: the whole
+ * website may be down. Neither does being refused: that can be a firewall. Then the first page has to open.
+ */
+interface Gone {
+  gone: string;
+  alone: boolean;
+}
 
-const GONE = (status: number) => status === 404 || status === 410 || status >= 500;
 const HTTP: Record<number, string> = { 404: "it doesn't exist (404)", 410: "it was removed (410)" };
 
 /** Opens a page of the website once, as a visitor would come to it. */
-export async function lookAtPage(rt: Pick<Runtime, "openPage" | "platform">, site: Site, path: string, opts: { deadline?: number; pauseMs?: number; host?: string } = {}): Promise<PageLook> {
+export async function lookAtPage(rt: Pick<Runtime, "openPage" | "platform" | "config">, site: Site, path: string, opts: { deadline?: number; pauseMs?: number; host?: string } = {}): Promise<PageLook> {
+  if (rt.config.siteChecksOff) return "unsure";
   const http = checker(rt, site, { deadline: opts.deadline ?? Date.now() + RUN_MS, pauseMs: opts.pauseMs, maxBytes: MAX_BYTES, host: opts.host });
   let at = new URL(path, `https://${opts.host ?? site.domain}`);
+  const seen = new Set<string>();
+  let cookies = false;
   // The same page with "www.", or with a slash at its end, isn't another one.
   for (let hops = 0; hops < 4; hops++) {
+    seen.add(at.href);
     const res = await http.get(at);
-    if ("failed" in res) return res.failed === "unreachable" || res.failed === "certificate" ? { gone: "it can't be opened" } : "unsure";
+    if ("failed" in res) return res.failed === "unreachable" || res.failed === "certificate" ? { gone: "it can't be opened", alone: false } : "unsure";
     const { status, headers } = res.response;
-    if (isChallenge(res.response) || TURNED_AWAY.includes(status)) return "unsure";
-    if (GONE(status)) return { gone: HTTP[status] ?? `it answers with an error (${status})` };
+    if (isChallenge(res.response) || status === 429) return "unsure";
     if (status < 300) return "there";
-    if (status >= 400) return "unsure";
+    if (status >= 400) return { gone: HTTP[status] ?? (status >= 500 ? `it answers with an error (${status})` : `it answers ${status}`), alone: status in HTTP };
     let next: URL;
     try {
       next = new URL(headers.location ?? "", at);
@@ -54,11 +64,23 @@ export async function lookAtPage(rt: Pick<Runtime, "openPage" | "platform">, sit
       return "unsure";
     }
     if (!headers.location) return "unsure";
+    cookies ||= !!headers["set-cookie"];
     const here = next.host.replace(/^www\./, "") === at.host.replace(/^www\./, "");
-    if (!here || !samePath(next.pathname, path)) return { gone: `it leads to ${oneLine(here ? next.pathname : next.host, 100)}` };
+    if (!here || !samePath(next.pathname, path)) return { gone: `it leads to ${oneLine(here ? next.pathname : next.host, 100)}`, alone: true };
+    // A browser would send the cookie, and may get further.
+    if (seen.has(next.href)) return cookies ? "unsure" : { gone: "it leads back to itself", alone: true };
     at = next;
   }
   return "unsure";
+}
+
+/** Opens the second page, and the first one too before it says that the second is gone. */
+async function lookAtBoth(rt: Runtime, site: Site, second: string, first: string, opts: { deadline: number; pauseMs?: number; host?: string }): Promise<"there" | "unsure" | { gone: string }> {
+  const look = await lookAtPage(rt, site, second, opts);
+  if (typeof look === "string") return look;
+  const other = await lookAtPage(rt, site, first, opts);
+  if (other === "there") return { gone: look.alone ? look.gone : `${look.gone}, although ${first} opens` };
+  return other === "unsure" && look.alone ? { gone: look.gone } : "unsure";
 }
 
 const ownPage = (test: Test) => test.config.pages.find((page) => !page.includes("*")) ?? "/";
@@ -67,26 +89,25 @@ const named = (site: Site, host: string) => siteHosts(site).some((own) => host.t
  * The first page that most visitors came to lately, and its host: a website can have its shop at another one, and that's
  * where the test sends them on. Only hosts that count for the website: anyone can send pageviews that name another.
  */
-async function firstPage(rt: Runtime, site: Site, test: Test, now: number): Promise<{ page_host?: string; page_first: string }> {
-  const { pages, not } = test.config;
+async function firstPage(rt: Runtime, site: Site, test: Test, now: number): Promise<FirstPage> {
+  const { pages, not, first } = test.config;
   const seen = await rt.db.all<{ path: string; hostname: string | null; visitors: number }>(
     `SELECT path, hostname, COUNT(DISTINCT visitor_id) AS visitors FROM (SELECT path, hostname, visitor_id FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? ORDER BY ts DESC LIMIT ${RECENT})
      v GROUP BY path, hostname ORDER BY visitors DESC, path, hostname LIMIT 1000`,
     [site.id, now - 7 * 24 * HOUR, now],
   );
   const found = seen.find((v) => v.hostname && named(site, v.hostname) && onPage({ include: pages, exclude: not }, v.path));
-  return { page_first: found?.path ?? ownPage(test), ...(found && !isOwnHost(site, found.hostname!) ? { page_host: found.hostname!.toLowerCase() } : {}) };
+  if (!found) return first ?? { path: ownPage(test) };
+  return { path: found.path, ...(isOwnHost(site, found.hostname!) ? {} : { host: found.hostname!.toLowerCase() }) };
 }
 
 /** Before anyone is sent to the second page: why nobody should be, and what to write down about it. */
-export async function lookBefore(rt: Runtime, site: Site, test: Test, now = Date.now()): Promise<{ problem?: string; state: SecondPageState }> {
+export async function lookBefore(rt: Runtime, site: Site, test: Test, now = Date.now()): Promise<{ problem?: string; state: SecondPageState; first: FirstPage }> {
   const path = secondPageOf(test.config)!;
-  const { page_host, page_first } = await firstPage(rt, site, test, now);
-  const opts = { host: page_host, deadline: Date.now() + RUN_MS };
-  const look = await lookAtPage(rt, site, path, opts);
-  // When the first page can't be opened either, OpenRev looks at the wrong place, or the website is down.
-  const problem = typeof look === "object" && typeof (await lookAtPage(rt, site, page_first, opts)) !== "object" ? `Visitors with the new version would be sent to ${path}, but ${look.gone}. Fix that first` : undefined;
-  return { problem, state: { page_host, page_first, page_unseen: look !== "there" } };
+  const first = await firstPage(rt, site, test, now);
+  const look = await lookAtBoth(rt, site, path, first.path, { host: first.host, deadline: Date.now() + RUN_MS });
+  const problem = typeof look === "object" ? `Visitors with the new version would be sent to ${path}, but ${look.gone}. Fix that first` : undefined;
+  return { problem, state: { page_unseen: look !== "there", page_gone: undefined, page_errors: undefined }, first };
 }
 
 /** `tests.result`, the part about the second page. */
@@ -96,9 +117,6 @@ export interface SecondPageState {
   page_gone?: number;
   /** The last look didn't say anything, such as behind a firewall. The owner should know that nobody watches. */
   page_unseen?: boolean;
-  /** Where the test's first page is, if not at the website's domain, and which one it is. Kept from the start: later, anyone could send pageviews that name another. */
-  page_host?: string;
-  page_first?: string;
   /** Since when several visitors got an error there, while OpenRev couldn't open it. */
   page_errors?: number;
   /** What was wrong when that stopped the test. */
@@ -109,40 +127,44 @@ const save = (rt: Runtime, site: Site, test: Test, state: SecondPageState, now: 
 
 export const pageDue = (test: Test, now: number): boolean => !!secondPageOf(test.config) && (test.status === "live" || test.status === "kept") && now >= (stateOf(test).page_at ?? test.started_at!) + HOUR;
 
-/** What visitors tell: several of them just got an error there. `again`: they did 20 minutes ago too, and it worked for nobody since. */
+/** What visitors tell: several of them just got an error there. */
 interface Told {
+  /** They did 20 minutes ago too, and it worked for nobody since. */
   again: boolean;
+  /** Other pages worked for someone meanwhile, so the website isn't down. */
+  elsewhere: boolean;
 }
 
-/**
- * Opens it, and stops the test when it's gone. When the first page can't be opened either, it's the website that is down,
- * and both versions are. Visitors only give the hint, because anyone can send pageviews.
- */
+/** Opens it, and stops the test when it's gone. Visitors only give the hint, because anyone can send pageviews. */
 export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, told: Told | null, now = Date.now(), more: { pauseMs?: number } = {}): Promise<void> {
   const path = secondPageOf(test.config)!;
   // Whoever writes this first does the look.
   const mine = await save(rt, site, test, { page_at: now }, now);
-  const { page_gone, page_unseen, page_errors, page_host, page_first = ownPage(test) } = stateOf(mine);
-  const opts = { ...more, host: page_host, deadline: Date.now() + RUN_MS };
-  const look = await lookAtPage(rt, site, path, opts);
+  const { page_gone, page_unseen, page_errors } = stateOf(mine);
+  const first = mine.config.first ?? { path: ownPage(mine) };
+  const look = await lookAtBoth(rt, site, path, first.path, { ...more, host: first.host, deadline: Date.now() + RUN_MS });
   if (look === "there") {
     if (page_gone || page_unseen || page_errors) await save(rt, site, mine, { page_unseen: false, page_gone: undefined, page_errors: undefined }, now);
     return;
   }
-  if (look === "unsure" && !told?.again) {
-    const first = told && (!page_errors || now - page_errors > 24 * HOUR);
-    if (!page_unseen || told) await save(rt, site, mine, { page_unseen: true, ...(told ? { page_errors: now } : {}) }, now);
-    if (first)
-      await tellOwners(rt, site, {
-        title: `Please look at ${path}`,
-        lines: [`Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`, "If it still doesn't work for anyone in 20 minutes, OpenRev stops the test, and everyone gets the original again."],
-        path: `/tests/${test.id}`,
-      });
-    return;
-  }
-  if (typeof look === "object" && typeof (await lookAtPage(rt, site, page_first, opts)) === "object") return;
-  if (!told && (page_gone === undefined || now - page_gone < TWICE_APART)) {
-    if (page_gone === undefined) await save(rt, site, mine, { page_gone: now }, now);
+  if (look === "unsure") {
+    if (!told?.elsewhere) {
+      if (page_gone || !page_unseen) await save(rt, site, mine, { page_unseen: true, page_gone: undefined }, now);
+      return;
+    }
+    if (!told.again) {
+      await save(rt, site, mine, { page_unseen: true, page_gone: undefined, page_errors: now }, now);
+      if (!page_errors || now - page_errors > 24 * HOUR)
+        await tellOwners(rt, site, {
+          title: `Please look at ${path}`,
+          lines: [`Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`, "If it still doesn't work for anyone in 20 minutes, OpenRev stops the test, and everyone gets the original again."],
+          path: `/tests/${test.id}`,
+        });
+      return;
+    }
+  } else if (page_gone === undefined || now - page_gone < (told ? LOOK_APART : TWICE_APART)) {
+    // One failure can be a hiccup, or a deploy.
+    if (page_gone === undefined) await save(rt, site, mine, { page_gone: now, page_unseen: false }, now);
     return;
   }
   const gone = typeof look === "object" ? look.gone : "several visitors got an error there";
@@ -163,20 +185,19 @@ export async function errorOnPage(rt: Runtime, site: Site, path: string, now = D
   for (const { id } of (site.settings.tests?.live ?? []).filter((t) => samePath(secondPageOf(t as never) ?? "", path))) {
     const test = await getTest(rt.db, site.id, id, now);
     if (!test || (test.status !== "live" && test.status !== "kept") || now - (stateOf(test).page_at ?? 0) < LOOK_APART) continue;
-    const { page_errors } = stateOf(test);
-    const from = Math.min(now - HOUR, page_errors && now - page_errors < 24 * HOUR ? page_errors : now);
+    const { page_errors, page_unseen } = stateOf(test);
+    const before = page_errors && now - page_errors < 24 * HOUR ? page_errors : null;
     const ON = "site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND path = ?";
-    const worked = Number((await rt.db.first<{ ts: number | null }>(`SELECT MAX(ts) AS ts FROM events WHERE ${ON} AND status < 500 AND status NOT IN (404, 410)`, [site.id, from, now, path]))?.ts ?? 0);
-    // Only the errors since it last worked for someone.
-    const failed = Number((await rt.db.first<{ n: number }>(`SELECT COUNT(DISTINCT visitor_id) AS n FROM events WHERE ${ON} AND (status >= 500 OR status IN (404, 410))`, [site.id, Math.max(worked, now - HOUR), now, path]))?.n ?? 0);
-    if (failed < VISITORS) continue;
-    const since = page_errors && worked < page_errors && now - page_errors < 24 * HOUR ? page_errors : null;
+    const worked = Number((await rt.db.first<{ ts: number | null }>(`SELECT MAX(ts) AS ts FROM events WHERE ${ON} AND status < 400`, [site.id, Math.min(now - HOUR, before ?? now), now, path]))?.ts ?? 0);
+    const since = before && worked < before ? before : null;
+    // Only the errors since it last worked for someone, and only those that weren't told yet.
+    const failed = await rt.db.first<{ n: number; first: number }>(`SELECT COUNT(DISTINCT visitor_id) AS n, MIN(ts) AS first FROM events WHERE ${ON} AND status >= 400`, [site.id, Math.max(worked, now - HOUR, since ?? 0), now, path]);
+    if (Number(failed?.n ?? 0) < VISITORS) continue;
     // Too early to say it's still so.
-    if (since && now - since < TWICE_APART && stateOf(test).page_unseen) continue;
-    // When no other page worked for anyone either, the whole website is down.
-    if (since && !(await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts > ? AND ts <= ? AND path <> ? AND status < 400 LIMIT 1", [site.id, since, now, path]))) continue;
+    if (since && now - since < TWICE_APART && page_unseen) continue;
+    const elsewhere = !!(await rt.db.first("SELECT 1 AS n FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? AND ts <= ? AND path <> ? AND status < 400 LIMIT 1", [site.id, Number(failed!.first), now, path]));
     try {
-      await lookAtSecondPage(rt, site, test, { again: !!since && now - since >= TWICE_APART }, now, opts);
+      await lookAtSecondPage(rt, site, test, { again: !!since && now - since >= TWICE_APART, elsewhere }, now, opts);
     } catch (err) {
       if (!(err instanceof TestChanged)) throw err;
     }
@@ -184,4 +205,4 @@ export async function errorOnPage(rt: Runtime, site: Site, path: string, now = D
 }
 
 /** Whether a pageview's status is one of these errors. Costs nothing: every pageview asks. */
-export const mayBeGone = (site: Site, path: string, status: number | null): boolean => status !== null && GONE(status) && (site.settings.tests?.live ?? []).some((t) => samePath(secondPageOf(t as never) ?? "", path));
+export const mayBeGone = (site: Site, path: string, status: number | null): boolean => status !== null && status >= 400 && (site.settings.tests?.live ?? []).some((t) => samePath(secondPageOf(t as never) ?? "", path));
