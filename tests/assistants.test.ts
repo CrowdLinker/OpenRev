@@ -300,8 +300,9 @@ describe("attacks on connecting an assistant", () => {
     const form = await withJane();
     const { access } = await connectWith({});
     const tools = (await rpc(access, "tools/list")).json.result.tools as Json[];
-    const args: Record<string, Record<string, unknown>> = { get_breakdown: { dimension: "page" }, get_visitor: { visitor_id: "visitor-jane" }, get_funnel: { funnel_id: "f" }, get_form_results: { form_id: form }, get_form_answers: { form_id: form }, get_retention: { group_by: "utm_campaign" }, get_failed_payments: { group_by: "utm_campaign" } };
+    const args: Record<string, Record<string, unknown>> = { get_breakdown: { dimension: "page" }, get_visitor: { visitor_id: "visitor-jane" }, get_funnel: { funnel_id: "f" }, get_note_effect: { note_id: "n" }, get_form_results: { form_id: form }, get_form_answers: { form_id: form }, get_retention: { group_by: "utm_campaign" }, get_failed_payments: { group_by: "utm_campaign" } };
     await rt.db.run("INSERT INTO funnels (id, site_id, name, steps, created_at) VALUES ('f', 'shop', 'F', '[{\"type\":\"page\",\"value\":\"/pricing\"},{\"type\":\"page\",\"value\":\"/\"}]', 0)");
+    await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('n', 'shop', ?, 'Launch', 0)", [Date.now()]);
     const refused: string[] = [];
     // Every tool there is, so that a new one is tried too.
     for (const { name } of tools) {

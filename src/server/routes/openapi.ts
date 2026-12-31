@@ -390,6 +390,13 @@ export function openApiSpec(base: string) {
         },
       },
       "/notes": { get: { summary: "Notes on the website's chart, oldest first", parameters: rangeParams, responses: ok("Notes") } },
+      "/notes/{noteId}/effect": {
+        get: {
+          summary: "What changed after a note: visitors, new sales, the share who bought, revenue and the #1 KPI goal, in the same number of whole weeks before and after it",
+          parameters: [{ name: "noteId", in: "path", required: true, schema: { type: "string" } }, websiteId],
+          responses: { ...ok("The comparison, or when to look again"), 404: { description: "No such note" } },
+        },
+      },
       "/crawls": {
         post: {
           summary: "Report requests from crawlers (AI crawlers, search engines) seen by your server; others are ignored",

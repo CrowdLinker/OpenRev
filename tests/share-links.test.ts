@@ -54,6 +54,7 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/timing?period=today", ["dashboard"]],
   ["stats/search-keywords?period=today", ["dashboard"]],
   ["stats/notes?period=today", ["dashboard"]],
+  ["stats/notes/note-link-0001/effect", ["dashboard"]],
   ["stats/realtime", ["realtime"]],
   ["stats/payments?period=today", ["revenue"]],
   ["stats/ltv?period=today", ["revenue"]],
@@ -121,6 +122,7 @@ describe.each([
     await ingestEvent(rt, { type: "pageview", ...at }, geo);
     await ingestEvent(rt, { type: "goal", name: "signup", ...at }, geo);
     await recordPayment(rt, site, { provider: "stripe", transactionId: "pi_link_1", type: "new", amount: 4900, currency: "USD", visitorId: "visitor-link-0001", email: "buyer@customer.example", name: "Bea Buyer" });
+    await db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-link-0001', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
     own = (await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token;
   }, 60_000);
   beforeEach(() => clearBadgeCache());

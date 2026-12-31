@@ -11,6 +11,7 @@ export const REVENUE_FIELDS = [
   "refunds",
   "new_revenue",
   "renewal_revenue",
+  "new_sales",
   "revenue_per_visitor",
   "amount",
   "revenue_currency",

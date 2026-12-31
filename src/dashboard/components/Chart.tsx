@@ -92,6 +92,7 @@ export function MainChart({
   showRevenue = true,
   notes = [],
   height = 300,
+  onNotes,
 }: {
   points: Point[];
   interval: string;
@@ -100,6 +101,8 @@ export function MainChart({
   showRevenue?: boolean;
   notes?: Note[];
   height?: number;
+  /** Opens the notes of a marker. */
+  onNotes?: (notes: Note[]) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -228,6 +231,20 @@ export function MainChart({
         ))}
       </svg>
 
+      {/* Over the areas that show the numbers, which would take the click. */}
+      {onNotes &&
+        [...noteBuckets.entries()].map(([i, ns]) => (
+          <button
+            key={`b${i}`}
+            type="button"
+            aria-label={`Before and after: ${ns.map((n) => n.text).join(", ")}`}
+            className="absolute h-7 w-7 cursor-pointer rounded-full"
+            style={{ left: x(i) - 14, top: padT + innerH - 14 }}
+            onMouseEnter={() => setHover(i)}
+            onClick={() => onNotes(ns)}
+          />
+        ))}
+
       {hp && hover !== null && (
         <div className="card pointer-events-none absolute top-2 z-10 w-[230px] p-3 text-xs shadow-lg" style={{ left: tooltipLeft }}>
           <div className="mb-2 font-medium text-zinc-500">{bucketLabel(hp.date, interval, true)}</div>
@@ -245,6 +262,7 @@ export function MainChart({
               <span>{n.text}</span>
             </div>
           ))}
+          {onNotes && noteBuckets.has(hover) && <div className="mt-1 pl-[18px] text-zinc-500">Click the marker to compare before and after.</div>}
         </div>
       )}
     </div>

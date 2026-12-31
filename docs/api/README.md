@@ -481,6 +481,21 @@ The properties sent with a goal, such as the plan of each `trial_started`. `data
 `GET /notes` — the notes on the website's chart in the range, oldest first: `id`, `ts` (epoch ms), `text` and `url` (or
 `null`). Filters don't change them. Add notes on the dashboard, or with `add_note` over [MCP](#mcp-server).
 
+`GET /notes/{noteId}/effect` — [what changed after a note](../features/dashboard.md#before-and-after-a-note), in the same
+number of whole weeks before and after its day. It takes no range or filters.
+
+- `state`: `ready`, `too_early` (with the date to `look_again`) or `no_before` (no whole week before the note).
+- `weeks`, and the first and last day of `before` and `after`.
+- `visitors`, `goal` (your #1 KPI), `new_sales` and `customers` (visitors who bought): `before`, `after`, `change` and its
+  likely `range` as fractions (`0.25` is 25% more), `usual` (how much it changes from week to week anyway), `verdict`
+  (`more`, `less`, `none` when it could be chance, `too_little` when there are too few to tell), and `already` when it went
+  the same way before the note. `goal` and `customers` are shares, with `people_before` and `people_after`. When OpenRev
+  only knows of sales, or the goal, from a later date on, there's only that date, as `first`.
+- `new_revenue` and `refunds`: `before` and `after` in minor units.
+- `other_notes` in the same weeks, up to 10, and a `caveat` to show with the numbers.
+
+Without the right to see revenue, everything about sales is left out.
+
 ## Identify
 
 ### `POST /identify`
@@ -597,6 +612,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

@@ -311,9 +311,10 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       (await call("/mcp", { headers: auth, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { websiteId: siteId, period: "today", ...args } } } })).json.result;
     const tools = (await call("/mcp", { headers: auth, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).json.result.tools as { name: string }[];
     const form = await createForm(rt.db, siteId, { name: "Form", config: { questions: [{ id: "q", type: "short", title: "Why?" }] } });
+    await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-rev', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
     for (const { name } of tools) {
       if (name === "add_note") continue;
-      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name.startsWith("get_form") ? { form_id: form.id } : {};
+      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name.startsWith("get_form") ? { form_id: form.id } : name === "get_note_effect" ? { note_id: "note-rev" } : {};
       const result = await rpc(name, args);
       if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
