@@ -23,7 +23,7 @@ import type { Database, Statement } from "../db/types";
 import { randomId, randomToken } from "../lib/ids";
 import { MAX_PROGRAM_DRAFTS, MAX_STARTS, outsideLimits, STARTS_DAYS, type StopReason, type TestLimits } from "../lib/test-limits";
 import { sanitizeGoalName } from "../lib/validate";
-import { changeSettings, type Site, type StoredTest } from "./sites";
+import { changeSettings, type Site, type SiteSettings, type StoredTest } from "./sites";
 import { TEST_GRACE } from "./test-recording";
 
 /**
@@ -117,7 +117,9 @@ export async function listTests(db: Database, siteId: string, now = Date.now()):
 
 /** The ones that ran, or run, until nothing is left to do about them. While everyone is sent to a second page, that's never. */
 const UNSETTLED = `FROM tests WHERE kind = 'test' AND status IN ('live', 'ended', 'kept') AND (result IS NULL OR result NOT LIKE '%"cleared":true%' OR (status = 'kept' AND config LIKE '%"changes":{"page":%'))`;
-export const testsUnsettled: Statement = { sql: `SELECT 1 ${UNSETTLED}` };
+/** Websites where a test or flag is on, or that still show one. */
+const PUBLISHED = `settings LIKE '%"tests":{"live":%'`;
+export const testsUnsettled: Statement = { sql: `SELECT 1 WHERE EXISTS (SELECT 1 ${UNSETTLED}) OR EXISTS (SELECT 1 FROM tests WHERE status IN ('live', 'kept')) OR EXISTS (SELECT 1 FROM sites WHERE ${PUBLISHED})` };
 export async function testsToSettle(db: Database, now: number): Promise<{ site_id: string; test: Test }[]> {
   return (await db.all<Row & { site_id: string }>(`SELECT * ${UNSETTLED} ORDER BY updated_at, id`)).map((row) => ({ site_id: row.site_id, test: parseTest(row, now) }));
 }
@@ -299,6 +301,8 @@ async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: str
 export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number; /** The version of the draft it means. Another one doesn't start. */ updatedAt?: number; /** The assistant looked at the changes itself. */ looked?: boolean }, now = Date.now()): Promise<Test | null> {
   let before = await getTest(db, siteId, id, now);
   if (!before) return null;
+  // What websites get may be missing: then the last try failed halfway.
+  if (isOn(before)) await publishTests(db, siteId, now);
   if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again", "over");
   if (opts.updatedAt !== undefined && opts.updatedAt !== before.updated_at) throw new TestChanged();
   const { config } = before;
@@ -315,6 +319,8 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const late = notReady(before, await others(), opts.retentionDays, now, opts.by);
   if (late) {
     await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null, app: before.app ? JSON.stringify(before.app) : null, config: JSON.stringify(config) }, now);
+    // The other one may have told websites about both.
+    await publishTests(db, siteId, now);
     throw late;
   }
   await publishTests(db, siteId, now);
@@ -322,12 +328,16 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
 }
 
 /** Ends a test before its time, takes back a version that was kept, or turns a flag off. */
-export async function stopTest(db: Database, siteId: string, id: string, now = Date.now(), reason = "stopped"): Promise<Test | null> {
+export async function stopTest(db: Database, siteId: string, id: string, now = Date.now(), reason = "stopped", by?: Program): Promise<Test | null> {
   const before = await getTest(db, siteId, id, now);
   if (!before) return null;
-  if (!isOn(before)) throw new TestError("It isn't on");
+  if (!isOn(before)) {
+    // Websites may still have it: then the last try failed halfway.
+    await publishTests(db, siteId, now);
+    throw new TestError("It isn't on");
+  }
   const set: Record<string, string | number> = before.kind === "flag" ? { status: "draft", ended_at: now } : before.status === "kept" ? { status: "ended" } : { status: "ended", ended_at: now, end_reason: reason };
-  const after = await changeTest(db, siteId, before, set, now);
+  const after = await changeTest(db, siteId, before, set, now, by);
   await publishTests(db, siteId, now);
   return after;
 }
@@ -342,7 +352,7 @@ export async function stopOwnTest(db: Database, siteId: string, id: string, by: 
   if (!isOf(test, by)) throw new TestError("It may only stop tests it started itself", "not_yours");
   if (!by.limits.start) throw new TestError("It may make tests, but not start or stop them", "not_allowed");
   if (test.status !== "live") throw new TestError("It isn't running", "over");
-  return stopTest(db, siteId, test.id, now, why);
+  return stopTest(db, siteId, test.id, now, why, by);
 }
 
 /** Stops every running test that an assistant started, or only those of one. */
@@ -381,6 +391,7 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   const late = notKept(before, await others());
   if (late) {
     await changeTest(db, siteId, after, { status: "ended", kept_at: before.kept_at }, now);
+    await publishTests(db, siteId, now);
     throw new TestError(late);
   }
   await publishTests(db, siteId, now);
@@ -416,11 +427,27 @@ function stored(test: Test): StoredTest {
 /** Over for less than a day: websites don't get it any more, but goals still count for who saw it. */
 const leaves = (t: Test, now: number) => t.kind === "test" && t.status === "ended" && t.end_reason === "time" && now < t.ends_at! + TEST_GRACE;
 
+/**
+ * What websites get is written after the test itself. When that fails, the two differ, and nobody may touch the test again:
+ * visitors would be sent to a page that's gone until the planned end. So this looks for such websites once an hour.
+ */
+export async function repairPublished(db: Database, now = Date.now()): Promise<void> {
+  const sites = await db.all<{ id: string; settings: string }>(`SELECT id, settings FROM sites WHERE ${PUBLISHED} OR id IN (SELECT site_id FROM tests WHERE status IN ('live', 'kept'))`);
+  if (!sites.length) return;
+  // Those that ended by themselves stay for a day.
+  const rows = await db.all<Row & { site_id: string }>("SELECT * FROM tests WHERE status IN ('live', 'kept') OR (status = 'ended' AND ends_at > ?) ORDER BY created_at DESC, id", [now - TEST_GRACE]);
+  for (const { id, settings } of sites) {
+    const live = published(rows.filter((row) => row.site_id === id).map((row) => parseTest(row, now)), now);
+    if (JSON.stringify(live) !== JSON.stringify((JSON.parse(settings || "{}") as SiteSettings).tests?.live ?? [])) await publishTests(db, id, now);
+  }
+}
+const published = (tests: Test[], now: number): StoredTest[] => tests.filter((t) => isOn(t) || leaves(t, now)).map(stored);
+
 /** Writes what's on into the website's settings. Then it looks once more: a change meanwhile may have found nothing to write yet. */
 export async function publishTests(db: Database, siteId: string, now = Date.now()): Promise<void> {
   let written = "";
   for (let attempt = 0; attempt < 20; attempt++) {
-    const live = (await listTests(db, siteId, now)).filter((t) => isOn(t) || leaves(t, now)).map(stored);
+    const live = published(await listTests(db, siteId, now), now);
     if (JSON.stringify(live) === written) return;
     const saved = await changeSettings(db, siteId, ({ tests: _before, ...rest }) => (live.length ? { ...rest, tests: { live } } : rest));
     if (saved === null) return;

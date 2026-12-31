@@ -50,7 +50,8 @@ function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; 
     setError(null);
     setAsking(false);
     try {
-      await api(`/api/assistants/${assistant.id}${stop ? "?tests=stop" : ""}`, { method: "DELETE" });
+      const { still } = await api<{ still?: string }>(`/api/assistants/${assistant.id}${stop ? "?tests=stop" : ""}`, { method: "DELETE" });
+      if (still) alert(still);
       onChange();
     } catch (err) {
       setError(err);

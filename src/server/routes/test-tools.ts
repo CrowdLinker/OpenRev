@@ -6,7 +6,7 @@ import type { Site } from "../services/sites";
 import { tellStarted, tellStopped } from "../services/test-emails";
 import { lookBefore } from "../services/test-page";
 import { outcomeOf, testReport } from "../services/test-results";
-import { createTest, getTest, isOf, listTests, startTest, stopOwnTest, type Program, type Test } from "../services/tests";
+import { createTest, getTest, isOf, listTests, publishTests, startTest, stopOwnTest, type Program, type Test } from "../services/tests";
 
 /**
  * A/B tests for assistants (routes/mcp.ts). Anyone who may read the website reads them. Only an assistant whose person
@@ -147,11 +147,17 @@ export async function testTool(rt: Runtime, key: ApiKeyAuth, name: string, args:
   if (name === "create_test") {
     const { name: title, key: asked, about, pages, not, goal, weeks, improvement, changes } = args;
     const test = await createTest(db, site.id, { kind: "test", name: title, key: asked, about, pages, not, goal: goal ?? null, weeks, improvement, changes }, access);
+    // It asked for the same test before, and maybe started it since.
+    if (test.status !== "draft") return { already: true, test: shown(test, key), next: "You made this test before, and it was started. To test something else, use another name." };
     return { test: shown(test, key), preview_link: previewLink(site, test), next: "Nobody sees it yet. Open preview_link, on a phone and on a computer. If the new version is right, call start_test with this updated_at." };
   }
   if (name === "start_test") {
     const now = found(await getTest(db, site.id, id));
-    if (now.status === "live" && isOf(now, by)) return { already: true, test: shown(now, key) };
+    if (now.status === "live" && isOf(now, by)) {
+      // The last try may have failed between the test and what websites get.
+      await publishTests(db, site.id);
+      return { already: true, test: shown(now, key) };
+    }
     if (typeof args.updated_at !== "number") throw new TestError("updated_at is missing. Take it from the draft you looked at");
     const looked = Array.isArray(args.looked_at) && LOOKED.every((where) => (args.looked_at as unknown[]).includes(where));
     if (now.config.changes && now.config.checked === null && looked && site.settings.personLooks) throw new TestError("On this website, a person has to look at the changes before a test starts. Ask someone to do that on the test's page in OpenRev", "not_checked");
@@ -162,7 +168,10 @@ export async function testTool(rt: Runtime, key: ApiKeyAuth, name: string, args:
   }
   if (!isStopReason(args.why)) throw new TestError(`why must be one of ${Object.keys(STOP_REASONS).join(", ")}. A test that looks like it's winning or losing has to run until its end`);
   const before = found(await getTest(db, site.id, id));
-  if (isOf(before, by) && (before.status === "ended" || before.status === "kept")) return { already: true, test: shown(before, key) };
+  if (isOf(before, by) && (before.status === "ended" || before.status === "kept")) {
+    await publishTests(db, site.id);
+    return { already: true, test: shown(before, key) };
+  }
   const test = found(await stopOwnTest(db, site.id, id, by, args.why));
   tellStopped(rt, site, test, by.name, STOP_REASONS[args.why]);
   return { test: shown(test, key) };

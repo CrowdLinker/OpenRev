@@ -1,5 +1,6 @@
 import { cleanPages, FormError, matchesPage } from "../../shared/forms";
-import { patternsMeet, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
+import { patternsMeet, plainPath, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
+import { leavesOut, loose } from "../../shared/tests";
 
 /**
  * What a person allows a program to do with A/B tests on one website. It's part of the connection's permission
@@ -46,16 +47,15 @@ export function cleanLimits(input: unknown): TestLimits {
   };
   const limits = { create, start, live: whole(live, 1, TEST_LIMITS.live, "Tests at the same time"), weeks: whole(weeks, TEST_WEEKS.min, TEST_WEEKS.max, "The longest test") };
   try {
-    const own = cleanPages(pages, "The pages it may test");
+    // Written like the pages of a test, or the same page could look like another one.
+    const plain = (v: unknown, what: string) => [...new Set(cleanPages(v, what).map(plainPath))];
+    const own = plain(pages, "The pages it may test");
     if (!own.length) throw new TestError("Name at least one page it may test, such as /landing or /blog/*");
-    return { pages: own, not: cleanPages(not, "The pages it may never test"), ...limits };
+    return { pages: own, not: plain(not, "The pages it may never test"), ...limits };
   } catch (err) {
     throw err instanceof FormError ? new TestError(err.message) : err;
   }
 }
-
-/** Many websites answer /Checkout and /checkout/ like /checkout, so a page that's closed is closed in every spelling. */
-const loose = (page: string) => page.toLowerCase().replace(/(.)\/+$/, "$1");
 
 /** Why this test isn't within the limits, or null. */
 export function outsideLimits(test: Pick<TestConfig, "pages" | "not" | "weeks" | "changes">, limits: TestLimits): TestError | null {
@@ -67,7 +67,8 @@ export function outsideLimits(test: Pick<TestConfig, "pages" | "not" | "weeks" |
   const open = on.find((page) => !limits.pages.some((p) => matchesPage(p, page)));
   if (open !== undefined) return no(`It may only test ${limits.pages.join(", ")}. ${open === "*" ? "Say which of these pages the test is on" : `${open} isn't one of these pages`}`);
   for (const closed of limits.not) {
-    if (test.not.some((p) => matchesPage(p, closed))) continue;
+    if (test.not.some((p) => leavesOut(p, closed))) continue;
+    // In every spelling, as a page that's left out of a test.
     const page = on.find((p) => patternsMeet(loose(p), loose(closed)));
     if (page !== undefined) return no(`It may never test ${closed}. ${page.includes("*") ? `Add ${closed} to the pages without the test` : "Pick another page"}`);
   }

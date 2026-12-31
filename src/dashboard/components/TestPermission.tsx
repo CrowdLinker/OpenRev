@@ -21,7 +21,8 @@ export function TestPermission({ sites, picked, onPick, limits, onChange }: { si
   const set = (more: Partial<TestLimits>) => onChange({ ...limits, ...more });
   return (
     <div className="space-y-4 border-t border-zinc-100 px-3 py-4 dark:border-zinc-800">
-      {sites.length > 1 && (
+      {/* A single one can still be unticked, from when there were more. */}
+      {(sites.length > 1 || !picked.length) && (
         <div className="space-y-2">
           <div className="label">On which websites</div>
           {sites.map((site) => (

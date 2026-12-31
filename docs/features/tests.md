@@ -14,7 +14,7 @@ An A/B test shows half of your visitors a new version of a page. After a few wee
 
 ![The form for a new test](../assets/screenshots/test-new.png)
 
-A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other.
+A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other. Pages that you leave out are left out in every spelling, so `/checkout` leaves out `/Checkout/` too.
 
 ### Pick something that people do within a week
 

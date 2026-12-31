@@ -8,7 +8,7 @@ import { getSite, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
 import { lookAtSecondPage, pageDue, type SecondPageState } from "./test-page";
 import { TEST_GRACE } from "./test-recording";
-import { changeTest, getTest, publishTests, TestChanged, testsToSettle, type Test } from "./tests";
+import { changeTest, getTest, publishTests, repairPublished, TestChanged, testsToSettle, type Test } from "./tests";
 
 /**
  * What came of a test. It's decided once, a day after its end, when the last sales have arrived. For 30 days its numbers
@@ -260,6 +260,7 @@ const QUERIES = 20;
 export async function settleTests(rt: Runtime, now = Date.now()): Promise<typeof UNFINISHED | void> {
   const began = Date.now();
   let failed: unknown;
+  await repairPublished(rt.db, now).catch((err) => void (failed = err));
   const all = await testsToSettle(rt.db, now);
   // Second pages first: visitors are being sent there, and a large test can take several rounds.
   const work = [...all.filter(({ test }) => pageDue(test, now)).map((t) => ({ ...t, page: true })), ...all.map((t) => ({ ...t, page: false }))];

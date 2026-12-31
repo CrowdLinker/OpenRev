@@ -90,6 +90,7 @@ tick **Make and run A/B tests**. You need to be an owner or admin of the website
   looked at.
 - **Only on these pages.** At least one, such as `/landing` or `/blog/*`.
 - **Never on these pages.** OpenRev suggests checkout, cart, sign-in and prices, where a mistake costs the most.
+  `/checkout*` closes `/Checkout` too.
 - **How many at a time,** and **how long** one can run.
 
 ![What an assistant may do with tests](../assets/screenshots/assistant-tests.png)

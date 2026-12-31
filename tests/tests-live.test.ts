@@ -6,7 +6,9 @@ import type { ResponseCache } from "../src/server/lib/share-cache";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { changeFormSettings } from "../src/server/services/forms";
 import { getSite, invalidateSite } from "../src/server/services/sites";
-import { getTest, startTest } from "../src/server/services/tests";
+import { scheduledWork } from "../src/server/services/scheduled-work";
+import { settleTests } from "../src/server/services/test-results";
+import { getTest, repairPublished, startTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -145,6 +147,73 @@ describe.each([
     // Whoever was too late is a draft again, and can start later.
     const list = (await call("owner", "GET")).json.tests;
     expect(list.filter((t: any) => t.status === "draft" && t.ends_at === null)).toHaveLength(2 - (await live()).length);
+  });
+
+  it("aren't given to visitors by the one that was too late", async () => {
+    const [a, b] = [await make({}), await make({ name: "Second" })];
+    // The second one starts between the first one's look at the others and its write, and publishes right after that write.
+    const [batch, all] = [db.batch.bind(db), db.all.bind(db)];
+    db.batch = async (...args: Parameters<Database["batch"]>) => {
+      db.batch = batch;
+      let written: Awaited<ReturnType<Database["batch"]>>;
+      let lists = 0;
+      db.all = (async (sql: string, ...rest: []) => {
+        if (sql.startsWith("SELECT * FROM tests WHERE site_id") && ++lists === 3) {
+          db.all = all;
+          written = await batch(...args);
+        }
+        return all(sql, ...rest);
+      }) as typeof db.all;
+      await startTest(db, "site", b.id, { revenue: true });
+      return written!;
+    };
+    await expect(startTest(db, "site", a.id, { revenue: true })).rejects.toThrow("already runs");
+    expect((await getTest(db, "site", a.id))!.status).toBe("draft");
+    expect((await live()).map((t: any) => t.key)).toEqual([b.key]);
+  });
+
+  it("are repaired when what websites get couldn't be written", async () => {
+    const failOnce = () => {
+      const run = db.run.bind(db);
+      db.run = async (sql: string, ...rest) => {
+        if (!sql.startsWith("UPDATE sites SET settings")) return run(sql, ...rest);
+        db.run = run;
+        throw new Error("The database is busy");
+      };
+    };
+    const work = async () => !!(await db.first(scheduledWork(rt, Date.now()).tests.sql));
+    expect(await work()).toBe(false);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const { id } of [await make({}), await make({ name: "Beta", kind: "flag", share: 1000 })]) {
+      // By the person who tries again...
+      failOnce();
+      expect((await start(id)).status).toBe(500);
+      expect(await live()).toEqual([]);
+      expect((await start(id)).json.error).toMatch("already");
+      expect(await live()).toHaveLength(1);
+      failOnce();
+      expect((await call("owner", "POST", `/${id}/stop`)).status).toBe(500);
+      expect(await live()).toHaveLength(1);
+      expect((await call("owner", "POST", `/${id}/stop`)).json.error).toMatch("isn't on");
+      expect(await live()).toEqual([]);
+    }
+    // ...or by the job that runs every hour.
+    const { id } = await make({ name: "Dark", kind: "flag", share: 1000 });
+    failOnce();
+    await start(id);
+    expect([await work(), await live()]).toEqual([true, []]);
+    await settleTests(rt);
+    expect(await live()).toHaveLength(1);
+    failOnce();
+    await call("owner", "POST", `/${id}/stop`);
+    expect(await work()).toBe(true);
+    await settleTests(rt);
+    expect(await live()).toEqual([]);
+    quiet.mockRestore();
+    // Nothing to repair, nothing to write.
+    const write = vi.spyOn(db, "run");
+    await repairPublished(db);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("turn on and off as flags, and change their share while they're on", async () => {

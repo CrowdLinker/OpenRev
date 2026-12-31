@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { isOnPage } from "../src/shared/tests";
 import { cleanLimits, outsideLimits, type TestLimits } from "../src/server/lib/test-limits";
 import { createApiKey, createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { invalidateSite } from "../src/server/services/sites";
@@ -67,8 +68,19 @@ describe("the limits of a permission", () => {
     [["/blog/*"], [], "page_not_allowed"],
     [["/blog/*"], ["/blog/prices"], "page_not_allowed"],
     [["/blog/*"], ["/blog/prices*"], null],
+    [["/blog/*"], ["/Blog/*"], null],
   ] as [string[], string[], string | null][])("a test on %j without %j: %s", (pages, not, code) => {
     expect(outsideLimits({ pages, not, weeks: 2, changes: null }, LIMITS)?.code ?? null).toBe(code);
+  });
+
+  it("know a page in every spelling", () => {
+    const limits = cleanLimits({ ...LIMITS, pages: ["*"], not: ["/caf%C3%A9", "/checkout*", "/checkout*"] });
+    expect(limits.not).toEqual(["/caf\u00e9", "/checkout*"]);
+    const code = (pages: string[], not: string[] = []) => outsideLimits({ pages, not, weeks: 2, changes: null }, limits)?.code ?? null;
+    for (const page of ["/caf\u00e9", "/Checkout", "/C*", "/checkout/pay"]) expect(code([page]), page).toBe("page_not_allowed");
+    // Left out is left out in every spelling too, so this test never runs on /Checkout.
+    expect(code(["/C*"], ["/checkout*", "/caf\u00e9"])).toBeNull();
+    expect(isOnPage({ pages: ["/C*"], not: ["/checkout*", "/caf\u00e9"] }, "/Checkout")).toBe(false);
   });
 
   it("don't allow a longer test, or a second page", () => {
@@ -348,6 +360,46 @@ describe.each([
     expect(sent).toEqual([]);
   });
 
+  it("nor does a stop that's on its way", async () => {
+    const token = await connect();
+    const { test } = await begin(token);
+    const batch = db.batch.bind(db);
+    db.batch = async (...args: Parameters<Database["batch"]>) => {
+      db.batch = batch;
+      await db.run("UPDATE assistant_sites SET tests = NULL");
+      return batch(...args);
+    };
+    expect(await tool(token, "stop_test", { test: test.id, why: "asked" })).toBe("changed");
+    expect(await status(test.id)).toBe("live");
+  });
+
+  it("repairs what failed halfway when it asks again", async () => {
+    const token = await connect();
+    const published = async () => (JSON.parse((await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = 'shop'"))!.settings).tests?.live ?? []).length;
+    const failOnce = () => {
+      const run = db.run.bind(db);
+      db.run = async (sql: string, ...rest) => {
+        if (!sql.startsWith("UPDATE sites SET settings")) return run(sql, ...rest);
+        db.run = run;
+        throw new Error("The database is busy");
+      };
+    };
+    const made = await make(token);
+    failOnce();
+    expect(await start(token, made)).not.toHaveProperty("test");
+    expect([await status(made.test.id), await published()]).toEqual(["live", 0]);
+    expect(await start(token, made)).toMatchObject({ already: true });
+    expect(await published()).toBe(1);
+    // Asked to make it again, it says that it's there.
+    expect(await make(token)).toMatchObject({ already: true, test: { id: made.test.id, status: "live" }, next: expect.stringContaining("before") });
+    failOnce();
+    const stop = () => tool(token, "stop_test", { test: made.test.id, why: "asked" });
+    expect(await stop()).not.toHaveProperty("test");
+    expect([await status(made.test.id), await published()]).toEqual(["ended", 1]);
+    expect(await stop()).toMatchObject({ already: true });
+    expect(await published()).toBe(0);
+  });
+
   it("nor does one whose connection just ended", async () => {
     const token = await connect();
     const made = await make(token);
@@ -393,6 +445,16 @@ describe.each([
     const [other] = await list("bob");
     expect((await call(`/api/assistants/${other.id}`, { method: "DELETE", as: "bob" })).json).toEqual({ ok: true, stopped: 0 });
     expect(await status(theirs)).toBe("live");
+    // When stopping fails, the person hears that they still run.
+    const last = (await begin(await connect(), { name: "Next" })).test.id;
+    const batch = db.batch.bind(db);
+    db.batch = async () => {
+      throw new Error("The database is busy");
+    };
+    const answer = await call(`/api/assistants/${(await list("ann"))[0].id}?tests=stop`, { method: "DELETE", as: "ann" });
+    db.batch = batch;
+    expect(answer).toMatchObject({ status: 200, json: { ok: true, still: expect.stringContaining("may still run") } });
+    expect([await list("ann"), await status(last)]).toEqual([[], "live"]);
   });
 
   it("leaves room for people: only so many drafts", async () => {

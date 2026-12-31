@@ -333,7 +333,13 @@ export function assistantRoutes() {
     const client = await appBehind(rt.db, c.req.param("id"), user.id);
     if (!client || !(await disconnectAssistant(rt.db, c.req.param("id"), user.id))) fail(404, "Assistant not found");
     // Its tests go on until their planned end, unless the person wants them to stop. After it's gone: then it can't start another one.
-    return c.json({ ok: true, stopped: c.req.query("tests") === "stop" ? await stopTestsOf(rt, { client, user: user.id }) : 0 });
+    if (c.req.query("tests") !== "stop") return c.json({ ok: true, stopped: 0 });
+    try {
+      return c.json({ ok: true, stopped: await stopTestsOf(rt, { client, user: user.id }) });
+    } catch (err) {
+      console.error("[openrev] stopping an assistant's tests failed:", err);
+      return c.json({ ok: true, stopped: 0, still: "The assistant is disconnected, but its tests may still run. Look under Tests on each website, and stop them there." });
+    }
   });
 
   /** What the consent page shows. */

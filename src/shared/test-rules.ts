@@ -1,6 +1,6 @@
-import { cleanPages, FormError, matchesPage, onPage } from "./forms";
+import { cleanPages, FormError } from "./forms";
 import { ChangeError, cleanChanges, type Changes } from "./test-changes";
-import { isTestKey, type Version, WHOLE } from "./tests";
+import { isOnPage, isTestKey, leavesOut, type Version, WHOLE } from "./tests";
 
 /** What a test or flag is made of, and the checks on it. For the server and the dashboard: a website's visitors never load this. */
 
@@ -168,7 +168,7 @@ export function cleanTest(kind: TestKind, input: Record<string, unknown>, before
   if (input.improvement !== undefined) next.improvement = whole(input.improvement, 1, 100, "The improvement");
   if (input.changes !== undefined) next.changes = cleanTestChanges(input.changes);
   const second = secondPageOf(next);
-  if (second && onPage({ include: next.pages, exclude: next.not }, plainPath(second))) throw new TestError(`The second page, ${second}, is one of the test's own pages. Visitors would be sent there again and again. Add it to the pages without the test`);
+  if (second && isOnPage(next, plainPath(second))) throw new TestError(`The second page, ${second}, is one of the test's own pages. Visitors would be sent there again and again. Add it to the pages without the test`);
   // Someone looked at other changes, or at another page.
   if (JSON.stringify([next.changes, next.pages, next.not]) !== JSON.stringify([before.changes, before.pages, before.not])) next.checked = null;
   return next;
@@ -209,7 +209,7 @@ export function sharedPage(a: Pages, b: Pages): string | null {
   for (const x of on(a)) {
     for (const y of on(b)) {
       // Everything a pattern matches is left out when an exception matches the pattern itself: its star can only be in one of the exception's.
-      const out = [...x.not, ...y.not].some((p) => matchesPage(p, x.page) || matchesPage(p, y.page));
+      const out = [...x.not, ...y.not].some((p) => leavesOut(p, x.page) || leavesOut(p, y.page));
       if (!out && patternsMeet(x.page, y.page)) return !y.page.includes("*") || (x.page.includes("*") && y.page.length > x.page.length) ? y.page : x.page;
     }
   }
