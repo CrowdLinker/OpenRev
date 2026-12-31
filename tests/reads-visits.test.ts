@@ -66,6 +66,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/suggest.ts": [["paid", "recent"], "visits around a payment without a source: what is left"],
   "services/test-checkout.ts": [["recent"], "the visit of a test payment"],
   "services/test-payments.ts": [["recent"], "the visit of a test payment"],
+  "services/test-recording.ts": [["recent"], "the visit that sees a test, and its goals since: it has just happened"],
   "services/test-size.ts": [["totals", "from"], "visitors and goals of the last 28 days; from a date with a page, and before that date nothing"],
   "services/tests.ts": [["job"], "deletes what someone who is erased saw of tests: without cookies, it's found through the visits that are erased with them"],
   "services/timing.ts": [["totals", "from", "paid"], "visitors by weekday and hour, from the hourly totals; from a date with filters"],

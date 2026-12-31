@@ -1,23 +1,20 @@
 import type { Runtime } from "../context";
 import { onPage } from "../../shared/forms";
-import { normalizePath, type IncomingEvent } from "./ingest";
+import { pathsOf, type IncomingEvent } from "./ingest";
 import { parseUserAgent } from "../lib/ua";
 import { heatWanted } from "./heatmap";
 import { replayWanted } from "./replay";
 import { getSiteCached, type Site } from "./sites";
 import { speedSampled } from "./speed";
+import { testsOn } from "./test-recording";
 
 const log = (err: unknown) => console.error("[openrev] choosing the tracker's optional files failed:", err);
 
 /** Whether a live form may open on this page. From the website's settings, which are cached: it costs no query. */
 function formsOn(site: Site, href: string): boolean {
   const live = site.settings.forms?.live;
-  if (!live?.length || !URL.canParse(href)) return false;
-  const url = new URL(href);
-  const path = normalizePath(url, true);
-  // A page in the hash counts with and without what comes after its "?", as in the browser (tracker/forms.ts).
-  const paths = [path, path.replace(/(#[^?]*)\?.*/, "$1"), normalizePath(url, false)];
-  return live.some((form) => onPage(form, ...paths));
+  const paths = live?.length ? pathsOf(href) : [];
+  return !!paths.length && live!.some((form) => onPage(form, ...paths));
 }
 
 /**
@@ -39,6 +36,7 @@ export async function optionalFiles(rt: Runtime, body: IncomingEvent, optedOut: 
   if ((body.type ?? "pageview") === "pageview" && speedSampled(site, body.sessionId)) load.push("speed");
   // From the start of a visit or not: an error counts on the page it happens on.
   if (!optedOut && site.settings.errors && (body.type ?? "pageview") === "pageview") load.push("errors");
+  if (!optedOut && site.settings.tests && (body.type ?? "pageview") === "pageview" && testsOn(site, pathsOf(String(body.href))).length) load.push("tests");
   if (!optedOut) {
     // The event is counted by now: whatever goes wrong here mustn't look like it wasn't.
     const { heat, picture } = await heatWanted(rt, site, body, () => parseUserAgent(userAgent, Number(body.screenWidth) || null).device).catch((err) => (log(err), { heat: false, picture: false }));

@@ -31,9 +31,9 @@ for (const v of variants) {
 }
 
 // Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
-// Only the ones for tests are loaded by a line of their own (src/shared/tests-line.ts): tests-head before the page shows,
-// and tests-edit for the owner.
-for (const name of ["speed", "replay", "heatmap", "forms", "errors", "tests-head", "tests-edit"]) {
+// Only tests-head and tests-edit are loaded by a line of their own (src/shared/tests-line.ts): the first before the page
+// shows, the second for the owner.
+for (const name of ["speed", "replay", "heatmap", "forms", "errors", "tests", "tests-head", "tests-edit"]) {
   // The forms' styles need Chrome 87 or Safari 14.1 anyway (`inset`), so newer code shuts nobody out and is smaller.
   // Where tests-head can't run, the visitor sees the original.
   const target = [name === "forms" || name.startsWith("tests-") ? "es2020" : "es2017"];
