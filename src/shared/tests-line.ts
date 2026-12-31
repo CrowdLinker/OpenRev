@@ -38,8 +38,8 @@ export interface TestsHead {
   unit?: string | null;
 }
 
-/** A pattern as the line knows it: a path, or its start and a `*`. A bit too many pages may wait, never too few. */
-const forLine = (pattern: string) => encodeURI(pattern.replace(/\*.*$/, "*")).replace(/(.)\/$/, "$1");
+/** A pattern as the line knows it: a path, or its start and a `*`, without what's after a `#`. A bit too many pages may wait, never too few. */
+const forLine = (pattern: string) => encodeURI(pattern.replace(/\*.*$/, "*").replace(/#.*$/, "")).replace(/(.)\/$/, "$1");
 
 /** Written for old browsers too, and to be read by whoever pastes it. */
 export function testsLine(base: string, websiteId: string, pages: string[]): string {
@@ -69,7 +69,7 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
   }
   function load() {
     var secret = (t.preview || "").split(":")[2];
-    t.data = fetch(openrev + "/api/tests/" + website + (secret ? "?preview=" + encodeURIComponent(secret) : ""), { credentials: "omit" }).then(function (r) { return r.json(); }).catch(function () {});
+    t.data = fetch(openrev + "/api/tests/" + website + (secret ? "?preview=" + encodeURIComponent(secret) : ""), { credentials: "omit" }).then(function (r) { if (!r.ok) throw r; return r.json(); }).catch(function () { t.show(!!t.timer); });
     script("tests-head");
   }
   if (link) {

@@ -20,6 +20,7 @@ export const TEST_GRACE = DAY;
 const MAX_AGO = 30 * 60_000;
 /** No website has more on at once (TEST_LIMITS.live). */
 const MAX_KEYS = 20;
+const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 const running = (site: Site, now: number, grace = 0): StoredTest[] => (site.settings.tests?.live ?? []).filter((t) => t.kind === "test" && !!t.until && now < t.until + grace);
 
@@ -93,17 +94,16 @@ export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unkn
 
 /** For a goal that's stored with these: whoever saw a test with that goal before has now reached it. The first time counts. */
 export function goalReached(site: Site, goal: { name: string; visitorId: string; sessionId: string; ts: number }): Statement[] {
-  return running(site, goal.ts, TEST_GRACE)
-    .filter((t) => t.goal === goal.name)
-    .map((t) =>
-      // Without cookies only this visit: it's the only one known to be theirs, and the next may have the other version.
-      site.settings.cookieless || forADay(goal.visitorId)
-        ? { sql: "UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit = ? AND (goal_at IS NULL OR goal_at > ?) AND first_at <= ?", params: [goal.ts, t.id, goal.sessionId, goal.ts, goal.ts] }
-        : {
-            sql: `UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit IN (SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?) AND (goal_at IS NULL OR goal_at > ?) AND first_at <= ?`,
-            params: [goal.ts, t.id, goal.visitorId, site.id, goal.visitorId, goal.ts, goal.ts],
-          },
-    );
+  const ids = running(site, goal.ts, TEST_GRACE).filter((t) => t.goal === goal.name).map((t) => t.id);
+  if (!ids.length) return [];
+  // Without cookies only this visit: it's the only one known to be theirs, and the next may have the other version.
+  const [units, unitParams] = site.settings.cookieless || forADay(goal.visitorId) ? ["?", [goal.sessionId]] : ["SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?", [goal.visitorId, site.id, goal.visitorId]];
+  return [
+    {
+      sql: `UPDATE test_visitors SET goal_at = ? WHERE test_id IN (${marks(ids)}) AND unit IN (${units}) AND (goal_at IS NULL OR goal_at > ?) AND first_at <= ?`,
+      params: [goal.ts, ...ids, ...unitParams, goal.ts, goal.ts],
+    },
+  ];
 }
 
 /**
@@ -111,20 +111,25 @@ export function goalReached(site: Site, goal: { name: string; visitorId: string;
  * version they saw counts, with the goal of either. To run once the visit is theirs, or it changes nothing.
  */
 export function joinSeen(site: Site, visitorId: string): Statement[] {
+  const ids = running(site, 0).map((t) => t.id);
+  if (!ids.length) return [];
+  // Two for all tests together: a request may only have so many on Cloudflare.
   const theirs = "(SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?)";
   const units = [visitorId, site.id, visitorId];
-  return running(site, 0).flatMap((t) => [
+  const params = [...units, ...ids, ...units];
+  return [
     {
-      sql: `UPDATE test_visitors SET goal_at = (SELECT MIN(o.goal_at) FROM test_visitors o WHERE o.test_id = ? AND o.unit IN ${theirs})
-            WHERE test_id = ? AND unit IN ${theirs}`,
-      params: [t.id, ...units, t.id, ...units],
+      sql: `UPDATE test_visitors SET goal_at = (SELECT MIN(o.goal_at) FROM test_visitors o WHERE o.test_id = test_visitors.test_id AND o.unit IN ${theirs})
+            WHERE test_id IN (${marks(ids)}) AND unit IN ${theirs}`,
+      params,
     },
     {
-      sql: `DELETE FROM test_visitors WHERE test_id = ? AND unit IN ${theirs} AND EXISTS (SELECT 1 FROM test_visitors o WHERE o.test_id = ? AND o.unit IN ${theirs}
-            AND (o.first_at < test_visitors.first_at OR (o.first_at = test_visitors.first_at AND o.unit < test_visitors.unit)))`,
-      params: [t.id, ...units, t.id, ...units],
+      sql: `DELETE FROM test_visitors WHERE EXISTS (SELECT 1 FROM test_visitors o WHERE o.test_id = test_visitors.test_id AND o.unit IN ${theirs}
+            AND (o.first_at < test_visitors.first_at OR (o.first_at = test_visitors.first_at AND o.unit < test_visitors.unit)))
+            AND test_id IN (${marks(ids)}) AND unit IN ${theirs}`,
+      params,
     },
-  ]);
+  ];
 }
 
 /** The same as recordSeen from a website's server, which knows the visitor or, without cookies, the visit. */

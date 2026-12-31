@@ -7,10 +7,10 @@
  * owner had seen. Otherwise one side would miss visitors that the other has.
  */
 import { onPage } from "../shared/forms";
-import { isOwnPath, type Changes } from "../shared/test-changes";
+import { isOwnPath, type Changes, type PartChange } from "../shared/test-changes";
 import type { TestsHead } from "../shared/tests-line";
 import { isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
-import { change, find, isReact, takeBack, watch, type Changing } from "./changes";
+import { change, changing, find, isReact, takeBack, watch, type Changing } from "./changes";
 import { pathOf } from "./page";
 
 /** What this file can do, as in `needs` of a test. */
@@ -149,21 +149,20 @@ interface Running extends Changing {
     return false;
   }
 
-  /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. */
-  function leave(run: Running, page: string) {
+  /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. False when the browser can't remember it. */
+  function leave(run: Running, url: URL): boolean {
     const { key } = run.test;
-    const url = new URL(page, location.href);
     url.search = location.search;
     url.hash = location.hash;
     jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
-    keep(JUMPS, jumps);
-    keep(JUMP, [key, run.counted ? run.version : null, pathOf(page)]);
+    if (!keep(JUMPS, jumps) || !keep(JUMP, [key, run.counted ? run.version : null, pathOf(url.pathname)])) return false;
     // The browser will say that they came from here. The tracker needs to know where they really came from.
     quietly(() => sessionStorage.setItem("openrev_from", location.href.split("#")[0] + " " + d.referrer));
     clearTimeout(t!.timer);
     d.documentElement.style.setProperty("opacity", "0", "important");
     t!.timer = w.setTimeout(t!.show, 3000);
     location.replace(url.href);
+    return true;
   }
 
   const paths = () => {
@@ -186,13 +185,14 @@ interface Running extends Changing {
       }
       const changes = test.changes as Changes;
       const page = "page" in changes ? changes.page : null;
+      const url = new URL(page || "", location.href);
       // Someone who came to the second page by themselves isn't part of the test.
-      if (page !== null && (!isOwnPath(page) || pathOf(page) === paths()[0] || sent || !mayJump(test.key))) continue;
+      if (page !== null && (!isOwnPath(page) || pathOf(url.pathname) === paths()[0] || sent || !mayJump(test.key))) continue;
       const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now(), preview);
-      const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES };
+      const run: Running = { test, version, counted, ...changing("parts" in changes ? changes.parts : [], version !== test.otherwise, MAX_CHANGES) };
       if (page !== null && run.on) {
-        leave(run, page);
-        return true;
+        if (leave(run, url)) return true;
+        run.on = run.counted = false;
       }
       next.push(run);
     }
@@ -201,15 +201,28 @@ interface Running extends Changing {
     return false;
   }
 
+  let waiting = true;
   function look() {
+    if (t!.late) {
+      // The time ran out while a text was still arriving: this visit gets the original.
+      running.forEach(takeBack);
+      running = tests = [];
+      return;
+    }
     if (address !== location.pathname + location.hash && choose()) return;
+    let arriving = false;
     for (const run of running) {
       const found = change(run);
+      if (run.arriving) arriving = true;
       if (found && run.counted) t!.saw!(run.test.key, run.version);
       if (preview && run.test.key === preview.key) {
         t!.found = found;
         if (found) t!.early ??= !run.parts.some((part) => part.at.some((place) => isReact(find(place))));
       }
+    }
+    if (waiting && !arriving) {
+      waiting = false;
+      t!.show();
     }
   }
 
@@ -229,9 +242,17 @@ interface Running extends Changing {
       if (!t.timer && tests.some(isHere)) return t.show(true);
       if (choose()) return;
       look();
-      watch(look);
+      watch(look, tests.some(({ changes }) => ((changes as { parts?: PartChange[] }).parts || []).some((part) => part.is === "hide")));
+      d.addEventListener("DOMContentLoaded", look);
+      // Some websites draw the next page first and change the address after that.
+      for (const name of ["pushState", "replaceState"] as const) {
+        const change = history[name];
+        history[name] = function (this: History, ...args) {
+          change.apply(this, args);
+          quietly(look);
+        };
+      }
       ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
-      t.show();
     })
     .catch(() => t.show(!!t.timer));
 })();

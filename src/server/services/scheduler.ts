@@ -30,6 +30,7 @@ import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
+import { settleTests } from "./test-results";
 import { runUptime, UPTIME_QUERIES } from "./uptime";
 
 /** Statements the scheduled syncs may write in one run, together. */
@@ -206,6 +207,9 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
 
   // Public numbers, once a day for each website that shows them. Waits for its payment provider.
   job("public-numbers", 10 * 60_000, 12, () => readDueNumbers(rt, now));
+
+  // A/B tests: a daily look for harm, the result after the end, and deleting what's stored of visitors.
+  job("tests", 3_600_000, 14, () => settleTests(rt, now));
 
   // Which addresses crawlers have, once a day. Every hour, for the ones that couldn't be fetched.
   job("crawler-lists", 3_600_000, 19, () => refreshCrawlerLists(rt, now));

@@ -113,6 +113,9 @@ describe.each([
     // Its pages are free again.
     const next = await make({ name: "Next", pages: ["/pricing"] });
     expect((await start(next.id)).status).toBe(200);
+    // Goals of its last visitors count for another day.
+    expect((await call("owner", "POST", `/${id}/keep`)).json.error).toMatch(/a day after its end/);
+    vi.setSystemTime(Date.now() + DAY);
     expect((await call("owner", "POST", `/${id}/keep`)).json.test).toMatchObject({ status: "kept", ended_at: over.ends_at, end_reason: "time", kept_at: Date.now() });
     expect((await live()).find((t: any) => t.key === "pricing")).toEqual({ key: "pricing", kind: "flag", versions: [["original", 0], ["new", 10_000]], otherwise: "original", pages: ["/pricing"], not: [] });
     expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended", end_reason: "time", ended_at: over.ends_at });
