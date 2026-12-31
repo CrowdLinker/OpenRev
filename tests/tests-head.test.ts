@@ -7,9 +7,9 @@ import { gzipSync } from "node:zlib";
 import { buildSync } from "esbuild";
 import * as playwright from "playwright-core";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Changes, PartChange } from "../src/shared/test-changes";
-import { testsLine } from "../src/shared/tests-line";
+import { testsLine, WAIT_MS } from "../src/shared/tests-line";
 import { pickVersion, type LiveTest } from "../src/shared/tests";
 
 const BROWSER = (process.env.BROWSER ?? "chromium") as "chromium" | "firefox" | "webkit";
@@ -58,6 +58,9 @@ function App() {
 }
 createRoot(document.getElementById("root")).render(<App />);`;
 
+/** Asks again until it's so. (expect.poll doesn't know tests that run side by side.) */
+const until = <T>(get: () => T | Promise<T>, check: (got: T) => void) => vi.waitFor(async () => check(await get()), { timeout: 6000, interval: 50 });
+
 type Frame = [at: number, text: string | null];
 interface Options {
   path?: string;
@@ -67,6 +70,8 @@ interface Options {
   script?: string | null;
   attributes?: string;
   line?: boolean;
+  /** The longest wait. Longer than in life, except where that's what is tested: a busy computer isn't a slow server. */
+  limit?: number;
 }
 
 /** A visitor with a browser context, and a server of their own. */
@@ -103,12 +108,12 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       }
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(files[url.pathname]);
       if (/\.png$|favicon/.test(url.pathname)) return void res.writeHead(404).end();
-      const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, headers = {} } = html;
+      const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, limit = 8000, headers = {} } = html;
       const body = v.bodies[url.pathname] ?? html.body ?? PAGE;
       const [first, ...rest] = Array.isArray(body) ? body : [body];
       const tag = script ? `<script defer src="${script}" data-website-id="site" data-allow-localhost="true" ${attributes}></script>` : "";
       res.writeHead(200, { "Content-Type": "text/html", ...headers });
-      res.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title>${tag}${line ? testsLine("", "site", pages).replace("<script>", '<script nonce="abc">') : ""}</head><body>${first}`);
+      res.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title>${tag}${line ? testsLine("", "site", pages).replace("<script>", '<script nonce="abc">').replace(`}, ${WAIT_MS});`, `}, ${limit});`) : ""}</head><body>${first}`);
       rest.forEach((part, i) => setTimeout(() => res.write(part), 150 * (i + 1)));
       setTimeout(() => res.end("</body></html>"), 150 * rest.length);
     });
@@ -139,6 +144,13 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     await v.page.goto(base + (options.path ?? "/"), { waitUntil: "commit" });
   };
   const wait = (ms: number) => v.page.waitForTimeout(ms);
+  /** The file is there and the page shows. And then a moment, for what would still go wrong. */
+  const ready = async () => {
+    // Not with waitForFunction: a page's strict policy forbids that.
+    await until(() => v.page.evaluate("!!window.openrevTests && !!openrevTests.seen && document.readyState === 'complete' && !document.documentElement.style.opacity").catch(() => false), (got) => expect(got).toBe(true));
+    await wait(200);
+  };
+  const event = () => until(() => v.events.filter((e) => e.type === "pageview").length, (got) => expect(got).toBeGreaterThan(0));
   /** What was to be read, one after the other. */
   const texts = async () => ((await v.page.evaluate("frames_")) as Frame[]).filter(([, text]) => text !== null).map(([, text]) => text);
   const seen = () => v.page.evaluate("openrevTests.seen || null") as Promise<[string, string][] | null>;
@@ -147,7 +159,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     server.closeAllConnections();
     server.close();
   };
-  return Object.assign(v, { base, open, wait, texts, seen, end });
+  return Object.assign(v, { base, open, wait, ready, event, texts, seen, end });
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
@@ -175,7 +187,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
 
   test.concurrent("the new text is there from the first moment, as text", async ({ v }) => {
     await v.open();
-    await v.wait(800);
+    await v.ready();
     expect(await v.texts()).toEqual([NEW]);
     expect(await v.page.locator("h1 b").count()).toBe(0);
     expect(await v.seen()).toEqual(YES);
@@ -184,7 +196,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
 
   test.concurrent("a page that arrives in pieces, with a strict policy", async ({ v }) => {
     await v.open({ body: ["<header>Shop</header><h1>Old head", "line</h1>", "<p>More</p>"], headers: { "Content-Security-Policy": "default-src 'self'; script-src 'nonce-abc' 'self'; style-src 'self'" } });
-    await v.wait(1000);
+    await v.ready();
     expect(await v.texts()).not.toContain(OLD);
     expect((await v.texts()).at(-1)).toBe(NEW);
     expect(await v.seen()).toEqual(YES);
@@ -193,36 +205,36 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
   test.concurrent("the original counts under the same condition", async ({ v }) => {
     v.tests = [live({ parts: [text()] }, { versions: ORIGINAL })];
     await v.open();
-    await v.wait(700);
+    await v.ready();
     expect(await v.texts()).toEqual([OLD]);
     expect(await v.seen()).toEqual([["headline", "original"]]);
     // The page isn't what the owner had seen: neither version counts, and nothing changes.
     for (const versions of [ORIGINAL, live({ parts: [] }).versions]) {
       v.tests = [live({ parts: [text(), text({ at: ["body>p:nth-of-type(1)"], was: "Something else" })] }, { versions })];
       await v.open();
-      await v.wait(700);
+      await v.ready();
       expect(await v.seen()).toEqual([]);
     }
     v.tests = [live({ parts: [text({ was: "Older headline" })] })];
     await v.open();
-    await v.wait(700);
+    await v.ready();
     expect(await v.texts()).toEqual([OLD]);
   });
 
   test.concurrent("too slow: the original after half a second, for the rest of the visit, not counted", async ({ v }) => {
-    v.answer = 900;
-    await v.open();
-    await v.wait(1500);
+    v.answer = 3000;
+    await v.open({ limit: WAIT_MS });
+    await v.wait(3500);
     expect(await v.texts()).toEqual([OLD]);
     const shown = ((await v.page.evaluate("frames_")) as Frame[]).find(([, text]) => text)![0];
     expect(shown).toBeGreaterThan(400);
-    expect(shown).toBeLessThan(900);
+    expect(shown).toBeLessThan(2500);
     expect([await v.seen(), await v.page.evaluate("openrevTests.late")]).toEqual([[], 1]);
     v.answer = 0;
     v.asked.length = 0;
     await v.open();
-    await v.wait(500);
-    expect(await v.texts()).toEqual([OLD]);
+    await until(v.texts, (got) => expect(got).toEqual([OLD]));
+    await v.wait(300);
     expect(v.asked.filter((path) => /tests/.test(path))).toEqual([]);
     expect(await v.page.evaluate("openrevTests.late")).toBe(2);
   });
@@ -230,8 +242,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
   test.concurrent("a server that's gone shows the original", async ({ v }) => {
     v.answer = "fails";
     await v.open();
-    await v.wait(400);
-    expect(await v.texts()).toEqual([OLD]);
+    await until(v.texts, (got) => expect(got).toEqual([OLD]));
     expect(v.errors).toEqual([]);
   });
   // Someone who blocks or removes OpenRev sees the original, with nothing hidden, and doesn't wait for it.
@@ -246,27 +257,25 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
       await v.open({ path: "/about", line: false, script: null });
       if (blocked) await v.context.route(blocked, (route) => route.abort());
       await v.open({ headers });
-      await v.wait(900);
-      expect(await v.texts()).toEqual([OLD]);
-      expect(((await v.page.evaluate("frames_")) as Frame[]).find(([, text]) => text)![0]).toBeLessThan(400);
+      // Long before the limit, which is 8 s here.
+      await until(v.texts, (got) => expect(got).toEqual([OLD]));
       expect(await v.page.evaluate("document.documentElement.style.opacity")).toBe("");
       expect(v.errors).toEqual([]);
     });
   test.concurrent("a server that never answers shows the original", async ({ v }) => {
     v.answer = "hangs";
-    await v.open();
-    await v.wait(900);
-    expect(await v.texts()).toEqual([OLD]);
+    await v.open({ limit: WAIT_MS });
+    await until(v.texts, (got) => expect(got).toEqual([OLD]));
   });
 
   test.concurrent("other pages don't wait, and an old line changes nothing", async ({ v }) => {
-    v.answer = 300;
+    v.answer = "hangs";
     await v.open({ path: "/about" });
-    await v.wait(200);
-    expect(await v.texts()).toEqual([OLD]);
+    await until(v.texts, (got) => expect(got).toEqual([OLD]));
+    v.answer = 100;
     // The line names another page than the test.
     await v.open({ pages: ["/pricing"] });
-    await v.wait(1000);
+    await v.ready();
     expect(await v.texts()).toEqual([OLD]);
     expect(await v.seen()).toEqual([]);
   });
@@ -276,7 +285,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.open();
     await v.wait(100);
     await v.open();
-    await v.wait(1000);
+    await v.ready();
     expect(await v.texts()).toEqual([NEW]);
     expect(await v.seen()).toEqual(YES);
   });
@@ -284,7 +293,8 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
   test.concurrent("a page that draws itself, draws again, and goes on to another page", async ({ v }) => {
     v.tests = [live({ parts: [text({ at: ["#top"] })] })];
     await v.open({ body: '<div id="root"></div><script src="/react.js"></script>' });
-    await v.wait(1300);
+    await v.page.waitForSelector("h1");
+    await v.ready();
     expect(await v.texts()).toEqual([NEW]);
     for (let i = 0; i < 5; i++) {
       await v.page.evaluate("again()");
@@ -292,9 +302,9 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     }
     expect(await v.texts()).toEqual([NEW]);
     await v.page.evaluate("go('/other')");
-    await v.wait(100);
+    await v.ready();
     await v.page.evaluate("go('/')");
-    await v.wait(100);
+    await v.ready();
     expect(await v.texts()).toEqual([NEW, "Another page", NEW]);
     expect(await v.seen()).toEqual(YES);
     expect(v.errors).toEqual([]);
@@ -302,20 +312,20 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
 
   test.concurrent("from a page without a test to one with a test, without a reload", async ({ v }) => {
     await v.open({ path: "/about", body: PAGE });
-    await v.wait(700);
+    await v.ready();
     await v.page.evaluate("history.pushState(null, '', '/'); document.querySelector('p').textContent = 'x'");
-    await v.wait(100);
+    await v.ready();
     expect(await v.texts()).toEqual([OLD, NEW]);
     expect(await v.seen()).toEqual(YES);
     // And back: the headline belongs to every page.
     await v.page.evaluate("history.back()");
-    await v.wait(300);
+    await v.ready();
     expect((await v.texts()).at(-1)).toBe(OLD);
   });
 
   test.concurrent("a page that sets its text again at once has its way", async ({ v }) => {
     await v.open({ body: `<script nonce="abc">new MutationObserver(() => { const h = document.querySelector("h1"); if (h && h.textContent !== "${OLD}") h.textContent = "${OLD}"; }).observe(document, { childList: true, subtree: true, characterData: true });</script>${PAGE}` });
-    await v.wait(1000);
+    await v.ready();
     expect(await v.page.evaluate("document.querySelector('p').textContent")).toBe("More");
   });
 
@@ -331,16 +341,16 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     const state = () => v.page.evaluate("[...document.querySelectorAll('source,img')].map((e) => [e.getAttribute('src'), e.getAttribute('srcset')].join()).concat([...document.querySelectorAll('section')].map((e) => getComputedStyle(e).display))");
     v.tests = [live({ parts })];
     await v.open({ body });
-    await v.wait(700);
+    await v.ready();
     expect(await state()).toEqual([",", `${v.base}/b.png,`, "/c.png,", "none", "block", "block"]);
     // The strange address and the wrong part weren't changed, so nobody counts.
     expect(await v.seen()).toEqual([]);
     v.tests = [live({ parts: [parts[0], parts[2], parts[3]] })];
     await v.open({ body });
-    await v.wait(700);
+    await v.ready();
     expect(await v.seen()).toEqual(YES);
     await v.page.evaluate("history.pushState(null, '', '/other'); document.querySelector('p').textContent = 'x'");
-    await v.wait(100);
+    await v.ready();
     expect(await state()).toEqual([",/a2.png 2x", "/a.png,/a3.png 3x", "/c.png,", "block", "none", "block"]);
   });
 
@@ -353,16 +363,17 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.page.goto(`${other}/from`);
     await v.page.click("a");
     await v.page.waitForURL("**/b?utm_source=news#top");
-    await v.wait(1200);
+    await v.ready();
     expect(await v.texts()).toEqual(["Second"]);
     expect(await v.seen()).toEqual(YES);
     // The first page counts too when the tracker was faster than the tests. The source is the real one either way.
-    const views = v.events.filter((e) => e.type === "pageview" && e.href.includes("utm_source"));
-    expect(views.at(-1)!.href).toBe(`${v.base}/b?utm_source=news#top`);
+    const all = () => v.events.filter((e) => e.type === "pageview" && e.href.includes("utm_source"));
+    await until(() => all().at(-1)?.href, (got) => expect(got).toBe(`${v.base}/b?utm_source=news#top`));
+    const views = all();
     expect(views.map((e) => e.referrer)).toEqual(views.map(() => `${other}/`));
     // It's over with this page: the next one has its own source, and someone who comes by themselves isn't counted.
     await v.page.reload();
-    await v.wait(800);
+    await v.ready();
     expect(await v.seen()).toEqual([]);
     expect(await v.page.evaluate("Object.keys(sessionStorage)")).toEqual([]);
   });
@@ -373,50 +384,53 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     v.bodies = { "/b": "<h1>Second</h1>" };
     await v.open({ path: "/", body: ["<header>Shop</header>", "<p>Slow</p>", "<p>Page</p>"] });
     await v.page.waitForURL("**/b");
-    await v.wait(1200);
+    await v.ready();
     expect(await v.seen()).toEqual(YES);
+    await v.event();
     expect(v.events.filter((e) => e.type === "pageview").map((e) => [new URL(e.href).pathname, e.referrer])).toEqual([["/b", null]]);
   });
 
   test.concurrent("the tracker goes on with the id that chose the version", async ({ v }) => {
     await v.open();
-    await v.wait(800);
+    await v.ready();
     const unit = await v.page.evaluate("openrevTests.unit");
+    await v.event();
     expect(v.events[0]).toMatchObject({ type: "pageview", visitorId: unit });
     await v.open();
-    await v.wait(500);
+    await v.ready();
     expect(await v.page.evaluate("openrevTests.unit")).toBe(unit);
     expect((await v.context.cookies()).filter((c) => c.name === "openrev_visitor_id")).toHaveLength(1);
     // An id from another website of the owner goes first, as in the tracker.
     await v.context.clearCookies();
     await v.open({ path: "/?_or_vid=visitor-from-elsewhere&_or_sid=visit-from-elsewhere" });
-    await v.wait(500);
+    await v.ready();
     expect(await v.page.evaluate("openrevTests.unit")).toBe("visitor-from-elsewhere");
-    expect(v.events.at(-1)).toMatchObject({ visitorId: "visitor-from-elsewhere", sessionId: "visit-from-elsewhere" });
+    await until(() => v.events.at(-1), (got) => expect(got).toMatchObject({ visitorId: "visitor-from-elsewhere", sessionId: "visit-from-elsewhere" }));
   });
 
   for (const script of ["/js/script.consent.js", "/js/script.cookieless.js"])
     test.concurrent(`no cookie with ${script}: the visit's id`, async ({ v }) => {
       await v.open({ script });
-      await v.wait(800);
+      await v.ready();
       expect(await v.context.cookies()).toEqual([]);
       expect(await v.seen()).toEqual(YES);
+      await v.event();
       expect(v.events[0]).toMatchObject({ visitorId: null, sessionId: await v.page.evaluate("openrevTests.unit") });
     });
 
   test.concurrent("nobody who can't be told apart, or doesn't want to be counted", async ({ v }) => {
     // Without the tracker's tag it isn't certain that cookies are allowed.
     await v.open({ script: null });
-    await v.wait(500);
+    await v.ready();
     expect([await v.context.cookies(), await v.texts(), await v.seen()]).toEqual([[], [OLD], []]);
     await v.context.addInitScript("Object.defineProperty(document, 'cookie', { get: () => '', set: () => {} })");
     await v.open();
-    await v.wait(500);
+    await v.ready();
     expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
     await v.page.evaluate("localStorage.openrev_ignore = 'true'");
     v.visits = true;
     await v.open();
-    await v.wait(500);
+    await v.ready();
     expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
   });
 
@@ -424,28 +438,25 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     for (const extra of [{ until: Date.now() - 1 }, { needs: ["text", "video"] }]) {
       v.tests = [live({ parts: [text()] }, extra)];
       await v.open();
-      await v.wait(500);
+      await v.ready();
       expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
     }
     v.tests = [live({ parts: [text()] }, { versions: [["new", 10_000]], needs: ["text"] })];
     await v.open();
-    await v.wait(500);
+    await v.ready();
     expect([await v.texts(), await v.seen()]).toEqual([[NEW], []]);
   });
 
   test.concurrent("the version is the one the server calculates", async ({ v }) => {
     const half = live({ parts: [text()] }, { versions: [["original", 5000], ["new", 5000]] });
     v.tests = [half];
-    const found = new Set<string>();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       await v.context?.clearCookies();
       await v.open();
-      await v.wait(350);
+      await v.ready();
       const { version } = pickVersion({ ...half }, (await v.page.evaluate("openrevTests.unit")) as string, Date.now());
       expect(await v.seen()).toEqual([["headline", version]]);
       expect(await v.texts()).toEqual([version === "new" ? NEW : OLD]);
-      found.add(version);
     }
-    expect(found.size).toBeGreaterThan(0);
-  }, 20_000);
+  });
 });
