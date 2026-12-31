@@ -113,7 +113,7 @@ describe("the changes of a test", () => {
     expect(clean({ changes: null }, { ...DEFAULT_TEST, changes: text("x") as never }).changes).toBeNull();
     expect(() => clean({ changes: { parts: [{ is: "script" }] } })).toThrow(TestError);
     expect(() => clean({ changes: { page: "//elsewhere.test" } })).toThrow(/a path on your website/);
-    const long = { parts: Array.from({ length: 12 }, () => ({ is: "text", at: ["#hero"], was: "Old", to: "x".repeat(1000) })) };
+    const long = { parts: Array.from({ length: 12 }, (_, i) => ({ is: "text", at: [`#part-${i}`], was: "Old", to: "x".repeat(1000) })) };
     expect(() => clean({ changes: long })).toThrow(/too long/);
     // A flag has none.
     expect(cleanTest("flag", { changes: text("New") }, DEFAULT_TEST, () => null).changes).toBeNull();
