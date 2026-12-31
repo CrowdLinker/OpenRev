@@ -52,6 +52,8 @@ came from that channel.
 
 ## When there's no number
 
+- **No provider can be read:** none of the three is connected with an API key, or only in test mode. You see it as soon
+  as you click **Read my numbers**.
 - **Fewer than five customers** paid in the last 30 days. A number would tell what single people paid. Sales with
   the same customer id or email are one customer's. The growth also
   needs five in the 30 days before.
