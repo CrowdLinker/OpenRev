@@ -7,7 +7,8 @@ import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { runScheduled } from "../src/server/services/scheduler";
 import { changeSettings, getSite, invalidateSite } from "../src/server/services/sites";
-import { settleTests, testReport } from "../src/server/services/test-results";
+import { outcomeOf, settleTests, testReport } from "../src/server/services/test-results";
+import { mayKeep } from "../src/dashboard/lib/tests";
 import { createTest, getTest, keepTest, startTest, stopTest } from "../src/server/services/tests";
 import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -179,6 +180,35 @@ describe.each([
     expect(await db.all("SELECT unit FROM test_visitors LIMIT 1")).toEqual([]);
   });
 
+  it("isn't shown to everyone after it did harm", async () => {
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 100);
+    await buy(1, 40);
+    await settleTests(rt, START + 7 * DAY);
+    await expect(keepTest(db, "one", id, START + 8 * DAY)).rejects.toThrow("make a new test");
+    expect(await test()).toMatchObject({ status: "ended", kept_at: null });
+  });
+
+  it("is in the list in a few words, for who may know", async () => {
+    const outcome = async (now: number, revenue = true) => outcomeOf(await test(now), revenue);
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 60);
+    await buy(1, 100);
+    expect(await outcome(START + DAY)).toBeNull();
+    expect(await outcome(END)).toBe("Over, and not decided yet");
+    await expect(keepTest(db, "one", id, END + 1000)).rejects.toThrow("a day after its end");
+    await settleTests(rt, END + DAY);
+    expect(await outcome(END + DAY)).toBe("The new version won");
+    expect(await outcome(END + DAY, false)).toBeNull();
+    await keepTest(db, "one", id, END + 2 * DAY);
+    expect(await outcome(END + 2 * DAY)).toBe("The new version won");
+    await start({ name: "Signup", goal: "signup", pages: ["/b"] });
+    await stopTest(db, "one", id, START + DAY);
+    expect(await outcome(START + DAY, false)).toBe("Stopped before its end");
+  });
+
   it("looks for harm once a day, and leaves a better version alone", async () => {
     await crowd(0, 3000);
     await crowd(1, 3000);
@@ -201,6 +231,31 @@ describe.each([
     await stopTest(db, "one", id, START + 5 * DAY);
     await settleTests(rt, END + 5 * DAY);
     expect(await report(END + 5 * DAY)).toMatchObject({ state: "stopped", verdict: null, answer: "Stopped before its end", versions: [{ conversions: 0 }, { conversions: 100 }] });
+    // Next to "it has no result", a difference would look like one.
+    expect(await report(END + 5 * DAY)).not.toHaveProperty("difference");
+    expect(await report(END + 5 * DAY)).not.toHaveProperty("money_difference");
+    await expect(keepTest(db, "one", id, END + 5 * DAY)).rejects.toThrow("stopped before its end");
+    expect(mayKeep(await test(END + 5 * DAY), await report(END + 5 * DAY))).toBe(false);
+  });
+
+  it("offers the new version for everyone only when a decided result allows it", async () => {
+    const offered = async (now: number, revenue = true) => mayKeep(await test(now), await report(now, revenue));
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 100);
+    await buy(1, 95);
+    expect(await offered(START + DAY)).toBe(false);
+    expect(await offered(END + 1000)).toBe(false);
+    await settleTests(rt, END + DAY);
+    expect((await report(END + DAY)).verdict).toBe("none");
+    expect(await offered(END + DAY)).toBe(true);
+    // Someone who may change it, and doesn't see revenue, isn't told that the original won. So there's no button either.
+    expect(await offered(END + DAY, false)).toBe(false);
+    const ended = { kind: "test", status: "ended" } as const;
+    const may = (["new", "none", "mixed", "too_few", "original", "untrusted", null] as const).filter((verdict) => mayKeep(ended, { state: "decided", verdict }));
+    expect(may).toEqual(["new", "none", "mixed", "too_few"]);
+    for (const state of ["running", "waiting", "stopped", "harm"] as const) expect(mayKeep(ended, { state, verdict: null }), state).toBe(false);
+    expect([mayKeep(ended, null), mayKeep({ kind: "test", status: "kept" }, { state: "decided", verdict: "new" }), mayKeep({ kind: "flag", status: "live" }, null)]).toEqual([false, false, false]);
   });
 
   it("is decided too when the new version was kept before the job came by", async () => {

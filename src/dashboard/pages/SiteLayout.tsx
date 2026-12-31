@@ -24,6 +24,9 @@ import { SocialPage } from "./Social";
 import { SellerReportPage } from "./SellerReports";
 import { SettingsPage } from "./Settings";
 import { SpeedPage } from "./Speed";
+import { TestEditorPage } from "./TestEditor";
+import { TestPage } from "./Test";
+import { TestsPage } from "./Tests";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
 export function SiteNav({
@@ -150,6 +153,10 @@ export function SiteLayout({ siteId }: { siteId: string }) {
           <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
           <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
           <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
+          <Route path="/tests">{() => <TestsPage key={ctx.site?.id} />}</Route>
+          <Route path="/tests/new">{() => <TestEditorPage key={ctx.site?.id} />}</Route>
+          <Route path="/tests/:id">{(p) => <TestPage key={p.id} id={p.id} />}</Route>
+          <Route path="/tests/:id/edit">{(p) => <TestEditorPage key={p.id} id={p.id} />}</Route>
           <Route path="/social" component={SocialPage} />
           <Route path="/crawlers" component={CrawlersPage} />
           <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>

@@ -5,7 +5,7 @@ import type { LiveTests } from "../../shared/tests";
 import { getSite, getSiteCached } from "../services/sites";
 import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
 import { tellOwners } from "../services/test-emails";
-import { testReport } from "../services/test-results";
+import { outcomeOf, testReport } from "../services/test-results";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
 
 const NOT_FOUND = "Test not found";
@@ -74,8 +74,9 @@ export function testRoutes() {
   const app = new Hono<AppEnv>();
 
   app.get("/", async (c) => {
-    const { site, role } = await siteForUser(c, siteId(c));
-    return c.json({ tests: (await listTests(c.get("rt").db, site.id)).map(shown), canEdit: role !== "viewer", limits: { ...TEST_LIMITS, weeks: TEST_WEEKS } });
+    const { site, role, canSeeRevenue } = await siteForUser(c, siteId(c));
+    const tests = await listTests(c.get("rt").db, site.id);
+    return c.json({ tests: tests.map((test) => ({ ...shown(test), outcome: outcomeOf(test, canSeeRevenue) })), canEdit: role !== "viewer", limits: { ...TEST_LIMITS, weeks: TEST_WEEKS } });
   });
 
   app.get("/:testId", async (c) => {
