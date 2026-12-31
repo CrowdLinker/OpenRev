@@ -21,7 +21,7 @@ import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, statsQuery, testSizeAnswer } from "./helpers";
 
 // Hidden on public share links: personal data, plus identifiers that would let a viewer follow one
 // visitor or customer across responses (row ids stay, they're random and only used as list keys).
@@ -346,6 +346,13 @@ export function statsRoutes() {
     const body = await readJson<{ steps?: stats.FunnelStep[] }>(c);
     const q = await statsQuery(c, c.get("site"));
     return send(c, { range: rangeInfo(q, "visits"), results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
+  });
+
+  /** Whether an A/B test would give an answer, and after how long. `goal`: without it, a purchase. */
+  app.get("/test-size", async (c) => {
+    shared(c, "funnels");
+    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    return c.json(await testSizeAnswer(c.get("rt").db, c.get("site"), ask, { revenue: c.get("canSeeRevenue"), isPublic: c.get("isPublic") }));
   });
 
   app.get("/notes", async (c) => {

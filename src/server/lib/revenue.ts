@@ -34,6 +34,10 @@ export const REVENUE_FIELDS = [
   "recent_payments",
   "customers",
   "bought_after",
+  // Who bought, in the totals of heatmaps
+  "buyers",
+  "few_buyers",
+  "share_of_buyers",
   "renewals",
   "repeat_rate",
   // MRR (its reports are refused as a whole; listed so nothing slips through)

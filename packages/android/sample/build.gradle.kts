@@ -35,7 +35,7 @@ android {
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_11
 
 dependencies {
-    // In your app: implementation("io.github.crowdlinker:openrev-android:0.1.0"), and in settings.gradle.kts, under
+    // In your app: implementation("io.github.crowdlinker:openrev-android:0.1.1"), and in settings.gradle.kts, under
     // repositories: maven { url = uri("https://openrev.si/maven"); content { includeGroup("io.github.crowdlinker") } }
     implementation(project(":openrev"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

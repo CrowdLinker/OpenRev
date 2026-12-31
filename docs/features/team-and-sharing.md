@@ -74,6 +74,7 @@ A few reports appear on more than one tab, and stay available while any of those
 | Totals and breakdowns by source, page, location, device and so on | Dashboard or Revenue (the Revenue tab shows revenue per source) |
 | Chart, goals, search keywords, notes, the visitors-online counter, new and returning visitors, and when people come and buy | Dashboard |
 | Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
+| Whether an A/B test would give an answer (about purchases only if revenue is shared) | Funnels |
 | Realtime feed | Realtime |
 | Payments and lifetime value | Revenue |
 | MRR | MRR, and whether customers stay (with what they cost only if costs are shared too) |

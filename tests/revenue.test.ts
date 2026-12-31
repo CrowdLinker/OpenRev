@@ -248,12 +248,12 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
 
     // Dashboard session
     const base = `/api/sites/${siteId}/stats`;
-    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/health"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
+    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/health"], ["/test-size?goal=signup"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
       const r = await call(base + path, init);
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of [...REVENUE_REPORTS, "/visitors?period=today&customers=1"]) {
+    for (const path of [...REVENUE_REPORTS, "/test-size", "/visitors?period=today&customers=1"]) {
       expect((await call(base + path)).status, path).toBe(403);
     }
     const profile = (await call(`${base}/visitors/visitor-rev-0001`)).json;
@@ -285,6 +285,9 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       `/api/v1/analytics/crawlers?${q}`,
       `/api/v1/analytics/social?${q}`,
       `/api/v1/analytics/speed?${q}`,
+      `/api/v1/analytics/test-size?${q}&goal=signup`,
+      `/api/v1/heatmaps?${q}`,
+      `/api/v1/heatmaps?${q}&path=/pricing`,
       `/api/v1/visitors?${q}`,
       `/api/v1/visitors/visitor-rev-0001?${q}`,
       `/api/v1/goals?${q}`,
@@ -296,7 +299,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/retention", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/analytics/failed-payments", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
+    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/retention", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/analytics/failed-payments", "/api/v1/analytics/test-size", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
       const r = await call(`${path}${path.includes("?") ? "&" : "?"}${q}`, { headers: auth });
       expect(r.status, path).toBe(403);
       expect(r.json.error.message).toContain("Can see revenue");
@@ -314,7 +317,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-rev', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
     for (const { name } of tools) {
       if (name === "add_note") continue;
-      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name.startsWith("get_form") ? { form_id: form.id } : name === "get_note_effect" ? { note_id: "note-rev" } : {};
+      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name === "get_test_size" ? { goal: "signup" } : name === "get_note_effect" ? { note_id: "note-rev" } : name.startsWith("get_form") ? { form_id: form.id } : {};
       const result = await rpc(name, args);
       if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
@@ -325,6 +328,8 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       }
     }
     expect((await rpc("list_visitors", { customers_only: true })).isError).toBe(true);
+    // Without a goal it's about purchases.
+    expect((await rpc("get_test_size")).isError).toBe(true);
     for (const dimension of ALL_DIMENSIONS) expectNoRevenue(dimension, JSON.parse((await rpc("get_breakdown", { dimension })).content[0].text));
   });
 

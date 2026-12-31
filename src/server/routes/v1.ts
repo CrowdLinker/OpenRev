@@ -35,7 +35,8 @@ import { proxySitesFor, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { addV1FormRoutes } from "./forms";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
+import { addV1HeatRoutes } from "./heatmaps";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
@@ -362,6 +363,13 @@ export function v1Routes() {
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
+  app.get("/analytics/test-size", async (c) => {
+    const s = await site(c);
+    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    const { range, ...report } = await testSizeAnswer(forReports(c.get("rt").db, s), s, ask, { revenue: c.get("canSeeRevenue") });
+    return ok(c, report, { range });
+  });
+
   app.get("/analytics/traced", async (c) => {
     const s = await site(c);
     requireRevenue(c);
@@ -435,6 +443,7 @@ export function v1Routes() {
 
   addV1CostRoutes(app, { site, query, ok });
   addV1FormRoutes(app, { member, ok });
+  addV1HeatRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

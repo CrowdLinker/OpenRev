@@ -207,6 +207,20 @@ export function openApiSpec(base: string) {
           responses: ok("New and returning visitors, and the grids"),
         },
       },
+      "/analytics/test-size": {
+        get: {
+          summary: "Whether an A/B test would give an answer, and after how many weeks",
+          description:
+            "From the last 28 full days, or fewer if the first visit was later (`days`). Two versions with half of the visitors each, 95% confidence, 80% chance to find the improvement. `verdict` is `yes`, `too_long` (more than 8 weeks; `weeks` still says how many), `too_high` (more than everyone would convert), `no_conversions`, `no_visitors` or `too_early` (fewer than 7 days). `answer` and `advice` say it in words. `smallest_improvement` is the smallest one, in whole percent, that shows within 8 weeks: null when not even 100 does. With `cookieless`, someone who comes back counts as a new visitor each day. Purchases answer 403 to keys that can't see revenue.",
+          parameters: [
+            websiteId,
+            { name: "goal", in: "query", schema: { type: "string" }, description: "A goal's name. Without it, a purchase: a one-time payment or the first of a subscription, never a renewal." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "The page the change is on, such as `/pricing`: only visitors who saw it count, and those who bought or reached the goal afterwards." },
+            { name: "improvement", in: "query", schema: { type: "integer", enum: [10, 20, 50], default: 20 }, description: "Percent more conversions the new version should bring." },
+          ],
+          responses: ok("The answer, and the numbers behind it"),
+        },
+      },
       "/analytics/traced": {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
@@ -376,6 +390,20 @@ export function openApiSpec(base: string) {
           summary: "Delete one answer. Can't be undone.",
           parameters: [...["formId", "answerId"].map((name) => ({ name, in: "path", required: true, schema: { type: "string" } })), websiteId],
           responses: ok("Deleted"),
+        },
+      },
+      "/heatmaps": {
+        get: {
+          summary: "Heatmap totals: the pages that were measured, or one page's clicks and scrolling",
+          description:
+            "Without `path`, `pages` lists up to 100 pages with their page views. With it, the totals of that page on one device, up to 20 places of each kind. `few` is true under 50 page views. On busy websites only a share of the visits is measured. `buyers` is left out for keys that can't see revenue. Viewers get a 403 unless the website's settings let them see heatmaps. While heatmaps are off, `on` is false and `message` says so.",
+          parameters: [
+            { name: "path", in: "query", schema: { type: "string" }, description: "The page, such as /pricing." },
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"], default: "desktop" }, description: "With `path`: which device." },
+            ...rangeParams.slice(0, 3),
+            websiteId,
+          ],
+          responses: ok("Pages, or one page's totals"),
         },
       },
       "/goals": {

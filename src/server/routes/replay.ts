@@ -8,6 +8,7 @@ import {
   deleteAllRecordings,
   deleteRecording,
   MAX_PART_BYTES,
+  mayWatch,
   readPart,
   REPLAY_DEFAULTS,
   REPLAY_MAX,
@@ -86,7 +87,7 @@ const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
 export async function watcher(c: Context<AppEnv>, what = "watch recordings") {
   if (c.get("apiKey")) fail(403, `You can't ${what} with an API key`);
   const access = await siteForUser(c, siteId(c));
-  if (access.role === "viewer" && !replaySettings(access.site.settings).viewers) fail(403, `Only owners and admins can ${what} of this website`);
+  if (!mayWatch(access.role, access.site)) fail(403, `Only owners and admins can ${what} of this website`);
   // Recordings show people: nothing between the server and the browser keeps them.
   c.header("Cache-Control", "no-store");
   return access;
