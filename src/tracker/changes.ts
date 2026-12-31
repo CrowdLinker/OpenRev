@@ -14,7 +14,15 @@ export interface Changing {
   undo: (() => void)[];
   /** How many changes are left: a page can fight back and set its text again whenever it changes. Then it has its way. */
   left: number;
+  /** Texts and pictures as this test changed them: what's there now, and what was. */
+  known: WeakMap<Node, [now: string, was: string]>;
+  /** Elements to hide or show that were what the owner had seen. */
+  met: WeakSet<Node>;
+  /** Only the start of a tested text has arrived. The page stays hidden, or that would be seen before the new one. */
+  arriving?: boolean;
 }
+
+export const changing = (parts: PartChange[], on: boolean, left: number): Changing => ({ parts, on, undo: [], left, known: new WeakMap(), met: new WeakSet() });
 
 export function find(place: string): Element | null {
   if (!isPlace(place)) return null;
@@ -33,19 +41,26 @@ export function find(place: string): Element | null {
 /** The pieces of text right in an element. */
 export const textsOf = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data)) as Text[];
 
-/** How the text of a part begins. */
-export function startOf(el: Element): string {
+/** How the text of a part begins, without what a test changed in it. */
+export function startOf(el: Element, known?: Changing["known"]): string {
   const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let text = "";
-  while (squash(text).length < START && walker.nextNode()) text += " " + (walker.currentNode as Text).data;
+  while (squash(text).length < START && walker.nextNode()) {
+    const { data } = walker.currentNode as Text;
+    const mine = known && known.get(walker.currentNode);
+    text += " " + (mine && mine[0] === data ? mine[1] : data);
+  }
   return squash(text).slice(0, START).trim();
 }
 
-/** Elements and texts that were what the owner had seen, and what they became. */
-const known = new WeakMap<Node, string>();
+function isWas(run: Changing, text: string, part: PartChange): boolean {
+  if (text && d.readyState === "loading" && text !== part.was && part.was.indexOf(text) === 0) run.arriving = true;
+  return text === part.was;
+}
 
 /** Whether a part is there as the owner saw it. Then this puts the change in place. */
-function match(part: PartChange, place: string): ((run: Changing) => void) | null {
+function match(run: Changing, part: PartChange, place: string): (() => void) | null {
+  const { known, met, undo } = run;
   const el = find(place);
   if (!el) return null;
   const to = part.to || "";
@@ -53,58 +68,60 @@ function match(part: PartChange, place: string): ((run: Changing) => void) | nul
     const node = textsOf(el)[part.n || 0];
     if (!node) return null;
     const old = node.data;
-    if (known.get(node) === old) return () => {};
-    if (squash(old) !== part.was) return null;
+    if ((known.get(node) || [])[0] === old) return () => {};
+    if (!isWas(run, squash(old), part)) return null;
     // Only the characters: the text itself stays, because the page may still hold on to it.
     const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
-    return (run) => {
-      known.set(node, next);
+    return () => {
+      known.set(node, [next, old]);
       node.data = next;
-      run.undo.push(() => node.data === next && (node.data = old));
+      undo.push(() => node.data === next && (node.data = old));
     };
   }
   if (part.is === "picture") {
     const src = el.getAttribute("src") || "";
-    if (el.localName !== "img" || (src !== part.was && known.get(el) !== src)) return null;
+    if (el.localName !== "img" || (src !== part.was && (known.get(el) || [])[0] !== src)) return null;
     const next = pictureAddress(to, part.was, location.href);
     if (!next) return null;
     const box = el.parentElement;
     const all = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])];
-    return (run) => {
+    return () => {
       // Other sizes of the old picture would win.
       for (const one of all) {
         const set = one.getAttribute("srcset");
         if (set === null) continue;
         one.removeAttribute("srcset");
-        run.undo.push(() => one.setAttribute("srcset", set));
+        undo.push(() => one.setAttribute("srcset", set));
       }
       if (src === next) return;
-      known.set(el, next);
+      known.set(el, [next, src]);
       el.setAttribute("src", next);
-      run.undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
+      undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
     };
-  }
-  if (!known.has(el)) {
-    if (startOf(el) !== part.was) return null;
-    known.set(el, part.is);
   }
   const { style } = el as HTMLElement;
   const display = part.is === "hide" ? "none" : "block";
-  return (run) => {
-    const old = style.display;
-    if (old === display && style.getPropertyPriority("display")) return;
+  const [old, priority] = [style.display, style.getPropertyPriority("display")];
+  if (old === display && priority && met.has(el)) return () => {};
+  if (met.has(el)) {
+    // Closed by the visitor, or by the page: it stays closed.
+    if (part.is === "show" && run.on) return null;
+  } else if (!isWas(run, startOf(el, known), part)) return null;
+  met.add(el);
+  return () => {
     style.setProperty("display", display, "important");
-    run.undo.push(() => (style.display = old));
+    undo.push(() => style.setProperty("display", old, priority));
   };
 }
 
 /** Changes what's there. Whether every part was found, and was as the owner had seen it. */
 export function change(run: Changing): boolean {
+  run.arriving = false;
   // First look at all of them, then change: one part can be inside another.
-  const found = run.parts.map((part) => part.at.map((place) => match(part, place)).filter((put): put is (run: Changing) => void => !!put));
+  const found = run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is () => void => !!put));
   if (run.on && run.left > 0) {
     const before = run.undo.length;
-    for (const places of found) for (const put of places) put(run);
+    for (const places of found) for (const put of places) put();
     run.left -= run.undo.length - before;
   }
   return found.every((places) => places.length);
@@ -113,7 +130,7 @@ export function change(run: Changing): boolean {
 export const takeBack = (run: Changing) => run.undo.splice(0).reverse().forEach((undo) => undo());
 
 /** Runs whenever the page changes, before that's painted. */
-export const watch = (look: () => void) => new MutationObserver(look).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src", "srcset"] });
+export const watch = (look: () => void, hides: boolean) => new MutationObserver(look).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src", "srcset"].concat(hides ? "style" : []) });
 
 /** React has taken this element over. */
 export const isReact = (el: Element | null) => !!el && Object.keys(el).some((key) => key.startsWith("__react"));

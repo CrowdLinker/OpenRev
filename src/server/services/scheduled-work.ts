@@ -12,6 +12,7 @@ import { foldDue } from "./heatmap";
 import { errorsKept } from "./page-errors";
 import { numbersDue } from "./public-numbers";
 import { UPLOAD_MS } from "./replay";
+import { testsUnsettled } from "./tests";
 import { uptimeDue } from "./uptime";
 
 /**
@@ -42,6 +43,7 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     health: either(healthDue(now), waitingAlerts),
     "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
     "public-numbers": numbersDue(now),
+    tests: testsUnsettled,
     "site-check": either(siteChecksDue(now), waitingAlerts),
     uptime: either(uptimeDue(now), waitingAlerts),
   };

@@ -47,6 +47,12 @@ export interface Test {
   end_reason: string | null;
   /** Since when everyone gets the new version. */
   kept_at: number | null;
+  /** How often a page said it showed another version than the calculated one. */
+  wrong: number;
+  /** Visits where the versions came too late to show one. */
+  late: number;
+  /** What was decided (services/test-results.ts). It can tell of sales, so it's only shown through a report. */
+  result: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -71,6 +77,9 @@ function parseTest(row: Row, now: number): Test {
     ended_at: over ? ends_at : ended_at,
     end_reason: over ? "time" : row.end_reason,
     kept_at: time(row.kept_at),
+    wrong: Number(row.wrong),
+    late: Number(row.late),
+    result: row.result,
     created_at: Number(row.created_at),
     updated_at: Number(row.updated_at),
   };
@@ -78,6 +87,13 @@ function parseTest(row: Row, now: number): Test {
 
 export async function listTests(db: Database, siteId: string, now = Date.now()): Promise<Test[]> {
   return (await db.all<Row>("SELECT * FROM tests WHERE site_id = ? ORDER BY created_at DESC, id", [siteId])).map((row) => parseTest(row, now));
+}
+
+/** The ones that ran, or run, until nothing is left to do about them. */
+const UNSETTLED = `FROM tests WHERE kind = 'test' AND status IN ('live', 'ended', 'kept') AND (result IS NULL OR result NOT LIKE '%"cleared":true%')`;
+export const testsUnsettled: Statement = { sql: `SELECT 1 ${UNSETTLED}` };
+export async function testsToSettle(db: Database, now: number): Promise<{ site_id: string; test: Test }[]> {
+  return (await db.all<Row & { site_id: string }>(`SELECT * ${UNSETTLED} ORDER BY updated_at, id`)).map((row) => ({ site_id: row.site_id, test: parseTest(row, now) }));
 }
 
 /** By its id or its key. */
@@ -122,7 +138,7 @@ export async function createTest(db: Database, siteId: string, input: Record<str
 }
 
 /** Writes a change over the version that was read. */
-async function save(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number): Promise<Test> {
+export async function changeTest(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number): Promise<Test> {
   // Two changes in the same millisecond still differ.
   const columns = Object.entries({ ...set, updated_at: Math.max(now, before.updated_at + 1) });
   const { changes } = await db.run(`UPDATE tests SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND site_id = ? AND updated_at = ?`, [
@@ -157,7 +173,7 @@ export async function updateTest(db: Database, siteId: string, id: string, input
   }
   const key = (input.key as string | undefined) ?? before.key;
   if (key !== before.key && (await getTest(db, siteId, key, now))) throw new TestError(`"${key}" is taken. Pick another one`);
-  const after = await save(db, siteId, before, { name: input.name === undefined ? before.name : cleanTestName(input.name), key, config: JSON.stringify(config) }, now);
+  const after = await changeTest(db, siteId, before, { name: input.name === undefined ? before.name : cleanTestName(input.name), key, config: JSON.stringify(config) }, now);
   if (after.status === "live") await publishTests(db, siteId, now);
   return after;
 }
@@ -190,11 +206,11 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
   const problem = notReady(before, await others(), opts.retentionDays);
   if (problem) throw new TestError(problem);
-  const started = await save(db, siteId, before, { status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
+  const started = await changeTest(db, siteId, before, { status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
   // Another one may have started at this very moment. No visitor has seen this one yet.
   const late = notReady(before, await others(), opts.retentionDays);
   if (late) {
-    await save(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null }, now);
+    await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null }, now);
     throw new TestError(late);
   }
   await publishTests(db, siteId, now);
@@ -207,7 +223,7 @@ export async function stopTest(db: Database, siteId: string, id: string, now = D
   if (!before) return null;
   if (!isOn(before)) throw new TestError("It isn't on");
   const set: Record<string, string | number> = before.kind === "flag" ? { status: "draft", ended_at: now } : before.status === "kept" ? { status: "ended" } : { status: "ended", ended_at: now, end_reason: reason };
-  const after = await save(db, siteId, before, set, now);
+  const after = await changeTest(db, siteId, before, set, now);
   await publishTests(db, siteId, now);
   return after;
 }
@@ -217,9 +233,10 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   const before = await getTest(db, siteId, id, now);
   if (!before) return null;
   if (before.kind !== "test" || before.status !== "ended") throw new TestError("Only a test that's over can be kept");
+  if (leaves(before, now)) throw new TestError("It's decided a day after its end. Until then, what visitors do still counts");
   if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
   // It may be over only by the clock so far.
-  const after = await save(db, siteId, before, { status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  const after = await changeTest(db, siteId, before, { status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
   await publishTests(db, siteId, now);
   return after;
 }

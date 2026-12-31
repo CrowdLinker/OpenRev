@@ -114,16 +114,17 @@ jobs:
   test:
     name: Typecheck, test & build
     if: always()
-    needs: [tests, build]
+    needs: [tests, build, browsers]
     runs-on: ubuntu-latest
     steps:
       - name: Every part has passed
         env:
           TESTS: ${{ needs.tests.result }}
           BUILD: ${{ needs.build.result }}
+          BROWSERS: ${{ needs.browsers.result }}
         run: |
-          echo "Tests: $TESTS. Typecheck and build: $BUILD."
-          [ "$TESTS" = success ] && [ "$BUILD" = success ]
+          echo "Tests: $TESTS. Typecheck and build: $BUILD. Tests on a page: $BROWSERS."
+          [ "$TESTS" = success ] && [ "$BUILD" = success ] && [ "$BROWSERS" = success ]
 
   docker:
     name: Docker build

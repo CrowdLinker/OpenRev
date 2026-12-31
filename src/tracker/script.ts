@@ -93,7 +93,8 @@ interface Payload {
   let from: string = d.referrer;
   try {
     const [page, before] = sessionStorage.openrev_from.split(" ");
-    if (page === from) from = before;
+    // The page's policy may shorten the address to the website's, or leave it out.
+    if (!page.indexOf(from)) from = before;
     delete sessionStorage.openrev_from;
   } catch {
     /* there's none */

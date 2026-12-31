@@ -8,7 +8,7 @@
 import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
 import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
-import { change, find, isReact, startOf, takeBack, textsOf, watch, type Changing } from "./changes";
+import { change, changing, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
 
 const STYLE = `
 :host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;font:14px/1.45 system-ui,sans-serif;color:#18181b}
@@ -175,7 +175,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     let saved: EditAnswer | null = null;
     let parts: PartChange[] = [];
     let page: string | null = null;
-    let run: Changing = { parts, on: true, undo: [], left: 0 };
+    let run = changing(parts, true, 0);
     let panel: HTMLElement | null = null;
     let message = "";
     let bad = false;
@@ -196,7 +196,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     /** Shows the page with what's changed so far. */
     function show() {
       takeBack(run);
-      run = { parts, on: true, undo: [], left: 1000 };
+      run = changing(parts, true, 1000);
       change(run);
     }
     function changed() {
@@ -480,7 +480,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
         else parts = answer.changes?.parts ?? [];
         message = "";
         show();
-        watch(() => change(run));
+        watch(() => change(run), true);
       })
       .catch((err: Error) => ([message, bad] = [err.message, true]))
       .finally(draw);
