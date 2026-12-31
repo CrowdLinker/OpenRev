@@ -126,6 +126,23 @@ export async function proxy(request) {
 export const config = { matcher: "/pricing" };
 ```
 
+### A flag for certain people
+
+A [flag](../features/tests.md#feature-flags) can have a list of user ids that always have it. Only your server can use it, because it knows who's signed in, and because nobody else should see the list. It needs two things: an API key of your website (**Settings → API & MCP**), and the id of whoever is signed in.
+
+```js
+export const openrev = openrevTests({ url: "https://YOUR-OPENREV", website: "YOUR-WEBSITE-ID", serverKey: process.env.OPENREV_API_KEY });
+
+const tests = await openrev.forRequest(req, { user: session.userId });
+tests.on("new-checkout"); // true for everyone on the list, and for the flag's share of everyone else
+```
+
+- Use the same id that you give to [`identify`](identify.md). Capital letters count.
+- **Take the id from your own session,** never from the address or from what a visitor sends. Otherwise anyone could say they're someone else.
+- **Keep the key on the server.** A key made by a viewer is enough, but it can read your website's numbers.
+- `forPage`, for the browser, doesn't know the list: people on it only have the flag if they're in its share. Let your server decide, and hand the answer to your page. With a `serverKey`, `forPage` throws an error, because every visitor could read the key.
+- If the key doesn't work, the list doesn't either, and your server's log says so. The flag's share still works.
+
 ## In the browser
 
 For apps that draw their pages in the browser, such as React with Vite:

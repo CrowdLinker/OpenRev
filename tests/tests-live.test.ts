@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { sha256Hex } from "../src/server/lib/crypto";
 import type { ResponseCache } from "../src/server/lib/share-cache";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { changeFormSettings } from "../src/server/services/forms";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { scheduledWork } from "../src/server/services/scheduled-work";
 import { settleTests } from "../src/server/services/test-results";
-import { getTest, repairPublished, startTest } from "../src/server/services/tests";
+import { eraseFromFlags, getTest, repairPublished, startTest, updateTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -454,5 +455,91 @@ describe.each([
     cache.match = () => Promise.reject(new Error("down"));
     cache.put = () => Promise.reject(new Error("down"));
     expect(await live()).toEqual([]);
+  });
+
+  describe("a flag for certain people", () => {
+    const flag = async (people: unknown, more = {}) => {
+      const { id } = await make({ kind: "flag", name: "New checkout", ...more });
+      return { id, ...(await call("owner", "PATCH", `/${id}`, { people })) };
+    };
+    const key = async (user: string, site = "site") => {
+      const text = `or_${(await sha256Hex(user)).slice(0, 48)}`;
+      await db.run("INSERT INTO api_keys (id, user_id, site_id, name, key_hash, prefix, created_at) VALUES (?, ?, ?, 'k', ?, 'or_', 0)", [`key-${user}`, user, site, await sha256Hex(text)]);
+      return text;
+    };
+    const ask = async (token?: string) => {
+      const res = await app.request("http://openrev.test/api/v1/flags/people", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      return { res, json: (await res.json()) as any };
+    };
+
+    it("gives the list to the website's server only", async () => {
+      const { id, status, json } = await flag([" usr_secret_1 ", "usr_secret_1", "", "Usr_2"]);
+      expect([status, json.test.config.people]).toEqual([200, ["usr_secret_1", "Usr_2"]]);
+      const token = await key("viewer");
+      // Off: nobody has it.
+      expect((await ask(token)).json).toEqual({ status: "success", data: {} });
+      await start(id);
+      const { res, json: list } = await ask(token);
+      expect([list.data, res.headers.get("cache-control")]).toEqual([{ "new-checkout": ["usr_secret_1", "Usr_2"] }, "private, no-store"]);
+      expect((await ask()).res.status).toBe(401);
+      // What every browser gets says nothing about it, and neither do the settings.
+      const open = JSON.stringify(await live()) + (await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = 'site'"))!.settings;
+      expect(open).toContain("new-checkout");
+      expect(open).not.toMatch(/usr_|people/i);
+    });
+
+    it("also gives a flag with a name that the filter for revenue would take out, to a key without revenue", async () => {
+      const { id } = await flag(["a"], { name: "Revenue" });
+      await start(id);
+      expect((await ask(await key("admin"))).json.data).toEqual({ revenue: ["a"] });
+    });
+
+    it("changes while it's on, and keeps the share", async () => {
+      const { id } = await flag(["a"], { share: 2500 });
+      await start(id);
+      const { json } = await call("owner", "PATCH", `/${id}`, { people: ["a", "b"] });
+      expect([json.test.config.people, json.test.config.share, json.test.status]).toEqual([["a", "b"], 2500, "live"]);
+      expect((await call("viewer", "PATCH", `/${id}`, { people: [] })).status).toBe(403);
+    });
+
+    it("refuses what isn't a list of ids, and ones that are too long", async () => {
+      const { id } = await flag([]);
+      for (const people of ["a", [1], ["x".repeat(201)], Array.from({ length: 501 }, (_, i) => `u${i}`)]) expect((await call("owner", "PATCH", `/${id}`, { people })).status, JSON.stringify(people).slice(0, 30)).toBe(400);
+    });
+
+    it("forgets someone who is erased, also when nothing else is known about them", async () => {
+      const { id } = await flag(["usr_jane", "Jane@Example.com", "usr_bob", "USR_JANE"]);
+      const erase = async (body: object) => {
+        const res = await app.request("http://openrev.test/api/sites/site/erase", { method: "POST", headers: { Origin: "http://openrev.test", "Content-Type": "application/json", Cookie: cookies.owner }, body: JSON.stringify(body) });
+        return { status: res.status, ...((await res.json()) as any) };
+      };
+      expect(await erase({ user_id: "usr_jane", preview: true })).toMatchObject({ erased: false, flags: 1 });
+      expect((await getTest(db, "site", id))!.config.people).toHaveLength(4);
+      expect(await erase({ user_id: "usr_jane" })).toMatchObject({ erased: true, flags: 1, visitors: 0 });
+      // Capital letters count in an id, not in an email.
+      expect((await getTest(db, "site", id))!.config.people).toEqual(["Jane@Example.com", "usr_bob", "USR_JANE"]);
+      expect(await erase({ email: "jane@example.com" })).toMatchObject({ flags: 1 });
+      expect((await getTest(db, "site", id))!.config.people).toEqual(["usr_bob", "USR_JANE"]);
+      expect((await erase({ user_id: "usr_jane" })).status).toBe(404);
+    });
+
+    it("forgets them although someone changes the flag at that moment", async () => {
+      const { id } = await flag(["usr_jane", "usr_bob"]);
+      let once = true;
+      const busy = new Proxy(db, {
+        get: (target, key) =>
+          key === "batch"
+            ? async (...args: Parameters<Database["batch"]>) => {
+                if (once) {
+                  once = false;
+                  await updateTest(target, "site", id, { share: 100 }, { revenue: true });
+                }
+                return target.batch(...args);
+              }
+            : Reflect.get(target, key),
+      });
+      await eraseFromFlags(busy, "site", ["usr_jane"]);
+      expect((await getTest(db, "site", id))!.config).toMatchObject({ people: ["usr_bob"], share: 100 });
+    });
   });
 });

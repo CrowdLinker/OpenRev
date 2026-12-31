@@ -461,6 +461,9 @@ export function openApiSpec(base: string) {
           responses: { ...ok("The test as it is now"), 403: { description: "This key may only read" }, 404: { description: "There's none with this key" }, 409: { description: "It hasn't started, or it's a flag" } },
         },
       },
+      "/flags/people": {
+        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", parameters: [websiteId], responses: ok("User ids by the flag's key") },
+      },
       "/tests/{key}/seen": {
         post: {
           summary: "Tell that a visitor saw a test, from a server that shows its versions. They count once",

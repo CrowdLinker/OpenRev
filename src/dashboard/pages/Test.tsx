@@ -8,11 +8,12 @@ import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
 import { day, decides, mayKeep, pagesText, share, type Difference, type SharedTest, type TestItem, type TestReport } from "../lib/tests";
 import { previewLink } from "../../shared/test-rules";
-import { askToStop, askToTurnOn, warningsOf } from "../../shared/test-words";
+import { askToStop, askToTurnOn, warningsOf, whoHas } from "../../shared/test-words";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
 const DAY = 86_400_000;
+const DOCS = "https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/tests-in-code.md";
 /** From then on the page asks to build the new version in. */
 const REMIND = 14 * DAY;
 
@@ -76,7 +77,7 @@ export function TestPage({ id }: { id: string }) {
   };
   const words: Record<Ask, { title: string; text: ReactNode; button: string }> = {
     start: flag
-      ? askToTurnOn(config.share)
+      ? askToTurnOn(config)
       : { title: "Start the test", text: `From now on, half of the visitors on ${config.pages.length ? "these pages" : "your website"} see the new version, for ${config.weeks} weeks. Until then you can stop it, but not change it. A test runs once. The owners get an email.`, button: "Start" },
     stop: askToStop(test.kind, status),
     keep: { title: "Show the new version to everyone", text: "That's a bridge until you've built the change into your website. OpenRev reminds you here after two weeks.", button: "Show it to everyone" },
@@ -120,6 +121,7 @@ export function TestPage({ id }: { id: string }) {
       {status === "kept" && <Kept since={test.kept_at ?? test.updated_at} tz={tz} />}
       {report && <Result report={report} test={test} tz={tz} />}
       {flag && <Share key={config.share} test={test} path={base} canEdit={canEdit} onDone={reload} />}
+      {flag && <People key={config.people.join()} test={test} path={base} canEdit={canEdit} onDone={reload} />}
       <TestChanges test={test} report={report} line={line} path={base} canEdit={canEdit} />
       <About test={test} domain={site.domain} tz={tz} />
       <Modal open={asking !== null} onClose={() => !busy && setAsking(null)} title={asking && words[asking].title}>
@@ -354,6 +356,53 @@ function Share({ test, path, canEdit, onDone }: { test: TestItem; path: string; 
           )}
         </div>
         <p className="text-xs text-zinc-500">{test.status === "live" ? "It changes within about 90 seconds." : "The flag is off, so nobody has it yet."} With a larger share, everyone who has it keeps it.</p>
+        <ErrorBox error={error} />
+      </form>
+    </Card>
+  );
+}
+
+/** Who has a flag whatever its share. */
+function People({ test, path, canEdit, onDone }: { test: TestItem; path: string; canEdit: boolean; onDone: () => void }) {
+  const [text, setText] = useState(test.config.people.join("\n"));
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const people = [...new Set(text.split("\n").map((id) => id.trim()))].filter(Boolean);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(path, { method: "PATCH", body: { people, updated_at: test.updated_at } });
+      onDone();
+    } catch (err) {
+      setError(err);
+    }
+    setBusy(false);
+  };
+  return (
+    <Card className="p-5">
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label className="block">
+          <span className="label">People who always have it</span>
+          <textarea className="input min-h-24 font-mono text-xs" value={text} disabled={!canEdit} onChange={(e) => setText(e.target.value)} placeholder={"usr_123\nusr_456"} autoComplete="off" spellCheck={false} />
+        </label>
+        <p className="text-xs text-zinc-500">
+          One user id per line, as your website gives it to <code className="code">identify</code>. It works where your own server asks for the flag, and says who is signed in. The list is never sent to a browser.{" "}
+          <a className="underline" href={`${DOCS}#a-flag-for-certain-people`} target="_blank" rel="noreferrer">
+            How to set it up
+          </a>
+        </p>
+        {canEdit && (
+          <Button type="submit" loading={busy} disabled={people.join("\n") === test.config.people.join("\n")}>
+            Save
+          </Button>
+        )}
         <ErrorBox error={error} />
       </form>
     </Card>
