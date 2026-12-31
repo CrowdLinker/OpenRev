@@ -66,18 +66,23 @@ const TOOLS = [
   { name: "list_websites", description: "List the websites this key can access.", inputSchema: { type: "object", properties: {} } },
   {
     name: "get_overview",
-    description: "Key metrics for a website: visitors, revenue, conversion rate, revenue per visitor, bounce rate, session duration, with comparison to the previous period.",
+    description:
+      "Key metrics for a website: visitors, revenue, conversion rate, revenue per visitor, bounce rate, session duration, with comparison to the previous period. " +
+      "payments and revenue include renewals; new_payments and new_revenue are new sales only, so use those to see whether new customers keep coming. customers is everyone who paid, for a renewal too. conversion_rate only counts first purchases.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps } },
   },
   {
     name: "get_timeseries",
-    description: "Visitors, revenue and other metrics over time.",
+    description:
+      "Visitors, revenue and other metrics over time. payments and revenue include renewals; new_payments and new_revenue are new sales only. " +
+      "customers is visitors with a first purchase, so it's lower than in get_overview, which counts everyone who paid.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps, interval: { type: "string", enum: ["hour", "day", "week", "month"] } } },
   },
   {
     name: "get_breakdown",
     description:
-      "Visitors, revenue, customers and conversion rate broken down by a dimension: channel, source, referrer, utm_source, utm_medium, utm_campaign, utm_term, utm_content, ref, page, entry_page, exit_page, hostname, outbound, country, region, city, device, browser, os, goal.",
+      "Visitors, revenue, customers and conversion rate broken down by a dimension: channel, source, referrer, utm_source, utm_medium, utm_campaign, utm_term, utm_content, ref, page, entry_page, exit_page, hostname, outbound, country, region, city, device, browser, os, goal. " +
+      "payments and revenue include renewals; new_payments and new_revenue are new sales only. customers is visitors with a first purchase, so it's lower than in get_overview, which counts everyone who paid.",
     inputSchema: {
       type: "object",
       required: ["dimension"],
