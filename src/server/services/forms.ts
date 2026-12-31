@@ -15,7 +15,7 @@ import {
 } from "../../shared/forms";
 import type { Database } from "../db/types";
 import { randomId } from "../lib/ids";
-import { invalidateSite, parseSettings, type SiteSettings } from "./sites";
+import { changeSettings, type SiteSettings } from "./sites";
 
 /**
  * Forms: questions that a website asks its visitors. Here is what the owner makes: the questions, how the form looks,
@@ -177,20 +177,11 @@ export async function deleteForm(db: Database, siteId: string, id: string): Prom
   return gone.changes > 0;
 }
 
-/** Changes the website's settings, over what's stored at that moment. */
-async function changeSettings(db: Database, siteId: string, change: (forms: FormSettings) => FormSettings | Promise<FormSettings>): Promise<SiteSettings | null> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [siteId]);
-    if (!stored) return null;
-    const current = parseSettings(stored.settings);
-    const next = { ...current, forms: await change(current.forms ?? {}) };
-    const settings = JSON.stringify(next);
-    if (settings === stored.settings || (await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [settings, siteId, stored.settings])).changes) {
-      invalidateSite(siteId);
-      return next;
-    }
-  }
-  throw new FormChanged("The settings changed while saving. Try again");
+/** Changes the settings of a website's forms. */
+async function changeFormsIn(db: Database, siteId: string, change: (forms: FormSettings) => FormSettings): Promise<SiteSettings | null> {
+  const saved = await changeSettings(db, siteId, (settings) => ({ ...settings, forms: change(settings.forms ?? {}) }));
+  if (saved === false) throw new FormChanged("The settings changed while saving. Try again");
+  return saved;
 }
 
 /**
@@ -203,7 +194,7 @@ export async function publishForms(db: Database, siteId: string): Promise<void> 
   for (let attempt = 0; attempt < 20; attempt++) {
     const live = await read();
     if (JSON.stringify(live) === written) return;
-    if (!(await changeSettings(db, siteId, ({ live: _before, ...rest }) => (live.length ? { ...rest, live } : rest)))) return;
+    if (!(await changeFormsIn(db, siteId, ({ live: _before, ...rest }) => (live.length ? { ...rest, live } : rest)))) return;
     written = JSON.stringify(live);
   }
 }
@@ -224,6 +215,6 @@ export async function changeFormSettings(db: Database, siteId: string, input: Re
     if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > FORM_SETTINGS_MAX[key]) throw new FormError(`${label} must be a whole number from ${min} to ${FORM_SETTINGS_MAX[key]}`);
     next[key] = value;
   }
-  const saved = await changeSettings(db, siteId, (forms) => ({ ...forms, ...next }));
+  const saved = await changeFormsIn(db, siteId, (forms) => ({ ...forms, ...next }));
   return saved && formSettings(saved);
 }

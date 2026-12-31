@@ -633,6 +633,9 @@ interface Payload {
           setCookie(CONSENT_COOKIE, "1", 31536000);
           flagged = getCookie(CONSENT_COOKIE) === "1";
           mem.s = sid;
+          // The visit's id becomes the visitor's, unless another tab gave them one: a test that shows its version by it goes
+          // on with the same one.
+          mem.v = getCookie(VISITOR_COOKIE) || sid;
           setCookie(SESSION_COOKIE, sid, SESSION_TTL);
           // The visit's id is the consented one's from now on: after a withdrawal in another tab, this one mustn't find it.
           try {
