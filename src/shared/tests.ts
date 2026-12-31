@@ -4,8 +4,9 @@
  *
  * The version is calculated from the visitor's id and the test's key, so nothing is stored to remember it. The browser,
  * the server and every SDK must get the same answer: tests/tests-shared.test.ts has values to check another copy with.
- * Used in the file that loads before a page shows, so: small, no imports, and nothing that only one of them has.
+ * Used in the file that loads before a page shows, so: small, and nothing that only one of them has.
  */
+import { matchesPage } from "./forms";
 
 /** Shares are parts of this many, so 1% is 100. */
 export const WHOLE = 10_000;
@@ -70,6 +71,15 @@ export interface LiveTest {
   /** What the browser changes on the page. */
   changes?: unknown;
 }
+
+/** Many websites answer /Checkout and /checkout/ like /checkout. */
+export const loose = (page: string): string => page.toLowerCase().replace(/(.)\/+$/, "$1");
+/** Whether a pattern leaves a page out: in every spelling, because a mistake there costs more than a visitor who isn't counted. */
+export const leavesOut = (pattern: string, page: string): boolean => matchesPage(loose(pattern), loose(page));
+
+/** Whether a test is on a page. A page with its address after a # has two paths: with it, and without. */
+export const isOnPage = ({ pages, not }: { pages?: string[]; not?: string[] }, ...paths: string[]): boolean =>
+  (!pages || !pages.length || pages.some((p) => paths.some((path) => matchesPage(p, path)))) && !(not || []).some((p) => paths.some((path) => leavesOut(p, path)));
 
 /** The answer of /api/tests/<website id>. */
 export interface LiveTests {

@@ -705,6 +705,21 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`, `list_tests`, `get_test`, `create_test`, `start_test`, `stop_test`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. `create_test`, `start_test` and `stop_test` are the other way around: only assistants connected by signing in can use them, [within the limits a person set](../guides/assistants.md#let-an-assistant-run-ab-tests). Assistants also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
+
+An error about a test also has a code, in `structuredContent.error.code`:
+
+| Code | It means |
+| --- | --- |
+| `not_allowed` | The assistant doesn't have this permission here, or not any more |
+| `page_not_allowed` | The test would reach a page outside the limits |
+| `page_taken` | Another test runs on this page |
+| `too_many_live` | As many tests run as may at the same time, or it started 10 within 7 days |
+| `not_checked` | Someone has to look at the changes first |
+| `not_yours` | It didn't make this test |
+| `changed` | The test changed since it was read. Read it again |
+| `over` | The test can't start again, or isn't running |
+| `invalid` | Something in the call is wrong. The text says what |
+| `busy` | The database is too busy. Try again later |
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

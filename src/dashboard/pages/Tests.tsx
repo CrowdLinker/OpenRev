@@ -1,6 +1,7 @@
 import { FlaskConical, Plus, ToggleRight } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
+import { Tick } from "../components/TestPermission";
 import { Badge, Button, Card, Empty, ErrorBox, Loading, Modal } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
@@ -18,7 +19,7 @@ export function TestBadge({ test }: { test: Pick<TestItem, "kind" | "status"> })
 
 export function TestsPage() {
   const { site } = useSite();
-  const { data, loading, error } = useApi<{ tests: Listed[]; canEdit: boolean; limits: { name: number } }>(site ? `/api/sites/${site.id}/tests` : null);
+  const { data, loading, error, reload } = useApi<{ tests: Listed[]; canEdit: boolean; limits: { name: number }; assistants: { allowed: number; personLooks: boolean } }>(site ? `/api/sites/${site.id}/tests` : null);
   const [adding, setAdding] = useState(false);
   if (!site || (loading && !data)) return <Loading />;
   if (!data) return <ErrorBox error={error} />;
@@ -59,6 +60,7 @@ export function TestsPage() {
           </Card>
         </section>
       ))}
+      {data.canEdit && <ByAssistants siteId={site.id} {...data.assistants} running={data.tests.filter((t) => t.kind === "test" && t.status === "live" && t.app).length} onDone={reload} />}
       <Modal open={adding} onClose={() => setAdding(false)} title="New flag">
         <NewFlag siteId={site.id} max={data.limits.name} />
       </Modal>
@@ -81,13 +83,73 @@ function Row({ test, tz }: { test: Listed; tz: string }) {
             <TestBadge test={test} />
           </span>
         </div>
-        <p className="truncate text-xs text-zinc-500">{what}</p>
+        <p className="truncate text-xs text-zinc-500">
+          {what}
+          {test.app && ` · ${status === "draft" ? "Made" : "Started"} by ${test.app.name}`}
+        </p>
       </div>
       <div className="text-sm sm:text-right">
         {test.outcome && <div className="font-medium">{test.outcome}</div>}
         {when && <div className="text-xs text-zinc-500">{when}</div>}
       </div>
     </div>
+  );
+}
+
+/** What connected assistants may do here, and how to end it. Shown once one may, or did. */
+function ByAssistants({ siteId, allowed, personLooks, running, onDone }: { siteId: string; allowed: number; personLooks: boolean; running: number; onDone: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  if (!allowed && !running) return null;
+  const run = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      setAsking(false);
+      onDone();
+    } catch (err) {
+      setError(err);
+    }
+    setBusy(false);
+  };
+  const base = `/api/sites/${siteId}/tests`;
+  const them = running === 1 ? "their test" : `their ${running} tests`;
+  return (
+    <section className="space-y-2">
+      <div>
+        <h2 className="font-semibold">Assistants</h2>
+        <p className="text-sm text-zinc-500">
+          {allowed ? `${allowed} connected ${allowed === 1 ? "assistant" : "assistants"} may make or start tests here, within limits that the person who connected it set.` : "No connected assistant may start tests here now. Those that still run were started before."}
+        </p>
+      </div>
+      <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
+        <div className="min-w-0 flex-1 basis-72">
+          <Tick checked={personLooks} onChange={(on) => !busy && run(() => api(`${base}/assistants`, { method: "PATCH", body: { personLooks: on } }))} label="A person looks at each change first">
+            Without this, an assistant that may start tests can check its changes itself.
+          </Tick>
+        </div>
+        <Button onClick={() => setAsking(true)}>{running ? `Stop ${them}` : "Take the permission away"}</Button>
+        {!asking && <ErrorBox error={error} />}
+      </Card>
+      <Modal open={asking} onClose={() => !busy && setAsking(false)} title={running ? `Stop ${them}` : "Take the permission away"}>
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            {running > 0 && "Everyone gets the original again within about 90 seconds, or when they reload a page that's open. There's no result. "}No assistant can make or start another test on this website. They can still read what they could before. To allow it again, disconnect the assistant and connect it again.
+          </p>
+          <ErrorBox error={error} />
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setAsking(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={busy} onClick={() => run(() => api(`${base}/stop-assistants`, { method: "POST" }))}>
+              {running ? "Stop them" : "Take it away"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </section>
   );
 }
 
