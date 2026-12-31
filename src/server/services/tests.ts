@@ -1,6 +1,273 @@
-import type { Statement } from "../db/types";
+import type { LiveTests } from "../../shared/tests";
+import {
+  cleanTest,
+  cleanTestKey,
+  cleanTestName,
+  DEFAULT_TEST,
+  keyFrom,
+  sharedPage,
+  TEST_KINDS,
+  TEST_LIMITS,
+  TEST_WEEKS,
+  TestError,
+  versionsOf,
+  type TestConfig,
+  type TestKind,
+  type TestStatus,
+} from "../../shared/test-rules";
+import type { Database, Statement } from "../db/types";
+import { randomId, randomToken } from "../lib/ids";
+import { sanitizeGoalName } from "../lib/validate";
+import { changeSettings, type Site, type StoredTest } from "./sites";
 
-/** Tests and flags: what's stored of them. shared/tests.ts calculates who gets which version. */
+/**
+ * Tests and flags: what the owner makes, and what websites get of it. shared/tests.ts calculates who gets which version,
+ * and shared/test-rules.ts has the checks.
+ *
+ * The ones that are on are also in the website's settings (`settings.tests.live`). Those are cached, so neither a page
+ * that asks for them nor an event costs a query.
+ */
+
+const WEEK = 7 * 86_400_000;
+
+export interface Test {
+  id: string;
+  key: string;
+  name: string;
+  kind: TestKind;
+  /** A test is over at its end, also before the scheduled job has written that down. */
+  status: TestStatus;
+  config: TestConfig;
+  /** For the preview link of a draft. */
+  preview: string | null;
+  started_at: number | null;
+  ends_at: number | null;
+  ended_at: number | null;
+  end_reason: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+type Row = Omit<Test, "config"> & { config: string };
+
+const time = (v: unknown) => (v == null ? null : Number(v));
+
+function parseTest(row: Row, now: number): Test {
+  const [ends_at, ended_at] = [time(row.ends_at), time(row.ended_at)];
+  const over = row.status === "live" && ends_at !== null && ends_at <= now;
+  return {
+    id: row.id,
+    key: row.key,
+    name: row.name,
+    kind: row.kind,
+    status: over ? "ended" : row.status,
+    config: { ...DEFAULT_TEST, ...(JSON.parse(row.config) as Partial<TestConfig>) },
+    preview: row.preview,
+    started_at: time(row.started_at),
+    ends_at,
+    ended_at: over ? ends_at : ended_at,
+    end_reason: over ? "time" : row.end_reason,
+    created_at: Number(row.created_at),
+    updated_at: Number(row.updated_at),
+  };
+}
+
+export async function listTests(db: Database, siteId: string, now = Date.now()): Promise<Test[]> {
+  return (await db.all<Row>("SELECT * FROM tests WHERE site_id = ? ORDER BY created_at DESC, id", [siteId])).map((row) => parseTest(row, now));
+}
+
+/** By its id or its key. */
+export async function getTest(db: Database, siteId: string, idOrKey: string, now = Date.now()): Promise<Test | null> {
+  const row = await db.first<Row>("SELECT * FROM tests WHERE site_id = ? AND (id = ? OR key = ?) ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1", [siteId, idOrKey, idOrKey, idOrKey]);
+  return row && parseTest(row, now);
+}
+
+/** Someone else changed it since it was read. */
+export class TestChanged extends Error {
+  constructor(message = "It was changed meanwhile. Reload to see how it is now") {
+    super(message);
+  }
+}
+
+/** Who makes a change: only members who see revenue get tests on purchases, whose result is a number of buyers. */
+export interface TestAccess {
+  revenue: boolean;
+  userId?: string | null;
+}
+const BUYERS_ONLY = "Only members who can see revenue can test on purchases. Pick a goal instead";
+
+/** A new test or flag is a draft: nobody sees it until it starts. */
+export async function createTest(db: Database, siteId: string, input: Record<string, unknown>, access: TestAccess, now = Date.now()): Promise<Test> {
+  const kind = (input.kind ?? "test") as TestKind;
+  if (!TEST_KINDS.includes(kind)) throw new TestError("kind must be test or flag");
+  const name = cleanTestName(input.name);
+  const key = input.key === undefined ? keyFrom(name) || `${kind}-${randomId(6).toLowerCase()}` : cleanTestKey(input.key);
+  const config = cleanTest(kind, input, DEFAULT_TEST, sanitizeGoalName);
+  if (kind === "test" && config.goal === null && !access.revenue) throw new TestError(BUYERS_ONLY);
+  const id = randomId(12);
+  const { changes } = await db.run(
+    `INSERT INTO tests (id, site_id, key, name, kind, status, config, preview, created_by, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, CAST(? AS BIGINT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM tests WHERE site_id = ?) < ${TEST_LIMITS.tests}
+     ON CONFLICT (site_id, key) DO NOTHING`,
+    [id, siteId, key, name, kind, JSON.stringify(config), randomToken(16), access.userId ?? null, now, now, siteId],
+  );
+  const made = changes ? await getTest(db, siteId, id, now) : null;
+  if (made) return made;
+  if (await getTest(db, siteId, key, now)) throw new TestError(`"${key}" is taken. Visitors get their version by the key, so each test needs its own. Pick another one`);
+  throw new TestError(`A website can have at most ${TEST_LIMITS.tests} tests and flags. Delete drafts you no longer need`);
+}
+
+/** Writes a change over the version that was read. */
+async function save(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number): Promise<Test> {
+  // Two changes in the same millisecond still differ.
+  const columns = Object.entries({ ...set, updated_at: Math.max(now, before.updated_at + 1) });
+  const { changes } = await db.run(`UPDATE tests SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND site_id = ? AND updated_at = ?`, [
+    ...columns.map(([, value]) => value),
+    before.id,
+    siteId,
+    before.updated_at,
+  ]);
+  const after = changes ? await getTest(db, siteId, before.id, now) : null;
+  if (!after) throw new TestChanged();
+  return after;
+}
+
+/**
+ * Changes a draft, or the name and description of any. Of a flag also its share, while it's on. A test that visitors have
+ * seen stays as it is: half of them would have seen something else. Null when there's none.
+ */
+export async function updateTest(db: Database, siteId: string, id: string, input: Record<string, unknown>, access: TestAccess, now = Date.now()): Promise<Test | null> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return null;
+  if (input.updated_at !== undefined && input.updated_at !== before.updated_at) throw new TestChanged();
+  const config = cleanTest(before.kind, input, before.config, sanitizeGoalName);
+  const draft = before.status === "draft";
+  const seen = !draft || before.started_at !== null;
+  if (input.key !== undefined && input.key !== before.key) {
+    if (seen) throw new TestError("The key can't change any more: visitors got their version by it");
+    cleanTestKey(input.key);
+  }
+  if (before.kind === "test") {
+    if (!draft && JSON.stringify({ ...config, about: "" }) !== JSON.stringify({ ...before.config, about: "" })) throw new TestError("A test can't change once it has started. Stop it and make a new one");
+    if (draft && config.goal === null && !access.revenue) throw new TestError(BUYERS_ONLY);
+  }
+  const key = (input.key as string | undefined) ?? before.key;
+  if (key !== before.key && (await getTest(db, siteId, key, now))) throw new TestError(`"${key}" is taken. Pick another one`);
+  const after = await save(db, siteId, before, { name: input.name === undefined ? before.name : cleanTestName(input.name), key, config: JSON.stringify(config) }, now);
+  if (after.status === "live") await publishTests(db, siteId, now);
+  return after;
+}
+
+const isOn = (test: Test) => test.status === "live" || test.status === "kept";
+
+/** Why a test can't start, or null. */
+function notReady(test: Test, others: Test[], retentionDays: number | undefined): string | null {
+  if (others.filter(isOn).length >= TEST_LIMITS.live) return `At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`;
+  if (test.kind === "flag") return null;
+  const longest = retentionDays && retentionDays > 0 ? Math.floor(retentionDays / 7) : TEST_WEEKS.max;
+  if (test.config.weeks > longest) {
+    const why = `This server deletes visits after ${retentionDays} days (RETENTION_DAYS)`;
+    return longest < TEST_WEEKS.min ? `${why}, and a test needs at least ${TEST_WEEKS.min} weeks` : `${why}, so a test can run for at most ${longest} weeks`;
+  }
+  for (const other of others) {
+    if (other.kind !== "test" || other.status !== "live") continue;
+    const page = sharedPage(test.config, other.config);
+    if (page) return `"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`;
+  }
+  return null;
+}
+
+/** Starts a draft, or turns a flag on. */
+export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & { retentionDays?: number }, now = Date.now()): Promise<Test | null> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return null;
+  if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again");
+  if (before.kind === "test" && before.config.goal === null && !opts.revenue) throw new TestError(BUYERS_ONLY);
+  const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
+  const problem = notReady(before, await others(), opts.retentionDays);
+  if (problem) throw new TestError(problem);
+  const started = await save(db, siteId, before, { status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
+  // Another one may have started at this very moment. No visitor has seen this one yet.
+  const late = notReady(before, await others(), opts.retentionDays);
+  if (late) {
+    await save(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null }, now);
+    throw new TestError(late);
+  }
+  await publishTests(db, siteId, now);
+  return started;
+}
+
+/** Ends a test before its time, takes back a version that was kept, or turns a flag off. */
+export async function stopTest(db: Database, siteId: string, id: string, now = Date.now(), reason = "stopped"): Promise<Test | null> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return null;
+  if (!isOn(before)) throw new TestError("It isn't on");
+  const set: Record<string, string | number> = before.kind === "flag" ? { status: "draft", ended_at: now } : before.status === "kept" ? { status: "ended" } : { status: "ended", ended_at: now, end_reason: reason };
+  const after = await save(db, siteId, before, set, now);
+  await publishTests(db, siteId, now);
+  return after;
+}
+
+/** Shows the new version to everyone, once the test is over and until the owner has built it in. */
+export async function keepTest(db: Database, siteId: string, id: string, now = Date.now()): Promise<Test | null> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return null;
+  if (before.kind !== "test" || before.status !== "ended") throw new TestError("Only a test that's over can be kept");
+  if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
+  // It may be over only by the clock so far.
+  const after = await save(db, siteId, before, { status: "kept", ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  await publishTests(db, siteId, now);
+  return after;
+}
+
+/** Deletes a flag that's off, or a test that never ran. One that ran stays: its key must not be used again. */
+export async function deleteTest(db: Database, siteId: string, id: string, now = Date.now()): Promise<boolean> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return false;
+  if (before.status !== "draft") throw new TestError(isOn(before) ? "Turn it off first" : "A test that ran can't be deleted: its result stays, and its key can't be used again");
+  const { changes } = await db.run("DELETE FROM tests WHERE id = ? AND site_id = ? AND updated_at = ?", [before.id, siteId, before.updated_at]);
+  if (!changes) throw new TestChanged();
+  return true;
+}
+
+/** How a test that's on is stored in the settings. */
+function stored(test: Test): StoredTest {
+  const live = test.kind === "test" && test.status === "live";
+  const { pages, not, goal, share } = test.config;
+  return {
+    id: test.id,
+    key: test.key,
+    // One that's kept isn't counted any more.
+    kind: live ? "test" : "flag",
+    ...versionsOf(test.kind, test.status, share),
+    ...(live ? { until: test.ends_at!, goal } : {}),
+    ...(test.kind === "test" ? { pages, not } : {}),
+  };
+}
+
+/** Writes what's on into the website's settings. Then it looks once more: a change meanwhile may have found nothing to write yet. */
+export async function publishTests(db: Database, siteId: string, now = Date.now()): Promise<void> {
+  let written = "";
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const live = (await listTests(db, siteId, now)).filter(isOn).map(stored);
+    if (JSON.stringify(live) === written) return;
+    const saved = await changeSettings(db, siteId, ({ tests: _before, ...rest }) => (live.length ? { ...rest, tests: { live } } : rest));
+    if (saved === null) return;
+    if (saved === false) throw new TestChanged("The settings changed while saving. Try again");
+    written = JSON.stringify(live);
+  }
+}
+
+/** What a website gets: public, so without the goal. `secret` adds the draft of a preview link. */
+export async function liveTests(db: Database, site: Site | null, now: number, secret?: string): Promise<LiveTests> {
+  if (!site) return { v: 1, domain: "", visits: false, tests: [] };
+  const live = (site.settings.tests?.live ?? []).filter((test) => !test.until || test.until > now);
+  const row = secret ? await db.first<Row>("SELECT * FROM tests WHERE site_id = ? AND preview = ? AND status = 'draft'", [site.id, secret]) : null;
+  if (row) live.push(stored(parseTest(row, now)));
+  return { v: 1, domain: site.domain, visits: !!site.settings.cookieless, tests: live.map(({ id: _id, goal: _goal, ...test }) => test) };
+}
+
+// ---- deleting ------------------------------------------------------------------------------
 
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 const OF_SITE = "test_id IN (SELECT id FROM tests WHERE site_id = ?)";

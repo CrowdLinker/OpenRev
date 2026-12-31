@@ -126,6 +126,31 @@ describe.skipIf(!CHROME && !process.env.CI)("after consent was withdrawn", { tim
   }, 60_000);
   afterAll(() => browser?.close());
 
+  // A test shows its version by the visit's id before the yes, and by the visitor's after it (shared/tests.ts).
+  test.concurrent("goes on with the visit's id as the visitor's when they consent", async ({ v }) => {
+    await v.open("/", "", false);
+    v.release();
+    await vi.waitFor(() => expect(v.at("/api/events").length).toBeGreaterThan(0));
+    const before = /"sessionId":"([^"]+)"/.exec(v.at("/api/events")[0])![1];
+    const other = await v.page.context().newPage();
+    await other.goto(v.base);
+    await v.consent(true);
+    const id = async () => (await v.page.context().cookies()).find((c) => c.name === "openrev_visitor_id")?.value;
+    await vi.waitFor(async () => expect(await id()).toBe(before));
+    expect(v.got.some((g) => g.includes('"type":"consent"') && g.includes(`"visitorId":"${before}"`))).toBe(true);
+    // A second tab, with a visit of its own, goes on with the first one's.
+    await other.evaluate(() => (window as unknown as { openrev: (...a: unknown[]) => void }).openrev("consent", true));
+    await other.waitForTimeout(300);
+    expect(await id()).toBe(before);
+    await other.close();
+    // After a no, a new yes doesn't lead back to who they were.
+    await v.consent(false);
+    expect(await id()).toBeUndefined();
+    await v.consent(true);
+    await vi.waitFor(async () => expect(await id()).toMatch(/^[0-9a-f-]{36}$/));
+    expect(await id()).not.toBe(before);
+  });
+
   test.concurrent("begins nothing when it was withdrawn before a file was asked for", async ({ v }) => {
     await v.open("/", "/api/events");
     await v.withdraw();

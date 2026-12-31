@@ -181,7 +181,7 @@ function pick<T extends string>(v: unknown, list: readonly T[], what: string, fa
   return v as T;
 }
 
-function pages(v: unknown, what: string): string[] {
+export function cleanPages(v: unknown, what: string): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) throw new FormError(`${what} must be a list of pages`);
   const clean = [...new Set(v.map((p) => text(p, FORM_LIMITS.page, what)).filter(Boolean))];
@@ -261,10 +261,10 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
       seconds: whole(when.seconds, 0, FORM_LIMITS.seconds, "The seconds to wait", DEFAULT_FORM.when.seconds),
       percent: whole(when.percent, 1, 100, "How far down the page", DEFAULT_FORM.when.percent),
       selector: text(when.selector, FORM_LIMITS.selector, "The selector"),
-      pages: pages(when.pages, "The pages after a sale"),
+      pages: cleanPages(when.pages, "The pages after a sale"),
     },
-    include: pages(input.include, "The form's pages"),
-    exclude: pages(input.exclude, "The pages without the form"),
+    include: cleanPages(input.include, "The form's pages"),
+    exclude: cleanPages(input.exclude, "The pages without the form"),
     // A buyer counts as one for weeks: they aren't asked in each visit.
     repeat: on === "sale" && repeat === "visit" ? "until" : repeat,
   };

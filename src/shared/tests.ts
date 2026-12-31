@@ -71,6 +71,32 @@ export interface LiveTest {
   changes?: unknown;
 }
 
+/** The answer of /api/tests/<website id>. */
+export interface LiveTests {
+  v: 1;
+  /** The website's main domain, for the visitor's cookie. */
+  domain: string;
+  /** The website uses no cookies: a version holds for a visit, and is calculated from the visit's id. */
+  visits: boolean;
+  tests: LiveTest[];
+}
+
+/** In a page's address: `?openrev_test=pricing-headline:new` shows that version, for the visit and without counting it. */
+export const PREVIEW_PARAM = "openrev_test";
+
+export interface Preview {
+  key: string;
+  version: string;
+  /** Of a draft, which isn't in the public list: with it, the list has the draft too. */
+  secret: string | null;
+}
+
+/** Reads what a preview link asks for: `key:version`, or `key:version:secret` for a draft. */
+export function readPreview(text: string | null | undefined): Preview | null {
+  const m = /^([a-z0-9-]{1,40}):([a-z]{1,20})(?::([A-Za-z0-9_-]{16,64}))?$/.exec(text || "");
+  return m && { key: m[1], version: m[2], secret: m[3] || null };
+}
+
 export interface Pick {
   version: string;
   /** Whether it counts when they see it. */
@@ -79,9 +105,11 @@ export interface Pick {
 
 /**
  * The version for a visitor. `unit` is null when nobody can be told apart: without an id, or where the browser keeps
- * none. They get the original and don't count, because their next page could show the other version.
+ * none. They get the original and don't count, because their next page could show the other version. `preview` is what a
+ * preview link asked for, on this page or earlier in the visit.
  */
-export function pickVersion(test: LiveTest, unit: string | null | undefined, now: number): Pick {
+export function pickVersion(test: LiveTest, unit: string | null | undefined, now: number, preview?: Preview | null): Pick {
+  if (preview && preview.key === test.key && test.versions.some(([name]) => name === preview.version)) return { version: preview.version, counted: false };
   const original = { version: test.otherwise, counted: false };
   if ((test.until && now >= test.until) || (test.needs || []).some((need) => KNOWN_NEEDS.indexOf(need) < 0)) return original;
   // Everyone gets this one, so there's nothing to tell apart.
