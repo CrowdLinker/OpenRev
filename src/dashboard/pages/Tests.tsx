@@ -56,7 +56,11 @@ export function TestsPage() {
             {tests.map((t) => (
               <Row key={t.id} test={t} tz={site.timezone} />
             ))}
-            {!tests.length && <Empty title={i ? "No flags yet" : "No tests yet"} icon={i ? <ToggleRight className="h-6 w-6" /> : <FlaskConical className="h-6 w-6" />} />}
+            {!tests.length && (
+              <Empty title={i ? "No flags yet" : "No tests yet"} icon={i ? <ToggleRight className="h-6 w-6" /> : <FlaskConical className="h-6 w-6" />}>
+                {i ? "Flags are for developers: your code asks whether to show something." : "Try another headline or picture. You change it by pointing at it on your page, without a developer."}
+              </Empty>
+            )}
           </Card>
         </section>
       ))}
