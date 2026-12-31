@@ -203,13 +203,15 @@ interface Running {
     met.set(el, part);
     return () => {
       style.setProperty("display", display, "important");
+      // Safari doesn't report that a page removes a style that nobody has read as an attribute.
+      el.getAttribute("style");
       undo.push(() => style.setProperty("display", old, priority));
     };
   }
 
-  function apply(run: Running) {
-    // First look at all of them, then change: one part can be inside another.
-    const found = run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is () => void => !!put));
+  type Put = () => void;
+  const lookFor = (run: Running) => run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is Put => !!put));
+  function apply(run: Running, found: Put[][]) {
     if (run.on && run.left > 0) {
       const before = run.undo.length;
       for (const places of found) for (const put of places) put();
@@ -273,7 +275,7 @@ interface Running {
     jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
     if (!keep(JUMPS, jumps) || !keep(JUMP, [key, run.counted ? run.version : null, pathOf(url.pathname)])) return false;
     // The browser will say that they came from here. The tracker needs to know where they really came from.
-    quietly(() => sessionStorage.setItem("openrev_from", location.href.split("#")[0] + " " + d.referrer));
+    quietly(() => sessionStorage.setItem("openrev_from", [location.href.split("#")[0], d.referrer, pathOf(url.pathname)].join(" ")));
     clearTimeout(t!.timer);
     d.documentElement.style.setProperty("opacity", "0", "important");
     t!.timer = w.setTimeout(t!.show, 3000);
@@ -325,19 +327,19 @@ interface Running {
   /** With `early`, the next page may not be drawn yet: what the last one had is only put back when it is, or it would be seen. */
   function look(early?: boolean) {
     if (t!.late) {
-      // The time ran out while a text was still arriving: this visit gets the original.
-      left = running;
+      // The time ran out while a text was still arriving: this visit gets the original. Nothing is changed or counted yet.
       running = tests = [];
-      return putBack();
+      return;
     }
     if (address !== location.pathname + location.hash && choose()) return;
     if (!early) putBack();
     arriving = false;
-    running.forEach(apply);
-    if (waiting && !arriving) {
-      waiting = false;
-      t!.show();
-    }
+    // First look at all of them, then change: one part can be inside another, and the time can still run out.
+    const found = running.map(lookFor);
+    if (waiting && arriving) return running.forEach((run) => (run.met = new WeakMap()));
+    running.forEach((run, i) => apply(run, found[i]));
+    if (waiting) t!.show();
+    waiting = false;
   }
 
   Promise.resolve(t.data)

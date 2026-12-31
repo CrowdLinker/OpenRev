@@ -92,9 +92,9 @@ interface Payload {
   // A test sent the visitor here from another page: where they came from before that (tests-head.ts).
   let from: string = d.referrer;
   try {
-    const [page, before] = sessionStorage.openrev_from.split(" ");
-    // The page's policy may shorten the address to the website's, or leave it out.
-    if (!page.indexOf(from)) from = before;
+    const [page, before, to] = sessionStorage.openrev_from.split(" ");
+    // The page's policy may shorten the address to the website's, or leave it out. Then only the page they were sent to can tell.
+    if (page === from || (!page.indexOf(from) && to === location.pathname.replace(/(.)\/$/, "$1"))) from = before;
     delete sessionStorage.openrev_from;
   } catch {
     /* there's none */
