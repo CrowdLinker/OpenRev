@@ -230,7 +230,7 @@ interface Running extends Changing {
     waiting = false;
   }
 
-  /** The owner looks at a version: that one, and the original of every other test. Nothing counts, and no id is made. */
+  /** The owner looks at a version: that one, and of every other test what everyone gets, or its original. Nothing counts, and no id is made. */
   const preview = readPreview(t.preview);
 
   Promise.resolve(t.data)

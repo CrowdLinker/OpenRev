@@ -38,17 +38,51 @@ export function find(place: string): Element | null {
   return el && mayChange(el.localName) ? el : null;
 }
 
+const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, "data")!;
+/** What a text really says: see `cover`. */
+export const dataOf = (node: Node): string => data.get!.call(node);
+
+/**
+ * React and Vue take over pages that a server has drawn. They then read each text once, and when it isn't what they expect,
+ * they report an error and React draws the page again. So texts that a test changed say what they said before, but only to
+ * scripts that ask for exactly this text or its element. People see the new text, and recordings have it. It's over when
+ * someone sets the text, and for all of them 5 seconds after the page has loaded. Not as soon as React has an element: it
+ * can start again with a part, and then reads its texts once more.
+ */
+let covers: (() => void)[] | null = d.readyState === "complete" ? null : [];
+addEventListener("load", () =>
+  setTimeout(() => {
+    (covers || []).forEach((uncover) => uncover());
+    covers = null;
+  }, 5000),
+);
+function cover(node: Node, names: ("data" | "nodeValue" | "textContent")[], get: () => string) {
+  if (!covers) return;
+  const own = node as Text;
+  const uncover = () => names.forEach((name) => delete (own as Partial<Text>)[name]);
+  for (const name of names)
+    Object.defineProperty(own, name, {
+      configurable: true,
+      get,
+      set(value) {
+        uncover();
+        own[name] = value;
+      },
+    });
+  covers.push(uncover);
+}
+
 /** The pieces of text right in an element. */
-export const textsOf = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data)) as Text[];
+export const textsOf = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash(dataOf(n))) as Text[];
 
 /** How the text of a part begins, without what a test changed in it. */
 export function startOf(el: Element, known?: Changing["known"]): string {
   const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let text = "";
   while (squash(text).length < START && walker.nextNode()) {
-    const { data } = walker.currentNode as Text;
+    const now = dataOf(walker.currentNode);
     const mine = known && known.get(walker.currentNode);
-    text += " " + (mine && mine[0] === data ? mine[1] : data);
+    text += " " + (mine && mine[0] === now ? mine[1] : now);
   }
   return squash(text).slice(0, START).trim();
 }
@@ -58,8 +92,12 @@ function isWas(run: Changing, text: string, part: PartChange): boolean {
   return text === part.was;
 }
 
+type Put = () => void;
+/** The change is there already. */
+const THERE: Put = () => {};
+
 /** Whether a part is there as the owner saw it. Then this puts the change in place. */
-function match(run: Changing, part: PartChange, place: string): (() => void) | null {
+function match(run: Changing, part: PartChange, place: string): Put | null {
   const { known, met, undo } = run;
   /** This change was made here, and it's still there. */
   const isMine = (node: Node, now: string) => {
@@ -72,15 +110,17 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   if (part.is === "text") {
     const node = textsOf(el)[part.n || 0];
     if (!node) return null;
-    const old = node.data;
-    if (isMine(node, old)) return () => {};
+    const old = dataOf(node);
+    if (isMine(node, old)) return THERE;
     if (!isWas(run, squash(old), part)) return null;
     // Only the characters: the text itself stays, because the page may still hold on to it.
     const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
     return () => {
       known.set(node, [next, old, part]);
       node.data = next;
-      undo.push(() => node.data === next && (node.data = old));
+      cover(node, ["data", "nodeValue", "textContent"], () => (dataOf(node) === next ? old : dataOf(node)));
+      cover(el, ["textContent"], () => Array.from(el.childNodes, (child) => (child.nodeType === 8 ? "" : child.textContent)).join(""));
+      undo.push(() => dataOf(node) === next && (node.data = old));
     };
   }
   if (part.is === "picture") {
@@ -89,12 +129,12 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
     const next = pictureAddress(to, part.was, location.href);
     if (!next) return null;
     const box = el.parentElement;
-    const all = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])];
+    // Other sizes of the old picture would win.
+    const sizes = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])].filter((one) => one.hasAttribute("srcset"));
+    if (src === next && !sizes.length) return THERE;
     return () => {
-      // Other sizes of the old picture would win.
-      for (const one of all) {
-        const set = one.getAttribute("srcset");
-        if (set === null) continue;
+      for (const one of sizes) {
+        const set = one.getAttribute("srcset")!;
         one.removeAttribute("srcset");
         undo.push(() => one.setAttribute("srcset", set));
       }
@@ -108,7 +148,7 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   const display = part.is === "hide" ? "none" : "block";
   const [old, priority] = [style.display, style.getPropertyPriority("display")];
   const mine = met.get(el) === part;
-  if (old === display && priority && mine) return () => {};
+  if (old === display && priority && mine) return THERE;
   if (mine) {
     // Closed by the visitor, or by the page: it stays closed.
     if (part.is === "show" && run.on) return null;
@@ -122,16 +162,17 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   };
 }
 
-type Put = () => void;
 /** What's there of the parts, and how to change it. Changes nothing yet. */
 export function lookFor(run: Changing): Put[][] {
   run.arriving = false;
   return run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is Put => !!put));
 }
 
-/** Changes what's there. Whether every part was found, and was as the owner had seen it. */
+/** Changes what's there. Whether every part was found as the owner had seen it, and has its change now. */
 export function change(run: Changing, found = lookFor(run)): boolean {
-  if (run.on && run.left > 0) {
+  // The page has had its way, so what isn't there already won't be.
+  if (run.on && run.left <= 0) return found.every((places) => places.length && places.every((put) => put === THERE));
+  if (run.on) {
     const before = run.undo.length;
     for (const places of found) for (const put of places) put();
     run.left -= run.undo.length - before;

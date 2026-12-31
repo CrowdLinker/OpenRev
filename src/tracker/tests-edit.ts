@@ -8,12 +8,12 @@
 import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
 import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
-import { change, changing, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
+import { change, changing, dataOf, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
 
 const STYLE = `
-:host{all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;font:14px/1.45 system-ui,sans-serif;color:#18181b}
+:host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important}
 *{box-sizing:border-box}
-.bar,.panel{pointer-events:auto;position:fixed;background:#fff;border:1px solid #d4d4d8;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+.bar,.panel{font:14px/1.45 system-ui,sans-serif;color:#18181b;pointer-events:auto;position:fixed;background:#fff;border:1px solid #d4d4d8;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 .bar{left:12px;right:12px;bottom:12px;border-radius:14px;padding:12px 14px;max-height:45vh;overflow:auto}
 .panel{right:12px;top:12px;width:340px;max-width:calc(100vw - 24px);max-height:calc(55vh - 36px);overflow:auto;border-radius:14px;padding:14px}
 .top .bar{top:12px;bottom:auto}
@@ -50,6 +50,9 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
   const t = w.openrevTests;
   if (!t || (!t.key && !t.preview) || w.openrevEdit) return;
   w.openrevEdit = true;
+  // Other scripts on the page have no business with it.
+  const { key } = t;
+  delete t.key;
 
   // ---- drawing --------------------------------------------------------------------
 
@@ -85,8 +88,12 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     next.focus();
   });
   const begin = (run: () => void) => {
+    // At the end of the body: React minds an element that isn't its own beside it, and throws it out. In there it doesn't.
+    const stay = () => host.isConnected || d.body?.append(host);
     const go = () => {
-      d.documentElement.append(host);
+      stay();
+      // Some pages draw everything again.
+      new MutationObserver(stay).observe(d, { childList: true, subtree: true });
       run();
     };
     if (d.readyState === "loading") d.addEventListener("DOMContentLoaded", go);
@@ -124,17 +131,17 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       const live = (await t!.data) as { tests?: { key: string; changes?: Changes }[] } | undefined;
       const changes = live?.tests?.find((test) => test.key === key)?.changes;
       // Only a text can be what React minds. Errors that the page has anyway aren't about this test.
-      const texts = !!changes && "parts" in changes && changes.parts.some((part) => part.is === "text");
+      const texts = changes && "parts" in changes ? changes.parts.filter((part) => part.is === "text") : [];
       const wide = w.innerWidth >= 1000;
       const errors = t!.errors ?? [];
-      const drawn = isReact(d.querySelector("h1,h2,p,a,button"));
+      const drawn = texts.some((part) => part.at.some((place) => isReact(find(place))));
       const tries = Number(sessionStorage.openrev_tries || 0);
       let problem: string | null = null;
       if (size === "phone" ? w.innerWidth > 600 : !wide) problem = SMALL_WINDOW;
-      else if (texts && errors.some((message) => MINDS.test(message)))
+      else if (texts.length && errors.some((message) => MINDS.test(message)))
         problem = "This page is drawn by React, and React minds when a text changes before it starts: it reports an error and draws the page again. Hide or show parts instead, use a second page, or let your developer build the new version with OpenRev's function for tests.";
       else if (!t!.found) problem = "The change isn't there, or it didn't stay. The page may have changed since, or it draws this part in another way at this size.";
-      else if (texts && drawn && t!.early === false) {
+      else if (drawn && t!.early === false) {
         // React was first. A visitor whose files come faster could still see it mind.
         if (tries < 3) {
           sessionStorage.openrev_tries = tries + 1;
@@ -144,7 +151,8 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       }
       sessionStorage.removeItem("openrev_tries");
       const canonical = d.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
-      const note = changes && "page" in changes && (!canonical || new URL(canonical).pathname !== new URL(start).pathname) ? "Search engines may show this page too. Give it a canonical link to the first page." : undefined;
+      const pageOf = (address: string) => address.split(/[?#]/)[0];
+      const note = changes && "page" in changes && (!canonical || pageOf(canonical) !== pageOf(start)) ? "Search engines may show this page too. Give it a canonical link to the first page." : undefined;
       result.className = problem ? "bad" : "good";
       result.textContent = problem ?? `The change is there, and it stays. ${note ?? "You can close this window."}`;
       const answer: Checked = { preview, size, problem, ...(note ? { note } : {}) };
@@ -181,6 +189,8 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     let bad = false;
     let busy = false;
     let dirty = false;
+    /** How often something was changed: an answer of the server is about what it was asked for, not about what came after. */
+    let edits = 0;
     /** Clicks reach the page: to close a cookie banner, or to open a menu. */
     let using = false;
     const checks: Partial<Record<Size, Checked>> = {};
@@ -201,6 +211,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     }
     function changed() {
       dirty = true;
+      edits++;
       checks.phone = checks.laptop = undefined;
       message = "";
       show();
@@ -211,11 +222,13 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       if (!dirty) return true;
       busy = true;
       draw();
+      const before = edits;
       try {
         const next = changes();
         saved = await call({ changes: next && cleanChanges(next) });
-        dirty = bad = false;
-        message = "Saved. Now look at it in both sizes: a test can only start when the change was found in both.";
+        dirty = edits !== before;
+        bad = false;
+        message = dirty ? "Saved, but without what you've changed since. Save again." : "Saved. Now look at it in both sizes: a test can only start when the change was found in both.";
       } catch (err) {
         [message, bad] = [(err as Error).message, true];
       }
@@ -245,8 +258,10 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       checks[e.data.size] = e.data;
       [message, bad] = [e.data.problem ?? e.data.note ?? "", !!e.data.problem];
       if (!checks.phone || !checks.laptop || checks.phone.problem || checks.laptop.problem) return draw();
+      const before = edits;
       call({ checked: saved.changes! })
         .then((answer) => {
+          if (edits !== before) return;
           saved = answer;
           message = `It works in both sizes. Go back to OpenRev to start the test. ${e.data.note ?? ""}`.trim();
         })
@@ -311,15 +326,23 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       const at = el.getBoundingClientRect();
       Object.assign(box.style, { display: "block", left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
     }
-    const without = (is: PartChange["is"][], place: string, n?: number) => parts.filter((part) => !(is.includes(part.is) && part.at.includes(place) && (n === undefined || (part.n ?? 0) === n)));
+    const without = (is: PartChange["is"][], place: string, n?: number, from = parts) => from.filter((part) => !(is.includes(part.is) && part.at.includes(place) && (n === undefined || (part.n ?? 0) === n)));
 
     function pick(el: Element) {
       // As it was: that's what visitors will be compared with.
       takeBack(run);
       const place = placeOf(el);
-      const texts = place ? textsOf(el).map((node) => squash(node.data)) : [];
+      const texts = place ? textsOf(el).map((node) => squash(dataOf(node))) : [];
       const start = place ? startOf(el) : "";
       const src = el.localName === "img" ? el.getAttribute("src") : null;
+      const same = Array.from(d.querySelectorAll(el.localName)).filter((other) => other !== el);
+      const places = texts.map((was, n) =>
+        same
+          .filter((other) => textsOf(other)[n] && squash(dataOf(textsOf(other)[n])) === was)
+          .map(placeOf)
+          // One that has a change of its own keeps it.
+          .filter((other): other is string => !!other && !parts.some((part) => part.is === "text" && (part.n ?? 0) === n && part.at.includes(other) && !part.at.includes(place!))),
+      );
       show();
       outline(el);
       const around = el.parentElement && el.parentElement !== d.body && el.parentElement !== d.documentElement ? el.parentElement : null;
@@ -328,10 +351,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
 
       const fields = texts.map((was, n) => {
         const now = parts.find((part) => part.is === "text" && part.at.includes(place) && (part.n ?? 0) === n);
-        const others = Array.from(d.querySelectorAll(el.localName))
-          .filter((other) => other !== el && textsOf(other)[n] && squash(textsOf(other)[n].data) === was)
-          .map(placeOf)
-          .filter((other): other is string => !!other);
+        const others = places[n];
         const input = h("textarea", { value: now?.to ?? was, maxLength: 1000, "aria-label": "The new text" });
         const all = h("input", { type: "checkbox", checked: now ? now.at.length > 1 : others.length < MAX_PLACES });
         return { was, n, others: others.slice(0, MAX_PLACES - 1), total: others.length, input, all };
@@ -341,7 +361,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       const done = () => {
         let next = parts;
         const put = (part: PartChange) => {
-          next = without([part.is], place, part.n ?? 0).filter((other) => next.includes(other));
+          next = without([part.is], place, part.n ?? 0, next);
           if (part.to !== part.was) next = [...next, part];
         };
         for (const { was, n, others, input, all } of fields) put({ is: "text", at: [place, ...(all.checked ? others : [])], was, to: squash(input.value), ...(n ? { n } : {}) });
@@ -486,5 +506,5 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       .finally(draw);
   }
 
-  begin(() => (t.key ? edit(t.key) : look(t.preview!)));
+  begin(() => (key ? edit(key) : look(t.preview!)));
 })();
