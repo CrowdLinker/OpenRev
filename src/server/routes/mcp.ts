@@ -1,9 +1,11 @@
 import { Hono, type Context } from "hono";
 import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
+import { DatabaseBusyError } from "../db/types";
 import { ANSWERS, EXTRA_NAMES, PEOPLE, WRITE, type EXTRAS } from "../lib/assistants";
 import { uuid } from "../lib/ids";
 import { withoutEmails, withoutLinks } from "../lib/plain";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
+import { reportPace } from "../lib/report-pace";
 import { REVENUE_HIDDEN, withoutRevenue } from "../lib/revenue";
 import { verifyAccessToken } from "../services/assistants";
 import { verifyApiKey } from "../services/auth";
@@ -15,7 +17,6 @@ import { getForm } from "../services/forms";
 import { installGroup, installReport } from "../services/installs";
 import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
-import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
 import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { listNotes, noteEffect } from "../services/before-after";
@@ -335,11 +336,11 @@ function queryArgs(args: Args): Record<string, string | undefined> {
   };
 }
 
-async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args): Promise<unknown> {
+async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, pace: ReturnType<typeof reportPace>): Promise<unknown> {
   if (!mayUse(key, name)) throw new Error(TOOLS.some((tool) => tool.name === name) ? `This assistant can only read, so it can't use ${name}` : `Unknown tool ${name}`);
   if (name === "list_websites") {
     if (key.connection) {
-      const all = (await callTool(rt, { ...key, connection: undefined }, name, args)) as { id: string }[];
+      const all = (await callTool(rt, { ...key, connection: undefined }, name, args, pace)) as { id: string }[];
       return all.filter((site) => key.connection!.sites.has(site.id));
     }
     if (key.siteId) return rt.db.all("SELECT id, domain, name, timezone, currency FROM sites WHERE id = ?", [key.siteId]);
@@ -350,7 +351,9 @@ async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args):
   if (needs && !has(key, needs)) throw new Error(`Not allowed: this assistant has no permission for "${EXTRA_NAMES[needs]}", so it can't use ${name}. ${howToAllow(needs)}`);
   const { site, role, canSeeRevenue } = await resolveSite(rt, key, args);
   if (!canSeeRevenue && (REVENUE_TOOLS.has(name) || (name === "list_visitors" && args.customers_only))) throw new Error(REVENUE_HIDDEN);
-  const result = (await formTool(rt, key, name, args, site, role, canSeeRevenue)) ?? (await siteTool(rt, key, name, args, site, role, canSeeRevenue));
+  // On a busy website, reports take turns. What changes something doesn't wait.
+  const on = READ_ONLY.has(name) ? pace.runtime(site) : rt;
+  const result = (await formTool(on, key, name, args, site, role, canSeeRevenue)) ?? (await siteTool(on, key, name, args, site, role, canSeeRevenue));
   if (canSeeRevenue) return result;
   // Without revenue the reports skip payments, and what's left of the revenue fields is removed here (lib/revenue.ts).
   const dimension = name === "get_breakdown" ? String(args.dimension ?? "") : "";
@@ -411,7 +414,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q), ...money, ...(await timingReport(rt.db, q)) };
     case "get_test_size": {
       const text = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
-      return testSizeAnswer(forReports(rt.db, site), site, { goal: text(args.goal), page: text(args.page), improvement: text(args.improvement) }, { revenue: canSeeRevenue });
+      return testSizeAnswer(rt.db, site, { goal: text(args.goal), page: text(args.page), improvement: text(args.improvement) }, { revenue: canSeeRevenue });
     }
     case "get_realtime": {
       const r = await stats.realtime(rt.db, site, Date.now(), { revenue: canSeeRevenue });
@@ -441,9 +444,8 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q, "payments"), ...money, group, rows: await mrrBreakdown(rt.db, q, group) };
     }
     case "get_retention": {
-      const db = forReports(rt.db, site);
-      const since = await buildStatsQuery(db, site, { ...queryArgs(args), period: (args.period as string | undefined) ?? "all" }, { revenue: canSeeRevenue });
-      return { range: rangeInfo(since, "payments"), ...money, ...(await retentionReport(db, since, retentionGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
+      const since = await buildStatsQuery(rt.db, site, { ...queryArgs(args), period: (args.period as string | undefined) ?? "all" }, { revenue: canSeeRevenue });
+      return { range: rangeInfo(since, "payments"), ...money, ...(await retentionReport(rt.db, since, retentionGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     }
     case "get_profit":
       return { range: rangeInfo(q, profitNotes(profitGroup(args.group_by))), ...money, ...(await profitReport(rt.db, q, profitGroup(args.group_by), { limit: Number(args.limit) || undefined, installs: true })) };
@@ -533,7 +535,13 @@ interface RpcRequest {
   params?: Record<string, unknown>;
 }
 
-async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
+/** What the assistant reads when a tool fails. The answer's status is 200 then, so a busy database says here when to come back. */
+function errorText(err: unknown): string {
+  if (err instanceof DatabaseBusyError) return `The database is busy. Try again in ${err.retryAfter} seconds, one report at a time.`;
+  return err instanceof Error ? err.message : String(err);
+}
+
+async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest, pace: ReturnType<typeof reportPace>) {
   // Anything that isn't a request object with a method (`{}`, `null`, a number in a batch) is an invalid request.
   if (typeof req !== "object" || req === null || Array.isArray(req) || typeof req.method !== "string") {
     const id = typeof req === "object" && req !== null && (typeof req.id === "string" || typeof req.id === "number") ? req.id : null;
@@ -557,12 +565,12 @@ async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest) {
       const name = String(req.params?.name ?? "");
       const args = (req.params?.arguments as Args) ?? {};
       try {
-        const result = await callTool(rt, key, name, args);
+        const result = await callTool(rt, key, name, args, pace);
         // Some websites have emails in the addresses of their pages and campaigns.
         const clean = has(key, PEOPLE) ? undefined : (_: string, v: unknown) => (typeof v === "string" ? withoutEmails(v) : v);
         return reply({ content: [{ type: "text", text: JSON.stringify(result, clean, 2) }] });
       } catch (err) {
-        return reply({ content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true });
+        return reply({ content: [{ type: "text", text: errorText(err) }], isError: true });
       }
     }
     default:
@@ -620,15 +628,20 @@ export function mcpRoutes() {
     } catch {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
     }
+    const pace = reportPace(rt);
+    const send = (answer: object) => {
+      const timing = pace.timing();
+      return c.json(answer, 200, timing ? { "Server-Timing": timing } : {});
+    };
     if (Array.isArray(body)) {
       if (body.length > MAX_BATCH) {
         return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Batches are limited to ${MAX_BATCH} requests` } }, 400);
       }
-      const results = (await Promise.all(body.map((r) => handleRpc(rt, key, r)))).filter(Boolean);
-      return results.length ? c.json(results) : c.body(null, 202);
+      const results = (await Promise.all(body.map((r) => handleRpc(rt, key, r, pace)))).filter(Boolean);
+      return results.length ? send(results) : c.body(null, 202);
     }
-    const result = await handleRpc(rt, key, body);
-    return result ? c.json(result) : c.body(null, 202);
+    const result = await handleRpc(rt, key, body, pace);
+    return result ? send(result) : c.body(null, 202);
   });
   return app;
 }

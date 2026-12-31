@@ -5,6 +5,7 @@ Query analytics and revenue, and send payments, goals and identities from your b
 - [Authentication](#authentication)
 - [Keys without revenue](#keys-without-revenue)
 - [Conventions](#conventions) — date ranges, filters, money
+- [Busy websites](#busy-websites) — how many reports at once, and when to slow down
 - [Analytics](#analytics) — overview, timeseries, breakdowns, realtime
 - [Visitors](#visitors)
 - [Payments](#payments) — list, create, delete
@@ -108,6 +109,28 @@ or shorthand params `filter_<dimension>=<value>` (`filter_source=Google`, `filte
 **Dimensions**: `channel`, `source` (referrer name), `referrer` (domain), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `ref`, `page`, `entry_page`, `exit_page`, `hostname`, `outbound`, `country`, `region`, `city`, `device`, `browser`, `os`, `goal`.
 
 **Money**: amounts are integers in **minor units** (cents) of the website currency, which is returned as `currency`. Ratios such as `revenue_per_visitor` are in minor units too but can have decimals (`269.1` = $2.69 per visitor). Payment inputs use major units (`29.99`).
+
+## Busy websites
+
+Any request can get a `503` with a `Retry-After` header while the database is too busy. Wait that many seconds, then send
+it again.
+
+On Cloudflare D1, a database can only work about half of the time, and refuses everything after that. So on a website with
+[a lot of visits](../self-hosting/cloudflare.md#busy-database), the reports of this API and of the [MCP
+server](#mcp-server) take turns. A long range can take up to a minute. A request whose reports can't begin within 20 seconds
+is refused: this API answers with the `503`, and the MCP server with a `200` whose result has `isError: true` and says in
+its text how many seconds to wait. The reports of one JSON-RPC batch count as one request. Sending payments, goals and
+other data doesn't wait for reports.
+
+These reports have a header like `Server-Timing: db;dur=1840`: the milliseconds that the database worked for this answer.
+If you ask for several reports, this gets you all of them soonest:
+
+- Send at most two at a time.
+- Add up the milliseconds. Once they're more than 2,000 together, rest twice as long as the database worked before you
+  send the next one.
+- Give each request 60 seconds.
+
+Without that header there's no need to rest.
 
 ## Analytics
 
@@ -666,6 +689,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

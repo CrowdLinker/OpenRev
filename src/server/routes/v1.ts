@@ -7,6 +7,7 @@ import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
+import { reportPace } from "../lib/report-pace";
 import { withoutRevenue } from "../lib/revenue";
 import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
@@ -28,7 +29,6 @@ import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
 import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
-import { forReports } from "../services/rollup-reports";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
 import { proxySitesFor, type Role, type Site } from "../services/sites";
@@ -165,7 +165,13 @@ export function v1Routes() {
     const apiKey = key ? await verifyApiKey(c.get("rt").db, key) : null;
     if (!apiKey) return c.json({ status: "error", error: { code: 401, message: "Missing or invalid API key (Authorization: Bearer <key>)" } }, 401);
     c.set("apiKey", apiKey);
+    const pace = reportPace(c.get("rt"));
+    c.set("reportPace", pace);
     await next();
+    const timing = pace.timing();
+    if (!timing) return;
+    c.header("Server-Timing", timing);
+    c.header("Access-Control-Expose-Headers", "Retry-After, Server-Timing");
   });
 
   app.onError((err, c) => {
@@ -174,7 +180,10 @@ export function v1Routes() {
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });
 
-  /** The key's website. Keys act as the member who created them, so they see revenue when that member does. */
+  /**
+   * The key's website. Keys act as the member who created them, so they see revenue when that member does. What a viewer
+   * may do only reads, so from here on it takes turns on a busy website (lib/report-pace.ts). Writes don't wait.
+   */
   const member = async (c: Context<AppEnv>, min: Role = "viewer") => {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
@@ -182,6 +191,7 @@ export function v1Routes() {
     const found = await siteForUser(c, id, min);
     c.set("role", found.role);
     c.set("canSeeRevenue", found.canSeeRevenue);
+    if (min === "viewer") c.set("rt", c.get("reportPace")!.runtime(found.site));
     return found;
   };
   const site = async (c: Context<AppEnv>, min?: Role) => (await member(c, min)).site;
@@ -357,7 +367,7 @@ export function v1Routes() {
   app.get("/analytics/retention", async (c) => {
     const s = await site(c);
     requireRevenue(c);
-    const db = forReports(c.get("rt").db, s);
+    const { db } = c.get("rt");
     const q = await buildStatsQuery(db, s, { period: "all", ...c.req.query() }, { revenue: true });
     const { rows, ...report } = await retentionReport(db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
@@ -366,7 +376,7 @@ export function v1Routes() {
   app.get("/analytics/test-size", async (c) => {
     const s = await site(c);
     const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
-    const { range, ...report } = await testSizeAnswer(forReports(c.get("rt").db, s), s, ask, { revenue: c.get("canSeeRevenue") });
+    const { range, ...report } = await testSizeAnswer(c.get("rt").db, s, ask, { revenue: c.get("canSeeRevenue") });
     return ok(c, report, { range });
   });
 
