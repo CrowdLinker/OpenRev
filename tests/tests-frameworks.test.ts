@@ -112,7 +112,7 @@ async function newPage(name: Name) {
       begin();
       res.end();
     });
-    server[name]({ ...options, line: line.replace(/^<script>|<\/script>$/g, "") }, out);
+    server[name]({ ...options, line: line.slice("<script>".length, -"</script>".length) }, out);
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const context = await browser.newContext({ ...(BROWSER === "chromium" ? { userAgent: "Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36" } : {}) });
